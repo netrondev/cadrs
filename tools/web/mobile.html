@@ -58,14 +58,14 @@
 </div>
 <p style="text-align:center"><a href="/?full" style="color:var(--muted);font-size:13px">The full cadrs (to draw parts)</a></p>
 <script type="module">
-  import { openFiles } from "./files.js";
+  import { openFiles } from "./files.js?v=dev";
   const [{ default: init }, files] = await Promise.all([
-    import("./cadrs_mobile.js"),
+    import("./cadrs_mobile.js?v=dev"),
     openFiles({ bundled: false }),
   ]);
   // `cadrs_fs` takes the files from here when the phone first reads one.
   globalThis.cadrsFiles = files;
-  await init({ module_or_path: "./cadrs_mobile_bg.wasm" });
+  await init({ module_or_path: "./cadrs_mobile_bg.wasm?v=dev" });
 </script>
 </body>
 </html>

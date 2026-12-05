@@ -106,7 +106,8 @@ export function listenForDrops(canvas) {
 
 async function bundle() {
   try {
-    const r = await fetch(new URL("bundle.tar.gz", import.meta.url));
+    // With this file's `?v=`, the build it came with.
+    const r = await fetch(new URL("bundle.tar.gz" + new URL(import.meta.url).search, import.meta.url));
     if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
     const tar = r.body.pipeThrough(new DecompressionStream("gzip"));
     return untar(new Uint8Array(await new Response(tar).arrayBuffer()));
