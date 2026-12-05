@@ -45,3 +45,23 @@ jobs:
       - name: Clean up
         if: always()
         run: rm -rf "$RUNNER_TEMP/web-size-target" "$RUNNER_TEMP/web"
+
+  # The desktop app still builds with the importers, and the scenarios' build without them.
+  desktop:
+    name: Desktop check
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_JOBS: 12
+      CARGO_INCREMENTAL: 1
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold -Zshare-generics=y
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build folder
+        run: echo "CARGO_TARGET_DIR=$HOME/ci-target/$RUNNER_NAME" >> "$GITHUB_ENV"
+      - name: Rust toolchain
+        run: flock ~/.rustup/ci-install.lock rustup toolchain install && rustc -V
+      - run: cargo fmt --all --check
+      - run: cargo tree -p cadrs -e normal -i cadrs_cadir | head -5
+      - run: cargo check -r --locked -p cadrs
+      - run: cargo check -r --locked -p cadrs --no-default-features -F app-tests,gpu,profiler --tests
