@@ -20,6 +20,89 @@ use crate::*;
 
 /// A planar face swept along its outward normal by `d` (negative: inward).
 fn face_slab(b: &Body, fi: usize, d: f64) -> Result<Body> {
+    face_slab_plugged(b, fi, d, None)
+}
+
+/// Whether no point inside the closed loop (in sketch coordinates) is further than `t` from
+/// it: what stands on it is no wider than 2t anywhere.
+fn within_of_loop(l: &crate::native::profile::Loop2, t: f64) -> bool {
+    const PER_PIECE: usize = 16;
+    let pts: Vec<[f64; 2]> = l
+        .iter()
+        .flat_map(|p| {
+            (0..PER_PIECE).map(move |i| {
+                let q =
+                    p.c.point(p.t0 + (p.t1 - p.t0) * i as f64 / PER_PIECE as f64);
+                [q.x, q.y]
+            })
+        })
+        .collect();
+    let n = pts.len();
+    if n < 3 {
+        return false;
+    }
+    let inside = |q: [f64; 2]| {
+        (0..n).fold(false, |c, i| {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            let crosses = (a[1] > q[1]) != (b[1] > q[1])
+                && q[0] < a[0] + (q[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+            c != crosses
+        })
+    };
+    // (Negative outside, so a search climbs back in.)
+    let depth = |q: [f64; 2]| {
+        let d = (0..n)
+            .map(|i| {
+                let (a, b) = (pts[i], pts[(i + 1) % n]);
+                let (e, w) = ([b[0] - a[0], b[1] - a[1]], [q[0] - a[0], q[1] - a[1]]);
+                let u = ((w[0] * e[0] + w[1] * e[1]) / (e[0] * e[0] + e[1] * e[1]).max(1e-300))
+                    .clamp(0.0, 1.0);
+                (w[0] - u * e[0]).hypot(w[1] - u * e[1])
+            })
+            .fold(f64::INFINITY, f64::min);
+        if inside(q) { d } else { -d }
+    };
+    let (lo, hi) = pts.iter().fold(
+        ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]),
+        |(lo, hi), q| {
+            (
+                [lo[0].min(q[0]), lo[1].min(q[1])],
+                [hi[0].max(q[0]), hi[1].max(q[1])],
+            )
+        },
+    );
+    // The deepest point: the best of a grid, then climbed from in halving steps.
+    const GRID: usize = 24;
+    let cell = [(hi[0] - lo[0]) / GRID as f64, (hi[1] - lo[1]) / GRID as f64];
+    let mut best = ([0.0; 2], f64::NEG_INFINITY);
+    for i in 0..GRID {
+        for j in 0..GRID {
+            let q = [
+                lo[0] + (i as f64 + 0.5) * cell[0],
+                lo[1] + (j as f64 + 0.5) * cell[1],
+            ];
+            let d = depth(q);
+            if d > best.1 {
+                best = (q, d);
+            }
+        }
+    }
+    let mut step = cell[0].max(cell[1]);
+    while step > tol::ROUNDOFF {
+        let near = [[step, 0.0], [-step, 0.0], [0.0, step], [0.0, -step]]
+            .map(|o| [best.0[0] + o[0], best.0[1] + o[1]])
+            .map(|q| (q, depth(q)));
+        match near.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)) {
+            Some(m) if m.1 > best.1 => best = m,
+            _ => step *= 0.5,
+        }
+    }
+    best.1 <= t + tol::point()
+}
+
+/// [`face_slab`], and with `plug` the slab runs on under each hole of a planar face that what
+/// stands on it is no wider than twice `plug` (a thin rib's foot: no cavity rises into it).
+fn face_slab_plugged(b: &Body, fi: usize, d: f64, plug: Option<f64>) -> Result<Body> {
     let f = &b.faces[fi];
     let Surface::Plane { f: fr } = &f.surf else {
         // A concave cylinder whose axis the offset reaches: the wedge out to its axis.
@@ -79,11 +162,89 @@ fn face_slab(b: &Body, fi: usize, d: f64) -> Result<Body> {
             })
             .collect();
     };
+    if let Some(t) = plug {
+        mf.holes.retain(|l| !within_of_loop(l, t));
+    }
     halve(&mut mf.outer);
     mf.holes.iter_mut().for_each(halve);
     let dir = if d >= 0.0 { n } else { -n };
     let kind = crate::native::sweep::Prism { plane, dir };
     Ok(crate::native::sweep::sweep_full(&[mf], &[], &kind, 0.0, d.abs(), false, true)?.body)
+}
+
+/// What a sharp inset leaves solid along a concave straight edge between two planes: the prism
+/// between the planes and their offsets by `t`, out to where the offsets meet (the tube round
+/// the edge, squared off). `None` for any other edge.
+fn edge_kite(b: &Body, e: usize, t: f64) -> Result<Option<Body>> {
+    let ed = &b.edges[e];
+    let Curve::Line { d, .. } = &ed.curve else {
+        return Ok(None);
+    };
+    let ef = b.edge_faces();
+    let [fa, fb] = ef[e][..] else {
+        return Ok(None);
+    };
+    let plane = |f: usize| matches!(b.faces[f].surf, Surface::Plane { .. });
+    if !plane(fa) || !plane(fb) {
+        return Ok(None);
+    }
+    let along = d.normalize();
+    let p0 = ed.point(ed.t[0]);
+    let mid = ed.point(0.5 * (ed.t[0] + ed.t[1]));
+    let (na, nb) = (
+        outward_normal(b, fa, &mid).normalize(),
+        outward_normal(b, fb, &mid).normalize(),
+    );
+    let both = 1.0 + na.dot(&nb);
+    if both < tol::ANGULAR {
+        return Ok(None);
+    }
+    let frame = Plane {
+        origin: p0,
+        x_dir: nalgebra::Unit::new_normalize(-na),
+        normal: nalgebra::Unit::new_normalize(along),
+    };
+    let (x, y) = (frame.x_dir.into_inner(), frame.y_dir().into_inner());
+    let mut corners: Vec<nalgebra::Point2<f64>> =
+        [V3::zeros(), -na * t, -(na + nb) * (t / both), -nb * t]
+            .iter()
+            .map(|v| nalgebra::Point2::new(v.dot(&x), v.dot(&y)))
+            .collect();
+    let area: f64 = (0..4)
+        .map(|i| {
+            let (p, q) = (corners[i], corners[(i + 1) % 4]);
+            p.x * q.y - q.x * p.y
+        })
+        .sum();
+    if area < 0.0 {
+        corners.reverse();
+    }
+    let prof = Profile::new(
+        frame,
+        vec![Region {
+            outer: Loop {
+                curves: (0..4)
+                    .map(|i| Curve2::Line {
+                        a: corners[i],
+                        b: corners[(i + 1) % 4],
+                        source: None,
+                    })
+                    .collect(),
+            },
+            holes: vec![],
+            source: None,
+        }],
+    );
+    let regions = crate::native::profile::regions(&prof)?;
+    let mf = crate::native::profile::merge_regions(&regions)?;
+    let len = (ed.t[1] - ed.t[0]).abs() * d.norm();
+    let kind = crate::native::sweep::Prism {
+        plane: frame,
+        dir: along,
+    };
+    Ok(Some(
+        crate::native::sweep::sweep_full(&mf, &[], &kind, 0.0, len, false, true)?.body,
+    ))
 }
 
 /// A tube of radius r round an edge (a cylinder along a line, a torus section round an arc),
@@ -1492,8 +1653,6 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
                 BoolOp::Subtract,
             )?,
         }
-    } else if crossing && spec.sharp {
-        return Err(too_thick());
     } else if !spec.outward {
         // Faces the thickness takes past their own radius (a round of radius 2 under a wall 3
         // thick) are no part of the cavity's boundary: the cavity is that of the body without
@@ -1572,7 +1731,11 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
             cavity_volume.set(flush_volume_made.get());
             c
         };
-        let mut ways: Vec<Box<dyn Fn() -> Result<Body>>> = if (concave || crossing) && !spec.sharp {
+        let mut ways: Vec<Box<dyn Fn() -> Result<Body>>> = if crossing && spec.sharp {
+            // Where walls cross no face of the inset is left: the cavity from its definition,
+            // its corners sharp, which leaves the body solid there.
+            vec![Box::new(|| inner_core(&b, &remove, t, true, true))]
+        } else if (concave || crossing) && !spec.sharp {
             // A prism opened at a cap, or hollowed: its outline's inset, rounded about the
             // reflex corners, extruded from the kept caps' insets to past the removed ones.
             match super::prism::curved_prism_inset(&b, &dist, true, false) {
@@ -1608,7 +1771,7 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
         // at its low step, issue #237), the corner of the moved face and that face's inset lies
         // inside its wall, and the cavity eats it. The cavity flush with the openings doesn't,
         // and lies wholly in the body: the moved one may take out no more than it does.
-        let moved = !((concave || crossing) && !spec.sharp);
+        let moved = !(crossing || concave && !spec.sharp);
         // (Only where some face reaches past a removed face's plane, by its box: else no wall
         // rises beyond an opening for the cavity past it to cut into.)
         let size_tol = tol::point().max(tol::REL * size);
@@ -2696,12 +2859,18 @@ pub fn inset_rounded(b: &Body, dist: &[f64]) -> Result<Body> {
         return Ok(c);
     }
     let still: Vec<usize> = (0..b.faces.len()).filter(|&f| dist[f] == 0.0).collect();
-    inner_core(b, &still, t, false)
+    inner_core(b, &still, t, false, false)
 }
 
 /// A tube round each concave edge and a ball at each of their vertices (not round the `still`
 /// faces' edges and vertices unless `round_still`).
-fn rounds(b: &Body, still: &[usize], t: f64, round_still: bool) -> Result<Vec<(Body, String)>> {
+fn rounds(
+    b: &Body,
+    still: &[usize],
+    t: f64,
+    round_still: bool,
+    sharp: bool,
+) -> Result<Vec<(Body, String)>> {
     let ef = b.edge_faces();
     let still = crate::native::topo::Mask::of(b.faces.len(), still);
     let at_still = |e: usize| !round_still && ef[e].iter().any(|f| still.contains(f));
@@ -2717,7 +2886,10 @@ fn rounds(b: &Body, still: &[usize], t: f64, round_still: bool) -> Result<Vec<(B
         if b.edges[e].degenerate || kinds[e] != Dihedral::Concave || at_still(e) {
             continue;
         }
-        pieces.push((edge_tube(b, e, t)?, format!("the tube round edge {e}")));
+        match sharp.then(|| edge_kite(b, e, t)).transpose()?.flatten() {
+            Some(kite) => pieces.push((kite, format!("the corner along edge {e}"))),
+            None => pieces.push((edge_tube(b, e, t)?, format!("the tube round edge {e}"))),
+        }
         // A closed edge (a whole circle) has no corner: its seam vertex needs no ball.
         if b.edges[e].v[0] == b.edges[e].v[1] {
             continue;
@@ -2741,20 +2913,22 @@ fn rounds(b: &Body, still: &[usize], t: f64, round_still: bool) -> Result<Vec<(B
 /// The cavity built from its definition: the body less each kept face swept inward by t, a
 /// tube round each concave edge between kept faces and a ball at each vertex of a concave edge.
 pub fn cavity_by_regions(b: &Body, remove: &[usize], t: f64) -> Result<Body> {
-    inner_core(b, remove, t, true)
+    inner_core(b, remove, t, true, false)
 }
 
 /// The body less each face but `still` swept inward by t, a tube round each concave edge and a
 /// ball at each vertex of one; with `round_still` false, not round the edges and vertices of
-/// the `still` faces (which stay where they are).
-fn inner_core(b: &Body, remove: &[usize], t: f64, round_still: bool) -> Result<Body> {
+/// the `still` faces (which stay where they are). `sharp` squares off the tubes of straight
+/// edges between planes ([`edge_kite`]) and runs a slab on under what is too thin to hollow
+/// ([`face_slab_plugged`]): the sharp inset of a body whose walls cross in its thin features.
+fn inner_core(b: &Body, remove: &[usize], t: f64, round_still: bool, sharp: bool) -> Result<Body> {
     let mut pieces: Vec<(Body, String)> = Vec::new();
     for fi in 0..b.faces.len() {
         if remove.contains(&fi) {
             continue;
         }
         let slab = match &b.faces[fi].surf {
-            Surface::Plane { .. } => face_slab(b, fi, -t)?,
+            Surface::Plane { .. } => face_slab_plugged(b, fi, -t, sharp.then_some(t))?,
             _ => face_band(b, fi, t)?,
         };
         pieces.push((
@@ -2765,7 +2939,7 @@ fn inner_core(b: &Body, remove: &[usize], t: f64, round_still: bool) -> Result<B
             ),
         ));
     }
-    pieces.extend(rounds(b, remove, t, round_still)?);
+    pieces.extend(rounds(b, remove, t, round_still, sharp)?);
     combine_all(b.clone(), pieces, BoolOp::Subtract)
 }
 

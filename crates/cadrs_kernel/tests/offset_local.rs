@@ -316,17 +316,17 @@ fn rounded_shell_keeps_a_thin_fin_solid() {
         20.0 * 10.0 * 10.0 + 2.0 * 5.0 * 10.0 - (17.0 * 7.0 + strip) * 8.5,
         1e-9,
     );
-    // Sharp, the walls can't be made: an error.
-    let err = k
-        .shell_with(
-            b,
-            &ShellSpec {
-                sharp: true,
-                ..spec
-            },
-        )
-        .unwrap_err();
-    assert!(err.to_string().contains("reduce the thickness"), "{err}");
+    // Sharp, the fin stays solid too and the cavity's ceiling runs flat under it: 17 x 7.
+    let sharp = ShellSpec {
+        sharp: true,
+        ..spec
+    };
+    let out = one(k.shell_with(b, &sharp).unwrap());
+    close(
+        volume(&k, out),
+        20.0 * 10.0 * 10.0 + 2.0 * 5.0 * 10.0 - 17.0 * 7.0 * 8.5,
+        1e-9,
+    );
 }
 
 /// OCCT's compshape A1 (its reference volume is the input's own): a 100-cube with a 10 × 10 lip

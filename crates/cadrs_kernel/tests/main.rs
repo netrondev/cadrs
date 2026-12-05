@@ -44,6 +44,7 @@ mod profile_gaps;
 mod profile_slit;
 mod publish;
 mod scratch_dump_replay;
+mod shell_crossing_walls;
 mod small_models;
 mod smlib_booleans;
 mod smlib_brep_import;
