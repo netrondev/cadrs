@@ -13,7 +13,7 @@ resvg.workspace = true
 bevy.workspace = true
 cadrs_core.workspace = true
 cadrs_solidworks.workspace = true
-cadrs_cadir.workspace = true
+cadrs_cadir = { workspace = true, optional = true }
 cadrs_freecad.workspace = true
 cadrs_sheetmetal.workspace = true
 cadrs_sketch.workspace = true
@@ -78,5 +78,8 @@ hidapi = { version = "2.6.7", default-features = false, features = ["windows-nat
 
 [features]
 default = []
+# Import of other CAD programs' files through cadmpeg (see cadrs_core's `native-import`), and a
+# Fusion part's history (`cadrs_cadir`).
+native-import = ["cadrs_core/native-import", "dep:cadrs_cadir"]
 # Voice while editing together (`collab::voice`; cadrs_net's `voice`).
 voice = ["cadrs_net/voice"]

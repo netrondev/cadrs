@@ -18,10 +18,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { opt: "s", lto: "thin" }
-          - { opt: "z", lto: "thin" }
-          - { opt: "3", lto: "thin" }
+        opt: ["3", "s", "z"]
+        lto: ["false", "thin"]
     env:
       CARGO_BUILD_JOBS: 12
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold -Zshare-generics=y
@@ -45,14 +43,16 @@ jobs:
         run: |
           /usr/bin/time -v tools/web/build.sh "$RUNNER_TEMP/web" 2> >(tee "$RUNNER_TEMP/time.txt" >&2)
           grep -E 'Maximum resident|Elapsed' "$RUNNER_TEMP/time.txt"
-          ls -l "$RUNNER_TEMP/web"
-          gzip -dc "$RUNNER_TEMP/web/cadrs_gl_bg.wasm.gz" | wc -c
-      - uses: actions/upload-artifact@v7
-        with:
-          name: web-${{ matrix.opt }}-${{ matrix.lto }}
-          path: ${{ runner.temp }}/web
-          retention-days: 3
-          compression-level: 0
+      - name: Sizes
+        run: |
+          cd "$RUNNER_TEMP/web"
+          gunzip -k cadrs_gl_bg.wasm.gz
+          python3 "$GITHUB_WORKSPACE/.github/web-size/sections.py" cadrs_gl_bg.wasm
+          python3 "$GITHUB_WORKSPACE/.github/web-size/bycrate.py" cadrs_gl_bg.wasm
+          mkdir stripped
+          wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section \
+            --out-name cadrs_gl --out-dir stripped "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/cadrs.wasm"
+          echo "stripped: $(wc -c < stripped/cadrs_gl_bg.wasm) bytes, gzipped: $(gzip -9 -c stripped/cadrs_gl_bg.wasm | wc -c)"
       - name: Clean up
         if: always()
         run: rm -rf "$RUNNER_TEMP/web-size-target" "$RUNNER_TEMP/web"

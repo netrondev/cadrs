@@ -31,10 +31,39 @@ pub fn is_part(path: &std::path::Path) -> bool {
 }
 
 /// Whether `path` is a Fusion or FreeCAD part, whose history cadrs imports (FreeCAD's through
-/// `cadrs_freecad`, Fusion's through CADIR).
+/// `cadrs_freecad`, Fusion's through CADIR, in a build with the `native-import` feature).
 pub fn is_cadir_part(path: &std::path::Path) -> bool {
-    path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("f3d") || e.eq_ignore_ascii_case("fcstd"))
+    path.extension().is_some_and(|e| {
+        (cfg!(feature = "native-import") && e.eq_ignore_ascii_case("f3d"))
+            || e.eq_ignore_ascii_case("fcstd")
+    })
+}
+
+/// A Fusion part's history as a document.
+#[cfg(feature = "native-import")]
+fn import_cadir(
+    name: &str,
+    bytes: &[u8],
+    user: &str,
+    now: cadrs_core::library::Timestamp,
+) -> Outcome {
+    cadrs_cadir::import(name, bytes).map(|i| Done {
+        report: i.report.text(),
+        matches: i.report.matches(),
+        doc: i.doc,
+        meta: cadrs_core::library::DocumentMeta::new(user, now),
+    })
+}
+
+/// Never called: [`is_cadir_part`] takes no Fusion part without cadmpeg.
+#[cfg(not(feature = "native-import"))]
+fn import_cadir(
+    name: &str,
+    _bytes: &[u8],
+    _user: &str,
+    _now: cadrs_core::library::Timestamp,
+) -> Outcome {
+    Err(format!("{name}: this build doesn't read Fusion files"))
 }
 
 /// Whether `path` is a FreeCAD document.
@@ -114,12 +143,7 @@ pub fn import_document(world: &mut World, path: &std::path::Path) {
                 meta: cadrs_core::library::DocumentMeta::new(&user, now),
             })
         } else if cadir {
-            cadrs_cadir::import(&name, &bytes).map(|i| Done {
-                report: i.report.text(),
-                matches: i.report.matches(),
-                doc: i.doc,
-                meta: cadrs_core::library::DocumentMeta::new(&user, now),
-            })
+            import_cadir(&name, &bytes, &user, now)
         } else if assembly {
             // The parts' files beside the assembly.
             let resolve = |n: &str| {
