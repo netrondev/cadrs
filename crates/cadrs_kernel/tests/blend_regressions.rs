@@ -3196,3 +3196,49 @@ fn a_drums_rim_chamfered_in_closed_form() {
     let out = k.chamfer_with(b, &[rim], &opts).unwrap().first().unwrap();
     check(&k, out, whole - ring(1.0, 3f64.sqrt()));
 }
+
+/// A bowl (a shell between two spheres) with four slots cut through its wall, from a Document's
+/// Fillet. Each slot's floor is a thin cone and meets its two walls in concave edges across the
+/// wall's thickness, from the inner sphere to the outer one at a slant: a fillet there fills the
+/// corner (r²(1 − π/4) = 9.58 mm² of section along the 11.8 mm edge, a little less here where
+/// the slanted spheres end it) and ends on both spheres. Two things went wrong. The rail found
+/// where it leaves its wall was one of two balls of the wall's plane and the cone's that touch
+/// both, on the cone's other branch, so the strip was thought to leave and come back and the
+/// local fillet gave up; the blend tool then cut its tool square to the edge at its ends, and the
+/// result, valid, held a fin past the outer sphere and a gap by the inner one (121 mm³ more than
+/// the wall holds). And where the slot's wall lies in a plane through the bowl's axis (the
+/// sphere's seam), the end on the inner sphere is round the seam's vertex: the face grown over
+/// the corner lost the seam's detour.
+#[test]
+fn concave_fillet_across_a_bowls_wall_ends_on_its_spheres() {
+    // The slot floor's edges: each slot's two.
+    let edges = [42, 43, 48, 50, 53, 54, 57, 39];
+    let mut gains = Vec::new();
+    for edge in edges {
+        let mut k = NativeKernel::new();
+        let b =
+            k.insert(bodyio::read(include_bytes!("data/docs/bowl_slot_floor_edge.body")).unwrap());
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let faces = k.get(b).unwrap().faces.len();
+        let out = k
+            .fillet_with(b, &[EdgeId(edge)], &FilletSpec::radius(6.68))
+            .unwrap_or_else(|e| panic!("edge {edge}: {e}"))
+            .bodies[0];
+        let result = k.get(out).unwrap();
+        assert!(result.check().is_empty(), "edge {edge}");
+        assert_eq!(result.faces.len(), faces + 1, "edge {edge}");
+        let gain = k.mass_properties(out).unwrap().volume - v0;
+        // The corner's section along the edge, at most (the slanted ends take some of it).
+        let section = 6.68_f64.powi(2) * (1.0 - std::f64::consts::FRAC_PI_4);
+        assert!(
+            (0.9 * section * 11.811..section * 11.811).contains(&gain),
+            "edge {edge}: {gain}"
+        );
+        gains.push(gain);
+    }
+    // The slots are alike: so are their fillets.
+    assert!(
+        gains.iter().all(|g| (g - gains[0]).abs() < 1e-3 * gains[0]),
+        "{gains:?}"
+    );
+}

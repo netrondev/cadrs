@@ -490,6 +490,15 @@ impl EdgeFillet {
         Some(cur)
     }
 
+    /// Whether `ball` at the spine parameter `t` is the one rolling there from the strip's
+    /// middle. A section plane can hold a second ball tangent to both faces (a cone's, off the
+    /// strip's own branch); its contacts cross the faces' edges where the rail never goes. (A
+    /// ball the roll from the middle can't reach is taken as it is.)
+    fn on_the_rail(&self, b: &Body, t: f64, ball: &Ball, k: usize) -> bool {
+        self.ball_from(b, &self.mid, self.tm, t)
+            .is_none_or(|r| (r.q[k].p - ball.q[k].p).norm() <= 1e-4 * (1.0 + self.r()))
+    }
+
     /// Bisected between balls `a` (spine parameter, ball) where `keep` holds and `z` where it
     /// doesn't, each step's ball from the last kept one's contacts: the last kept and the first
     /// not (as they are where a ball is lost).
@@ -2683,6 +2692,9 @@ fn rail_exit(
             }
             let into = beyond(b, c.edge, fi).unwrap_or(OPEN);
             let mut t = ef.spine.param_of(&ball.c, te);
+            if ef.law.is_none() && !ef.on_the_rail(b, t, &ball, k) {
+                continue;
+            }
             let mut ball = ball;
             // A varying radius: again with the radius where the crossing is, till it settles.
             if ef.law.is_some() {
@@ -9475,26 +9487,9 @@ fn cliff(
             );
         }
         if inside_face(b, g, &nb.edges[ce]) {
-            // Across the face's seam: in two, at a vertex on the seam.
-            let seam = b.faces[g]
-                .loops
-                .iter()
-                .flatten()
-                .map(|c| c.edge)
-                .find(|&e| is_seam(nb, g, e));
-            if let Some((tc, at, _)) = seam.and_then(|x| seam_crossing_of(nb, g, ce, x)) {
-                let cv = vertex_on_boundary(nb, g, &at, tol).ok_or_else(|| {
-                    failed(
-                        "trimming",
-                        "a fillet's cut across a face's seam isn't on it",
-                    )
-                })?;
-                let (ed, vz) = (nb.edges[ce].clone(), nb.edges[ce].v[1]);
-                nb.edges[ce].t = [ed.t[0], tc];
-                nb.edges[ce].v[1] = cv;
-                let ce2 = nb.add_edge(ed.curve, tc, ed.t[1], cv, vz);
-                out.cuts.entry(g).or_default().extend([ce, ce2]);
-                fe.extend([ce, ce2]);
+            if let Some(two) = split_across_seam(b, nb, g, ce, tol)? {
+                out.cuts.entry(g).or_default().extend(two);
+                fe.extend(two);
                 return Ok(());
             }
             out.cuts.entry(g).or_default().push(ce);
@@ -9814,6 +9809,37 @@ fn apply_cut(cut: &OpenCut, out: &mut Pieces) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// The cut `ce` (inside face `g`) across the face's seam, in two there at a vertex on the seam
+/// (the seam split to it): the cut's two edges in order; `None` where it doesn't cross the seam.
+fn split_across_seam(
+    b: &Body,
+    nb: &mut Body,
+    g: usize,
+    ce: usize,
+    tol: f64,
+) -> Result<Option<[usize; 2]>> {
+    let seam = b.faces[g]
+        .loops
+        .iter()
+        .flatten()
+        .map(|c| c.edge)
+        .find(|&e| is_seam(nb, g, e));
+    let Some((tc, at, _)) = seam.and_then(|x| seam_crossing_of(nb, g, ce, x)) else {
+        return Ok(None);
+    };
+    let cv = vertex_on_boundary(nb, g, &at, tol).ok_or_else(|| {
+        failed(
+            "trimming",
+            "a fillet's cut across a face's seam isn't on it",
+        )
+    })?;
+    let (ed, vz) = (nb.edges[ce].clone(), nb.edges[ce].v[1]);
+    nb.edges[ce].t = [ed.t[0], tc];
+    nb.edges[ce].v[1] = cv;
+    let ce2 = nb.add_edge(ed.curve, tc, ed.t[1], cv, vz);
+    Ok(Some([ce, ce2]))
 }
 
 /// Where the cut `ce` (an edge from face `g`'s boundary to its boundary) crosses the line of
@@ -10450,6 +10476,9 @@ fn open_cliffs(
                     .iter()
                     .any(|q| (q - ball.q[k].p).norm() < 1e-5 * (1.0 + ef.r()))
             {
+                continue;
+            }
+            if !ef.on_the_rail(b, t, &ball, k) {
                 continue;
             }
             // Over a smooth edge the ball rolls on (the strip's next piece), not off.
@@ -13259,6 +13288,12 @@ fn trim(
                         // Inside the end face the fillet cuts it; outside, it adds to it (in
                         // place of the face's boundary round the edge's vertex).
                         None if inside_face(b, g, &nb.edges[ee]) => {
+                            // (Across the end face's seam: in two there.)
+                            if let Some(two) = split_across_seam(b, &mut nb, g, ee, vtol)? {
+                                out.cuts.entry(g).or_default().extend(two);
+                                across.extend(two);
+                                continue;
+                            }
                             out.cuts.entry(g).or_default().push(ee)
                         }
                         None => out.patches.push(Patch {
@@ -15544,7 +15579,7 @@ fn inside_face(b: &Body, fi: usize, e: &super::topo::Edge) -> bool {
 }
 
 /// Applies a [`Patch`] to its face's loops.
-fn patch(b: &mut Body, p: &Patch) -> Result<()> {
+fn patch(b: &mut Body, p: &Patch) -> Result<Vec<usize>> {
     let bad = || failed("end", "a fillet's end doesn't meet its end face's boundary");
     let fi = p.face;
     if !p.stretch.is_empty() {
@@ -15580,7 +15615,7 @@ fn patch(b: &mut Body, p: &Patch) -> Result<()> {
         l.rotate_left(ci);
         l.splice(0..m, new);
         b.faces[fi].loops[li] = l;
-        return Ok(());
+        return Ok(Vec::new());
     }
     let li = b.faces[fi]
         .loops
@@ -15622,6 +15657,46 @@ fn patch(b: &mut Body, p: &Patch) -> Result<()> {
         out.push(l[i].clone());
         i = (i + 1) % n;
     }
+    // The stretch the path replaces: where it goes into `via` and out again (`via` on the face's
+    // seam, the loop going down the seam and round and back up to it), the way in to `via`
+    // stays with the seam's detour, and is run again back out: the seam's other side, now
+    // reaching up to the path's start. (The way in lies along the seam's line, or the loop
+    // doesn't close and the result is refused.)
+    let removed: Vec<usize> = std::iter::successors(Some(keep_to), |i| Some((i + 1) % n))
+        .take_while(|&i| i != keep_from)
+        .collect();
+    let at_via: Vec<usize> = (1..removed.len())
+        .filter(|&k| Some(b.co_start(&l[removed[k]])) == p.via)
+        .collect();
+    if let [first, second] = at_via[..] {
+        let periods = super::pcurve::closed_periods(&b.faces[fi].surf);
+        let end_of = |c: &Coedge| {
+            let (_, t1) = super::topo::co_range(&b.edges[c.edge], c.fwd);
+            let q = c.pc.point(t1);
+            P2::new(q.x, q.y)
+        };
+        out.extend(removed[..second].iter().map(|&i| l[i].clone()));
+        let mut at = end_of(out.last().ok_or_else(bad)?);
+        for &i in removed[..first].iter().rev() {
+            let (c, ed) = (&l[i], &b.edges[l[i].edge]);
+            let (t0, _) = super::topo::co_range(ed, !c.fwd);
+            let q = c.pc.point(t0);
+            let shift = |d: f64, p: Option<f64>| p.map_or(0.0, |p| (d / p).round() * p);
+            let (du, dv) = (shift(at.x - q.x, periods[0]), shift(at.y - q.y, periods[1]));
+            let pc = c.pc.transformed(&Affine::translation(V3::new(du, dv, 0.0)));
+            let back = Coedge {
+                edge: c.edge,
+                fwd: !c.fwd,
+                pc,
+            };
+            at = end_of(&back);
+            out.push(back);
+        }
+        out.extend(path_coedges_from(b, fi, at, &path));
+        b.faces[fi].loops[li] = out;
+        // (The way in, now the seam's, is no edge of the face the strip cuts away from.)
+        return Ok(removed[..first].iter().map(|&i| l[i].edge).collect());
+    }
     for (e, fwd) in path {
         let ed = &b.edges[e];
         let near = near_chart(b, &b.faces[fi], &ed.point(ed.mid_t()));
@@ -15629,7 +15704,7 @@ fn patch(b: &mut Body, p: &Patch) -> Result<()> {
         out.push(Coedge { edge: e, fwd, pc });
     }
     b.faces[fi].loops[li] = out;
-    Ok(())
+    Ok(Vec::new())
 }
 
 /// The coedges of `path` standing in for coedge `ci` of loop `li` of face `fi`: their p-curves
@@ -15637,15 +15712,24 @@ fn patch(b: &mut Body, p: &Patch) -> Result<()> {
 /// before (the first from the coedge before `ci`: a path along a seam then takes the seam's
 /// side it comes to).
 fn path_coedges(b: &Body, fi: usize, li: usize, ci: usize, path: &[(usize, bool)]) -> Vec<Coedge> {
+    let l = &b.faces[fi].loops[li];
+    let (_, t1) = super::topo::co_range(
+        &b.edges[l[(ci + l.len() - 1) % l.len()].edge],
+        l[(ci + l.len() - 1) % l.len()].fwd,
+    );
+    let q = l[(ci + l.len() - 1) % l.len()].pc.point(t1);
+    path_coedges_from(b, fi, P2::new(q.x, q.y), path)
+}
+
+/// [`path_coedges`] from the point `at` of the face's (u, v).
+fn path_coedges_from(b: &Body, fi: usize, mut at: P2, path: &[(usize, bool)]) -> Vec<Coedge> {
     let f = &b.faces[fi];
-    let l = &f.loops[li];
     let periods = super::pcurve::closed_periods(&f.surf);
     let end_of = |c: &Coedge| {
         let (_, t1) = super::topo::co_range(&b.edges[c.edge], c.fwd);
         let q = c.pc.point(t1);
         P2::new(q.x, q.y)
     };
-    let mut at = end_of(&l[(ci + l.len() - 1) % l.len()]);
     let mut out = Vec::new();
     for &(e, fwd) in path {
         let ed = &b.edges[e];
@@ -15751,10 +15835,14 @@ fn assemble(
     size: f64,
     radius: f64,
 ) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
+    let mut seams: Vec<usize> = Vec::new();
     for p in &out.patches {
-        patch(&mut nb, p)?;
+        seams.extend(patch(&mut nb, p)?);
     }
     let mut new_edge = vec![false; nb.edges.len()];
+    for &e in &seams {
+        new_edge[e] = true;
+    }
     // (A patch's path too: an edge it takes over from a face the fillet removes stops the
     // removal there.)
     for &e in out
