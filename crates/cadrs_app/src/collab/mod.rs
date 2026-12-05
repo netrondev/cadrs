@@ -223,8 +223,13 @@ fn join_pending(world: &mut World) {
     }
 }
 
-/// Join shared document: fetches the document a link names, and opens it.
+/// Join shared document: fetches the document a link names, and opens it. A public document's
+/// link opens it read-only ([`public::open_link`]).
 pub fn start_join(world: &mut World, text: &str) {
+    if let Ok(link) = text.parse::<cadrs_net::link::PublicLink>() {
+        public::open_link(world, link);
+        return;
+    }
     let link = match text.parse::<ShareLink>() {
         Ok(l) => l,
         Err(why) => {

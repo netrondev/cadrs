@@ -867,6 +867,11 @@ shell-public-gone = That document is not public any more
 shell-public-only-owner = Only { $owner } can make this document public
 shell-public-net-off = Public documents need the network, and the network is off (CADRS_NET=0)
 shell-public-offline = Public documents need the network, and cadrs is offline
+# A public document's web link (https://cadrs.net/app/?o=…&d=…): the button that copies it, and toasts.
+shell-public-copy-link = Copy link
+shell-public-link-copied = Link copied: anyone can open it in a browser or in cadrs
+shell-public-link-finding = Looking for the linked document…
+shell-public-link-not-found = The linked document was not found: it may be private again, or nobody who has it is online
 
 ## crates/cadrs_app/src/identity.rs
 # Tooltip of the user's name and avatar at the top right.
@@ -1487,7 +1492,7 @@ shell-landing-create-document = Create document
 shell-landing-join = Join shared document
 # The label of the field for a share link.
 shell-landing-link = Link
-shell-landing-link-placeholder = Paste the link someone shared with you
+shell-landing-link-placeholder = Paste the link someone shared with you, or a public document's
 # Joins the shared document (a verb).
 shell-landing-join-button = Join
 shell-landing-no-folders = No additional folders

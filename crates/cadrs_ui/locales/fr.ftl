@@ -4669,6 +4669,10 @@ shell-public-gone = Ce document n'est plus public
 shell-public-only-owner = Seul { $owner } peut rendre ce document public
 shell-public-net-off = Les documents publics nécessitent le réseau, et le réseau est désactivé (CADRS_NET=0)
 shell-public-offline = Les documents publics nécessitent le réseau, et cadrs est hors ligne
+shell-public-copy-link = Copier le lien
+shell-public-link-copied = Lien copié : tout le monde peut l'ouvrir dans un navigateur ou dans cadrs
+shell-public-link-finding = Recherche du document lié…
+shell-public-link-not-found = Le document lié est introuvable : il est peut-être redevenu privé, ou personne qui l'a n'est en ligne
 shell-prefs-public = Documents publics
 shell-prefs-public-switch = Trouver des documents publics en ligne
 shell-prefs-public-seeds = Pairs d'amorçage

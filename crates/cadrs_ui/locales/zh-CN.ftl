@@ -4669,6 +4669,10 @@ shell-public-gone = 该文档已不再公开
 shell-public-only-owner = 只有 { $owner } 可以公开此文档
 shell-public-net-off = 公开文档需要网络,而网络已关闭(CADRS_NET=0)
 shell-public-offline = 公开文档需要网络,而 cadrs 处于离线状态
+shell-public-copy-link = 复制链接
+shell-public-link-copied = 链接已复制:任何人都可以在浏览器或 cadrs 中打开
+shell-public-link-finding = 正在查找链接的文档…
+shell-public-link-not-found = 未找到链接的文档:它可能已恢复为私有,或者拥有它的人都不在线
 shell-prefs-public = 公开文档
 shell-prefs-public-switch = 在线时查找公开文档
 shell-prefs-public-seeds = 种子节点

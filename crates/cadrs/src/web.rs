@@ -7,7 +7,8 @@
 //! iroh over its relays, its key kept with the documents).
 //!
 //! `?quick-start` in the address opens the document modified last (or a new one) instead of the
-//! documents page, as the site's embed does.
+//! documents page, as the site's embed does. `?o=<owner>&d=<document>` is a public document's
+//! link ([`cadrs_net::link::PublicLink`]): the page opens that document, read-only.
 //!
 //! Its files are `cadrs_fs`'s, kept in the browser: the documents in [`DOCUMENTS`], the user's
 //! libraries in [`LIBRARIES`], their machines in [`MACHINES`]. Exports go to [`DOWNLOADS`], and each file written there is
@@ -89,8 +90,15 @@ pub fn run() -> AppExit {
         .insert_resource(cadrs_app_eda::UserLibraries::load(Some(PathBuf::from(
             LIBRARIES,
         ))));
-    if quick_start() {
-        app.insert_resource(cadrs_app::QuickStart);
+    match cadrs_net::link::PublicLink::from_query(&search()) {
+        Some(Ok(link)) => {
+            app.insert_resource(cadrs_app::collab::public::OpenLink::new(link));
+        }
+        Some(Err(why)) => warn!("the address is not a public document's link: {why}"),
+        None if quick_start() => {
+            app.insert_resource(cadrs_app::QuickStart);
+        }
+        None => {}
     }
     // The top bar's star count (the page is always the latest release: it never checks for one).
     app.insert_resource(cadrs_app::github::FetchStars);
@@ -98,17 +106,21 @@ pub fn run() -> AppExit {
         .run()
 }
 
-/// `?quick-start` in the page's address (the site's embed): straight into a document
-/// ([`cadrs_app::QuickStart`]).
-fn quick_start() -> bool {
+/// The query of the page's address (`location.search`).
+fn search() -> String {
     let get = |from: &js_sys::wasm_bindgen::JsValue, key: &str| {
         js_sys::Reflect::get(from, &key.into()).ok()
     };
-    let search = get(&js_sys::global().into(), "location")
+    get(&js_sys::global().into(), "location")
         .and_then(|l| get(&l, "search"))
         .and_then(|s| s.as_string())
-        .unwrap_or_default();
-    search
+        .unwrap_or_default()
+}
+
+/// `?quick-start` in the page's address (the site's embed): straight into a document
+/// ([`cadrs_app::QuickStart`]).
+fn quick_start() -> bool {
+    search()
         .trim_start_matches('?')
         .split('&')
         .any(|p| p == "quick-start" || p.starts_with("quick-start="))

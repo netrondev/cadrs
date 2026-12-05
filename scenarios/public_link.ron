@@ -1,0 +1,29 @@
+// A public document's link (`https://cadrs.net/app/?o=<owner>&d=<document>`), offline, with
+// made-up documents (`public sample 8`).
+// 01 `public link 2` writes the second document's link and opens it as the page's address
+//    would: the document opens read-only, with the banner and its Copy link.
+// 02 Copy link: "Link copied: anyone can open it in a browser or in cadrs".
+// 03 a link to a document nobody published: back on the documents page, "Public documents need
+//    the network…" (this run has none to ask).
+Scenario(
+    start: Some("landing"),
+    seed_documents: 2,
+    steps: [
+        WaitFor("public-card"),
+        Custom("public sample 8"),
+        Wait(5),
+        Custom("public link 2"),
+        WaitFor("public-view-banner"),
+        ExpectText("public-view-banner-text", "“Bike phone mount” by Ana Souza, revision 2: public, view only"),
+        Wait(10),
+        Screenshot("01-opened-by-link"),
+        Click(ui("public-view-copy-link")),
+        Wait(3),
+        Screenshot("02-link-copied"),
+        Click(ui("public-view-close")),
+        WaitFor("public-card"),
+        Custom("public open https://cadrs.net/app/?o=a560c0cfdeaac54cde945476f851486bbdf584adc280c4120616b06a6b10ba6f&d=00000000000000000000000000000d0c"),
+        Wait(5),
+        Screenshot("03-not-found"),
+    ],
+)

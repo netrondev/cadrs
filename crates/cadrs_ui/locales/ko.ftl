@@ -4669,6 +4669,10 @@ shell-public-gone = 그 문서는 더 이상 공개되어 있지 않습니다
 shell-public-only-owner = { $owner }만 이 문서를 공개할 수 있습니다
 shell-public-net-off = 공개 문서에는 네트워크가 필요한데 네트워크가 꺼져 있습니다 (CADRS_NET=0)
 shell-public-offline = 공개 문서에는 네트워크가 필요한데 cadrs가 오프라인입니다
+shell-public-copy-link = 링크 복사
+shell-public-link-copied = 링크를 복사했습니다: 누구나 브라우저나 cadrs에서 열 수 있습니다
+shell-public-link-finding = 링크된 문서를 찾는 중…
+shell-public-link-not-found = 링크된 문서를 찾지 못했습니다: 다시 비공개가 되었거나, 문서를 가진 사람이 아무도 온라인이 아닙니다
 shell-prefs-public = 공개 문서
 shell-prefs-public-switch = 온라인일 때 공개 문서 찾기
 shell-prefs-public-seeds = 시드 피어

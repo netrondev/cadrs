@@ -20,16 +20,24 @@
 //!   document's name and a progress bar, the bytes come of its size (`public-download`). The
 //!   revision is unpacked (its imported files installed) off the UI thread.
 //!
+//! - A public document has a **link** ([`PublicLink`], `https://cadrs.net/app/?o=…&d=…`): Share
+//!   ▸ Public and the view's banner copy it, and it is opened from the page's address, the
+//!   command line or the documents page's Join ([`open_link`]). The listing it names is
+//!   asked of its owner and the seeds when it hasn't been heard here.
+//!
 //! Names: `public-view-banner`, `public-view-banner-text`, `public-view-fork`,
-//! `public-view-close`, `public-download`, `public-download-text`, `public-download-bar`.
+//! `public-view-copy-link`, `public-view-close`, `public-download`, `public-download-text`, `public-download-bar`.
 
 use bevy::prelude::*;
 use bevy::text::FontWeight;
 use bevy::ui_widgets::{Activate, observe};
 use cadrs_core::collab::{self, ForkedFrom, Published, Snapshot};
-use cadrs_core::{DocumentId, DocumentMeta};
+use cadrs_core::{DocumentId, DocumentMeta, ElementId};
+use cadrs_net::bevy_iroh::{Iroh, IrohTask};
+use cadrs_net::link::PublicLink;
 use cadrs_net::public::{
-    self as net, Draft, Key, Listing, Origin, PublicEnabled, PublicPeers, RevisionFetch, Shared,
+    self as net, Catalog, Draft, Key, Listing, Origin, PublicEnabled, PublicPeers, RevisionFetch,
+    Shared,
 };
 use cadrs_ui::Button;
 use cadrs_ui::i18n::{tr, tr_with};
@@ -61,6 +69,7 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(
             Update,
             (
+                follow_link.run_if(resource_exists::<OpenLink>),
                 poll_fetches,
                 poll_unpacking,
                 sync_download_card,
@@ -73,7 +82,8 @@ pub(super) fn plugin(app: &mut App) {
         )
         .add_systems(OnExit(AppState::Document), |mut commands: Commands| {
             commands.remove_resource::<PublicView>();
-        });
+        })
+        .add_observer(on_copy_link);
 }
 
 /// The user's own seed peers (`public/seeds.txt`).
@@ -308,6 +318,174 @@ pub fn toggle_star(world: &mut World, key: &Key) {
     if let Err(why) = net::star(world, key, !starred) {
         crate::linked::toast(world, why);
     }
+}
+
+/// The link to public document `id` of this user's, at the tab that is open: `None` (with an
+/// offer to connect) while offline, as whose it is depends on the key.
+pub fn own_link(world: &mut World, id: DocumentId) -> Option<PublicLink> {
+    let owner = online_as(world)?;
+    let tab = world
+        .get_resource::<ActiveDocument>()
+        .filter(|d| d.doc.id == id)
+        .and_then(|d| d.active);
+    Some(PublicLink {
+        owner,
+        document: id,
+        tab,
+    })
+}
+
+/// Puts a public document's link on the clipboard (and in the log, for scripts), and says so.
+pub fn copy_link(world: &mut World, link: &PublicLink) {
+    info!("public link: {link}");
+    if let Some(mut clip) = world.get_resource_mut::<bevy::clipboard::Clipboard>()
+        && let Err(e) = clip.set_text(link.to_string())
+    {
+        warn!("clipboard: {e:?}");
+    }
+    crate::linked::toast(world, tr("shell-public-link-copied"));
+}
+
+/// How long a link's document is looked for, once online, before giving up.
+const LINK_PATIENCE: f64 = 45.0;
+/// How long after nobody could be asked for a link's listing they are asked again (a page's
+/// endpoint binds a few frames after it starts).
+const LINK_RETRY: f64 = 2.0;
+/// How long after peers answered without the listing they are asked again.
+const LINK_ASK_AGAIN: f64 = 10.0;
+/// How long a link waits for cadrs to go online by itself before offering to connect.
+const LINK_OFFER_AFTER: f64 = 3.0;
+
+/// A public document's link being opened ([`open_link`]): here until its listing is heard.
+#[derive(Resource)]
+pub struct OpenLink {
+    link: PublicLink,
+    /// When it was first looked at, and when cadrs was first online for it.
+    started: Option<f64>,
+    online: Option<f64>,
+    /// Whether the user was told it is being looked for, and offered to connect.
+    told: bool,
+    offered: bool,
+    /// When to ask for the listing next, and the catalogs asked for.
+    ask_at: f64,
+    asks: Vec<IrohTask<Result<Catalog, String>>>,
+}
+
+impl OpenLink {
+    pub fn new(link: PublicLink) -> Self {
+        Self {
+            link,
+            started: None,
+            online: None,
+            told: false,
+            offered: false,
+            ask_at: 0.0,
+            asks: Vec::new(),
+        }
+    }
+}
+
+/// The tab a link's view opens at.
+#[derive(Resource)]
+struct LinkedTab(Key, ElementId);
+
+/// Opens the public document a link names, read-only, at the link's tab: at once when its
+/// listing has been heard here, else once its owner or a seed has given it.
+pub fn open_link(world: &mut World, link: PublicLink) {
+    world.insert_resource(OpenLink::new(link));
+}
+
+fn follow_link(world: &mut World) {
+    // (A link in the page's address is here before the app's first frame.)
+    if !world.contains_resource::<Theme>() || !world.contains_resource::<DocumentStore>() {
+        return;
+    }
+    let Some(mut open) = world.remove_resource::<OpenLink>() else {
+        return;
+    };
+    let key = open.link.key();
+    let shared = world.resource::<Shared>().clone();
+    if shared.lock().directory.get(&key).is_some() {
+        match open.link.tab {
+            Some(tab) => world.insert_resource(LinkedTab(key.clone(), tab)),
+            None => {
+                world.remove_resource::<LinkedTab>();
+            }
+        }
+        view(world, &key);
+        return;
+    }
+    let now = world
+        .resource::<Time<bevy::time::Real>>()
+        .elapsed_secs_f64();
+    let started = *open.started.get_or_insert(now);
+    if !world.contains_resource::<Iroh>() {
+        if !world.contains_resource::<cadrs_net::CanConnect>() {
+            crate::linked::toast(world, tr("shell-public-net-off"));
+            return;
+        }
+        if !open.offered && now - started > LINK_OFFER_AFTER {
+            open.offered = true;
+            online_as(world);
+        }
+        world.insert_resource(open);
+        return;
+    }
+    if !open.told {
+        open.told = true;
+        crate::linked::toast(world, tr("shell-public-link-finding"));
+    }
+    let online = *open.online.get_or_insert(now);
+    let clock = world.resource::<AppClock>().now();
+    let mut answered = false;
+    let asked = !open.asks.is_empty();
+    open.asks.retain_mut(|task| {
+        let Some(r) = task.try_take() else {
+            return true;
+        };
+        if let Ok(catalog) = r {
+            answered = true;
+            let mut state = shared.lock();
+            if state.directory.merge(&catalog, clock).changed() {
+                state.changed();
+            }
+        }
+        false
+    });
+    if asked && open.asks.is_empty() {
+        open.ask_at = now + if answered { LINK_ASK_AGAIN } else { LINK_RETRY };
+    }
+    if open.asks.is_empty() && shared.lock().directory.get(&key).is_none() {
+        if now - online > LINK_PATIENCE {
+            crate::linked::toast(world, tr("shell-public-link-not-found"));
+            return;
+        }
+        if now >= open.ask_at {
+            let iroh = world.resource::<Iroh>();
+            use cadrs_net::bevy_iroh::iroh::{EndpointAddr, EndpointId};
+            let mut peers: Vec<EndpointAddr> = key
+                .0
+                .parse::<EndpointId>()
+                .ok()
+                .map(EndpointAddr::new)
+                .into_iter()
+                .collect();
+            for peer in &world.resource::<PublicPeers>().0 {
+                if !peers.iter().any(|p| p.id == peer.id) {
+                    peers.push(peer.clone());
+                }
+            }
+            peers.retain(|p| p.id != iroh.id());
+            open.asks = peers
+                .into_iter()
+                .map(|peer| net::start_catalog(iroh, peer))
+                .collect();
+            if open.asks.is_empty() {
+                open.ask_at = now + LINK_RETRY;
+            }
+        }
+    }
+    world.insert_resource(open);
 }
 
 /// What to do with a revision once it arrives.
@@ -625,6 +803,12 @@ fn open_view(
         warn!("cannot save before viewing a public document: {e}");
     }
     let mut active = ActiveDocument::new(doc);
+    if let Some(LinkedTab(key, tab)) = world.remove_resource::<LinkedTab>()
+        && key == listing.key()
+        && active.doc.element(tab).is_some()
+    {
+        active.active = Some(tab);
+    }
     active.read_only = Some(tr_with(
         "shell-public-view-label",
         &[
@@ -785,6 +969,13 @@ fn sync_view_banner(
                         commands.queue(move |w: &mut World| fork(w, &k));
                     }),
                 ));
+                b.spawn(
+                    Button::new("public-view-copy-link")
+                        .label(tr("shell-public-copy-link"))
+                        .icon("link")
+                        .small()
+                        .build(t),
+                );
                 b.spawn((
                     Button::new("public-view-close")
                         .label(tr("common-close"))
@@ -800,13 +991,41 @@ fn sync_view_banner(
     commands.entity(area).add_child(banner);
 }
 
+/// The banner's **Copy link**: the link to the document viewed, at the tab that is open.
+fn on_copy_link(a: On<Activate>, names: Query<&Name>, mut commands: Commands) {
+    if names
+        .get(a.entity)
+        .is_ok_and(|n| n.as_str() == "public-view-copy-link")
+    {
+        commands.queue(|world: &mut World| {
+            let Some(view) = world.get_resource::<PublicView>() else {
+                return;
+            };
+            let (owner, document) = view.key.clone();
+            let tab = world
+                .get_resource::<ActiveDocument>()
+                .filter(|d| d.doc.id == document)
+                .and_then(|d| d.active);
+            copy_link(
+                world,
+                &PublicLink {
+                    owner,
+                    document,
+                    tab,
+                },
+            );
+        });
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Scenarios
 
 /// `public …` (scenarios, `crate::script`): `public sample <n>` lists `n` made-up public
 /// documents (signed by keys made for them, each revision a small document kept here, with
 /// stars), so the panel, View and Fork can be shown without the network; `public view <n>`
-/// and `public fork <n>` view or fork the n-th (1-based, by stars).
+/// and `public fork <n>` view or fork the n-th (1-based, by stars); `public link <n>` opens
+/// the n-th by its link, as written and read back, and `public open <link>` opens a link.
 pub fn script(world: &mut World, args: &str) {
     let words: Vec<&str> = args.split_whitespace().collect();
     match words.as_slice() {
@@ -814,7 +1033,11 @@ pub fn script(world: &mut World, args: &str) {
             Ok(n) => sample(world, n),
             Err(_) => warn!("public sample {n}: not a number"),
         },
-        [what @ ("view" | "fork"), n] => {
+        ["open", link] => match link.parse::<PublicLink>() {
+            Ok(link) => open_link(world, link),
+            Err(why) => warn!("public open {link}: {why}"),
+        },
+        [what @ ("view" | "fork" | "link"), n] => {
             let Some(i) = n.parse::<usize>().ok().filter(|i| *i > 0) else {
                 warn!("public {what} {n}: a number from 1");
                 return;
@@ -830,13 +1053,25 @@ pub fn script(world: &mut World, args: &str) {
                 return;
             };
             let key = d.listing.key();
-            if *what == "view" {
-                view(world, &key);
-            } else {
-                fork(world, &key);
+            match *what {
+                "view" => view(world, &key),
+                "fork" => fork(world, &key),
+                _ => {
+                    let link = PublicLink {
+                        owner: key.0,
+                        document: key.1,
+                        tab: None,
+                    }
+                    .to_string();
+                    info!("public link: {link}");
+                    match link.parse() {
+                        Ok(link) => open_link(world, link),
+                        Err(why) => warn!("public link {i}: {why}"),
+                    }
+                }
             }
         }
-        _ => warn!("public {args}: sample <n>, view <n> or fork <n>"),
+        _ => warn!("public {args}: sample <n>, view <n>, fork <n>, link <n> or open <link>"),
     }
 }
 

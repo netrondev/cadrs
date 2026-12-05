@@ -4669,6 +4669,10 @@ shell-public-gone = そのドキュメントはもう公開されていません
 shell-public-only-owner = このドキュメントを公開できるのは { $owner } だけです
 shell-public-net-off = 公開ドキュメントにはネットワークが必要ですが、ネットワークはオフです (CADRS_NET=0)
 shell-public-offline = 公開ドキュメントにはネットワークが必要ですが、cadrs はオフラインです
+shell-public-copy-link = リンクをコピー
+shell-public-link-copied = リンクをコピーしました: 誰でもブラウザーまたは cadrs で開けます
+shell-public-link-finding = リンク先のドキュメントを探しています…
+shell-public-link-not-found = リンク先のドキュメントが見つかりません: 非公開に戻されたか、持っている人が誰もオンラインではありません
 shell-prefs-public = 公開ドキュメント
 shell-prefs-public-switch = オンライン中に公開ドキュメントを探す
 shell-prefs-public-seeds = シードピア

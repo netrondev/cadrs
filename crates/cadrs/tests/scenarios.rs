@@ -3057,3 +3057,10 @@ fn scenario_drawing_assembly_section() {
 fn scenario_p2p_compute_flags() {
     run_scenario("p2p_compute_flags");
 }
+
+/// A public document opens by its link (`https://cadrs.net/app/?o=…&d=…`).
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_public_link() {
+    run_scenario("public_link");
+}

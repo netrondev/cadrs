@@ -79,6 +79,9 @@ Usage:
   cadrs [--data-dir <dir>] [--open] <file>
       Runs the app with a file: a native document (an export, or a document.ron) imported into
       the library and open, or a model (STEP, IGES, BREP, STL, GLB) imported into a new document.
+  cadrs [--data-dir <dir>] <link>
+      Runs the app with a public document's link (https://cadrs.net/app/?o=…&d=…): the document
+      opens read-only once it is found.
   cadrs --list-documents [--data-dir <dir>] [--trash]
       Lists the stored documents, newest first: id, last modified (UTC), name.
   cadrs --document <name or id> --check [--data-dir <dir>] [--part-studio <name>] [--sketch <name>]
@@ -215,7 +218,18 @@ fn main() -> AppExit {
     }
     // `--quick-start`: into the document modified last (or a new one), not the documents page.
     let quick_start = args.iter().any(|a| a == "--quick-start");
-    let args: Vec<String> = args.into_iter().filter(|a| a != "--quick-start").collect();
+    let mut args: Vec<String> = args.into_iter().filter(|a| a != "--quick-start").collect();
+    // A public document's link: the page's address, given to the app.
+    let link = match args.iter().position(|a| a.contains("://")) {
+        Some(i) => match args.remove(i).parse::<cadrs_net::link::PublicLink>() {
+            Ok(link) => Some(link),
+            Err(why) => {
+                eprintln!("{why}\ncadrs --help lists every option.");
+                return AppExit::from_code(2);
+            }
+        },
+        None => None,
+    };
     let mut opts = match HarnessOptions::from_args(args) {
         Ok(o) => o,
         Err(e) => {
@@ -281,7 +295,9 @@ fn main() -> AppExit {
         }
         app.insert_resource(OpenAtStart(path.clone()));
     }
-    if quick_start && scenario.is_none() {
+    if let Some(link) = link {
+        app.insert_resource(cadrs_app::collab::public::OpenLink::new(link));
+    } else if quick_start && scenario.is_none() {
         app.insert_resource(cadrs_app::QuickStart);
     }
     if let Some(s) = &scenario {

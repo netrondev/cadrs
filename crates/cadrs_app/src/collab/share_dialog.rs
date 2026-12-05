@@ -645,6 +645,21 @@ fn public_tab(
                     publish("publish"),
                 ));
                 r.spawn((
+                    Button::new("share-public-copy-link")
+                        .label(tr("shell-public-copy-link"))
+                        .icon("link")
+                        .outline()
+                        .build(t),
+                    observe(|_: On<Activate>, mut commands: Commands| {
+                        commands.queue(|w: &mut World| {
+                            let Some(d) = dialog(w) else { return };
+                            if let Some(link) = super::public::own_link(w, d.document) {
+                                super::public::copy_link(w, &link);
+                            }
+                        });
+                    }),
+                ));
+                r.spawn((
                     Button::new("share-make-private")
                         .label(tr("shell-share-make-private"))
                         .outline()
