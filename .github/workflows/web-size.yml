@@ -1,0 +1,58 @@
+name: Web size (experiment)
+
+# Temporary, for this branch only: the browser build's size under other optimisation settings
+# (the WebGL2 module alone, with its functions' names kept to attribute the size by crate).
+on:
+  push:
+    branches: [claude/cadrs-iphone-browser-load-esttiw]
+    paths: [.github/workflows/web-size.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.opt }} / lto ${{ matrix.lto }}
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { opt: "s", lto: "thin" }
+          - { opt: "z", lto: "thin" }
+          - { opt: "3", lto: "thin" }
+    env:
+      CARGO_BUILD_JOBS: 12
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold -Zshare-generics=y
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ matrix.opt }}
+      CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto }}
+      CADRS_WEB_ONLY: webgl2
+      CADRS_WEB_DEBUG: 1
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build folder
+        run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/web-size-target" >> "$GITHUB_ENV"
+      - name: Rust toolchain
+        run: flock ~/.rustup/ci-install.lock rustup toolchain install && rustc -V
+      - name: wasm-bindgen version
+        id: wasm-bindgen
+        run: echo "version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"/\1/p}' Cargo.lock)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+      - name: Build
+        run: |
+          /usr/bin/time -v tools/web/build.sh "$RUNNER_TEMP/web" 2> >(tee "$RUNNER_TEMP/time.txt" >&2)
+          grep -E 'Maximum resident|Elapsed' "$RUNNER_TEMP/time.txt"
+          ls -l "$RUNNER_TEMP/web"
+          gzip -dc "$RUNNER_TEMP/web/cadrs_gl_bg.wasm.gz" | wc -c
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-${{ matrix.opt }}-${{ matrix.lto }}
+          path: ${{ runner.temp }}/web
+          retention-days: 3
+          compression-level: 0
+      - name: Clean up
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/web-size-target" "$RUNNER_TEMP/web"
