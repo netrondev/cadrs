@@ -449,6 +449,27 @@ inherits = "release"
 incremental = true
 codegen-units = 64
 
+# The browser build (tools/web/build.sh), optimised for size: a page keeps the whole module in
+# memory, and a phone's browser ends a tab that takes too much. The crates that compute stay at
+# speed.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+incremental = false
+lto = false
+[profile.web.package.cadrs_kernel]
+opt-level = 3
+[profile.web.package.cadrs_sketch]
+opt-level = 3
+[profile.web.package.cadrs_fea]
+opt-level = 3
+[profile.web.package.cadrs_render]
+opt-level = 3
+[profile.web.package.cadrs_router]
+opt-level = 3
+[profile.web.package.cadrs_cam]
+opt-level = 3
+
 [patch.crates-io]
 # wgpu's upload staging in system memory, not the PCIe BAR: gpu-allocator 0.28.0 with one
 # change, from the `cadrs` branch of our fork (its CADRS.md says what and why). A git branch,

@@ -12,21 +12,13 @@ permissions:
 
 jobs:
   build:
-    name: ${{ matrix.opt }} / lto ${{ matrix.lto }}
+    name: The web profile
     runs-on: [self-hosted, linux, x64]
     timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:
-        opt: ["3", "s", "z"]
-        lto: ["false", "thin"]
     env:
       CARGO_BUILD_JOBS: 12
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold -Zshare-generics=y
-      CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ matrix.opt }}
-      CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto }}
       CADRS_WEB_ONLY: webgl2
-      CADRS_WEB_DEBUG: 1
     steps:
       - uses: actions/checkout@v7
       - name: Build folder
@@ -46,13 +38,10 @@ jobs:
       - name: Sizes
         run: |
           cd "$RUNNER_TEMP/web"
+          ls -l
           gunzip -k cadrs_gl_bg.wasm.gz
           python3 "$GITHUB_WORKSPACE/.github/web-size/sections.py" cadrs_gl_bg.wasm
-          python3 "$GITHUB_WORKSPACE/.github/web-size/bycrate.py" cadrs_gl_bg.wasm
-          mkdir stripped
-          wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section \
-            --out-name cadrs_gl --out-dir stripped "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/cadrs.wasm"
-          echo "stripped: $(wc -c < stripped/cadrs_gl_bg.wasm) bytes, gzipped: $(gzip -9 -c stripped/cadrs_gl_bg.wasm | wc -c)"
+          echo "module: $(wc -c < cadrs_gl_bg.wasm) bytes, gzipped: $(wc -c < cadrs_gl_bg.wasm.gz)"
       - name: Clean up
         if: always()
         run: rm -rf "$RUNNER_TEMP/web-size-target" "$RUNNER_TEMP/web"

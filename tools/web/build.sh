@@ -29,8 +29,17 @@ out="${1:-target/web}"
 # Cargo's build folder: target/, or CARGO_TARGET_DIR (pages.yml keeps one outside the checkout).
 target="${CARGO_TARGET_DIR:-target}"
 mkdir -p "$out"
-# Whole-crate builds, not .cargo/config.toml's incremental ones (smaller and faster code).
+# Whole-crate builds, not .cargo/config.toml's incremental ones (smaller and faster code): for
+# the phone page, as the app's `web` profile (Cargo.toml) says so itself.
 export CARGO_INCREMENTAL=0
+
+# cadmpeg (Import of other CAD programs' files) doubles the module, which a phone's browser then
+# can't hold: the page goes without it, and a dependency that brings it back stops here.
+if cargo tree --locked --target wasm32-unknown-unknown -p cadrs --no-default-features -e normal \
+    | grep -q cadmpeg; then
+    echo "the browser build depends on cadmpeg (cargo tree -p cadrs --no-default-features -i cadrs_cadmpeg)" >&2
+    exit 1
+fi
 
 want="$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"/\1/p}' Cargo.lock)"
 have="$(wasm-bindgen --version 2>/dev/null | cut -d' ' -f2 || true)"
@@ -46,12 +55,12 @@ fi
 # then shows the GPU passes alone.
 names=(--remove-name-section)
 [[ "${CADRS_WEB_DEBUG:-0}" != 0 ]] && names=()
-# build <cargo features> <the module's name>: both end as target/…/cadrs.wasm, so each is bound
+# build <cargo features> <the module's name>: both end as target/…/web/cadrs.wasm, so each is bound
 # and compressed (the page unpacks it as it downloads, `index.html`) before the next is built.
 build() {
-    cargo build -r --locked --target wasm32-unknown-unknown -p cadrs --no-default-features -F "$1"
+    cargo build --profile web --locked --target wasm32-unknown-unknown -p cadrs --no-default-features -F "$1"
     wasm-bindgen --target web --no-typescript "${names[@]}" --remove-producers-section \
-        --out-name "$2" --out-dir "$out" "$target"/wasm32-unknown-unknown/release/cadrs.wasm
+        --out-name "$2" --out-dir "$out" "$target"/wasm32-unknown-unknown/web/cadrs.wasm
     gzip -9 -f "$out/$2_bg.wasm"
 }
 only="${CADRS_WEB_ONLY:-}"

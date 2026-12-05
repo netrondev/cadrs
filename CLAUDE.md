@@ -37,7 +37,8 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
 - Windows exe: `cargo build -r --target x86_64-pc-windows-gnu` (MinGW is installed).
 - Browser build: `tools/web/build.sh` → `target/web/` (WebAssembly, built twice: drawn with
   WebGPU, and with WebGL2 for browsers without it, `CADRS_WEB_ONLY=webgpu|webgl2` for one; serve
-  the folder over HTTP). Needs wasm-bindgen-cli at Cargo.lock's version. Releases attach it as
+  the folder over HTTP). Its `web` profile optimises for size and it leaves cadmpeg out (a
+  phone's browser ends a tab whose module is too large). Needs wasm-bindgen-cli at Cargo.lock's version. Releases attach it as
   `cadrs-v<version>-web.tar.gz`; main's is at https://cadrs.net/app/ (see "Project
   site" below). A page has one
   thread and no `std::fs` or `std` clock, so code it runs (everything but `cadrs_mcp`, the
