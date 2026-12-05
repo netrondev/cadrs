@@ -25,17 +25,20 @@ fn sets() -> Vec<PathBuf> {
 const KNOWN: &[(&str, &str)] = &[
     (
         "A01d",
-        "a hidden part is left out, the manifest measures it",
+        "the report measures the parts shown, the manifest a hidden one too",
     ),
     (
         "N13b",
-        "a hidden Body is left out, the manifest measures it",
+        "the report measures the Bodies shown, the manifest a hidden one too",
     ),
-    ("P10a", "a pipe's ends fall 1 mm short of FreeCAD's extent"),
-    ("P10b", "a pipe's ends fall 1 mm short of FreeCAD's extent"),
+    // (FreeCAD's box of a swept B-spline face is its control points', 1 mm past the pipe.)
     (
-        "S05a",
-        "sheet metal with corner reliefs is 0.3 % short of volume",
+        "P10a",
+        "the pipe's volume agrees, the manifest's extent is not the shape's",
+    ),
+    (
+        "P10b",
+        "the pipe's volume agrees, the manifest's extent is not the shape's",
     ),
 ];
 
@@ -61,6 +64,24 @@ fn import(dir: &Path, f: &Value, vol_rel: f64, len: f64) -> Went {
         Err(e) => return Went::Unread(e),
     };
     let m = &f["measured"];
+    // A sheet metal part whose last object is its flat pattern is measured flat: by the
+    // manifest's flat size, as the folded part's volume is not the pattern's.
+    let flat: Vec<f64> = f["expected"]["flat_mm"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_f64)
+        .collect();
+    if let ([x, y], Some(got)) = (&flat[..], i.report.replayed)
+        && (got.bbox[3] - got.bbox[0] - x).abs() < 0.01
+        && (got.bbox[4] - got.bbox[1] - y).abs() < 0.01
+    {
+        return if i.report.matches() {
+            Went::Built
+        } else {
+            Went::StandsIn
+        };
+    }
     if let (Some(want), Some(got)) = (m["volume_mm3"].as_f64(), i.report.replayed)
         && !got.sheet
     {
