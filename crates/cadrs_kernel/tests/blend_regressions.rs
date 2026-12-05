@@ -3196,3 +3196,44 @@ fn a_drums_rim_chamfered_in_closed_form() {
     let out = k.chamfer_with(b, &[rim], &opts).unwrap().first().unwrap();
     check(&k, out, whole - ring(1.0, 3f64.sqrt()));
 }
+
+/// A knife edge: a plane tangent to a cylinder cut into the solid (a user's document, Fillet 2),
+/// where the material between them thins to nothing. The faces' tangent lines never part there,
+/// so the ball's contacts come from the exact surfaces: the ball (6.82 mm) rolls where the sliver
+/// is as thick as it is wide, 2·√(R·r) along the plane, and rounds the tip off. Either of the
+/// two knife edges (on the cylinder's two sides) gives one round and one face more. The area the
+/// round takes off, between the plane, the cylinder and the ball's arc, is worked out apart
+/// (95.186 mm² along the 35.61 mm prism); a chamfer of such an edge builds too.
+#[test]
+fn knife_edge_fillet_rounds_the_tip_off() {
+    for edge in [3, 11] {
+        let mut k = NativeKernel::new();
+        let b = k.insert(bodyio::read(include_bytes!("data/docs/knife_edge_prism.body")).unwrap());
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let faces = k.get(b).unwrap().faces.len();
+        let out = k
+            .fillet_with(b, &[EdgeId(edge)], &FilletSpec::radius(6.82))
+            .unwrap()
+            .bodies[0];
+        assert!(k.get(out).unwrap().check().is_empty());
+        assert_eq!(k.get(out).unwrap().faces.len(), faces + 1, "edge {edge}");
+        let removed = v0 - k.mass_properties(out).unwrap().volume;
+        assert!(
+            (removed - 95.186 * 35.61).abs() < 1.0,
+            "edge {edge}: {removed}"
+        );
+
+        let chamfered = k
+            .chamfer(b, &[EdgeId(edge)], ChamferSpec::EqualDistance(5.0))
+            .unwrap()
+            .bodies[0];
+        assert!(k.get(chamfered).unwrap().check().is_empty());
+        assert_eq!(
+            k.get(chamfered).unwrap().faces.len(),
+            faces + 1,
+            "edge {edge}"
+        );
+        let cut = v0 - k.mass_properties(chamfered).unwrap().volume;
+        assert!((10.0..30.0).contains(&cut), "edge {edge}: {cut}");
+    }
+}

@@ -402,6 +402,62 @@ fn solved_section_loop(
     Ok(finish(section, 0.0, 1.0, c1, c2, c, src)?.0)
 }
 
+/// The ball's centre in the plane through `p` square to `tan` (see [`ball_in_plane`]): Newton on
+/// the signed distances, from where the faces' tangent lines put it. Faces that turn away from
+/// each other so slowly the lines never part (a knife edge: both go the same way) leave no
+/// such start; the ball sits where the sliver between them is as thick as it is wide, found
+/// by trying starts along them, from near the edge outwards, until one settles on a ball
+/// touching both faces (`None` if none does).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn ball_centre_in_plane(
+    f1: &Face,
+    f2: &Face,
+    p: &P3,
+    tan: &V3,
+    w1: &V3,
+    w2: &V3,
+    r: f64,
+    convex: bool,
+) -> Option<P3> {
+    let s = if convex { -1.0 } else { 1.0 };
+    let theta = w1.dot(w2).clamp(-1.0, 1.0).acos();
+    let newton = |mut x: P3| -> Option<P3> {
+        for _ in 0..60 {
+            let (d1, g1, _) = out_dist(f1, &x);
+            let (d2, g2, _) = out_dist(f2, &x);
+            let m =
+                nalgebra::Matrix3::from_rows(&[g1.transpose(), g2.transpose(), tan.transpose()]);
+            let rhs = V3::new(s * r - d1, s * r - d2, -(x - p).dot(tan));
+            let dx = m.try_inverse()? * rhs;
+            x += dx;
+            if !x.coords.iter().all(|c| c.is_finite()) {
+                return None;
+            }
+            if dx.norm() < 1e-13 * (1.0 + x.coords.norm()) {
+                break;
+            }
+        }
+        Some(x)
+    };
+    if theta >= tol::ANGULAR_POINT {
+        let bis = (w1 + w2).normalize();
+        return newton(p + bis * (r / (theta / 2.0).sin()));
+    }
+    let bis = (w1 + w2).normalize();
+    let (_, g1, _) = out_dist(f1, p);
+    let touches = |x: &P3| {
+        let (d1, _, q1) = out_dist(f1, x);
+        let (d2, _, q2) = out_dist(f2, x);
+        (d1 - s * r).abs() < tol::REL * (1.0 + r)
+            && (d2 - s * r).abs() < tol::REL * (1.0 + r)
+            && (q1 - p).dot(w1) > 0.0
+            && (q2 - p).dot(w2) > 0.0
+    };
+    (-6..=12)
+        .map(|k| r * 2f64.powf(k as f64 / 2.0))
+        .find_map(|along| newton(p + bis * along + g1 * (s * r)).filter(touches))
+}
+
 /// The centre of the ball of radius `r` rolling on both faces in the plane through `p` square
 /// to `tan` (inside both for a convex edge, outside for a concave one), and its contact points:
 /// Newton on the signed distances from the exact surfaces, started from the faces' tangent
@@ -418,23 +474,7 @@ pub(crate) fn ball_in_plane(
     convex: bool,
 ) -> Option<(P3, P3, P3)> {
     let s = if convex { -1.0 } else { 1.0 };
-    let theta = w1.dot(w2).clamp(-1.0, 1.0).acos();
-    if theta < tol::ANGULAR_POINT {
-        return None;
-    }
-    let bis = (w1 + w2).normalize();
-    let mut x = p + bis * (r / (theta / 2.0).sin());
-    for _ in 0..60 {
-        let (d1, g1, _) = out_dist(f1, &x);
-        let (d2, g2, _) = out_dist(f2, &x);
-        let m = nalgebra::Matrix3::from_rows(&[g1.transpose(), g2.transpose(), tan.transpose()]);
-        let rhs = V3::new(s * r - d1, s * r - d2, -(x - p).dot(tan));
-        let dx = m.try_inverse()? * rhs;
-        x += dx;
-        if dx.norm() < 1e-13 * (1.0 + x.coords.norm()) {
-            break;
-        }
-    }
+    let x = ball_centre_in_plane(f1, f2, p, tan, w1, w2, r, convex)?;
     let (d1, _, q1) = out_dist(f1, &x);
     let (d2, _, q2) = out_dist(f2, &x);
     let ok = (d1 - s * r).abs() < tol::REL * (1.0 + r)
@@ -533,6 +573,32 @@ fn face_dirs(b: &Body, fi: usize, e: usize, fwd: bool, t: f64) -> (V3, V3) {
     (n, n.cross(&d))
 }
 
+/// Whether the edge between `s1` and `s2` is convex (the material's corner between the faces
+/// under a half turn), from the second face's direction `w2` into itself against the first's
+/// normal `n1`. Where that is no more than rounding off (the faces tangent at the edge, one
+/// turning back on the other, so the material thins to nothing there: a knife edge, or a
+/// hairline slit), the second face's surface a little way along decides: inside the first
+/// face's material is a knife edge (convex), outside it a slit.
+pub(crate) fn sides_convex(
+    b: &Body,
+    e: usize,
+    s1: (usize, bool),
+    s2: (usize, bool),
+    t: f64,
+) -> bool {
+    let (n1, w1) = face_dirs(b, s1.0, e, s1.1, t);
+    let (n2, w2) = face_dirs(b, s2.0, e, s2.1, t);
+    let c = w2.dot(&n1);
+    if c.abs() >= tol::ANGULAR || n1.dot(&n2) > 0.0 || w1.dot(&w2) <= 0.0 {
+        return c < 0.0;
+    }
+    let ed = &b.edges[e];
+    let (p, tan) = (ed.point(t), ed.curve.tangent(t).normalize());
+    let diag = (b.bbox().max - b.bbox().min).norm();
+    let q = along_face(&b.faces[s2.0], &p, &tan, &w2, diag * 1e-3);
+    out_dist(&b.faces[s1.0], &q).0 < 0.0
+}
+
 /// An edge's blend tool and whether it is removed (convex) or added (concave).
 pub struct Tool {
     pub body: Body,
@@ -577,7 +643,7 @@ pub fn edge_tool_range(
     let tm = ed.mid_t();
     let (n1, w1) = face_dirs(b, s1.0, e, s1.1, tm);
     let (n2, w2) = face_dirs(b, s2.0, e, s2.1, tm);
-    let convex = w2.dot(&n1) < 0.0;
+    let convex = sides_convex(b, e, s1, s2, tm);
     let phi = n1.dot(&n2).clamp(-1.0, 1.0).acos();
     let section = kind(phi);
     // (A chamfer by a distance and an angle: the angle and the faces' own leave a second
@@ -1203,7 +1269,11 @@ pub(crate) fn edge_convex(b: &Body, e: usize) -> Option<bool> {
     let w1 = n1.cross(&dir);
     let c = w1.dot(&n2);
     if c.abs() < tol::ANGULAR {
-        None
+        // Faces tangent: a knife edge (the material thinning to nothing, convex) or a slit;
+        // a smooth edge is neither.
+        let w2 = n2.cross(&-dir);
+        let knife = n1.dot(&n2) < 0.0 && w1.dot(&w2) > 0.0;
+        knife.then(|| sides_convex(b, e, s1, s2, ed.mid_t()))
     } else {
         Some(c < 0.0)
     }
@@ -2183,6 +2253,11 @@ fn fits(
     let (n2, w2) = face_dirs(b, s2.0, e, s2.1, tm);
     let phi = n1.dot(&n2).clamp(-1.0, 1.0).acos();
     let theta = w1.dot(&w2).clamp(-1.0, 1.0).acos();
+    // (The faces' tangent lines never part at a knife edge, so a ball's contacts can't be read
+    // off them: the blend's own solve finds them, or fails.)
+    if theta < tol::ANGULAR_POINT && !matches!(kind(phi), SectionKind::Chamfer { .. }) {
+        return Ok(());
+    }
     let (a1, a2) = match kind(phi) {
         SectionKind::Circle { r }
         | SectionKind::Conic { r, .. }
@@ -5070,10 +5145,9 @@ fn fillet_variable_tool(
         let t = d.normalize();
         let len = (ed.t[1] - ed.t[0]) * d.norm();
         let p_start = ed.point(ed.t[0]);
-        let (n1, w1) = face_dirs(b, s1.0, e, s1.1, ed.mid_t());
-        let (n2, w2) = face_dirs(b, s2.0, e, s2.1, ed.mid_t());
-        let convex = w2.dot(&n1) < 0.0;
-        let _ = n2;
+        let (_, w1) = face_dirs(b, s1.0, e, s1.1, ed.mid_t());
+        let (_, w2) = face_dirs(b, s2.0, e, s2.1, ed.mid_t());
+        let convex = sides_convex(b, e, s1, s2, ed.mid_t());
         let x = w1;
         let y = t.cross(&x);
         let to2 = |v: &V3| V2::new(v.dot(&x), v.dot(&y));
@@ -5256,9 +5330,7 @@ fn chain_tool_lofted(
     let e0 = chain[0].0;
     let ed0 = &b.edges[e0];
     let tm = ed0.mid_t();
-    let (n1m, _) = face_dirs(b, sides[0][0].0, e0, sides[0][0].1, tm);
-    let (_, w2m) = face_dirs(b, sides[0][1].0, e0, sides[0][1].1, tm);
-    let convex = w2m.dot(&n1m) < 0.0;
+    let convex = sides_convex(b, e0, sides[0][0], sides[0][1], tm);
     let lens: Vec<f64> = chain
         .iter()
         .map(|&(e, _)| b.edges[e].curve.length(b.edges[e].t[0], b.edges[e].t[1]))
@@ -5332,27 +5404,16 @@ fn chain_tool_lofted(
             let (n1, w1) = dirs(f1, s1.1);
             let (n2, w2) = dirs(f2, s2.1);
             let phi = n1.dot(&n2).clamp(-1.0, 1.0).acos();
-            let theta = w1.dot(&w2).clamp(-1.0, 1.0).acos();
             let section = kind(phi);
             let (c1, c2, curve): (P3, P3, Curve2Section) = match section {
             SectionKind::Circle { r } => {
                 // Ball centre: r inside both faces (outside for a concave edge), in the plane.
-                let s = if convex { -1.0 } else { 1.0 };
-                let bis = (w1 + w2).normalize();
-                let mut x = p + bis * (r / (theta / 2.0).sin());
-                for _ in 0..50 {
-                    let (d1, g1, _) = out_dist(f1, &x);
-                    let (d2, g2, _) = out_dist(f2, &x);
-                    // Solve d1 = s r, d2 = s r, (x − p)·tan = 0.
-                    let m = nalgebra::Matrix3::from_rows(&[g1.transpose(), g2.transpose(), tan.transpose()]);
-                    let rhs = V3::new(s * r - d1, s * r - d2, -(x - p).dot(&tan));
-                    let Some(inv) = m.try_inverse() else { break };
-                    let dx = inv * rhs;
-                    x += dx;
-                    if dx.norm() < 1e-13 {
-                        break;
+                let x = ball_centre_in_plane(f1, f2, &p, &tan, &w1, &w2, r, convex).ok_or_else(|| {
+                    KernelError::InvalidGeometry {
+                        op: "blend",
+                        why: "the blend's section degenerates along the edge".into(),
                     }
-                }
+                })?;
                 let (_, _, q1) = out_dist(f1, &x);
                 let (_, _, q2) = out_dist(f2, &x);
                 (q1, q2, Curve2Section::Arc(x, r))

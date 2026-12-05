@@ -150,38 +150,18 @@ impl Chain<'_> {
         let (n1, _) = dirs(&b.faces[own[0].0], own[0].1);
         let (n2, _) = dirs(&b.faces[own[1].0], own[1].1);
         let phi = n1.dot(&n2).clamp(-1.0, 1.0).acos();
-        let theta = w1.dot(&w2).clamp(-1.0, 1.0).acos();
         enum Mid {
             Line,
             Arc(P3),
         }
         let (c1, c2, mid) = match (self.kind)(phi) {
             SectionKind::Circle { r } => {
-                let sg = if self.convex { -1.0 } else { 1.0 };
-                let bis = (w1 + w2).normalize();
-                let mut x = p + bis * (r / (theta / 2.0).sin());
-                for _ in 0..60 {
-                    let (d1, g1, _) = out_dist(f1, &x);
-                    let (d2, g2, _) = out_dist(f2, &x);
-                    let m = nalgebra::Matrix3::from_rows(&[
-                        g1.transpose(),
-                        g2.transpose(),
-                        tan.transpose(),
-                    ]);
-                    let rhs = V3::new(sg * r - d1, sg * r - d2, -(x - p).dot(&tan));
-                    let Some(inv) = m.try_inverse() else { break };
-                    let dx = inv * rhs;
-                    x += dx;
-                    if dx.norm() < 1e-14 {
-                        break;
-                    }
-                }
-                if !x.coords.iter().all(|c| c.is_finite()) {
-                    return Err(KernelError::InvalidGeometry {
-                        op: "blend",
-                        why: "the blend's section degenerates along the edge".into(),
-                    });
-                }
+                let x =
+                    super::blend::ball_centre_in_plane(f1, f2, &p, &tan, &w1, &w2, r, self.convex)
+                        .ok_or_else(|| KernelError::InvalidGeometry {
+                            op: "blend",
+                            why: "the blend's section degenerates along the edge".into(),
+                        })?;
                 let (_, _, q1) = out_dist(f1, &x);
                 let (_, _, q2) = out_dist(f2, &x);
                 (q1, q2, Mid::Arc(x))
@@ -355,9 +335,9 @@ pub fn chain_tool(
             let d = ed.curve.tangent(tm).normalize() * if fwd { 1.0 } else { -1.0 };
             Ok((n, n.cross(&d)))
         };
-        let (n1, _) = f(sides[0][0].0, sides[0][0].1)?;
-        let (_, w2) = f(sides[0][1].0, sides[0][1].1)?;
-        w2.dot(&n1) < 0.0
+        f(sides[0][0].0, sides[0][0].1)?;
+        f(sides[0][1].0, sides[0][1].1)?;
+        super::blend::sides_convex(b, e0, sides[0][0], sides[0][1], tm)
     };
     let ch = Chain {
         b,
