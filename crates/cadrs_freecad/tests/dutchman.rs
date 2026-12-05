@@ -31,7 +31,6 @@ const KNOWN: &[(&str, &str)] = &[
         "N13b",
         "a hidden Body is left out, the manifest measures it",
     ),
-    ("N05a", "a hyperbola arc's pad is 1.2e-4 short of volume"),
     ("P10a", "a pipe's ends fall 1 mm short of FreeCAD's extent"),
     ("P10b", "a pipe's ends fall 1 mm short of FreeCAD's extent"),
     (

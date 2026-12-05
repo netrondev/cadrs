@@ -426,9 +426,11 @@ impl Importer<'_> {
                 // (FreeCAD's ends, counter-clockwise: the Bézier's ends are its own)
             }
             Curve::ArcOfHyperbola { start, end, .. } => {
-                let pts: Vec<Vec2> = (0..=16)
+                // Enough points that a pad of it is within 1e-6 of the hyperbola's volume.
+                const SPANS: u32 = 64;
+                let pts: Vec<Vec2> = (0..=SPANS)
                     .filter_map(|k| {
-                        let t = start + (end - start) * f64::from(k) / 16.0;
+                        let t = start + (end - start) * f64::from(k) / f64::from(SPANS);
                         g.curve.at(t).map(v2)
                     })
                     .collect();
