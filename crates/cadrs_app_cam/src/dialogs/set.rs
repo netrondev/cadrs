@@ -344,7 +344,7 @@ impl Draft {
                     &tr("cam-import-tool-library-title"),
                     "cam-library-import",
                     dir,
-                    &["json"],
+                    &["json", "tools"],
                 );
                 world.flush();
             }
@@ -1252,7 +1252,7 @@ pub(super) fn import_library(world: &mut World, path: std::path::PathBuf) {
     let Some((_, cam)) = active_cam_owned(world) else {
         return;
     };
-    let text = match cadrs_fs::read_to_string(&path) {
+    let bytes = match cadrs_fs::read(&path) {
         Ok(t) => t,
         Err(e) => {
             toast(
@@ -1268,7 +1268,20 @@ pub(super) fn import_library(world: &mut World, path: std::path::PathBuf) {
             return;
         }
     };
-    match ToolLibrary::from_json(&text) {
+    // A Fusion library (`.tools`, or its JSON export) is read as cadrs tools; the ones cadrs
+    // has no kind for are named.
+    let (read, skipped) = if cadrs_core::cam::cadrs_cam::fusion::is_fusion(&bytes) {
+        match cadrs_core::cam::cadrs_cam::fusion::read(&bytes) {
+            Ok(got) => (Ok(got.library), got.skipped),
+            Err(e) => (Err(e), Vec::new()),
+        }
+    } else {
+        (
+            ToolLibrary::from_json(&String::from_utf8_lossy(&bytes)),
+            Vec::new(),
+        )
+    };
+    match read {
         Ok(lib) => {
             let mut merged = cam.library.clone();
             let n = merged.merge(&lib);
@@ -1284,6 +1297,20 @@ pub(super) fn import_library(world: &mut World, path: std::path::PathBuf) {
                 ))
                 .name("cam-toast"),
             );
+            if !skipped.is_empty() {
+                cadrs_ui::show_notification(
+                    &mut commands,
+                    &theme,
+                    cadrs_ui::Notification::warning(tr_with(
+                        "cam-fusion-tools-skipped",
+                        &[
+                            ("count", &skipped.len().to_string()),
+                            ("names", &skipped.join("; ")),
+                        ],
+                    ))
+                    .name("cam-toast-skipped"),
+                );
+            }
             world.flush();
             if let Some(mut d) = world.get_resource_mut::<CamDialog>() {
                 d.shown = None;

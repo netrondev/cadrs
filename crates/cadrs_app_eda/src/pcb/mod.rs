@@ -27,6 +27,8 @@
 
 pub mod create_assembly;
 pub mod dialogs;
+#[cfg(feature = "ecad")]
+pub mod ecad;
 #[cfg(feature = "kicad")]
 pub mod kicad;
 pub mod manipulator;

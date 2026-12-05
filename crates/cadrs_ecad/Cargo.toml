@@ -1,0 +1,17 @@
+[package]
+name = "cadrs_ecad"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Altium boards and Gerber fab outputs read as cadrs_eda boards, through Dutchman Electronics' readers"
+
+# Board import from other tools' files. A crutch, as cadrs_kicad is: nothing but the app's
+# `ecad` feature depends on it. The readers are Dutchman Electronics'
+# (https://github.com/dutchman-cad/dutchman-electronics, Apache-2.0), pinned to a commit.
+[dependencies]
+cadrs_eda.workspace = true
+uuid.workspace = true
+board-model = { git = "https://github.com/dutchman-cad/dutchman-electronics", rev = "0b9549c55de6d0536530b797d643fb3192a2d5c5" }
+altium-pcbdoc = { git = "https://github.com/dutchman-cad/dutchman-electronics", rev = "0b9549c55de6d0536530b797d643fb3192a2d5c5" }
+gerber = { git = "https://github.com/dutchman-cad/dutchman-electronics", rev = "0b9549c55de6d0536530b797d643fb3192a2d5c5" }

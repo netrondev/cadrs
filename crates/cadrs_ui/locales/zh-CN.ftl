@@ -3395,6 +3395,7 @@ cam-machine-name-taken = { $name } 是内置机床：请为您的机床另取名
 cam-no-machine-folder = 没有可保存机床的位置
 cam-couldnt-read-file = 无法读取 { $path }：{ $error }
 cam-imported-tools = 已导入 { $count } 把新刀具
+cam-fusion-tools-skipped = 已略过 { $count } 把 Fusion 刀具：{ $names }
 
 ## crates/cadrs_app_cam/src/dialogs/toolpath_fields.rs
 cam-tool-axis = 刀轴
@@ -4229,6 +4230,7 @@ pcb-import-choose-files = 选择文件
 pcb-import-no-file = 未选择文件
 pcb-import-hint = 请选择 IDF 电路板文件 (.emn) 及其库文件 (.emp)。
 pcb-import-hint-kicad = 请选择 IDF 电路板文件 (.emn) 及其库文件 (.emp)，或 KiCad 项目 (.kicad_pro)。
+pcb-import-hint-ecad = 请选择 IDF 电路板文件 (.emn) 及其库文件 (.emp)、KiCad 项目 (.kicad_pro)、Altium 电路板 (.PcbDoc) 或 Gerber 作业文件 (.gbrjob)。
 pcb-import-picker-title = 选择 ECAD 文件
 pcb-import-choose-first = 请先选择电路板文件 (.emn) 和库文件 (.emp)。
 pcb-import-failed = 无法导入：{ $errors }

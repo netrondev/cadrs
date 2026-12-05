@@ -15,6 +15,7 @@ bevy.workspace = true
 cadrs_app.workspace = true
 cadrs_core.workspace = true
 cadrs_drawing.workspace = true
+cadrs_ecad = { workspace = true, optional = true }
 cadrs_eda.workspace = true
 cadrs_fs.workspace = true
 cadrs_idf.workspace = true
@@ -33,10 +34,12 @@ uuid.workspace = true
 web-time.workspace = true
 
 [features]
-default = ["kicad", "easyeda"]
+default = ["kicad", "ecad", "easyeda"]
 # KiCad project import (`pcb::kicad`): a crutch that can be dropped (remove the feature and
 # the module).
 kicad = ["dep:cadrs_kicad"]
+# Altium and Gerber import (`pcb::ecad`), dropped the same way.
+ecad = ["dep:cadrs_ecad"]
 # The online part search (JLCPCB/LCSC, EasyEDA parts) in the library browser; not in the
 # browser build.
 easyeda = ["dep:cadrs_easyeda"]

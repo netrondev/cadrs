@@ -75,6 +75,44 @@ cargo test -r -p cadrs_core --test reference_parts --offline   # the same cases,
   passing result as JSON, and `import` into a temporary data dir must write a store document
   that loads, is named after the recipe, and rebuilds to the box's 24000 mm³.
 
+- `tests/script.rs` replays command scripts (below): primitives against their closed-form
+  volumes, a cut with a pattern and a move, a refusal judged by its item; its ignored
+  `batch_01_holds_its_floor` runs the corpus's batch 01.
+
+## Stress corpus
+
+The [Dutchman stress corpus](https://github.com/dutchman-cad/stress-corpus) is 10,000 modelling
+tasks, each a `solidcraft-cli` command script with the bodies and volume it must build, and the
+outcome SolidCraft got. `stress` replays the scripts through cadrs (`src/recipe/script.rs`
+translates a command to features, `SCRIPT_COMMANDS` lists the ones it knows) and judges each
+item by the corpus's rule: the body count, and the volume within 1e-6 of the expected one plus
+1e-4 mm³. cadrs has no primitive features, so a box or cylinder becomes a sketch and an
+extrude, and a cone, sphere or torus a sketch and a revolve.
+
+```sh
+cargo run -r -p cadrs_solidcraft -- stress tests/stress_corpus/batch-01.jsonl \
+  --baseline tests/stress_corpus/batch-01.solidcraft.jsonl --results target/dutchman/batch-01.jsonl
+```
+
+Batch 01 (S0001 to S0100, committed in `tests/stress_corpus/`), 2026-12-05:
+
+| | correct | correct-refusal | wrong-result | wrong-refusal | crash | hang | skipped |
+|---|---|---|---|---|---|---|---|
+| cadrs | 78 | 12 | 0 | 6 | 0 | 0 | 4 |
+| SolidCraft | 70 | 25 | 0 | 5 | 0 | 0 | 0 |
+
+- Wrong refusals, all the kernel's: a shell with no open face on a body with a feature thinner
+  than twice the wall (S0010, S0012, S0083, S0085: "the shell's walls would intersect
+  themselves", where SolidCraft drops the part of the hollow that vanishes), a shell after a
+  fillet on a cone (S0052), and a draft of a spline-sided prism (S0045). SolidCraft refuses the
+  last two as well.
+- Skipped: two items the corpus has no script for (S0004, S0054) and the two that use sheet
+  metal commands (S0076, S0091), which are not translated.
+- S0028 and S0030 build in cadrs and are refused by SolidCraft.
+
+The other 99 batches are written by the corpus's `scripts.py`; `/brep_dutchman`
+(`.claude/commands/brep_dutchman.md`) runs them.
+
 ## The workflow difference (fidelity limits)
 
 The user's question was whether SolidCraft's operations can be imported "given the different

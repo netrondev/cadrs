@@ -3395,6 +3395,7 @@ cam-machine-name-taken = { $name } — встроенный станок: дай
 cam-no-machine-folder = Негде хранить станки
 cam-couldnt-read-file = Не удалось прочитать { $path }: { $error }
 cam-imported-tools = Импортировано новых инструментов: { $count }
+cam-fusion-tools-skipped = Пропущено инструментов Fusion: { $count }: { $names }
 
 ## crates/cadrs_app_cam/src/dialogs/toolpath_fields.rs
 cam-tool-axis = Ось инструмента
@@ -4229,6 +4230,7 @@ pcb-import-choose-files = Выбрать файлы
 pcb-import-no-file = Файл не выбран
 pcb-import-hint = Выберите файл платы IDF (.emn) и его файл библиотеки (.emp).
 pcb-import-hint-kicad = Выберите файл платы IDF (.emn) и его файл библиотеки (.emp) или проект KiCad (.kicad_pro).
+pcb-import-hint-ecad = Выберите файл платы IDF (.emn) и его файл библиотеки (.emp), проект KiCad (.kicad_pro), плату Altium (.PcbDoc) или файл задания Gerber (.gbrjob).
 pcb-import-picker-title = Выбор файлов ECAD
 pcb-import-choose-first = Сначала выберите файлы платы (.emn) и библиотеки (.emp).
 pcb-import-failed = Не удалось импортировать: { $errors }

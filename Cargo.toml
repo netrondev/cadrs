@@ -12,6 +12,7 @@ default-members = [
     "crates/cadrs_cam",
     "crates/cadrs_core",
     "crates/cadrs_drawing",
+    "crates/cadrs_ecad",
     "crates/cadrs_eda",
     "crates/cadrs_easyeda",
     "crates/cadrs_fea",
@@ -248,6 +249,7 @@ cadrs_eda = { path = "crates/cadrs_eda" }
 cadrs_router = { path = "crates/cadrs_router" }
 cadrs_router_kernels = { path = "crates/cadrs_router_kernels" }
 cadrs_kicad = { path = "crates/cadrs_kicad" }
+cadrs_ecad = { path = "crates/cadrs_ecad" }
 cadrs_easyeda = { path = "crates/cadrs_easyeda" }
 cadrs_idf = { path = "crates/cadrs_idf" }
 cadrs_pcb = { path = "crates/cadrs_pcb" }

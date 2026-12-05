@@ -3395,6 +3395,7 @@ cam-machine-name-taken = { $name } è una macchina integrata: dai un altro nome 
 cam-no-machine-folder = Nessuna cartella in cui tenere le macchine
 cam-couldnt-read-file = Impossibile leggere { $path }: { $error }
 cam-imported-tools = { $count } nuovi utensili importati
+cam-fusion-tools-skipped = { $count } utensili di Fusion sono stati esclusi: { $names }
 
 ## crates/cadrs_app_cam/src/dialogs/toolpath_fields.rs
 cam-tool-axis = Asse utensile
@@ -4229,6 +4230,7 @@ pcb-import-choose-files = Scegli file
 pcb-import-no-file = Nessun file scelto
 pcb-import-hint = Scegliere un file di scheda IDF (.emn) e il relativo file di libreria (.emp).
 pcb-import-hint-kicad = Scegliere un file di scheda IDF (.emn) e il relativo file di libreria (.emp), oppure un progetto KiCad (.kicad_pro).
+pcb-import-hint-ecad = Scegliere un file di scheda IDF (.emn) e il relativo file di libreria (.emp), un progetto KiCad (.kicad_pro), una scheda Altium (.PcbDoc) o un file di lavoro Gerber (.gbrjob).
 pcb-import-picker-title = Scegli file ECAD
 pcb-import-choose-first = Scegliere prima i file della scheda (.emn) e della libreria (.emp).
 pcb-import-failed = Impossibile importare: { $errors }

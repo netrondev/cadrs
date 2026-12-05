@@ -147,7 +147,9 @@ pub fn open_import_dialog(world: &mut World) {
                         ),
                     ));
                 });
-                let hint = if cfg!(feature = "kicad") {
+                let hint = if cfg!(all(feature = "kicad", feature = "ecad")) {
+                    "pcb-import-hint-ecad"
+                } else if cfg!(feature = "kicad") {
                     "pcb-import-hint-kicad"
                 } else {
                     "pcb-import-hint"
@@ -200,6 +202,8 @@ fn open_import_picker(world: &mut World) {
     let mut exts = vec!["emn", "emp"];
     #[cfg(feature = "kicad")]
     exts.extend(super::kicad::EXTENSIONS);
+    #[cfg(feature = "ecad")]
+    exts.extend(super::ecad::extensions());
     open_files_picker(
         &mut commands,
         &theme,
@@ -254,7 +258,8 @@ fn accept_import(world: &mut World) {
 /// Imports the files into the active PCB Studio: one board (and one undo step) per `.emn`,
 /// the last one shown; a toast says what happened.
 pub fn import_paths(world: &mut World, paths: &[PathBuf]) {
-    // KiCad projects become native boards; the rest goes the IDF way.
+    // KiCad projects, Altium boards and Gerber sets become native boards; the rest goes the
+    // IDF way.
     #[cfg(feature = "kicad")]
     let (kicad_names, kicad_warnings, kicad_errors) = super::kicad::import(world, paths);
     #[cfg(not(feature = "kicad"))]
@@ -263,12 +268,21 @@ pub fn import_paths(world: &mut World, paths: &[PathBuf]) {
         Vec::<String>::new(),
         Vec::<String>::new(),
     );
+    #[cfg(feature = "ecad")]
+    let (kicad_names, kicad_warnings, kicad_errors) = {
+        let (names, warnings, errors) = super::ecad::import(world, paths);
+        (
+            [kicad_names, names].concat(),
+            [kicad_warnings, warnings].concat(),
+            [kicad_errors, errors].concat(),
+        )
+    };
     let idf: Vec<PathBuf> = paths
         .iter()
         .filter(|p| p.extension().is_some_and(|x| x == "emn" || x == "emp"))
         .cloned()
         .collect();
-    // Only KiCad files picked: nothing for the IDF pairing to complain about.
+    // Only such files picked: nothing for the IDF pairing to complain about.
     let only_kicad = idf.is_empty() && (!kicad_names.is_empty() || !kicad_errors.is_empty());
     let mut report = if only_kicad {
         Default::default()

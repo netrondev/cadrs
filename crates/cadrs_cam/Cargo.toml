@@ -12,6 +12,7 @@ repository.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 clipper2-rust.workspace = true
 rayon.workspace = true
 # Triangulating the regions Verify shows (a cut sheet's pieces).

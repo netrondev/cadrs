@@ -3395,6 +3395,7 @@ cam-machine-name-taken = { $name }은(는) 기본 제공 기계입니다. 다른
 cam-no-machine-folder = 기계를 보관할 위치가 없습니다
 cam-couldnt-read-file = { $path }을(를) 읽을 수 없습니다: { $error }
 cam-imported-tools = 새 공구 { $count }개를 가져왔습니다
+cam-fusion-tools-skipped = Fusion 공구 { $count }개를 제외했습니다: { $names }
 
 ## crates/cadrs_app_cam/src/dialogs/toolpath_fields.rs
 cam-tool-axis = 공구 축
@@ -4229,6 +4230,7 @@ pcb-import-choose-files = 파일 선택
 pcb-import-no-file = 선택한 파일 없음
 pcb-import-hint = IDF 보드 파일(.emn)과 라이브러리 파일(.emp)을 선택하세요.
 pcb-import-hint-kicad = IDF 보드 파일(.emn)과 라이브러리 파일(.emp), 또는 KiCad 프로젝트(.kicad_pro)를 선택하세요.
+pcb-import-hint-ecad = IDF 보드 파일(.emn)과 라이브러리 파일(.emp), KiCad 프로젝트(.kicad_pro), Altium 보드(.PcbDoc) 또는 Gerber 작업 파일(.gbrjob)을 선택하세요.
 pcb-import-picker-title = ECAD 파일 선택
 pcb-import-choose-first = 먼저 보드(.emn)와 라이브러리(.emp) 파일을 선택하세요.
 pcb-import-failed = 가져올 수 없습니다: { $errors }

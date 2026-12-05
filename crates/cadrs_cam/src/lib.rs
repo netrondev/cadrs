@@ -30,6 +30,7 @@ pub mod cutter;
 pub mod dexel;
 pub mod dropcutter;
 pub mod feeds;
+pub mod fusion;
 pub mod geom;
 pub mod heightmap;
 pub mod kinematics;

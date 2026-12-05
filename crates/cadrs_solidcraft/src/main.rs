@@ -8,6 +8,11 @@
 //!     Builds each recipe through cadrs (no store) and compares it with the `expected.json`
 //!     beside it by SolidCraft's oracle rules; a table, the operations used and their coverage,
 //!     and a nonzero exit when a case does not pass.
+//! cadrs-solidcraft stress <scripts.jsonl>… [--jobs <n>] [--timeout <s>] [--only <id,…>]
+//!         [--results <out.jsonl>] [--baseline <results.jsonl>]
+//!     Runs the Dutchman stress corpus's command scripts through cadrs, one process per item,
+//!     and prints each item that didn't end well and the totals; `--baseline` sets SolidCraft's
+//!     recorded outcomes beside them.
 //! ```
 //!
 //! See `README.md` for what translates and what does not.
@@ -23,15 +28,23 @@ use cadrs_solidcraft::{
     Outcome, SUPPORTED_OPS, SUPPORTED_SKETCH_ENTITIES, op_supported, recipe_ops, run_recipe_case,
 };
 
+mod stress_run;
+
 const USAGE: &str = "\
 usage:
   cadrs-solidcraft import <recipe.json>… [--data-dir <dir>] [--user <name>]
   cadrs-solidcraft check <recipe.json>… [--json]
+  cadrs-solidcraft stress <scripts.jsonl>… [--jobs <n>] [--timeout <s>] [--only <id,…>]
+                          [--results <out.jsonl>] [--baseline <results.jsonl>]
 
 import  translate each recipe into a cadrs document, saved in the store
         (--data-dir, default: the app's; --user, default: $USER)
 check   build each recipe and compare it with the expected.json beside it;
         --json prints the same as JSON instead of a table
+stress  run the Dutchman stress corpus's command scripts (scripts/batch-NN.jsonl), a
+        process per item (--jobs at a time, --timeout seconds each, default 120);
+        --results writes a results file in the corpus's format, --baseline compares
+        with SolidCraft's outcomes in one of the corpus's results files
 ";
 
 fn main() -> ExitCode {
@@ -43,6 +56,8 @@ fn main() -> ExitCode {
     match cmd.as_str() {
         "import" => import(&args[1..]),
         "check" => check(&args[1..]),
+        "stress" => stress_run::stress(&args[1..], USAGE),
+        "stress-item" => stress_run::item(&args[1..]),
         "-h" | "--help" | "help" => {
             print!("{USAGE}");
             ExitCode::SUCCESS

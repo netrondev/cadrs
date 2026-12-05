@@ -3395,6 +3395,7 @@ cam-machine-name-taken = { $name } is een ingebouwde machine: geef de uwe een an
 cam-no-machine-folder = Geen plek om machines te bewaren
 cam-couldnt-read-file = Kan { $path } niet lezen: { $error }
 cam-imported-tools = { $count } nieuwe gereedschappen geïmporteerd
+cam-fusion-tools-skipped = { $count } Fusion-gereedschappen zijn overgeslagen: { $names }
 
 ## crates/cadrs_app_cam/src/dialogs/toolpath_fields.rs
 cam-tool-axis = Gereedschapsas
@@ -4229,6 +4230,7 @@ pcb-import-choose-files = Bestanden kiezen
 pcb-import-no-file = Geen bestand gekozen
 pcb-import-hint = Kies een IDF-printplaatbestand (.emn) en het bibliotheekbestand ervan (.emp).
 pcb-import-hint-kicad = Kies een IDF-printplaatbestand (.emn) en het bibliotheekbestand ervan (.emp), of een KiCad-project (.kicad_pro).
+pcb-import-hint-ecad = Kies een IDF-printplaatbestand (.emn) en het bibliotheekbestand ervan (.emp), een KiCad-project (.kicad_pro), een Altium-printplaat (.PcbDoc) of een Gerber-jobbestand (.gbrjob).
 pcb-import-picker-title = ECAD-bestanden kiezen
 pcb-import-choose-first = Kies eerst het printplaatbestand (.emn) en het bibliotheekbestand (.emp).
 pcb-import-failed = Kan niet importeren: { $errors }

@@ -49,6 +49,9 @@ use cadrs_sketch::{
 
 use crate::geom::{V3, add, cross, dot, norm, scale, sub, unit, v2, v3};
 
+mod script;
+pub use script::SCRIPT_COMMANDS;
+
 /// Why a recipe wasn't built: an operation (or an option of one) not translated yet, or cadrs
 /// failed on the operation.
 pub enum Stop {
@@ -498,6 +501,22 @@ impl Recipe {
                     )
                 }
                 "point" => (SketchOp::AddPoint { pos: map(pt(e)?) }, false),
+                // A command script's spline, through points in the sketch.
+                "spline" => (
+                    SketchOp::AddSpline {
+                        points: e["points"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|q| pt(q).map(map))
+                            .collect::<R<_>>()?,
+                        periodic: e["periodic"].as_bool().unwrap_or(false),
+                        start_tangent: None,
+                        end_tangent: None,
+                        construction,
+                    },
+                    false,
+                ),
                 other => return unsupported(format!("sketch entity `{other}`")),
             };
             let before = self.geometry(id);
@@ -905,7 +924,7 @@ impl Recipe {
         let best = parts
             .iter()
             .flat_map(|part| part.solid.edges.iter().map(move |e| (part, e)))
-            .map(|(part, e)| (e.distance(p), part, e))
+            .map(|(part, e)| (edge_distance(e, p), part, e))
             .min_by(|a, b| a.0.total_cmp(&b.0));
         match best {
             Some((d, part, e)) if d < 1e-2 => Ok(EdgeRef {
@@ -2524,5 +2543,21 @@ impl Recipe {
     /// Notes on the translation, where cadrs and the recipe differ.
     pub fn notes(&self) -> &[String] {
         &self.notes
+    }
+}
+
+/// The distance from `p` to an edge: to its exact circle where it has one and `p` is near its
+/// drawn points, as a large circle's chords pass further from it than a pick allows.
+fn edge_distance(e: &cadrs_core::solid::SolidEdge, p: V3) -> f64 {
+    let drawn = e.distance(p);
+    match e.circle {
+        Some(c) if drawn < 0.05 * c.radius => {
+            let n = unit(c.normal);
+            let d = sub(p, c.center);
+            let h = dot(d, n);
+            let rho = norm(sub(d, scale(n, h)));
+            (rho - c.radius).hypot(h).min(drawn)
+        }
+        _ => drawn,
     }
 }

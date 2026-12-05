@@ -22,6 +22,7 @@ mod geom;
 pub mod import;
 pub mod oracle;
 mod recipe;
+pub mod stress;
 
 use serde_json::Value;
 
@@ -30,7 +31,7 @@ pub use oracle::{
     ABS_FRAC, Check, MESH_TOL, Measured, Outcome, Pick, REL_TOL, add_target_values,
     compare_features, measure, run_recipe_case,
 };
-pub use recipe::{Recipe, Stop};
+pub use recipe::{Recipe, SCRIPT_COMMANDS, Stop};
 
 /// The recipe feature operations the translation handles (`recipe::Recipe::feature`'s arms).
 ///
