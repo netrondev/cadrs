@@ -14,3 +14,9 @@ and after switching back) and `inside search-tools toolbar-tab-row` (labels); th
 in `cadrs_app::script`. Before and after: `issues/537/fix/`.
 
 No screenshots: the session that did this had no GPU.
+
+`scenarios/gestures_assembly.ron` places a part by a tap and drags it by a finger, and checks
+where it lands to a micron. Those places are whole pixels of the view, and the view is a row
+taller now that an Assembly's toolbar (buttons only) has no row over it, so they moved by part
+of a pixel (0.25 mm): the part still lands under the tap, goes 20 mm with the finger, and the
+view still turns to 58°. Its numbers are the new ones.
