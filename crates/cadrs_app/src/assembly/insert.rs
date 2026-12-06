@@ -208,10 +208,10 @@ pub fn open_insert_dialog(world: &mut World) {
     if world.contains_resource::<InsertSession>() {
         return;
     }
-    let Some(doc) = world.get_resource::<ActiveDocument>() else {
+    let Some(element) = super::begin_assembling(world) else {
         return;
     };
-    let Some(element) = super::active_assembly(doc) else {
+    let Some(doc) = world.get_resource::<ActiveDocument>() else {
         return;
     };
     let mark = doc.history.undo_len();
@@ -251,6 +251,7 @@ fn dialog(t: &Theme, doc_name: String) -> impl Bundle {
     let tf = t.clone();
     (
         InsertDialog,
+        super::AssemblyDialog,
         DespawnOnExit(AppState::Document),
         FeatureDialog::new("insert-dialog")
             .title(tr("asm-insert-title"))
@@ -636,7 +637,13 @@ fn tree_items(
         .doc
         .elements
         .iter()
-        .filter(|e| e.assembly_model().is_none() && e.pcb().is_none())
+        // (A studio with instances has parts of its own to place singly too; the studio
+        // being worked on can't hold an instance of its own.)
+        .filter(|e| {
+            (e.assembly_model().is_none() || e.has_own_parts())
+                && e.pcb().is_none()
+                && doc.active != Some(e.id)
+        })
         .map(|el| (el.id, el.name.clone(), el))
         .collect();
     for (source, label, el) in rows {

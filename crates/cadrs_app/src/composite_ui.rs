@@ -35,7 +35,7 @@ use bevy::text::EditableText;
 use cadrs_core::assembly::context::is_context;
 use cadrs_core::commands::{AddFeature, ReplaceFeature};
 use cadrs_core::transform::CompositeFeature;
-use cadrs_core::{ElementId, ElementKind, Feature, FeatureId, FeatureKind, PartId};
+use cadrs_core::{ElementId, Feature, FeatureId, FeatureKind, PartId};
 use cadrs_ui::ShortcutKey;
 use cadrs_ui::i18n::tr;
 use cadrs_ui::prelude::*;
@@ -224,11 +224,7 @@ fn begin_with(world: &mut World, base_name: &str, make: fn(Vec<PartId>) -> Featu
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
-    let Some(element) = doc
-        .active_element()
-        .filter(|e| matches!(e.kind, ElementKind::PartStudio { .. }))
-        .map(|e| e.id)
-    else {
+    let Some(element) = doc.active_element().filter(|e| e.is_studio()).map(|e| e.id) else {
         return;
     };
     let feature = FeatureId::new();

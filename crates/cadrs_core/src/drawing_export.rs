@@ -89,7 +89,7 @@ pub fn drawing_context(
 /// The studio state view `v` of `d` shows: the drawing's snapshot, else the workspace.
 pub fn shown_state(doc: &Document, d: &Drawing, v: &View) -> Option<StudioState> {
     if let Some(src) = d.source(v.reference.element) {
-        return StudioState::parse(&src.snapshot);
+        return crate::drawing_assembly::studio_in(&src.snapshot, ElementId(v.reference.element));
     }
     let el = doc.element(ElementId(v.reference.element))?;
     matches!(el.kind, ElementKind::PartStudio { .. })
@@ -100,7 +100,7 @@ pub fn shown_state(doc: &Document, d: &Drawing, v: &View) -> Option<StudioState>
 /// Projects view `v` of `d` (waits).
 pub fn view_geometry(doc: &Document, d: &Drawing, v: &View) -> Result<Arc<ViewGeometry>, String> {
     // An assembly view (P3C.5): the drawing's state of the assembly, else the workspace's.
-    if crate::drawing_assembly::is_assembly(doc, ElementId(v.reference.element)) {
+    if crate::drawing_assembly::view_is_assembly(doc, Some(d), &v.reference) {
         use crate::drawing_assembly::{AssemblyState, project};
         let state = match d.source(v.reference.element) {
             Some(s) => AssemblyState::parse(&s.snapshot),

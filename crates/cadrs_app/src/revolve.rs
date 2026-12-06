@@ -24,7 +24,7 @@ use cadrs_core::commands::{AddRevolve, SetRevolve};
 use cadrs_core::document::{
     AxisRef, BooleanOp, EdgeRef, EndType, FaceRef, RevolveType, UpTo, VertexRef,
 };
-use cadrs_core::{ElementKind, FeatureId, RegionRef, RevolveFeature};
+use cadrs_core::{FeatureId, RegionRef, RevolveFeature};
 use cadrs_sketch::units::Quantity;
 use cadrs_ui::i18n::{tr, tr_with};
 
@@ -84,11 +84,7 @@ pub fn begin_revolve(world: &mut World) {
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
-    let Some(element) = doc
-        .active_element()
-        .filter(|e| matches!(e.kind, ElementKind::PartStudio { .. }))
-        .map(|e| e.id)
-    else {
+    let Some(element) = doc.active_element().filter(|e| e.is_studio()).map(|e| e.id) else {
         return;
     };
     let feature = FeatureId::new();

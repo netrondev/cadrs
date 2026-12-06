@@ -484,10 +484,12 @@ fn start_update_of(world: &mut World, only: Option<uuid::Uuid>) {
             // (a view on a sheet not shown since the drawing was opened).
             let old = match cache.geometry(&v) {
                 Some(g) => Old::Known(Some(g)),
-                None => match d
-                    .source(v.reference.element)
-                    .and_then(|s| StudioState::parse(&s.snapshot))
-                {
+                None => match d.source(v.reference.element).and_then(|s| {
+                    cadrs_core::drawing_assembly::studio_in(
+                        &s.snapshot,
+                        cadrs_core::ElementId(v.reference.element),
+                    )
+                }) {
                     Some(st) => Old::Pending(cadrs_core::views::request(
                         st.features.clone(),
                         ViewCache::request(&st, &v),

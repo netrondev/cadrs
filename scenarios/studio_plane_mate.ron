@@ -1,0 +1,30 @@
+// A plane as a mate's reference (#434; `configured-plate`'s Assembly 2): every studio lists the
+// default planes, and one picked in a mate dialog is a connector on the Origin along it.
+// 01 Fastened: the Thin plate's top face, then Front in the list: the field reads "Front"
+//    (Top is the Origin's own frame, and reads "Origin").
+// 02 ✓: Fastened 1, the plate's top face on the Front plane.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("configured-plate"),
+        Click(ui("tab-assembly-2")),
+        Key("F"),
+        Wait(5),
+        ExpectValue("instances", 2.0),
+        Click(ui("mate-fastened")),
+        WaitFor("mate-dialog"),
+        Hover(xyz(5, 5, 10)),
+        Wait(3),
+        Click(xyz(5, 5, 10)),
+        Click(ui("feature-front")),
+        Wait(5),
+        ExpectText("mate-dialog", "Front"),
+        Screenshot("01-plane-picked"),
+        Click(ui("mate-dialog-accept")),
+        Wait(10),
+        ExpectValue("mates", 1.0),
+        ExpectNear("cy Part 1 <1>", 5.0, 0.01),
+        Screenshot("02-fastened-to-front"),
+    ],
+)

@@ -241,3 +241,61 @@ peer still answers it.
 - ☐ Drive more values from a drawing: hole and fillet/chamfer sizes, revolve angles, Symmetric
   and second-end extrudes. **M**
 - ☐ A part number generator (#495). **M**
+
+## 11. One studio, node-based (2026-12-05)
+
+Part Studios and assemblies are one kind of tab; the node graph is the model, the list on the
+left its flat reading.
+
+- ✔ One studio holds features, instances and mates (an Assembly tab of an earlier document opens
+  as a studio without features, and takes features when the first is added: every feature tool
+  starts in it). One left panel
+  (Nodes, Instances, Mate Features, Parts), one toolbar with an Assembly tab.
+- ✔ Configurations of assembly content (#490): an input suppresses an instance or a mate, drives
+  a mate's offset or angle, and picks an instance's configuration.
+  The Configuration panel opens in every studio, and an instance's or a mate's menu has
+  Configure ▸ for its columns.
+- ✔ Node view of a studio's instances and mates: an instance is one Studio node whose sockets are
+  its source's configuration inputs, opened into a box of the source's nodes; mates are nodes.
+- ✔ Mates to the parts a studio's own features build (they are ground), and default planes as
+  mate references (#434). The assembly tools open on any studio, before it places anything.
+- ✔ A parent's instance of a studio takes every part the studio builds with what it places.
+- ✔ Earlier documents open unchanged (a studio with no feature that places something is an
+  Assembly tab in the file, as before: one that takes a feature and loses it again is one
+  again; where its nodes are in the node view is kept either way). A document with the new content (a Part
+  Studio that places instances, or one placed whole) is written as version 6, which an earlier
+  cadrs refuses; one without it stays version 5 and opens everywhere.
+- ✔ While a feature is made (a sketch, any feature's dialog) in a studio that builds parts and
+  places instances, the pointer and the keys are the feature's: no instance is dragged or boxed.
+- ✔ Thumbnails, tab previews, exports, BOMs, drawings and MCP take a studio's own parts with its
+  instances.
+- ☐ Features that cut or drill a placed instance (#376). Today a feature acts on the studio's own
+  parts only. Design: a feature's scope names an instance, the cut is made in the instance's
+  frame and kept as that instance's override of its source part. **L**
+- ☐ Sketch and construction planes (not only the three default ones) as mate references. **S**
+- ✔ A Studio node opened is the source studio's network, small: its inputs on the left, its
+  features, instances and mates along their wires, and its parts as the last node.
+- ☐ Editing an opened Studio node's nodes in place (edits are made in the source studio's
+  tab). **M**
+- ☐ One list for parts and instances with folders across both (today the pane shows the parts,
+  then the instances with their folders, menus and drag). **M**
+- ✔ The Insert dialog's configuration panel and the MCP's `insert_instance` give a studio
+  placed whole its configuration. (The ghost shows the active one until it is placed.)
+- ☐ Switching branches in the node graph changes the list (the list follows the configuration
+  shown today; a graph has no branches to pick yet). **M**
+- ☐ In a studio with parts and instances, Simulation bonds and a board edited in context still
+  read it as an assembly only. **S**
+- ☐ A command that changes what a mate reads solves the studio's mates before it returns, so
+  it waits for the parts' rebuilds (undo and redo too). Solve in the background. **M**
+- ☐ N, P and Delete on a feature are the Part Studio's keys only while a studio is worked as
+  one; the default planes hide while it is worked as an assembly. **S**
+- ☐ What a studio builds is remembered by its element alone, for the whole process: two
+  documents open on the same element ask for each other's rebuilds, and an export, a BOM or a
+  drawing source made before a placed studio was first built has none of its own parts. **M**
+- ☐ "Suppressed" and "Configuration" in a column's name are English in every language. **S**
+- ☐ A wire whose name nothing defines is kept and does nothing; refuse it, or show it as an
+  error on the node. **S**
+- ☐ A shared session has no version check: an earlier cadrs in it drops the studio content it
+  doesn't know. **S**
+- ☐ New documents still offer "Create Assembly"; it makes a studio without features. Decide
+  whether the menu keeps both names. **S**

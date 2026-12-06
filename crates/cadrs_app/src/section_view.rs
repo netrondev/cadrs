@@ -1708,15 +1708,35 @@ fn compute_caps(
             return;
         };
         let features = features.to_vec();
-        cut_parts
+        let mut items: Vec<SectionItem> = cut_parts
             .iter()
+            .filter(|p| !cache.is_instance_part(**p))
             .map(|p| SectionItem {
                 view_part: *p,
                 features: features.clone(),
                 part: *p,
                 pose: cadrs_core::assembly::Pose::IDENTITY,
             })
-            .collect()
+            .collect();
+        // The instances a studio places among its own parts are cut where they are placed.
+        if cache.instances.is_some()
+            && let Some(asm) = doc.active_element().and_then(|e| e.assembly_model())
+        {
+            items.extend(
+                cadrs_core::assembly::interference::items(&doc.doc, asm)
+                    .into_iter()
+                    .filter(|it| {
+                        cache.is_instance_part(it.view_part) && cut_parts.contains(&it.view_part)
+                    })
+                    .map(|it| SectionItem {
+                        view_part: it.view_part,
+                        features: it.features,
+                        part: it.part,
+                        pose: it.pose,
+                    }),
+            );
+        }
+        items
     };
     let (i, key) = missing[0];
     let (o, n) = cut.planes()[i];

@@ -1,0 +1,49 @@
+// A mate between a placed part and the studio's own part (`bench`): while an assembly tool is
+// open the Bench is worked as an assembly, its base (its own part) pickable as ground.
+// 01 Heavy shown (the spare plate is back).
+// 02 Fastened: the spare's top face, then the base's top face.
+// 03 ✓: Fastened 2, the spare on the base (the base is ground: it stays). One undo step.
+// 04 The spare's row selected in the Instances list: its Suppress in its menu.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("bench"),
+        Click(ui("tab-bench")),
+        Click(ui("feature-node-view")),
+        WaitFor("node-config-Variant-show-2"),
+        Click(ui("node-config-Variant-show-2")),
+        Wait(10),
+        Click(ui("feature-node-view")),
+        Key("F"),
+        Wait(5),
+        ExpectValue("parts", 3.0),
+        ExpectValue("mates", 1.0),
+        Screenshot("01-heavy"),
+        Click(ui("mate-fastened")),
+        WaitFor("mate-dialog"),
+        Hover(xyz(25, 15, 70)),
+        Wait(3),
+        Click(xyz(25, 15, 70)),
+        Hover(xyz(92, 56, 5)),
+        Wait(3),
+        Click(xyz(92, 56, 5)),
+        Wait(5),
+        Screenshot("02-fastened-picks"),
+        Click(ui("mate-dialog-accept")),
+        Wait(10),
+        ExpectValue("dialogs-open", 0.0),
+        ExpectValue("mates", 2.0),
+        ExpectValue("instances", 2.0),
+        ExpectText("feature-tree", "Fastened 2"),
+        ExpectNear("cz Part 1 <2>", 0.0, 0.01),
+        Screenshot("03-fastened"),
+        Key("Ctrl+Z"),
+        Wait(5),
+        ExpectValue("mates", 1.0),
+        Key("Ctrl+Y"),
+        Wait(5),
+        ExpectValue("mates", 2.0),
+        ExpectValue("features", 2.0),
+    ],
+)

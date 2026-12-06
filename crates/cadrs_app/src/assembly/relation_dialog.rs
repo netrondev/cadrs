@@ -176,7 +176,7 @@ pub fn open(world: &mut World, t: RelationType) {
     let Some(element) = super::active_assembly(doc) else {
         return;
     };
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = super::active_model(doc) else {
         return;
     };
     let name = next_name(&model.mates, t.label());
@@ -244,10 +244,7 @@ fn follow_mate_selection(
     let Some(picked) = selection.0 else { return };
     // The pick is taken: the row doesn't stay selected behind the dialog.
     selection.0 = None;
-    let Some(model) = doc
-        .as_ref()
-        .and_then(|d| d.active_element()?.assembly_model())
-    else {
+    let Some(model) = doc.as_ref().and_then(|d| super::active_model(d)) else {
         return;
     };
     let Some(f) = model.mate(picked) else { return };
@@ -417,7 +414,7 @@ pub fn accept(world: &mut World) {
     };
     let doc_model = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| d.active_element()?.assembly_model().cloned())
+        .and_then(|d| super::active_model(d).cloned())
         .unwrap_or_default();
     s.relation = ordered(s.relation.clone(), &doc_model);
     if relation::check(&s.relation, &doc_model.mates).is_some() {
@@ -515,6 +512,7 @@ fn relation_dialog(
     let active = items.len() < t.mate_count();
     (
         RelationDialog,
+        super::AssemblyDialog,
         Layout(t, message.is_some()),
         DespawnOnExit(AppState::Document),
         FeatureDialog::new("relation-dialog")
@@ -673,7 +671,7 @@ fn sync_relation_dialog(
         return;
     };
     let Some(doc) = doc else { return };
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = super::active_model(&doc) else {
         return;
     };
     let items: Vec<String> = s

@@ -1,0 +1,75 @@
+// One studio (`bench`, `cadrs_core::samples::with_hole::bench_in`): the Part Studio "Bench" has
+// its own part (a base), the plate of Part Studio 1 placed twice, a Fastened mate and a
+// Variant List (Light, Heavy).
+// 01 The Bench: one list on the left (features, then Mate features), its parts and its
+//    instances under it; the base and the fastened plate in the view (Light suppresses the
+//    spare).
+// 02 The node view: the features' nodes, a Studio node per instance, the mate's node the
+//    plate and the base are wired into, and the Parts node listing the base and both plates.
+// 03 Part 1 <1>'s node opened: the box of the plate studio's own network (its Size input, its
+//    features along their wires, its Parts).
+// 04 Heavy shown: the spare is back and the fastened plate is Thick.
+// 05 The Variant's "Part_2_Suppressed" output dragged onto the mate's Enabled socket: the mate
+//    is enabled while the spare is suppressed (suppressed in Heavy, back in Light). Undo twice:
+//    the mate is its own again.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("bench"),
+        Click(ui("tab-bench")),
+        Key("F"),
+        Wait(5),
+        ExpectValue("features", 2.0),
+        ExpectValue("instances", 2.0),
+        ExpectValue("instances-suppressed", 1.0),
+        ExpectValue("mates", 1.0),
+        ExpectValue("parts", 2.0),
+        ExpectValue("errors", 0.0),
+        ExpectNear("volume", 51989.381, 0.01),
+        ExpectText("feature-tree", "Extrude 1"),
+        ExpectText("feature-tree", "Fastened 1"),
+        ExpectText("own-parts", "Part 1"),
+        ExpectText("instances-scroll-frame", "Part 1 <2>"),
+        ExpectText("instances-scroll-frame", "Instances (2)"),
+        Screenshot("01-bench"),
+        Click(ui("feature-node-view")),
+        WaitFor("node-canvas"),
+        WaitFor("node-instance-0"),
+        WaitFor("node-mate-0"),
+        Wait(40),
+        ExpectValue("graph-nodes", 7.0),
+        ExpectText("node-instance-0", "Size"),
+        ExpectText("node-mate-0", "Part 1 <1>"),
+        ExpectText("node-parts", "Part 1 <2>"),
+        Screenshot("02-node-view"),
+        Click(ui("node-instance-0-expand")),
+        WaitFor("node-instance-0-box"),
+        ExpectText("node-instance-0-box", "Extrude 2"),
+        ExpectText("node-instance-0-network", "Size"),
+        ExpectText("node-instance-0-network", "Parts"),
+        WaitFor("node-instance-0-wire-0-0"),
+        Screenshot("03-studio-node-open"),
+        Click(ui("node-config-Variant-show-2")),
+        Wait(10),
+        ExpectValue("instances-suppressed", 0.0),
+        ExpectValue("parts", 3.0),
+        ExpectNear("volume", 97978.761, 0.01),
+        Screenshot("04-heavy"),
+        ExpectValue("graph-wires", 7.0),
+        Drag(ui("node-output-Part_2_Suppressed-out"), ui("node-mate-0-bypass")),
+        Wait(10),
+        ExpectValue("graph-wires", 8.0),
+        ExpectValue("mates-suppressed", 1.0),
+        Click(ui("node-config-Variant-show-1")),
+        Wait(10),
+        ExpectValue("instances-suppressed", 1.0),
+        ExpectValue("mates-suppressed", 0.0),
+        Screenshot("05-mate-wired"),
+        Key("Ctrl+Z"),
+        Key("Ctrl+Z"),
+        Wait(10),
+        ExpectValue("graph-wires", 7.0),
+        ExpectValue("mates-suppressed", 0.0),
+    ],
+)

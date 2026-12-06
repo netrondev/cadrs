@@ -39,6 +39,8 @@
 //!   features) are read as they are and converted on load ([`migrate`]): each column named
 //!   after its parameter, the parameter reading `#name`.
 
+pub mod assembly_targets;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadrs_sketch::units::{Quantity, Units, VarValue};
@@ -690,7 +692,7 @@ pub struct ConfiguredParam {
 impl ConfiguredParam {
     /// Whether it defines a variable (every column but a property's, once named).
     pub fn binds(&self) -> bool {
-        !self.name.is_empty() && !matches!(self.target, ParamTarget::Property { .. })
+        !self.name.is_empty() && !self.target.is_text()
     }
 
     /// What its values are, where it says without the features: a Free column's kind, a
@@ -698,8 +700,11 @@ impl ConfiguredParam {
     pub fn kind_hint(&self) -> Option<ColumnKind> {
         match &self.target {
             ParamTarget::Free { kind } => Some(*kind),
-            ParamTarget::Suppressed { .. } => Some(ColumnKind::Boolean),
+            ParamTarget::Suppressed { .. }
+            | ParamTarget::InstanceSuppressed { .. }
+            | ParamTarget::MateSuppressed { .. } => Some(ColumnKind::Boolean),
             ParamTarget::Property { .. } => Some(ColumnKind::Text),
+            ParamTarget::InstanceInput { kind, .. } => Some(*kind),
             _ => None,
         }
     }
@@ -778,6 +783,22 @@ pub enum ParamTarget {
     /// No parameter: a variable of its own, read wherever an expression names it (a column
     /// added in the node view and wired to fields there).
     Free { kind: ColumnKind },
+    /// Whether an instance is suppressed ([`assembly_targets`]).
+    InstanceSuppressed { instance: InstanceId },
+    /// Whether a mate feature is suppressed.
+    MateSuppressed { mate: crate::assembly::mate::MateId },
+    /// A field of a mate's offset.
+    MateValue {
+        mate: crate::assembly::mate::MateId,
+        slot: crate::assembly::mate::OffsetSlot,
+    },
+    /// An input of the configuration of the studio an instance comes from; `kind` is what the
+    /// input takes (text for a List: its rows' names).
+    InstanceInput {
+        instance: InstanceId,
+        input: ConfigInputId,
+        kind: ColumnKind,
+    },
 }
 
 impl ParamTarget {
@@ -788,7 +809,7 @@ impl ParamTarget {
             | ParamTarget::Dimension { feature, .. }
             | ParamTarget::Variable { feature }
             | ParamTarget::Suppressed { feature } => Some(*feature),
-            ParamTarget::Property { .. } | ParamTarget::Free { .. } => None,
+            _ => None,
         }
     }
 
@@ -805,6 +826,15 @@ impl ParamTarget {
         }
         if let ParamTarget::Free { kind } = self {
             return format!("{kind:?}");
+        }
+        // (An instance's or a mate's is named with its studio: [`label_in`].)
+        if self.of_assembly() {
+            return match self {
+                ParamTarget::MateValue { .. } => "Offset",
+                ParamTarget::InstanceInput { .. } => "Configuration",
+                _ => "Suppressed",
+            }
+            .into();
         }
         let f = features.iter().find(|f| Some(f.id) == self.feature());
         let name = f.map_or("(deleted)", |f| f.name.as_str());
@@ -832,12 +862,15 @@ impl ParamTarget {
             }
             ParamTarget::Variable { .. } => format!("{name} · Value"),
             ParamTarget::Suppressed { .. } => format!("{name} · Suppressed"),
-            ParamTarget::Property { .. } | ParamTarget::Free { .. } => unreachable!(),
+            _ => unreachable!(),
         }
     }
 
     /// What its values measure (none for suppression, a property or a Free column).
     pub fn quantity(&self, features: &[Feature]) -> Option<Quantity> {
+        if self.of_assembly() {
+            return assembly_targets::quantity(self);
+        }
         let f = features.iter().find(|f| Some(f.id) == self.feature())?;
         match self {
             ParamTarget::Field {
@@ -862,7 +895,14 @@ impl ParamTarget {
 
     /// Whether its cells are text (a property's).
     pub fn is_text(&self) -> bool {
-        matches!(self, ParamTarget::Property { .. })
+        matches!(
+            self,
+            ParamTarget::Property { .. }
+                | ParamTarget::InstanceInput {
+                    kind: ColumnKind::Text,
+                    ..
+                }
+        )
     }
 }
 
@@ -1014,8 +1054,32 @@ pub fn current(
             _ => return None,
         },
         ParamTarget::Suppressed { feature } => CellValue::Bool(suppressed.contains(feature)),
-        ParamTarget::Property { .. } | ParamTarget::Free { .. } => return None,
+        _ => return None,
     })
+}
+
+/// [`current`] of any parameter of the studio `el`: a feature's, a part's property, an
+/// instance's or a mate's.
+pub fn current_in(target: &ParamTarget, doc: &Document, el: &Element) -> Option<CellValue> {
+    if target.of_assembly() {
+        return assembly_targets::current(
+            target,
+            &assembly_targets::configurations(doc),
+            &el.assembly,
+        );
+    }
+    current(target, el.features(), el.suppressed(), el.part_props())
+}
+
+/// [`ParamTarget::label`] of any parameter of the studio `el`.
+pub fn label_in(
+    target: &ParamTarget,
+    doc: &Document,
+    el: &Element,
+    part_name: &dyn Fn(PartId) -> String,
+) -> String {
+    assembly_targets::label(target, doc, el)
+        .unwrap_or_else(|| target.label(el.features(), &doc.properties, part_name))
 }
 
 /// A value as a cell's text, as it would be typed: "16 mm", "4.618802153517006 mm", "30 deg",
@@ -1068,7 +1132,7 @@ fn is_bound(target: &ParamTarget, name: &str, features: &[Feature]) -> bool {
             matches!(&f.kind, FeatureKind::Variable(v) if v.expr.trim() == r)
         }
         ParamTarget::Suppressed { .. } => f.suppress_by.as_ref() == Some(&suppression(name)),
-        ParamTarget::Property { .. } | ParamTarget::Free { .. } => true,
+        _ => true,
     }
 }
 
@@ -1107,7 +1171,7 @@ fn bind(
             f.suppress_by = Some(suppression(name));
             suppressed.retain(|x| x != feature);
         }
-        ParamTarget::Property { .. } | ParamTarget::Free { .. } => {}
+        _ => {}
     }
 }
 
@@ -1307,18 +1371,53 @@ pub fn activate(
     let el = doc
         .element_mut(element)
         .ok_or(CommandError::ElementNotFound(element))?;
+    if !el.is_studio() {
+        return Err(CommandError::Invalid("configurations need a studio".into()));
+    }
     let values = el.configuration.complete(values);
     el.configuration.active = values.clone();
     let cfg = el.configuration.clone();
-    let ElementKind::PartStudio { parts, .. } = &mut el.kind else {
-        return Err(CommandError::Invalid(
-            "configurations need a Part Studio".into(),
-        ));
-    };
-    apply_properties(&cfg, &values, parts);
-    parts.retain(|p| !p.is_default());
+    if let ElementKind::PartStudio { parts, .. } = &mut el.kind {
+        apply_properties(&cfg, &values, parts);
+        parts.retain(|p| !p.is_default());
+    }
     crate::commands::refresh_studio(doc, element);
+    refresh_assembly(doc, element, true);
     Ok(())
+}
+
+/// Brings a studio's instances and mates up to its variables ([`assembly_targets::refresh`];
+/// `text`: its text columns' cells too, for the configuration it shows), and solves its mates
+/// again when something changed.
+pub fn refresh_assembly(doc: &mut Document, element: ElementId, text: bool) -> bool {
+    let Some(el) = doc.element(element) else {
+        return false;
+    };
+    if el.assembly.is_empty() || !el.is_studio() {
+        return false;
+    }
+    let units = doc.units;
+    let base = el.mate_variable_base(&units);
+    let (cfg, active) = (el.configuration.clone(), el.configuration.active.clone());
+    let mut asm = el.assembly.clone();
+    let mut changed = false;
+    {
+        let child_of = assembly_targets::configurations(doc);
+        if text {
+            changed |= assembly_targets::apply_text(&cfg, &active, &child_of, &mut asm, &units);
+        }
+        changed |= assembly_targets::refresh(&base, &child_of, &mut asm, &units);
+    }
+    if !changed {
+        return false;
+    }
+    if let Some(el) = doc.element_mut(element) {
+        el.assembly = asm;
+    }
+    // The instances name their copies before the mates are solved on them.
+    refresh_copies(doc);
+    crate::assembly::resolve_after_update(doc, element);
+    true
 }
 
 /// After a command ([`crate::command::History::execute`]), in every configured Part Studio: a
@@ -1329,8 +1428,33 @@ pub fn activate(
 /// anything changed (the studios refreshed then).
 pub fn after_command(doc: &mut Document) -> bool {
     migrate(doc);
+    for el in &mut doc.elements {
+        el.settle();
+    }
     let units = doc.units;
     let mut refresh = Vec::new();
+    // The configurations the instances' inputs are of (only where one is configured).
+    let children: Vec<(ElementId, Configuration)> = if doc.elements.iter().any(|e| {
+        e.configuration.inputs.iter().any(|i| {
+            i.params
+                .iter()
+                .any(|p| matches!(p.target, ParamTarget::InstanceInput { .. }))
+        })
+    }) {
+        doc.elements
+            .iter()
+            .filter(|e| !e.configuration.is_empty())
+            .map(|e| (e.id, e.configuration.clone()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let child_of = |id: ElementId| {
+        children
+            .iter()
+            .find(|(e, _)| *e == id)
+            .map(|(_, c)| c.clone())
+    };
     for el in &mut doc.elements {
         if el.configuration.is_empty() {
             continue;
@@ -1338,6 +1462,49 @@ pub fn after_command(doc: &mut Document) -> bool {
         let active = el.configuration.active.clone();
         let mut cfg = std::mem::take(&mut el.configuration);
         let mut changed = false;
+        // Its instances' and mates' parameters: as the features' below.
+        if cfg
+            .inputs
+            .iter()
+            .any(|i| i.params.iter().any(|p| p.target.of_assembly()))
+        {
+            let asm = &mut el.assembly;
+            for input in &mut cfg.inputs {
+                let row = input.row_of(active.get(input.id));
+                let before = input.params.len();
+                input
+                    .params
+                    .retain(|p| assembly_targets::exists(&p.target, asm));
+                changed |= input.params.len() != before;
+                for p in input.params.iter_mut().filter(|p| p.target.of_assembly()) {
+                    let now = assembly_targets::current(&p.target, &child_of, asm);
+                    if p.target.is_text() {
+                        if let Some(now) = now
+                            && let Some(cell) = p.values.get_mut(row)
+                            && *cell != now
+                        {
+                            *cell = now;
+                            changed = true;
+                        }
+                        continue;
+                    }
+                    if !p.binds() || assembly_targets::is_bound(&p.target, &p.name, asm) {
+                        continue;
+                    }
+                    if let Some(now) = now
+                        && let Some(cell) = p.values.get_mut(row)
+                    {
+                        let q = p.target.quantity(&[]);
+                        let now = normalize(&now, q, &units);
+                        if !same_value(cell, &now, q, &units) {
+                            *cell = now;
+                        }
+                    }
+                    assembly_targets::bind(&p.target, &p.name, asm);
+                    changed = true;
+                }
+            }
+        }
         if let ElementKind::PartStudio {
             features,
             suppressed,
@@ -1354,6 +1521,9 @@ pub fn after_command(doc: &mut Document) -> bool {
                 });
                 changed |= input.params.len() != before;
                 for p in &mut input.params {
+                    if p.target.of_assembly() {
+                        continue;
+                    }
                     if let ParamTarget::Property { .. } = p.target {
                         if let Some(now) = current(&p.target, features, suppressed, parts)
                             && let Some(cell) = p.values.get_mut(row)
@@ -1402,7 +1572,36 @@ pub fn after_command(doc: &mut Document) -> bool {
     for id in &refresh {
         crate::commands::refresh_studio(doc, *id);
     }
-    !refresh.is_empty()
+    let read = refresh_reading(doc, &refresh);
+    !refresh.is_empty() || read
+}
+
+/// Makes the instances and mates that read variables follow whatever changed them (a Variable
+/// feature, a Variable Studio, the configuration; an undo or a redo of one), in the studios
+/// `also` and every studio with such a reader. True if one changed.
+pub fn refresh_reading(doc: &mut Document, also: &[ElementId]) -> bool {
+    let reading: Vec<ElementId> = doc
+        .elements
+        .iter()
+        .filter(|e| {
+            e.is_studio()
+                && (also.contains(&e.id)
+                    || e.assembly
+                        .instances
+                        .iter()
+                        .any(|i| i.suppress_by.is_some() || !i.configuration_exprs.is_empty())
+                    || e.assembly.mates.iter().any(|m| m.suppress_by.is_some())
+                    // (A Variable feature can be named by a mate's offset.)
+                    || (!e.features().is_empty()
+                        && e.assembly.mates.iter().any(|m| !m.exprs.is_empty())))
+        })
+        .map(|e| e.id)
+        .collect();
+    let mut changed = false;
+    for id in reading {
+        changed |= refresh_assembly(doc, id, false);
+    }
+    changed
 }
 
 /// Whether the feature a Suppressed column configures was suppressed from the list (in the
@@ -1504,6 +1703,15 @@ pub struct NodeLayout {
     pub parts_node: Option<[f32; 2]>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub collapsed: BTreeSet<FeatureId>,
+    /// Each instance's node's position.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub instances: BTreeMap<InstanceId, [f32; 2]>,
+    /// Each mate's node's position.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mates: BTreeMap<crate::assembly::mate::MateId, [f32; 2]>,
+    /// The instances whose nodes are open: the box of the nodes of the studio they come from.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub expanded: BTreeSet<InstanceId>,
 }
 
 impl NodeLayout {
@@ -1513,6 +1721,9 @@ impl NodeLayout {
             && self.inputs.is_empty()
             && self.parts_node.is_none()
             && self.collapsed.is_empty()
+            && self.instances.is_empty()
+            && self.mates.is_empty()
+            && self.expanded.is_empty()
     }
 }
 
@@ -1528,6 +1739,10 @@ pub fn taken_names(el: &Element) -> Vec<String> {
         })
         .collect();
     out.extend(el.studio_variables.iter().map(|v| v.name.clone()));
+    out.extend(el.assembly.mates.iter().filter_map(|f| match &f.kind {
+        crate::assembly::mate::MateKind::Variable(v) => Some(v.name.clone()),
+        _ => None,
+    }));
     out
 }
 
@@ -1610,6 +1825,18 @@ fn stamp(model: &str, values: &ConfigValues, units: &Units) -> u64 {
 
 /// `source` built in the configuration `values`, under `id`.
 pub fn generate(source: &Element, values: &ConfigValues, id: ElementId, units: &Units) -> Element {
+    generate_in(source, values, id, units, &|_| None)
+}
+
+/// [`generate`] with the configurations of the studios `source`'s instances come from
+/// (`child_of`), which its instances' inputs are set in.
+pub fn generate_in(
+    source: &Element,
+    values: &ConfigValues,
+    id: ElementId,
+    units: &Units,
+    child_of: &dyn Fn(ElementId) -> Option<Configuration>,
+) -> Element {
     let mut el = source.clone();
     el.id = id;
     el.contexts.clear();
@@ -1657,7 +1884,73 @@ pub fn generate(source: &Element, values: &ConfigValues, id: ElementId, units: &
         crate::variables::refresh(&base, features, suppressed, units);
         crate::parts::regenerate_now(&studio, features);
     }
+    if !el.assembly.is_empty() {
+        let base = el.mate_variable_base(units);
+        assembly_targets::apply_text(&cfg, &cfg.active, child_of, &mut el.assembly, units);
+        assembly_targets::refresh(&base, child_of, &mut el.assembly, units);
+        for i in el.assembly.instances.iter_mut() {
+            if i.own {
+                set_source_element(&mut i.source, id);
+            } else if let Some(c) = &i.configuration {
+                let copy = c.copy_id();
+                set_source_element(&mut i.source, copy);
+            }
+        }
+    }
     el
+}
+
+/// What a copy of `source` is generated from besides its values: its model, and the
+/// configurations its instances' inputs are set in.
+fn model_text_in(doc: &Document, source: &Element) -> String {
+    let mut text = model_text(source);
+    let reads_children = source
+        .assembly
+        .instances
+        .iter()
+        .any(|i| !i.configuration_exprs.is_empty())
+        || source.configuration.inputs.iter().any(|i| {
+            i.params
+                .iter()
+                .any(|p| matches!(p.target, ParamTarget::InstanceInput { .. }))
+        });
+    if reads_children {
+        let mut seen: Vec<ElementId> = Vec::new();
+        for i in source.assembly.instances.iter() {
+            let studio = assembly_targets::studio_of(i);
+            if seen.contains(&studio) {
+                continue;
+            }
+            seen.push(studio);
+            if let Some(e) = doc.elements.iter().find(|e| e.id == studio) {
+                text.push_str(&ron::to_string(&e.configuration.inputs).unwrap_or_default());
+            }
+        }
+    }
+    text
+}
+
+/// Solves the mates of the configured copy `id` where its configuration puts them.
+fn solve_copy(doc: &mut Document, id: ElementId) {
+    let Some(k) = doc.configured.iter().position(|c| c.element.id == id) else {
+        return;
+    };
+    if !doc.configured[k]
+        .element
+        .assembly
+        .mates
+        .iter()
+        .any(|f| f.mate().is_some() && !f.suppressed)
+    {
+        return;
+    }
+    // The solve writes placements to a tab: the copy stands in as one meanwhile.
+    let copy = doc.configured.remove(k);
+    doc.elements.push(copy.element.clone());
+    crate::assembly::resolve_after_update(doc, id);
+    let element = doc.elements.pop().unwrap_or_else(|| copy.element.clone());
+    doc.configured
+        .insert(k, ConfiguredStudio { element, ..copy });
 }
 
 /// The configured copy `element` is, if it is one: its studio and values.
@@ -1766,7 +2059,10 @@ pub fn refresh_copies(doc: &mut Document) {
         let Some(a) = el.assembly_model_mut() else {
             continue;
         };
-        for i in &mut a.instances {
+        if a.instances.iter().all(|i| i.configuration.is_none()) {
+            continue;
+        }
+        for i in a.instances.iter_mut() {
             let Some(c) = &i.configuration else {
                 continue;
             };
@@ -1778,42 +2074,68 @@ pub fn refresh_copies(doc: &mut Document) {
         }
     }
     let mut copies = std::mem::take(&mut doc.configured);
-    copies.retain(|c| wanted.iter().any(|(s, v)| *s == c.studio && *v == c.values));
     // Each studio's model once, however many configurations of it are used.
     let mut texts: Vec<(ElementId, String)> = Vec::new();
-    for (studio, values) in wanted {
+    let mut solve: Vec<ElementId> = Vec::new();
+    let child_of = assembly_targets::configurations(doc);
+    // (A copy's own instances want copies in turn, so the list grows as it is walked.)
+    let mut k = 0;
+    while k < wanted.len() {
+        let (studio, values) = wanted[k].clone();
+        k += 1;
         let Some(source) = doc.elements.iter().find(|e| e.id == studio) else {
             continue;
         };
-        if !matches!(source.kind, ElementKind::PartStudio { .. }) {
+        if !source.is_studio() {
             continue;
         }
         if !texts.iter().any(|(s, _)| *s == studio) {
-            texts.push((studio, model_text(source)));
+            texts.push((studio, model_text_in(doc, source)));
         }
         let text = texts
             .iter()
             .find(|(s, _)| *s == studio)
             .map_or("", |(_, t)| t.as_str());
         let st = stamp(text, &values, &units);
-        match copies
-            .iter_mut()
-            .find(|c| c.studio == studio && c.values == values)
+        let at = match copies
+            .iter()
+            .position(|c| c.studio == studio && c.values == values)
         {
-            Some(c) if c.stamp == st => {}
-            Some(c) => {
-                c.element = generate(source, &values, c.element.id, &units);
-                c.stamp = st;
+            Some(at) if copies[at].stamp == st => at,
+            Some(at) => {
+                let id = copies[at].element.id;
+                copies[at].element = generate_in(source, &values, id, &units, &child_of);
+                copies[at].stamp = st;
+                solve.push(id);
+                at
             }
-            None => copies.push(ConfiguredStudio {
-                studio,
-                element: generate(source, &values, copy_id(studio, &values), &units),
-                values,
-                stamp: st,
-            }),
+            None => {
+                let id = copy_id(studio, &values);
+                copies.push(ConfiguredStudio {
+                    studio,
+                    element: generate_in(source, &values, id, &units, &child_of),
+                    values,
+                    stamp: st,
+                });
+                solve.push(id);
+                copies.len() - 1
+            }
+        };
+        for i in copies[at].element.assembly.instances.iter() {
+            if let Some(c) = &i.configuration
+                && !wanted.iter().any(|(s, v)| *s == c.studio && *v == c.values)
+            {
+                wanted.push((c.studio, c.values.clone()));
+            }
         }
     }
+    drop(child_of);
+    copies.retain(|c| wanted.iter().any(|(s, v)| *s == c.studio && *v == c.values));
     doc.configured = copies;
+    // Innermost first, as a copy's mates sit on its instances' copies.
+    for id in solve.into_iter().rev() {
+        solve_copy(doc, id);
+    }
 }
 
 /// The elements `el` references that can be configured copies: a drawing's views and sheets,
@@ -1857,7 +2179,7 @@ pub fn for_studio(
     values: &ConfigValues,
 ) -> Option<InstanceConfiguration> {
     let el = doc.elements.iter().find(|e| e.id == studio)?;
-    if el.configuration.is_empty() || !matches!(el.kind, ElementKind::PartStudio { .. }) {
+    if el.configuration.is_empty() || !el.is_studio() {
         return None;
     }
     Some(InstanceConfiguration {
@@ -1876,8 +2198,8 @@ pub fn ensure_copy(doc: &mut Document, c: &InstanceConfiguration) -> Result<(), 
     let source = doc
         .elements
         .iter()
-        .find(|e| e.id == c.studio && matches!(e.kind, ElementKind::PartStudio { .. }))
-        .ok_or_else(|| CommandError::Invalid("no such Part Studio".into()))?;
+        .find(|e| e.id == c.studio && e.is_studio())
+        .ok_or_else(|| CommandError::Invalid("no such studio".into()))?;
     if source.configuration.is_empty() {
         return Err(CommandError::Invalid(format!(
             "{} has no configuration",
@@ -1885,8 +2207,14 @@ pub fn ensure_copy(doc: &mut Document, c: &InstanceConfiguration) -> Result<(), 
         )));
     }
     let units = doc.units;
-    let text = model_text(source);
-    let element = generate(source, &c.values, id, &units);
+    let text = model_text_in(doc, source);
+    let element = generate_in(
+        source,
+        &c.values,
+        id,
+        &units,
+        &assembly_targets::configurations(doc),
+    );
     doc.configured.push(ConfiguredStudio {
         studio: c.studio,
         values: c.values.clone(),
@@ -1940,8 +2268,9 @@ impl<C: Command> Command for WithConfiguration<C> {
 fn set_source_element(source: &mut crate::assembly::InstanceSource, id: ElementId) {
     use crate::assembly::InstanceSource as S;
     match source {
-        S::Part { element, .. } | S::Studio { element, .. } => *element = id,
-        S::Assembly { .. } => {}
+        S::Part { element, .. } | S::Studio { element, .. } | S::Assembly { element } => {
+            *element = id
+        }
     }
 }
 
@@ -2090,10 +2419,8 @@ impl Command for EditConfiguration {
         let el = doc
             .element(self.element)
             .ok_or(CommandError::ElementNotFound(self.element))?;
-        if !matches!(el.kind, ElementKind::PartStudio { .. }) {
-            return Err(CommandError::Invalid(
-                "configurations need a Part Studio".into(),
-            ));
+        if !el.is_studio() {
+            return Err(CommandError::Invalid("configurations need a studio".into()));
         }
         let taken = taken_names(el);
         let old = el.configuration.clone();
@@ -2103,9 +2430,7 @@ impl Command for EditConfiguration {
             for j in 0..configuration.inputs[k].params.len() {
                 let p = &configuration.inputs[k].params[j];
                 if p.name.is_empty() && !p.target.is_text() {
-                    let label = p
-                        .target
-                        .label(el.features(), &doc.properties, &|_| String::new());
+                    let label = label_in(&p.target, doc, el, &|_| String::new());
                     let name = configuration.fresh_name(&label, &taken);
                     configuration.inputs[k].params[j].name = name;
                 }
@@ -2128,8 +2453,29 @@ impl Command for EditConfiguration {
                         input.name
                     )));
                 }
+                if !assembly_targets::exists(&p.target, &el.assembly) {
+                    return Err(CommandError::Invalid(format!(
+                        "{}: a configured instance or mate is not in the studio",
+                        input.name
+                    )));
+                }
             }
         }
+        let child = |target: &ParamTarget| match target {
+            ParamTarget::InstanceInput { instance, .. } => el
+                .assembly
+                .instance(*instance)
+                .and_then(|i| assembly_targets::source_configuration(doc, i))
+                .cloned(),
+            _ => None,
+        };
+        // The instances' studios' configurations, for a removed column's value.
+        let children: Vec<(ParamTarget, Configuration)> = old
+            .inputs
+            .iter()
+            .flat_map(|i| i.params.iter())
+            .filter_map(|p| Some((p.target.clone(), child(&p.target)?)))
+            .collect();
         // Cells typed in the workspace's units, kept with their units.
         let units = doc.units;
         let features = el.features().to_vec();
@@ -2149,13 +2495,15 @@ impl Command for EditConfiguration {
         let el = doc
             .element_mut(self.element)
             .ok_or(CommandError::ElementNotFound(self.element))?;
-        let ElementKind::PartStudio {
-            features,
-            suppressed,
-            ..
-        } = &mut el.kind
-        else {
-            unreachable!()
+        let (mut no_features, mut no_suppressed) = (Vec::new(), Vec::new());
+        let Element { kind, assembly, .. } = el;
+        let (features, suppressed) = match kind {
+            ElementKind::PartStudio {
+                features,
+                suppressed,
+                ..
+            } => (features, suppressed),
+            _ => (&mut no_features, &mut no_suppressed),
         };
         // Renamed: inputs by id, columns by target (a Free column keeps its name; renaming one
         // is [`RenameConfigName`]).
@@ -2180,6 +2528,7 @@ impl Command for EditConfiguration {
         }
         for (from, to) in &renames {
             rewrite_expressions(features, &|e| rename_in(e, from, to));
+            assembly_targets::rewrite_expressions(assembly, &|e| rename_in(e, from, to));
         }
         // Gone: what read them keeps the value it shows.
         let now_names = configuration.names();
@@ -2190,6 +2539,7 @@ impl Command for EditConfiguration {
                 && !renames.iter().any(|(f, _)| *f == i.name)
             {
                 bake_name(features, &i.name);
+                assembly_targets::bake_name(assembly, &i.name);
             }
             for p in i.params.iter().filter(|p| p.binds()) {
                 let kept = configuration.param(&p.target).is_some()
@@ -2198,18 +2548,29 @@ impl Command for EditConfiguration {
                 if kept {
                     continue;
                 }
-                if let Some(v) = p.values.get(row)
-                    && p.target.feature().is_some()
-                {
-                    unbind(&p.target, v, features, suppressed, &units);
+                if let Some(v) = p.values.get(row) {
+                    if p.target.of_assembly() {
+                        let child = children
+                            .iter()
+                            .find(|(t, _)| *t == p.target)
+                            .map(|(_, c)| c);
+                        assembly_targets::unbind(&p.target, v, child, assembly, &units);
+                    } else if p.target.feature().is_some() {
+                        unbind(&p.target, v, features, suppressed, &units);
+                    }
                 }
                 bake_name(features, &p.name);
+                assembly_targets::bake_name(assembly, &p.name);
             }
         }
         // New: the parameters read their columns.
         for i in &configuration.inputs {
             for p in i.params.iter().filter(|p| p.binds()) {
-                if !is_bound(&p.target, &p.name, features) {
+                if p.target.of_assembly() {
+                    if !assembly_targets::is_bound(&p.target, &p.name, assembly) {
+                        assembly_targets::bind(&p.target, &p.name, assembly);
+                    }
+                } else if !is_bound(&p.target, &p.name, features) {
                     bind(&p.target, &p.name, features, suppressed);
                 }
             }
@@ -2311,7 +2672,11 @@ impl Command for RenameConfigName {
         if let Some(fs) = el.features_mut() {
             rewrite_expressions(fs, &|e| rename_in(e, &self.from, &self.to));
         }
+        assembly_targets::rewrite_expressions(&mut el.assembly, &|e| {
+            rename_in(e, &self.from, &self.to)
+        });
         crate::commands::refresh_studio(doc, self.element);
+        refresh_assembly(doc, self.element, false);
         Ok(())
     }
 }
@@ -2368,10 +2733,12 @@ impl Command for ConfigureParameter {
         Scope::Element(self.element)
     }
     fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
-        let settings = doc.properties.clone();
         let el = doc
-            .element_mut(self.element)
+            .element(self.element)
             .ok_or(CommandError::ElementNotFound(self.element))?;
+        if !el.is_studio() {
+            return Err(CommandError::Invalid("configurations need a studio".into()));
+        }
         // (A plain output is a variable of its own: there are as many as are added.)
         if !matches!(self.target, ParamTarget::Free { .. })
             && el.configuration.param(&self.target).is_some()
@@ -2392,7 +2759,7 @@ impl Command for ConfigureParameter {
                 kind: ColumnKind::Boolean,
             } => CellValue::Bool(false),
             ParamTarget::Free { kind } => CellValue::Expr(plain(0.0, kind.quantity())),
-            t => current(t, el.features(), el.suppressed(), el.part_props())
+            t => current_in(t, doc, el)
                 .ok_or_else(|| CommandError::Invalid("no such parameter".into()))?,
         };
         let taken = taken_names(el);
@@ -2407,13 +2774,14 @@ impl Command for ConfigureParameter {
                     n.clone()
                 }
                 None => {
-                    let label = self
-                        .target
-                        .label(el.features(), &settings, &|_| String::new());
+                    let label = label_in(&self.target, doc, el, &|_| String::new());
                     el.configuration.fresh_name(&label, &taken)
                 }
             }
         };
+        let el = doc
+            .element_mut(self.element)
+            .ok_or(CommandError::ElementNotFound(self.element))?;
         let input = el
             .configuration
             .input_mut(self.input)
@@ -2430,7 +2798,9 @@ impl Command for ConfigureParameter {
             values: vec![now; n],
             name: name.clone(),
         });
-        if !name.is_empty()
+        if !name.is_empty() && self.target.of_assembly() {
+            assembly_targets::bind(&self.target, &name, &mut el.assembly);
+        } else if !name.is_empty()
             && let ElementKind::PartStudio {
                 features,
                 suppressed,
@@ -2440,6 +2810,7 @@ impl Command for ConfigureParameter {
             bind(&self.target, &name, features, suppressed);
         }
         crate::commands::refresh_studio(doc, self.element);
+        refresh_assembly(doc, self.element, false);
         Ok(())
     }
 }
@@ -2461,6 +2832,14 @@ impl Command for UnconfigureParameter {
     }
     fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
         let units = doc.units;
+        let child = match &self.target {
+            ParamTarget::InstanceInput { instance, .. } => doc
+                .element(self.element)
+                .and_then(|e| e.assembly.instance(*instance))
+                .and_then(|i| assembly_targets::source_configuration(doc, i))
+                .cloned(),
+            _ => None,
+        };
         let el = doc
             .element_mut(self.element)
             .ok_or(CommandError::ElementNotFound(self.element))?;
@@ -2478,22 +2857,31 @@ impl Command for UnconfigureParameter {
                 "the parameter is not configured".into(),
             ));
         }
-        if let ElementKind::PartStudio {
-            features,
-            suppressed,
-            ..
-        } = &mut el.kind
-        {
-            for (p, row) in gone {
-                if let Some(v) = p.values.get(row) {
+        let (mut no_features, mut no_suppressed) = (Vec::new(), Vec::new());
+        let Element { kind, assembly, .. } = el;
+        let (features, suppressed) = match kind {
+            ElementKind::PartStudio {
+                features,
+                suppressed,
+                ..
+            } => (features, suppressed),
+            _ => (&mut no_features, &mut no_suppressed),
+        };
+        for (p, row) in gone {
+            if let Some(v) = p.values.get(row) {
+                if p.target.of_assembly() {
+                    assembly_targets::unbind(&p.target, v, child.as_ref(), assembly, &units);
+                } else {
                     unbind(&p.target, v, features, suppressed, &units);
                 }
-                if p.binds() {
-                    bake_name(features, &p.name);
-                }
+            }
+            if p.binds() {
+                bake_name(features, &p.name);
+                assembly_targets::bake_name(assembly, &p.name);
             }
         }
         crate::commands::refresh_studio(doc, self.element);
+        refresh_assembly(doc, self.element, false);
         Ok(())
     }
 }
@@ -2525,6 +2913,7 @@ impl Command for SetInstanceConfiguration {
                 .map(|id| {
                     let i = a
                         .instance(*id)
+                        .filter(|i| !i.own)
                         .ok_or_else(|| CommandError::Invalid("no such instance".into()))?;
                     let studio = i
                         .configuration
@@ -2839,6 +3228,9 @@ pub struct MoveGraphNodes {
     /// Input nodes moved.
     pub inputs: Vec<(ConfigInputId, [f32; 2])>,
     pub parts_node: Option<[f32; 2]>,
+    /// Instances' and mates' nodes moved.
+    pub instances: Vec<(InstanceId, [f32; 2])>,
+    pub mates: Vec<(crate::assembly::mate::MateId, [f32; 2])>,
 }
 
 impl Command for MoveGraphNodes {
@@ -2861,6 +3253,12 @@ impl Command for MoveGraphNodes {
         }
         if let Some(p) = self.parts_node {
             layout.parts_node = Some(p);
+        }
+        for (i, p) in &self.instances {
+            layout.instances.insert(*i, *p);
+        }
+        for (m, p) in &self.mates {
+            layout.mates.insert(*m, *p);
         }
         Ok(())
     }
@@ -2888,6 +3286,8 @@ impl Command for ResetNodeLayout {
         layout.inputs_node = None;
         layout.inputs.clear();
         layout.parts_node = None;
+        layout.instances.clear();
+        layout.mates.clear();
         Ok(())
     }
 }
@@ -2920,6 +3320,40 @@ impl Command for SetNodeCollapsed {
             layout.collapsed.insert(self.feature);
         } else {
             layout.collapsed.remove(&self.feature);
+        }
+        Ok(())
+    }
+}
+
+/// Opens or closes an instance's node: open, it is the box of the nodes of the studio the
+/// instance comes from.
+#[derive(Debug, Clone)]
+pub struct SetStudioNodeExpanded {
+    pub element: ElementId,
+    pub instance: InstanceId,
+    pub expanded: bool,
+}
+
+impl Command for SetStudioNodeExpanded {
+    fn label(&self) -> String {
+        if self.expanded {
+            "Expand node".into()
+        } else {
+            "Collapse node".into()
+        }
+    }
+    fn scope(&self) -> Scope {
+        Scope::Element(self.element)
+    }
+    fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
+        let layout = doc
+            .element_mut(self.element)
+            .and_then(|e| e.node_layout_mut())
+            .ok_or(CommandError::ElementNotFound(self.element))?;
+        if self.expanded {
+            layout.expanded.insert(self.instance);
+        } else {
+            layout.expanded.remove(&self.instance);
         }
         Ok(())
     }

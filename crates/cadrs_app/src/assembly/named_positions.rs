@@ -183,7 +183,7 @@ struct PendingName(NamedPositionId);
 fn rebuild(world: &mut World) {
     let Some(asm) = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| d.active_element()?.assembly_model().cloned())
+        .and_then(|d| super::active_model(d).cloned())
     else {
         return;
     };
@@ -557,7 +557,7 @@ fn on_button(
     commands.queue(move |world: &mut World| {
         let Some(asm) = world
             .get_resource::<ActiveDocument>()
-            .and_then(|d| d.active_element()?.assembly_model().cloned())
+            .and_then(|d| super::active_model(d).cloned())
         else {
             return;
         };

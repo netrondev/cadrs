@@ -236,6 +236,12 @@ pub struct History {
 /// workspaces) never share a revision.
 static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// The count every step, undo and redo of any history moves: unchanged, no document changed
+/// through one.
+pub(crate) fn revision_now() -> u64 {
+    REVISION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 impl Default for History {
     fn default() -> Self {
         Self::new(200)
@@ -374,6 +380,8 @@ impl History {
     /// every undo and redo step's copies, so that undoing one's own edit afterwards takes back
     /// only that: their features, tabs and changes stay.
     pub fn rebase(&mut self, change: &crate::collab::sync::Change) {
+        // (A peer's change is one too, for what is remembered by the revision.)
+        REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         for e in self.undo.iter_mut().chain(self.redo.iter_mut()) {
             e.before.rebase(change);
             e.after.rebase(change);
@@ -386,6 +394,8 @@ impl History {
         entry.before.restore(doc);
         crate::parts::note_regenerated(doc);
         crate::variable_studio::propagate(doc, None);
+        // (Instances and mates outside the step's scope that read what it changed.)
+        crate::configuration::refresh_reading(doc, &[]);
         crate::derived::refresh(doc);
         crate::configuration::refresh_copies(doc);
         let label = entry.label.clone();
@@ -400,6 +410,8 @@ impl History {
         entry.after.restore(doc);
         crate::parts::note_regenerated(doc);
         crate::variable_studio::propagate(doc, None);
+        // (Instances and mates outside the step's scope that read what it changed.)
+        crate::configuration::refresh_reading(doc, &[]);
         crate::derived::refresh(doc);
         crate::configuration::refresh_copies(doc);
         let label = entry.label.clone();

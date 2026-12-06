@@ -60,6 +60,8 @@ impl Plugin for DocumentPlugin {
             .add_observer(remember_feature_split)
             .init_resource::<crate::WorkspaceUnits>()
             .init_resource::<ToolbarTab>()
+            .init_resource::<AssemblyTabShown>()
+            .add_systems(PreUpdate, sync_assembly_tab_shown)
             .init_resource::<ArrangedTabs>()
             .add_observer(open_tabs_menu)
             .add_observer(
@@ -110,6 +112,7 @@ impl Plugin for DocumentPlugin {
                     finish_loading,
                     rebuild_tabs,
                     rebuild_element_ui,
+                    sync_studio_sections.after(rebuild_element_ui),
                     rebuild_feature_rows
                         .after(crate::sketch_constrain::update_analysis)
                         .in_set(FeatureRowsSet),
@@ -1492,13 +1495,15 @@ fn rebuild_element_ui(
         .is_some_and(|a| a.kind == crate::applied::AppliedKind::Sketch3d);
     let new_toolbar = new.as_ref().map(|(id, _, kind)| {
         let set = match *kind {
-            TabKind::PartStudio if sketching => ToolbarSet::Sketch,
-            TabKind::PartStudio if sketching_3d => ToolbarSet::Sketch3d,
+            TabKind::PartStudio | TabKind::Assembly if sketching => ToolbarSet::Sketch,
+            TabKind::PartStudio | TabKind::Assembly if sketching_3d => ToolbarSet::Sketch3d,
             _ => ToolbarSet::Model,
         };
         (*id, *kind, set)
     });
     if new_toolbar != snapshot.toolbar {
+        // The studio the toolbar was last built for.
+        let studio = snapshot.toolbar.map(|(id, ..)| id);
         snapshot.toolbar = new_toolbar;
         commands.entity(toolbar).despawn_children();
         commands.entity(lead).despawn_children();
@@ -1509,13 +1514,26 @@ fn rebuild_element_ui(
             .insert(ScrollPosition::default());
         // A Part Studio's toolbars have tabs, and Sketch in the panel before them.
         let set = match new_toolbar {
-            Some((_, TabKind::PartStudio, set)) => Some(set),
+            Some((_, TabKind::PartStudio | TabKind::Assembly, set)) => Some(set),
             _ => None,
         };
         let part_studio = set.is_some();
         let set = set.unwrap_or_default();
         if toolbar_tab.set != set {
             toolbar_tab.set = set;
+        }
+        // A studio of instances alone opens on the Assembly tab, one without any leaves it.
+        if set == ToolbarSet::Model
+            && let Some(el) = doc.active_element()
+            && studio != Some(el.id)
+        {
+            let instances = el.assembly_model().is_some() && !el.has_own_parts();
+            let on_assembly = toolbar_tab.active[set as usize] == ASSEMBLY_TAB;
+            if instances && !on_assembly {
+                toolbar_tab.active[set as usize] = ASSEMBLY_TAB;
+            } else if !instances && on_assembly && el.assembly_model().is_none() {
+                toolbar_tab.active[set as usize] = 0;
+            }
         }
         let tab = toolbar_tab.active[set as usize];
         let shown = shown_tabs(&arranged.0, set);
@@ -1573,11 +1591,6 @@ fn rebuild_element_ui(
                         .with_children(|tb| (area.toolbar)(tb, &t));
                 }
             }
-            Some((_, TabKind::Assembly, _)) => {
-                commands
-                    .entity(toolbar)
-                    .with_children(|tb| assembly_toolbar(tb, &t));
-            }
             // An area's (above): empty in a build without it.
             Some((
                 _,
@@ -1588,20 +1601,21 @@ fn rebuild_element_ui(
                 | TabKind::VariableStudio,
                 _,
             )) => {}
-            Some((_, TabKind::PartStudio, ToolbarSet::Sketch)) => {
+            Some((_, TabKind::PartStudio | TabKind::Assembly, ToolbarSet::Sketch)) => {
                 commands
                     .entity(toolbar)
                     .with_children(|tb| crate::sketch::sketch_toolbar(tb, &t));
             }
-            Some((_, TabKind::PartStudio, ToolbarSet::Sketch3d)) => {
+            Some((_, TabKind::PartStudio | TabKind::Assembly, ToolbarSet::Sketch3d)) => {
                 commands
                     .entity(toolbar)
                     .with_children(|tb| crate::sketch3d_mode::toolbar(tb, &t));
             }
-            Some((_, TabKind::PartStudio, ToolbarSet::Model)) => {
-                commands
-                    .entity(toolbar)
-                    .with_children(|tb| part_studio_toolbar(tb, &t));
+            Some((_, TabKind::PartStudio | TabKind::Assembly, ToolbarSet::Model)) => {
+                commands.entity(toolbar).with_children(|tb| {
+                    part_studio_toolbar(tb, &t);
+                    assembly_tools(tb, &t);
+                });
             }
             None => {}
         }
@@ -1625,15 +1639,13 @@ fn rebuild_element_ui(
         // a Variable Studio (its table fills the tab).
     } else if kind == TabKind::CamStudio || kind == TabKind::Render {
         // An area's (above): empty in a build without it.
-    } else if kind == TabKind::Assembly {
-        commands
-            .entity(panel)
-            .with_children(|p| instance_list(p, &t, &name));
     } else {
+        // Every studio has the one panel: its nodes (features and mates) over its parts and
+        // instances.
         let (id, height) = (eid, split.0.get(&eid).copied());
         commands
             .entity(panel)
-            .with_children(|p| feature_list(p, &t, id, height));
+            .with_children(|p| studio_panel(p, &t, id, &name, height));
     }
 }
 
@@ -1840,8 +1852,35 @@ impl ToolbarTab {
     }
 }
 
+/// Whether the toolbar shows its Assembly tab (a toolbar with labels has tabs).
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct AssemblyTabShown(pub bool);
+
+fn sync_assembly_tab_shown(
+    tab: Res<ToolbarTab>,
+    arranged: Res<ArrangedTabs>,
+    q_bar: Query<&Node, With<cadrs_ui::ToolbarTabBar>>,
+    mut shown: ResMut<AssemblyTabShown>,
+) {
+    let on = tab.set == ToolbarSet::Model
+        && tab.active[ToolbarSet::Model as usize] == ASSEMBLY_TAB
+        && !arranged.0.is_hidden(PART_STUDIO_TABS[ASSEMBLY_TAB])
+        && q_bar.iter().any(|n| n.display != Display::None);
+    shown.set_if_neq(AssemblyTabShown(on));
+}
+
 /// The Part Studio toolbar's built-in tabs, in order: a tab's place here is its section's index.
-const PART_STUDIO_TABS: [&str; 5] = ["model", "surface", "insert", "sheet-metal", "weldments"];
+const PART_STUDIO_TABS: [&str; 6] = [
+    "model",
+    "surface",
+    "insert",
+    "sheet-metal",
+    "weldments",
+    "assembly",
+];
+
+/// The place of the Assembly tab among [`PART_STUDIO_TABS`].
+const ASSEMBLY_TAB: usize = 5;
 
 /// The Part Studio toolbar's tabs as the user arranged them, saved beside the preferences.
 #[derive(Resource, Debug, Default, Clone)]
@@ -1996,7 +2035,7 @@ fn part_studio_toolbar(tb: &mut ChildSpawnerCommands, t: &Theme) {
     type Group = (&'static str, usize, &'static [Tool]);
     // Each tool is in one tab, for the kind of part it is used on: without labels there are
     // no tabs, and the toolbar shows them all in this order.
-    let tabs: [(&str, &[Group]); PART_STUDIO_TABS.len()] = [
+    let tabs: [(&str, &[Group]); ASSEMBLY_TAB] = [
         (
             "model",
             &[
@@ -2686,9 +2725,10 @@ fn pattern_menu() -> Menu {
         .item(MenuItem::new("pattern-menu-curve", tr("shell-tool-curve-pattern")).icon("spline"))
 }
 
-fn assembly_toolbar(tb: &mut ChildSpawnerCommands, t: &Theme) {
-    // P3G.2 (ER4.3): shown when the document references versions.
-    crate::reference_manager::update_all_button(tb, t);
+/// The Assembly tab's tools, after the others of a studio's toolbar: Insert, the mates and
+/// relations, and what an assembly is looked at with.
+fn assembly_tools(tb: &mut ChildSpawnerCommands, t: &Theme) {
+    tb.spawn(cadrs_ui::toolbar_section(ASSEMBLY_TAB, t));
     tb.spawn((
         ToolButton::new("insert", "file-import")
             .label(tr("shell-tool-insert"))
@@ -2828,6 +2868,19 @@ fn assembly_toolbar(tb: &mut ChildSpawnerCommands, t: &Theme) {
                 ));
                 continue;
             }
+            if *name == "mate-connector" {
+                // As the Model tab's: on a part of the studio's own, a feature; in a studio of
+                // instances alone, the instances' (`crate::assembly::connector_tool`).
+                tb.spawn((
+                    ToolButton::new(*name, *icon_name).tooltip(tr(tip)).build(t),
+                    observe(|_: On<Activate>, mut commands: Commands| {
+                        commands.queue(|world: &mut World| {
+                            crate::applied::begin(world, crate::applied::AppliedKind::MateConnector)
+                        });
+                    }),
+                ));
+                continue;
+            }
             // P3B.2, P3B.3: every mate and Group work (their clicks are handled by
             // `crate::assembly::mate_dialog`); the rest wait for their milestones.
             let on = crate::assembly::mate_dialog::toolbar_type(name).is_some()
@@ -2900,7 +2953,28 @@ fn remember_feature_split(
     }
 }
 
-fn feature_list(p: &mut ChildSpawnerCommands, t: &Theme, element: ElementId, height: Option<f32>) {
+/// The mates of a studio, under its features (shown while it has some).
+#[derive(Component)]
+pub struct MatesSection;
+
+/// The parts a studio builds itself, in the lower pane (hidden in one with instances only).
+#[derive(Component)]
+pub struct OwnPartsSection;
+
+/// The instances of a studio, their items and loads, in the lower pane (shown while it has
+/// some).
+#[derive(Component)]
+pub struct InstancesSection;
+
+/// A studio's panel: its nodes in order (the features, then the mates) over its parts and
+/// instances.
+fn studio_panel(
+    p: &mut ChildSpawnerCommands,
+    t: &Theme,
+    element: ElementId,
+    name: &str,
+    height: Option<f32>,
+) {
     // Upper pane: features. Its list scrolls on its own below the header, as
     // Onshape's does; the divider under it resizes it (kept per tab).
     let features = p
@@ -3073,6 +3147,41 @@ fn feature_list(p: &mut ChildSpawnerCommands, t: &Theme, element: ElementId, hei
                                     },
                                 ));
                                 // The rollback bar is one of the feature rows (P3.9: it can be dragged between them).
+                                // P3B.2: the mates and groups (`crate::assembly::mates_list`).
+                                tree.spawn((
+                                    Name::new("mates-section"),
+                                    MatesSection,
+                                    Node {
+                                        display: Display::None,
+                                        flex_direction: FlexDirection::Column,
+                                        flex_shrink: 0.0,
+                                        ..default()
+                                    },
+                                ))
+                                .with_children(|pane| {
+                                    pane.spawn((
+                                        TreeItem::new(
+                                            "mate-features",
+                                            tr_with("asm-mate-features-count", &[("count", "0")]),
+                                        )
+                                        .disclosure(Some(true))
+                                        .left(2.0)
+                                        .build(t),
+                                        crate::assembly::mates_list::MateFeaturesHeader,
+                                    ));
+                                    pane.spawn((
+                                        Name::new("mate-rows"),
+                                        crate::assembly::mates_list::MateRows,
+                                        // (A long list builds the rows near what it shows.)
+                                        cadrs_ui::virtual_rows::VirtualRows::new(
+                                            crate::assembly::mates_list::MATE_ROW_PITCH,
+                                        ),
+                                        Node {
+                                            flex_direction: FlexDirection::Column,
+                                            ..default()
+                                        },
+                                    ));
+                                });
                             });
                     })
                     .id();
@@ -3100,28 +3209,114 @@ fn feature_list(p: &mut ChildSpawnerCommands, t: &Theme, element: ElementId, hei
         },
     ))
     .with_children(|pane| {
-        let list = pane
-            .spawn((
-                Name::new("part-rows"),
-                PartRows,
-                cadrs_ui::virtual_rows::VirtualRows::new(crate::parts_list::PART_ROW_PITCH),
-                bevy::ui_widgets::ScrollArea,
-                cadrs_ui::scrollbar::ScrollGutter(6.0),
-                Node {
-                    flex_grow: 1.0,
-                    min_height: Val::Px(0.0),
-                    flex_direction: FlexDirection::Column,
-                    overflow: Overflow::scroll_y(),
-                    ..default()
-                },
-            ))
-            .id();
-        pane.spawn(cadrs_ui::vertical_scrollbar(
-            t,
-            "parts-list-scrollbar",
-            list,
+        let own = &mut pane.spawn((
+            Name::new("own-parts"),
+            OwnPartsSection,
+            Node {
+                flex_grow: 1.0,
+                flex_basis: Val::Px(0.0),
+                min_height: Val::Px(0.0),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
         ));
+        own.with_children(|pane| {
+            let list = pane
+                .spawn((
+                    Name::new("part-rows"),
+                    PartRows,
+                    cadrs_ui::virtual_rows::VirtualRows::new(crate::parts_list::PART_ROW_PITCH),
+                    bevy::ui_widgets::ScrollArea,
+                    cadrs_ui::scrollbar::ScrollGutter(6.0),
+                    Node {
+                        flex_grow: 1.0,
+                        min_height: Val::Px(0.0),
+                        flex_direction: FlexDirection::Column,
+                        overflow: Overflow::scroll_y(),
+                        ..default()
+                    },
+                ))
+                .id();
+            pane.spawn(cadrs_ui::vertical_scrollbar(
+                t,
+                "parts-list-scrollbar",
+                list,
+            ));
+        });
+        instance_list(pane, t, name);
     });
+}
+
+/// Shows the sections of a studio's panel that it has something for: its mates, its own
+/// parts, its instances. An Assembly of an earlier document, which builds no parts, has the
+/// instances' section from the start.
+#[allow(clippy::type_complexity)]
+fn sync_studio_sections(
+    doc: Option<Res<ActiveDocument>>,
+    ghosts: Res<crate::assembly::AssemblyParts>,
+    mut q_mates: Query<
+        &mut Node,
+        (
+            With<MatesSection>,
+            Without<OwnPartsSection>,
+            Without<InstancesSection>,
+        ),
+    >,
+    mut q_own: Query<
+        &mut Node,
+        (
+            With<OwnPartsSection>,
+            Without<MatesSection>,
+            Without<InstancesSection>,
+        ),
+    >,
+    mut q_instances: Query<
+        &mut Node,
+        (
+            With<InstancesSection>,
+            Without<MatesSection>,
+            Without<OwnPartsSection>,
+        ),
+    >,
+) {
+    let Some(el) = doc.as_deref().and_then(|d| d.active_element()) else {
+        return;
+    };
+    let Some(asm) = el.studio_assembly() else {
+        return;
+    };
+    let legacy = matches!(el.kind, cadrs_core::ElementKind::Assembly);
+    let instances = legacy || asm.instances.iter().any(|i| !i.own) || !ghosts.ghosts.is_empty();
+    let mates = legacy || !asm.mates.is_empty();
+    let own = el.has_own_parts() || !instances;
+    let show = |on: bool| if on { Display::Flex } else { Display::None };
+    for mut n in &mut q_mates {
+        if n.display != show(mates) {
+            n.display = show(mates);
+        }
+    }
+    // Beside instances the studio's own parts take the rows they need, so the pane reads as one
+    // list: the parts, then what is placed among them.
+    let (grow, basis, most) = if instances {
+        (0.0, Val::Auto, Val::Percent(45.0))
+    } else {
+        (1.0, Val::Px(0.0), Val::Auto)
+    };
+    for mut n in &mut q_own {
+        if n.display != show(own) {
+            n.display = show(own);
+        }
+        if n.flex_grow != grow {
+            n.flex_grow = grow;
+            n.flex_basis = basis;
+            n.max_height = most;
+        }
+    }
+    for mut n in &mut q_instances {
+        if n.display != show(instances) {
+            n.display = show(instances);
+        }
+    }
 }
 
 /// The container of the Parts list (filled by [`crate::parts_list`]).
@@ -3150,8 +3345,11 @@ fn instance_list(p: &mut ChildSpawnerCommands, t: &Theme, assembly_name: &str) {
     // scrollbar at its right edge while it overflows.
     p.spawn((
         Name::new("instances-scroll-frame"),
+        InstancesSection,
         Node {
+            display: Display::None,
             flex_grow: 1.0,
+            flex_basis: Val::Px(0.0),
             min_height: Val::Px(0.0),
             flex_direction: FlexDirection::Column,
             ..default()
@@ -3336,29 +3534,6 @@ fn instance_list(p: &mut ChildSpawnerCommands, t: &Theme, assembly_name: &str) {
                                 ..default()
                             },
                         ));
-                        // P3B.2: the mates and groups (`crate::assembly::mates_list`).
-                        pane.spawn((
-                            TreeItem::new(
-                                "mate-features",
-                                tr_with("asm-mate-features-count", &[("count", "0")]),
-                            )
-                            .disclosure(Some(true))
-                            .left(2.0)
-                            .build(t),
-                            crate::assembly::mates_list::MateFeaturesHeader,
-                        ));
-                        pane.spawn((
-                            Name::new("mate-rows"),
-                            crate::assembly::mates_list::MateRows,
-                            // (A long list builds the rows near what it shows.)
-                            cadrs_ui::virtual_rows::VirtualRows::new(
-                                crate::assembly::mates_list::MATE_ROW_PITCH,
-                            ),
-                            Node {
-                                flex_direction: FlexDirection::Column,
-                                ..default()
-                            },
-                        ));
                         pane.spawn((
                             crate::assembly::list::EmptyHint,
                             Name::new("assembly-empty-hint"),
@@ -3524,8 +3699,7 @@ fn on_tab_context_menu(
     // Grouped like Onshape's tab menu (reference/onshape/tab_menu/tab-bar-wmenu-01.png).
     let el = doc.doc.element(tab.0);
     let name = el.map(|e| e.name.clone()).unwrap_or_default();
-    let is_part_studio =
-        el.is_some_and(|e| matches!(e.kind, cadrs_core::ElementKind::PartStudio { .. }));
+    let is_part_studio = el.is_some_and(|e| e.is_studio());
     let is_drawing = el.is_some_and(|e| matches!(e.kind, cadrs_core::ElementKind::Drawing(_)));
     // P3H.3: a PCB Studio can't be drawn (Create Drawing of … is off, as on a drawing).
     let is_pcb = el.is_some_and(|e| e.pcb().is_some());

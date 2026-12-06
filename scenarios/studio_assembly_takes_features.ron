@@ -1,0 +1,44 @@
+// An Assembly tab is a studio like any other: it takes a sketch, has the Configuration panel,
+// and in a studio that builds and places, Mate connector opens one tool.
+// 01 Assembly 1, Sketch: the sketch's dialog opens on it and the accepted sketch is its feature.
+// 02 The Configuration panel opens there.
+// 03 In the Bench with an instance picked, Mate connector opens the instances' tool alone.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("bench"),
+        Click(ui("insert-tab")),
+        WaitFor("create-assembly"),
+        Click(ui("create-assembly")),
+        Wait(10),
+        // (A sketch cancelled leaves no feature; Shift+S starts one as the button does.)
+        Click(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Click(ui("sketch-dialog-cancel")),
+        Wait(5),
+        ExpectValue("features", 0.0),
+        Key("Shift+S"),
+        WaitFor("sketch-dialog"),
+        Click(ui("feature-top")),
+        Wait(5),
+        Click(ui("sketch-dialog-accept")),
+        Wait(10),
+        ExpectValue("features", 1.0),
+        Screenshot("01-sketch-in-assembly"),
+        Click(ui("panel-configuration")),
+        WaitFor("configuration-panel"),
+        Screenshot("02-configuration"),
+        Click(ui("panel-configuration")),
+        Click(ui("tab-bench")),
+        Wait(10),
+        ExpectValue("features", 2.0),
+        Click(ui("instance-row-1")),
+        Wait(5),
+        Click(ui("mate-connector")),
+        WaitFor("mate-connector-dialog"),
+        Wait(10),
+        ExpectValue("features", 2.0),
+        Screenshot("03-one-connector-tool"),
+    ],
+)

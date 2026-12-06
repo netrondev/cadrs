@@ -193,3 +193,191 @@ pub fn configured_in(s: &mut dyn Studio, el: ElementId) -> Result<ElementId, Com
     }
     Ok(asm)
 }
+
+pub const BENCH_SKETCH: FeatureId = fid(6);
+pub const BENCH_BASE: FeatureId = fid(7);
+/// The Bench's own part (its base).
+pub const BENCH_PART: PartId = PartId::new(BENCH_BASE, 0);
+/// The Bench's base, mm³.
+pub const BENCH_VOLUME: f64 = 100.0 * 60.0 * 5.0;
+pub const BENCH_PLATE: crate::assembly::InstanceId =
+    crate::assembly::InstanceId::from_u128(0x1e55_0000_0000_0000_0000_0000_0000_1001);
+pub const BENCH_SPARE: crate::assembly::InstanceId =
+    crate::assembly::InstanceId::from_u128(0x1e55_0000_0000_0000_0000_0000_0000_1002);
+pub const BENCH_MATE: crate::assembly::mate::MateId =
+    crate::assembly::mate::MateId::from_u128(0x1e55_0000_0000_0000_0000_0000_0000_2001);
+
+/// One studio's stand-in: [`configured_in`] plus a Part Studio **Bench** that holds all three
+/// kinds of thing:
+///
+/// - its own part, a 100 × 60 × 5 mm base (Sketch 1, Extrude 1);
+/// - the plate placed twice: **Part 1 <1>** Fastened on the base's top at (20, 10, 5), and a
+///   spare **Part 1 <2>** loose at (20, 10, 60);
+/// - a **Variant** List (Light, Heavy): Heavy makes the fastened plate Thick, Light suppresses
+///   the spare.
+///
+/// Returns the Bench.
+pub fn bench_in(s: &mut dyn Studio, el: ElementId) -> Result<ElementId, CommandError> {
+    use crate::assembly::commands::{AddMateFeature, GroundOwnParts, InsertInstance};
+    use crate::assembly::connector::MateConnector;
+    use crate::assembly::mate::{Mate, MateFeature, MateKind, MateOffset, MateType};
+    use crate::assembly::structure::own_part_instance;
+    use crate::assembly::{Instance, InstanceSource, Pose};
+    use crate::configuration::{
+        CellValue, ColumnKind, ConfigInput, ConfigValues, Configuration, ConfigureParameter,
+        EditConfiguration, InputKind, InputValue, InstanceConfiguration, ParamTarget,
+    };
+    configured_in(s, el)?;
+    let bench = ElementId::new();
+    s.run(&crate::commands::AddElement {
+        id: bench,
+        kind: crate::commands::NewElementKind::PartStudio,
+        name: Some("Bench".into()),
+        after: None,
+    })?;
+    s.run(&AddSketch {
+        element: bench,
+        feature: BENCH_SKETCH,
+        plane: Some(PlaneRef::Top),
+    })?;
+    s.run(&EditSketch {
+        element: bench,
+        feature: BENCH_SKETCH,
+        op: SketchOp::AddPolyline {
+            points: vec![
+                Vec2::new(0.0, 0.0),
+                Vec2::new(100.0, 0.0),
+                Vec2::new(100.0, 60.0),
+                Vec2::new(0.0, 60.0),
+            ],
+            closed: true,
+            construction: false,
+            label: "Add rectangle",
+        },
+    })?;
+    let g = s
+        .document()
+        .element(bench)
+        .and_then(|x| x.feature(BENCH_SKETCH))
+        .and_then(|f| f.sketch())
+        .map(|s| s.geometry.clone())
+        .ok_or_else(|| CommandError::Invalid("sketch not found".into()))?;
+    let regions = super::region_refs(BENCH_SKETCH, &g, &[Vec2::new(5.0, 5.0)]);
+    if regions.len() != 1 {
+        return Err(CommandError::Invalid("no region".into()));
+    }
+    s.run(&AddExtrude {
+        element: bench,
+        feature: BENCH_BASE,
+        extrude: ExtrudeFeature::default(),
+    })?;
+    s.run(&SetExtrude {
+        element: bench,
+        feature: BENCH_BASE,
+        extrude: super::extrude_of(regions, 5.0),
+        label: "Extrude".into(),
+    })?;
+    s.run(&EditConfiguration {
+        element: bench,
+        configuration: Configuration {
+            inputs: vec![ConfigInput::list("Variant", &["Light", "Heavy"])],
+            ..Default::default()
+        },
+        label: "Edit configuration".into(),
+    })?;
+
+    let plate = s
+        .document()
+        .element(el)
+        .map(|e| e.configuration.clone())
+        .unwrap_or_default();
+    let size = plate
+        .input_named("Size")
+        .ok_or_else(|| CommandError::Invalid("no Size".into()))?;
+    let InputKind::List { rows, .. } = &size.kind else {
+        return Err(CommandError::Invalid("Size is not a list".into()));
+    };
+    let (size, thin) = (size.id, rows[0].id);
+    let at = [20.0, 10.0, 5.0];
+    for (id, pose) in [
+        (BENCH_PLATE, Pose::translation(at)),
+        (BENCH_SPARE, Pose::translation([20.0, 10.0, 60.0])),
+    ] {
+        let mut values = ConfigValues::default();
+        values.set(size, InputValue::Row(thin));
+        let mut i = Instance::new(
+            id,
+            InstanceSource::Part {
+                element: el,
+                part: PLATE_PART,
+            },
+            pose,
+        );
+        i.configuration = Some(InstanceConfiguration { studio: el, values });
+        s.run(&InsertInstance {
+            element: bench,
+            instance: i,
+        })?;
+    }
+    s.run(&GroundOwnParts {
+        element: bench,
+        parts: vec![BENCH_PART],
+    })?;
+    let mut mate = Mate::new(
+        MateType::Fastened,
+        MateConnector::at(BENCH_PLATE, Default::default()),
+        MateConnector::at(own_part_instance(BENCH_PART), Default::default()),
+    );
+    mate.offset = Some(MateOffset {
+        translation: at,
+        axis: 2,
+        angle: 0.0,
+    });
+    s.run(&AddMateFeature {
+        element: bench,
+        feature: MateFeature::new(BENCH_MATE, "Fastened 1", MateKind::Mate(mate)),
+        poses: Vec::new(),
+    })?;
+
+    let variant = s
+        .document()
+        .element(bench)
+        .and_then(|e| e.configuration.input_named("Variant").map(|i| i.id))
+        .ok_or_else(|| CommandError::Invalid("no Variant".into()))?;
+    let thick = ParamTarget::InstanceInput {
+        instance: BENCH_PLATE,
+        input: size,
+        kind: ColumnKind::Text,
+    };
+    let spare = ParamTarget::InstanceSuppressed {
+        instance: BENCH_SPARE,
+    };
+    for target in [&thick, &spare] {
+        s.run(&ConfigureParameter {
+            element: bench,
+            input: variant,
+            target: target.clone(),
+            name: None,
+        })?;
+    }
+    let mut c = s
+        .document()
+        .element(bench)
+        .map(|e| e.configuration.clone())
+        .unwrap_or_default();
+    if let Some(input) = c.input_mut(variant) {
+        for p in &mut input.params {
+            if p.target == thick {
+                p.values[1] = CellValue::Expr("Thick".into());
+            } else if p.target == spare {
+                p.values[0] = CellValue::Bool(true);
+            }
+        }
+    }
+    s.run(&EditConfiguration {
+        element: bench,
+        configuration: c,
+        label: "Edit configuration".into(),
+    })
+    .map(|_| bench)
+}

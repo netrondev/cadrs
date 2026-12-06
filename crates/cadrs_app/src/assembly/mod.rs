@@ -82,6 +82,7 @@ use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use cadrs_core::assembly::commands::DeleteMateFeatures;
+use cadrs_core::assembly::structure::own_part_instance;
 use cadrs_core::assembly::{Instance, InstanceId, Pose};
 use cadrs_core::rebuild::Build;
 use cadrs_core::{Element, ElementId, Feature, FeatureId, PartId};
@@ -95,6 +96,9 @@ pub struct AssemblyPlugin;
 impl Plugin for AssemblyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AssemblyParts>()
+            .init_resource::<AssemblyMode>()
+            .init_resource::<Modelling>()
+            .add_systems(PreUpdate, (sync_assembly_mode, follow_own_parts))
             .init_resource::<ViewportGrab>()
             .init_resource::<PendingSelection>()
             .init_resource::<InstanceClipboard>()
@@ -212,7 +216,7 @@ pub fn copy_instance(world: &mut World, instance: InstanceId) {
 pub fn copy_instances(world: &mut World, instances: &[InstanceId]) {
     let Some(model) = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| d.active_element()?.assembly_model().cloned())
+        .and_then(|d| active_model(d).cloned())
     else {
         return;
     };
@@ -703,21 +707,69 @@ pub fn occurrence_source(
     if let Some(g) = parts.ghosts.iter().find(|g| g.id == id) {
         return Some((g.pose, g.source.element(), g.source.part()?));
     }
-    let model = doc.active_element()?.assembly_model()?;
+    let model = active_model(doc)?;
     if let Some(i) = model.instance(id) {
         return Some((i.pose, i.source.element(), i.source.part()?));
     }
-    cadrs_core::assembly::structure::occurrences(&doc.doc, model)
+    if let Some(o) = cadrs_core::assembly::structure::occurrences(&doc.doc, model)
         .into_iter()
         .find(|o| o.id == id)
-        .map(|o| (o.pose, o.element, o.part))
+    {
+        return Some((o.pose, o.element, o.part));
+    }
+    // A part of the studio's own that no mate holds yet: where its features build it.
+    let part = occurrence_part(id);
+    let el = doc.active_element()?;
+    (el.has_own_parts() && own_part_instance(part) == id).then_some((Pose::IDENTITY, el.id, part))
+}
+
+/// Makes the view's parts `own` (a studio's own, beside its instances') stand for the
+/// instances they are to mates ([`own_part_instance`]), so a pick on one names it.
+pub fn register_own_parts(own: impl Iterator<Item = PartId>) {
+    let Ok(mut t) = OCCURRENCES.write() else {
+        return;
+    };
+    let (by_part, by_occ) = t.get_or_insert_with(Default::default);
+    let mut changed = false;
+    for part in own {
+        let i = own_part_instance(part);
+        if by_part.insert(part, i) != Some(i) {
+            by_occ.insert(i, part);
+            changed = true;
+        }
+    }
+    if changed {
+        OCCURRENCES_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The command that makes the studio's own parts a mate feature names ground for it, when
+/// they aren't yet: run before the command that adds or sets the mate, in one undo step.
+pub fn ground_for(
+    doc: &ActiveDocument,
+    feature: &cadrs_core::assembly::mate::MateFeature,
+) -> Option<cadrs_core::assembly::commands::GroundOwnParts> {
+    let el = doc.active_element()?;
+    let model = el.studio_assembly()?;
+    let parts: Vec<PartId> = feature
+        .instances()
+        .into_iter()
+        .filter(|i| model.instance(*i).is_none())
+        .map(occurrence_part)
+        .filter(|p| model.instance(own_part_instance(*p)).is_none())
+        .filter(|p| feature.instances().contains(&own_part_instance(*p)))
+        .collect();
+    (!parts.is_empty()).then_some(cadrs_core::assembly::commands::GroundOwnParts {
+        element: el.id,
+        parts,
+    })
 }
 
 /// The active assembly as the solver sees it (its parts at any depth, [`solver_model`]).
 ///
 /// [`solver_model`]: cadrs_core::assembly::structure::solver_model
 pub fn flat_model(doc: &ActiveDocument) -> Option<cadrs_core::assembly::Assembly> {
-    let model = doc.active_element()?.assembly_model()?;
+    let model = active_model(doc)?;
     Some(cadrs_core::assembly::structure::solver_model(
         &doc.doc, model,
     ))
@@ -727,7 +779,7 @@ pub fn flat_model(doc: &ActiveDocument) -> Option<cadrs_core::assembly::Assembly
 /// flattened alone: the whole model, of every part at every depth, was made to ask after
 /// the one under the pointer on each press (issue 400).
 pub fn flat_instance(doc: &ActiveDocument, id: InstanceId) -> Option<Instance> {
-    let model = doc.active_element()?.assembly_model()?;
+    let model = active_model(doc)?;
     match model.instance(id) {
         Some(i) if i.source.part().is_some() => {
             let one = cadrs_core::assembly::Assembly {
@@ -760,7 +812,7 @@ pub fn flat_instance(doc: &ActiveDocument, id: InstanceId) -> Option<Instance> {
 /// The instance of the open assembly an occurrence is, or is inside (a part of a
 /// subassembly's): `None` when it isn't known among the view's parts.
 pub fn top_of(doc: &ActiveDocument, occurrence: InstanceId) -> Option<InstanceId> {
-    let model = doc.active_element()?.assembly_model()?;
+    let model = active_model(doc)?;
     if model.instance(occurrence).is_some() {
         return Some(occurrence);
     }
@@ -771,7 +823,7 @@ pub fn top_of(doc: &ActiveDocument, occurrence: InstanceId) -> Option<InstanceId
 /// For a subassembly instance: its first part's occurrence and its placement in the
 /// subassembly (so a triad on the subassembly can drag that part).
 pub fn first_part_of(doc: &ActiveDocument, instance: InstanceId) -> Option<(InstanceId, Pose)> {
-    let model = doc.active_element()?.assembly_model()?;
+    let model = active_model(doc)?;
     if !model.instance(instance)?.source.is_composite() {
         return None;
     }
@@ -886,7 +938,8 @@ impl AssemblyParts {
         else {
             return (None, true);
         };
-        if el.assembly_model().is_some() {
+        // (A studio of instances alone builds nothing of its own.)
+        if el.assembly_model().is_some() && !el.has_own_parts() {
             return (None, true);
         }
         // (A PCB Studio's boards as Derived features: a board's instance. A Part Studio's
@@ -1501,11 +1554,185 @@ pub fn instance_of(p: &Pick) -> Option<InstanceId> {
     p.part().map(InstanceId::of_part)
 }
 
-/// The active tab, if it is an assembly.
+/// Whether the active tab is a studio of instances alone: an Assembly of earlier documents, or
+/// a studio that builds no parts of its own. Its view is the instances' ([`AssemblyParts`]).
+pub fn instances_only(doc: &ActiveDocument) -> bool {
+    doc.active_element()
+        .is_some_and(|e| e.assembly_model().is_some() && !e.has_own_parts())
+}
+
+/// Whether a studio that builds parts and places instances is worked as an assembly now (its
+/// instances picked, dragged and mated) and not as a Part Studio: while an assembly tool is
+/// open, an instance or a mate is selected, or the toolbar shows its Assembly tab.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct AssemblyMode(pub bool);
+
+/// Whether a feature is being made in the active studio (a sketch edited, a feature's dialog
+/// open; not a node's card or a plain panel): its instances are then neither dragged nor boxed.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Modelling(pub bool);
+
+/// The dialogs outside this module that make no feature (they show, colour or bring in), so
+/// are not [`Modelling`].
+const LOOKING: [&str; 6] = [
+    "appearance-dialog",
+    "draft-analysis-dialog",
+    "import-dialog",
+    "replace-reference-dialog",
+    "section-dialog",
+    "sim-load-dialog",
+];
+
+/// Marks an assembly tool's dialog, which is not [`Modelling`].
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct AssemblyDialog;
+
+/// Whether the active studio's instances take the pointer: not while a feature is made.
+pub fn instances_take_pointer(doc: &ActiveDocument, modelling: Option<&Modelling>) -> bool {
+    active_assembly(doc).is_some() && !modelling.is_some_and(|m| m.0)
+}
+
+/// Has a walk of what a studio places wait for the kernel as long as a frame waits for a
+/// rebuild, and marks the document changed when a rebuild found other parts than a walk had
+/// ([`cadrs_core::assembly::structure::own_parts_found`]).
+fn follow_own_parts(
+    mut doc: Option<ResMut<ActiveDocument>>,
+    budget: Option<Res<crate::parts::RebuildBudget>>,
+    mut parts: Option<ResMut<AssemblyParts>>,
+    mut seen: Local<u64>,
+) {
+    use cadrs_core::assembly::structure;
+    structure::own_parts_wait(budget.and_then(|b| b.0));
+    structure::poll_own_parts();
+    let now = structure::own_parts_found();
+    if *seen != now {
+        *seen = now;
+        if let Some(d) = doc.as_mut() {
+            d.set_changed();
+        }
+        // (The same document places other parts now.)
+        if let Some(p) = parts.as_mut() {
+            p.seen = None;
+        }
+    }
+}
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn sync_assembly_mode(
+    mut doc: Option<ResMut<ActiveDocument>>,
+    selection: Res<Selection>,
+    cache: Res<PartCache>,
+    asm: Res<AssemblyParts>,
+    tab: Option<Res<crate::document::AssemblyTabShown>>,
+    mates: Option<Res<mate_display::MateSelection>>,
+    tools: (
+        Option<Res<mate_dialog::MateSession>>,
+        Option<Res<relation_dialog::RelationSession>>,
+        Option<Res<group_dialog::GroupSession>>,
+        Option<Res<connector_tool::ConnectorSession>>,
+        Option<Res<replicate_dialog::ReplicateSession>>,
+        Option<Res<insert::InsertSession>>,
+        Option<Res<animate::AnimateSession>>,
+    ),
+    (studio_mode, q_dialogs): (
+        Option<Res<State<crate::sketch::PartStudioMode>>>,
+        Query<
+            &Name,
+            (
+                With<cadrs_ui::FeatureDialogState>,
+                Without<AssemblyDialog>,
+                Without<cadrs_ui::StaticDialog>,
+                Without<cadrs_ui::PlainPanel>,
+            ),
+        >,
+    ),
+    (mut mode, mut modelling_now): (ResMut<AssemblyMode>, ResMut<Modelling>),
+) {
+    let mixed = doc.as_deref().is_some_and(|d| d.mixed_studio().is_some());
+    let tool = tools.0.is_some()
+        || tools.1.is_some()
+        || tools.2.is_some()
+        || tools.3.is_some()
+        || tools.4.is_some()
+        || tools.5.is_some()
+        || tools.6.is_some()
+        || !asm.preview.is_empty()
+        || !asm.ghosts.is_empty();
+    let modelling = q_dialogs.iter().any(|n| !LOOKING.contains(&n.as_str()))
+        || studio_mode.is_some_and(|m| *m.get() == crate::sketch::PartStudioMode::Sketching);
+    modelling_now.set_if_neq(Modelling(modelling));
+    let picked = mates.is_some_and(|m| m.0.is_some())
+        || selection
+            .0
+            .iter()
+            .any(|p| p.part().is_some_and(|part| cache.is_instance_part(part)));
+    let on = mixed && !modelling && (tool || picked || tab.is_some_and(|t| t.0));
+    mode.set_if_neq(AssemblyMode(on));
+    // The last tool closed: a studio that placed nothing is as it was.
+    if !tool
+        && let Some(d) = doc.as_mut()
+        && d.assembling.is_some()
+    {
+        d.assembling = None;
+    }
+}
+
+/// Each placed instance's name as the list shows it ("Bolt <2>"); one that is not built
+/// (suppressed) takes its part's name from a built instance of the same part.
+pub fn instance_names(
+    doc: &cadrs_core::Document,
+    asm: &cadrs_core::assembly::Assembly,
+    cache: &crate::parts::PartCache,
+) -> HashMap<InstanceId, String> {
+    let built = |i: &cadrs_core::assembly::Instance| {
+        (!i.source.is_composite())
+            .then(|| cache.part_name(i.id.part_id()))
+            .flatten()
+    };
+    asm.placed()
+        .map(|i| {
+            let name = built(i).map(str::to_string).unwrap_or_else(|| {
+                let base = asm
+                    .placed()
+                    .filter(|s| s.source == i.source)
+                    .find_map(|s| {
+                        built(s)?
+                            .strip_suffix(&format!(" <{}>", s.index))
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_else(|| {
+                        cadrs_core::assembly::source_part_name(doc, &i.source, None)
+                    });
+                i.name(&base)
+            });
+            (i.id, name)
+        })
+        .collect()
+}
+
+/// The active tab, if it is an assembly: a studio that places instances, or one an assembly
+/// tool is open on.
 pub fn active_assembly(doc: &ActiveDocument) -> Option<ElementId> {
     doc.active_element()
-        .filter(|e| e.assembly_model().is_some())
+        .filter(|e| e.assembly_model().is_some() || (doc.assembling == Some(e.id) && e.is_studio()))
         .map(|e| e.id)
+}
+
+/// The instances and mates of [`active_assembly`] (none yet, for a studio a tool just opened on).
+pub fn active_model(doc: &ActiveDocument) -> Option<&cadrs_core::assembly::Assembly> {
+    active_assembly(doc)?;
+    doc.active_element()?.studio_assembly()
+}
+
+/// The active studio for an assembly tool that is opening: from here its tools work on it,
+/// until the last of them closes ([`sync_assembly_mode`]).
+pub fn begin_assembling(world: &mut World) -> Option<ElementId> {
+    let mut doc = world.get_resource_mut::<ActiveDocument>()?;
+    let id = doc.active_element().filter(|e| e.is_studio())?.id;
+    if doc.assembling != Some(id) {
+        doc.assembling = Some(id);
+    }
+    Some(id)
 }
 
 /// The instances selected (in the list or the view; a face or edge selects its instance).
@@ -1524,7 +1751,7 @@ pub fn selected_instances(selection: &Selection) -> Vec<InstanceId> {
 
 /// The points of the shown instances of the active assembly, for zoom to fit.
 pub fn shown_points(doc: &ActiveDocument) -> Vec<Vec3> {
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = active_model(doc) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -1692,6 +1919,7 @@ fn assembly_keys(
     doc: Option<Res<ActiveDocument>>,
     highlight: Res<PlaneHighlight>,
     insert: Option<Res<insert::InsertSession>>,
+    mode: Option<Res<AssemblyMode>>,
     mut was_typing: Local<bool>,
     mut commands: Commands,
 ) {
@@ -1703,6 +1931,12 @@ fn assembly_keys(
         keys_in.clear();
         return;
     };
+    // A studio with parts of its own has the modelling keys (a sketch's M is Trim) until it is
+    // worked as an assembly.
+    if doc.mixed_studio().is_some() && !mode.is_some_and(|m| m.0) {
+        keys_in.clear();
+        return;
+    }
     // A field that just took Enter or Esc (and dropped the focus) still counts as typing.
     let typing_now = focus.get().is_some_and(|e| q_fields.contains(e));
     let typing = typing_now || *was_typing;
@@ -1827,7 +2061,7 @@ fn assembly_keys(
                 commands.queue(|world: &mut World| {
                     let Some(model) = world
                         .get_resource::<ActiveDocument>()
-                        .and_then(|d| d.active_element()?.assembly_model().cloned())
+                        .and_then(|d| active_model(d).cloned())
                     else {
                         return;
                     };

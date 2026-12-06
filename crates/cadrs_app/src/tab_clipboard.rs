@@ -26,7 +26,7 @@ use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use cadrs_core::tab_package::Kind;
-use cadrs_core::{ElementId, ElementKind, FeatureId, native, tab_package};
+use cadrs_core::{ElementId, FeatureId, native, tab_package};
 use cadrs_ui::ShortcutKey;
 use cadrs_ui::i18n::tr_with;
 
@@ -426,7 +426,7 @@ fn shortcut(
             && doc
                 .as_ref()
                 .and_then(|d| d.active_element())
-                .is_some_and(|e| matches!(e.kind, ElementKind::PartStudio { .. }));
+                .is_some_and(|e| e.is_studio());
         if let Some(tab) = tabs
             .for_shortcut(clipboard.as_deref_mut())
             .filter(|t| !t.is_features() || studio)

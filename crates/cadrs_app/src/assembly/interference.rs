@@ -71,11 +71,13 @@ fn poll_check(doc: Option<Res<ActiveDocument>>, check: Option<ResMut<Interferenc
     let (Some(doc), Some(mut c)) = (doc, check) else {
         return;
     };
+    // (With the parts the studio's own features build: an instance can run into one.)
     let Some(model) = doc
         .doc
         .element(c.element)
-        .and_then(|e| e.assembly_model())
-        .cloned()
+        .filter(|e| e.assembly_model().is_some())
+        .and_then(|e| cadrs_core::assembly::structure::child_assembly(&doc.doc, e.id))
+        .map(|a| a.into_owned())
     else {
         return;
     };
@@ -297,6 +299,7 @@ fn sync_panel(
     let d = commands
         .spawn((
             InterferencePanel(key),
+            super::AssemblyDialog,
             DespawnOnExit(AppState::Document),
             FeatureDialog::new("interference-dialog")
                 .title(tr("asm-interference-title"))

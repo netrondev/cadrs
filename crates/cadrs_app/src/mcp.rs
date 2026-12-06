@@ -494,9 +494,9 @@ pub(crate) fn assembly(d: &ActiveDocument, name: Option<&str>) -> Result<Element
             .ok_or_else(|| format!("no tab named {n:?}"))?,
         None => d.active_element().ok_or("no tab is active")?,
     };
-    if !matches!(e.kind, ElementKind::Assembly) {
+    if !e.is_studio() {
         return Err(format!(
-            "{:?} is a {}, not an Assembly",
+            "{:?} is a {}, not a studio",
             e.name,
             kind_label(&e.kind)
         ));
@@ -508,7 +508,7 @@ pub(crate) fn assembly(d: &ActiveDocument, name: Option<&str>) -> Result<Element
 pub(crate) fn describe_assembly(d: &ActiveDocument, element: ElementId) -> Result<Value, String> {
     use cadrs_core::assembly::InstanceSource;
     let e = d.doc.element(element).ok_or("the Assembly is gone")?;
-    let asm = e.assembly_model().ok_or("not an Assembly")?;
+    let asm = e.studio_assembly().ok_or("not a studio")?;
     let tab = |id: ElementId| {
         d.doc
             .element(id)
@@ -516,8 +516,7 @@ pub(crate) fn describe_assembly(d: &ActiveDocument, element: ElementId) -> Resul
             .unwrap_or_default()
     };
     let instances: Vec<Value> = asm
-        .instances
-        .iter()
+        .placed()
         .map(|i| {
             // Only a part instance's name needs its Part Studio rebuilt (the part's name).
             let build = matches!(i.source, InstanceSource::Part { .. })
@@ -653,7 +652,10 @@ fn insert_instance(world: &mut World, p: &tools::InsertInstance) -> Result<Value
             .find(|e| e.name == p.part_studio)
             .ok_or_else(|| format!("no tab named {:?}", p.part_studio))?;
         match e.kind {
-            ElementKind::PartStudio { .. } => (e.id, false),
+            // A studio that places instances goes in whole, unless a part of it is named.
+            ElementKind::PartStudio { .. } => {
+                (e.id, e.assembly_model().is_some() && p.part.is_none())
+            }
             ElementKind::Assembly => (e.id, true),
             _ => {
                 return Err(format!(
@@ -665,18 +667,24 @@ fn insert_instance(world: &mut World, p: &tools::InsertInstance) -> Result<Value
         }
     };
     if is_assembly {
-        if p.part.is_some() || p.configuration.is_some() {
+        if p.part.is_some() {
             return Err(format!(
-                "{:?} is an Assembly: it is inserted whole, without a part or configuration",
+                "{:?} is an Assembly: it is inserted whole, without a part",
                 p.part_studio
             ));
         }
+        // A configured studio placed whole takes a configuration as a part of it does.
+        let configuration = match &p.configuration {
+            Some(map) => Some(crate::mcp_config::instance_configuration(world, tab, map)?),
+            None => None,
+        };
         let source = InstanceSource::Assembly { element: tab };
         let instances = places
             .iter()
             .map(|&pose| {
                 let mut i = Instance::new(InstanceId::new(), source, pose);
                 i.fixed = p.fixed;
+                i.configuration = configuration.clone();
                 i
             })
             .collect();
@@ -837,7 +845,7 @@ fn inserted(world: &World, element: ElementId, n: usize, grid: bool) -> Result<V
         return describe_assembly(d, element);
     }
     let e = d.doc.element(element).ok_or("the assembly is gone")?;
-    let total = e.assembly_model().map_or(0, |a| a.instances.len());
+    let total = e.assembly_model().map_or(0, |a| a.placed().count());
     Ok(json!({ "assembly": e.name, "inserted": n, "instances": total }))
 }
 
@@ -1017,8 +1025,8 @@ fn add_mate(world: &mut World, p: &tools::AddMate) -> Result<Value, String> {
     let asm = d
         .doc
         .element(element)
-        .and_then(|e| e.assembly_model())
-        .ok_or("not an Assembly")?
+        .and_then(|e| e.studio_assembly())
+        .ok_or("not a studio")?
         .clone();
     let ty = mate_type(&p.mate_type)?;
     let occ = cadrs_core::assembly::structure::occurrences(&d.doc, &asm);
@@ -1171,8 +1179,8 @@ fn set_mate_values(world: &mut World, p: &tools::SetMateValues) -> Result<Value,
     let asm = d
         .doc
         .element(element)
-        .and_then(|e| e.assembly_model())
-        .ok_or("not an Assembly")?;
+        .and_then(|e| e.studio_assembly())
+        .ok_or("not a studio")?;
     let mut values = Vec::new();
     let mut clamped = Vec::new();
     for v in &p.values {
@@ -1487,7 +1495,7 @@ pub fn part_studio(d: &ActiveDocument, name: Option<&str>) -> Result<ElementId, 
             .ok_or_else(|| format!("no tab named {n:?}"))?,
         None => d.active_element().ok_or("no tab is active")?,
     };
-    if !matches!(e.kind, ElementKind::PartStudio { .. }) {
+    if !e.is_studio() {
         return Err(format!(
             "{:?} is a {}, not a Part Studio",
             e.name,
@@ -1521,10 +1529,7 @@ pub(crate) fn describe_with(
     if let Some(o) = out.as_object_mut() {
         o.extend(extra);
     }
-    let Some(e) = d
-        .active_element()
-        .filter(|e| matches!(e.kind, ElementKind::PartStudio { .. }))
-    else {
+    let Some(e) = d.active_element().filter(|e| e.is_studio()) else {
         return Ok(out);
     };
     let (name, features, props) = (
@@ -1576,7 +1581,29 @@ fn get_node_graph(world: &mut World, p: &tools::PartStudio) -> Result<Value, Str
         Some(c) if shown => (c.parts.clone(), c.uses.clone()),
         _ => Default::default(),
     };
-    let mut out = crate::node_view::node_graph_json(&el, &parts, &uses);
+    let own: Vec<cadrs_core::Part> = match world.get_resource::<crate::parts::PartCache>() {
+        Some(c) if el.has_own_parts() => parts
+            .iter()
+            .filter(|p| !c.is_instance_part(p.id))
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    };
+    let d = doc(world)?;
+    let names = match world.get_resource::<crate::parts::PartCache>() {
+        Some(c) if shown => crate::assembly::instance_names(&d.doc, &el.assembly, c),
+        _ => el
+            .assembly
+            .placed()
+            .map(|i| {
+                (
+                    i.id,
+                    cadrs_core::configuration::assembly_targets::instance_name(&d.doc, i),
+                )
+            })
+            .collect(),
+    };
+    let mut out = crate::node_view::node_graph_json(&d.doc, &el, &own, &uses, &names);
     out["part_studio"] = json!(el.name);
     Ok(out)
 }
@@ -3594,8 +3621,12 @@ fn export_file(world: &mut World, p: &tools::ExportFile) -> Result<Value, String
     let d = doc(world)?;
     let e = d.active_element().ok_or("no tab is active")?;
     let (source, assembly) = match e.kind {
-        ElementKind::PartStudio { .. } => (ExportSource::Parts(Vec::new()), false),
-        ElementKind::Assembly => (ExportSource::Assembly(Vec::new()), true),
+        ElementKind::PartStudio { .. } if e.assembly_model().is_none() => {
+            (ExportSource::Parts(Vec::new()), false)
+        }
+        ElementKind::PartStudio { .. } | ElementKind::Assembly => {
+            (ExportSource::Assembly(Vec::new()), true)
+        }
         _ => return Err(format!("{:?} is not a Part Studio or an Assembly", e.name)),
     };
     let name = e.name.clone();

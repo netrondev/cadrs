@@ -441,31 +441,25 @@ pub fn source_parts(
     mut build_of: impl FnMut(ElementId) -> Option<Arc<Build>>,
 ) -> Option<SourceParts> {
     let el = doc.element(source)?;
-    match &el.kind {
-        ElementKind::PartStudio { .. } => {
-            let b = build_of(source)?;
-            Some((
-                b.parts.clone(),
-                el.part_props().to_vec(),
-                el.feature_appearances().to_vec(),
-            ))
-        }
-        ElementKind::Assembly => {
-            let (parts, props) = crate::assembly::instance_parts(doc, &el.assembly, &mut build_of);
-            let mut appearances = Vec::new();
-            for o in crate::assembly::structure::occurrences(doc, &el.assembly) {
-                if let Some(e) = doc.element(o.element) {
-                    for a in e.feature_appearances() {
-                        if !appearances.contains(a) {
-                            appearances.push(*a);
-                        }
-                    }
+    if !el.is_studio() {
+        return None;
+    }
+    let mut appearances = el.feature_appearances().to_vec();
+    let Some(asm) = el.assembly_model() else {
+        let b = build_of(source)?;
+        return Some((b.parts.clone(), el.part_props().to_vec(), appearances));
+    };
+    let (parts, props) = crate::assembly::studio_parts(doc, el, &mut build_of);
+    for o in crate::assembly::structure::occurrences(doc, asm) {
+        if let Some(e) = doc.element(o.element) {
+            for a in e.feature_appearances() {
+                if !appearances.contains(a) {
+                    appearances.push(*a);
                 }
             }
-            Some((parts, props, appearances))
         }
-        _ => None,
     }
+    Some((parts, props, appearances))
 }
 
 /// The path tracer's settings for a studio's, at `width` × `height` with `samples`.

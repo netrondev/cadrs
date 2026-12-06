@@ -1,0 +1,31 @@
+// A sketch in a studio that also places instances (`bench`) keeps the sketch's keys: M is Trim
+// and I is Coincident there, not the assembly's Mate and Insert.
+// 01 Sketching on Top in the Bench: M, then I. No assembly dialog opens.
+// 02 The sketch cancelled and an instance's row picked: I is Insert again.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("bench"),
+        Click(ui("tab-bench")),
+        Wait(10),
+        Click(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Click(ui("feature-top")),
+        Wait(5),
+        Key("M"),
+        Wait(5),
+        Key("I"),
+        Wait(5),
+        ExpectValue("dialogs-open", 0.0),
+        Screenshot("01-sketch-keys"),
+        Key("Escape"),
+        Click(ui("sketch-dialog-cancel")),
+        Wait(5),
+        Click(ui("instance-row-1")),
+        Wait(5),
+        Key("I"),
+        WaitFor("insert-dialog"),
+        Screenshot("02-insert"),
+    ],
+)

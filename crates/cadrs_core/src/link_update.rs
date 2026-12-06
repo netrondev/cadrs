@@ -166,7 +166,7 @@ pub fn workspace_uses(doc: &Document, tab: Option<ElementId>) -> Vec<RefUse> {
         .filter(|e| tab.is_none_or(|t| t == e.id))
     {
         if let Some(model) = el.assembly_model() {
-            for i in &model.instances {
+            for i in model.placed() {
                 let e = i.source.element();
                 if i.link.is_none()
                     && local(e)

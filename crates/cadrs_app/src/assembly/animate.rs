@@ -527,6 +527,7 @@ fn animate_dialog(
     let units = *units;
     (
         AnimateDialog,
+        super::AssemblyDialog,
         AnimateLayout {
             mate: s.mate,
             dofs: s.dofs.len(),

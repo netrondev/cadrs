@@ -26,7 +26,7 @@ use cadrs_core::applied::{
 };
 use cadrs_core::commands::{AddFeature, ReplaceFeature, SetFeature};
 use cadrs_core::document::{EdgeRef, FaceRef};
-use cadrs_core::{ElementId, ElementKind, Feature, FeatureId, FeatureKind, Part, PartId};
+use cadrs_core::{ElementId, Feature, FeatureId, FeatureKind, Part, PartId};
 use cadrs_ui::ShortcutKey;
 
 use crate::parts::{PartCache, PickFilter};
@@ -773,6 +773,18 @@ pub struct BeforeParts {
 
 /// Starts a new applied feature in the active Part Studio (the toolbar's buttons).
 pub fn begin(world: &mut World, kind: AppliedKind) {
+    // A studio of instances alone has the instances' Mate connector tool
+    // (`crate::assembly::connector_tool`, which the button opens).
+    if kind == AppliedKind::MateConnector
+        && (world
+            .get_resource::<ActiveDocument>()
+            .is_some_and(crate::assembly::instances_only)
+            || world
+                .get_resource::<crate::assembly::AssemblyMode>()
+                .is_some_and(|m| m.0))
+    {
+        return;
+    }
     if world.contains_resource::<AppliedSession>() {
         finish(world);
     }
@@ -845,11 +857,7 @@ pub fn begin(world: &mut World, kind: AppliedKind) {
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
-    let Some(element) = doc
-        .active_element()
-        .filter(|e| matches!(e.kind, ElementKind::PartStudio { .. }))
-        .map(|e| e.id)
-    else {
+    let Some(element) = doc.active_element().filter(|e| e.is_studio()).map(|e| e.id) else {
         return;
     };
     let sketches: Vec<FeatureId> = sketches

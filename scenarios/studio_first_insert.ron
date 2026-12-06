@@ -1,0 +1,46 @@
+// The assembly tools in a Part Studio that places nothing yet: Part Studio 2 with a beam of
+// its own (`bench` builds the plate in Part Studio 1). Insert opens there and the first
+// instance goes in beside the studio's own part.
+// 01 The beam alone: no instances.
+// 02 Insert, the plate's row, a click in the view, ✓: one instance beside the beam.
+// 03 Undo takes it out again, and the Mate dialog still opens on the studio.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("bench"),
+        Click(ui("insert-tab")),
+        WaitFor("create-part-studio"),
+        Click(ui("create-part-studio")),
+        Wait(5),
+        Custom("simulation-beam"),
+        Wait(10),
+        Key("F"),
+        ExpectValue("parts", 1.0),
+        ExpectValue("instances", 0.0),
+        Screenshot("01-beam"),
+        Click(ui("insert")),
+        WaitFor("insert-dialog"),
+        Click(ui("insert-part-part-1")),
+        Hover(world(150, 80)),
+        Wait(5),
+        Click(world(150, 80)),
+        Click(ui("insert-dialog-accept")),
+        Wait(10),
+        ExpectValue("dialogs-open", 0.0),
+        ExpectValue("instances", 1.0),
+        ExpectValue("parts", 2.0),
+        ExpectText("instances-pane", "Part 1 <1>"),
+        Screenshot("02-inserted"),
+        Key("Ctrl+Z"),
+        Wait(10),
+        ExpectValue("instances", 0.0),
+        ExpectValue("parts", 1.0),
+        Click(ui("mate-fastened")),
+        WaitFor("mate-dialog"),
+        Screenshot("03-mate-dialog"),
+        Click(ui("mate-dialog-cancel")),
+        Wait(5),
+        ExpectValue("dialogs-open", 0.0),
+    ],
+)

@@ -446,6 +446,9 @@ pub struct ActiveDocument {
     /// ([`linked_session`]): what is shown ("V1 of Block source"). Every command, undo and redo
     /// is refused.
     pub read_only: Option<String>,
+    /// The studio an assembly tool is open on ([`assembly::begin_assembling`]): its tools work
+    /// there before it places its first instance.
+    pub assembling: Option<ElementId>,
     /// How many edits were refused while read-only (the session says so each time).
     pub refused: u32,
     /// Who made the last change that came from someone else ([`Self::apply_remote`]), until
@@ -516,6 +519,18 @@ pub struct WorkspaceUndo {
 pub const READ_ONLY: &str = "This version is open read-only: it can't be edited";
 
 impl ActiveDocument {
+    /// The active studio when the view shows instances after the parts its features build: it
+    /// has both, or an assembly tool is open on it.
+    pub fn mixed_studio(&self) -> Option<&cadrs_core::Element> {
+        let e = self.active_element()?;
+        let tool = self.assembling == Some(e.id) && e.is_studio();
+        match e.assembly_model() {
+            Some(_) => e.has_own_parts(),
+            None => tool,
+        }
+        .then_some(e)
+    }
+
     /// A scratch document that is not saved.
     pub fn new(mut doc: Document) -> Self {
         // Curves drawn twice (a DXF imported before such copies were left out, #337) become
@@ -545,6 +560,7 @@ impl ActiveDocument {
             undo_active: Vec::new(),
             redo_active: Vec::new(),
             read_only: None,
+            assembling: None,
             refused: 0,
             remote_author: None,
             locked_tabs: Vec::new(),

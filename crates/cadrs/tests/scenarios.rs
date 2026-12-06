@@ -368,6 +368,66 @@ fn scenario_document_new() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_bench() {
+    run_scenario("studio_bench");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_bench_mate() {
+    run_scenario("studio_bench_mate");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_plane_mate() {
+    run_scenario("studio_plane_mate");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_first_insert() {
+    run_scenario("studio_first_insert");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_sketch_keys() {
+    run_scenario("studio_sketch_keys");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_assembly_takes_features() {
+    run_scenario("studio_assembly_takes_features");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_own_parts_late() {
+    run_scenario("studio_own_parts_late");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_configure_instance() {
+    run_scenario("studio_configure_instance");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_sketch_drag() {
+    run_scenario("studio_sketch_drag");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_insert_configured() {
+    run_scenario("studio_insert_configured");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_tabs_create_assembly() {
     run_scenario("tabs_create_assembly");
 }

@@ -1062,7 +1062,7 @@ pub fn open_edit_dialog(world: &mut World, instances: Vec<InstanceId>) {
         let Some(doc) = world.get_resource::<ActiveDocument>() else {
             return;
         };
-        let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+        let Some(model) = super::active_model(doc) else {
             return;
         };
         let Some(first) = instances
@@ -1075,7 +1075,7 @@ pub fn open_edit_dialog(world: &mut World, instances: Vec<InstanceId>) {
     };
     let instances: Vec<InstanceId> = {
         let doc = world.resource::<ActiveDocument>();
-        let model = doc.active_element().and_then(|e| e.assembly_model());
+        let model = super::active_model(doc);
         instances
             .into_iter()
             .filter(|i| {
@@ -1109,6 +1109,7 @@ pub fn open_edit_dialog(world: &mut World, instances: Vec<InstanceId>) {
     let d = world
         .spawn((
             StdEditDialog,
+            super::AssemblyDialog,
             DespawnOnExit(AppState::Document),
             FeatureDialog::new("std-edit-dialog")
                 .title(title)

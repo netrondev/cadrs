@@ -139,7 +139,7 @@ pub fn type_icon(t: Option<MateType>) -> &'static str {
 /// checks that need their solids wait for the rebuild instead of blocking a frame on it.
 fn parts_built(world: &World, element: ElementId) -> bool {
     let cache = world.resource::<PartCache>();
-    cache.assembly == Some(element) && !cache.rebuilding
+    cache.shows_instances_of(element) && !cache.rebuilding && !cache.instances_rebuilding
 }
 
 /// Up to this many instances every instance's degrees of freedom are counted; in a bigger
@@ -162,7 +162,7 @@ fn update_dofs(world: &mut World) {
     // (In a big assembly, also when the list builds other rows.)
     let big = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| d.active_element()?.assembly_model())
+        .and_then(|d| d.active_element()?.studio_assembly())
         .is_some_and(|m| m.instances.len() > DOFS_OF_ALL_UP_TO);
     let of: Vec<InstanceId> = if big {
         world
@@ -180,7 +180,7 @@ fn update_dofs(world: &mut World) {
     }
     let Some((element, model)) = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| Some((d.active?, d.active_element()?.assembly_model()?.clone())))
+        .and_then(|d| Some((d.active?, d.active_element()?.studio_assembly()?.clone())))
     else {
         return;
     };
@@ -251,7 +251,7 @@ pub struct MateErrors {
 fn update_mate_errors(world: &mut World) {
     let Some(element) = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| d.active_element()?.assembly_model().map(|_| d.active))
+        .and_then(|d| d.active_element()?.studio_assembly().map(|_| d.active))
         .flatten()
     else {
         let e = world.resource::<MateErrors>();
@@ -286,7 +286,7 @@ fn update_mate_errors(world: &mut World) {
     if let Some(moved) = moved {
         let near = world
             .get_resource::<ActiveDocument>()
-            .and_then(|d| d.active_element()?.assembly_model())
+            .and_then(|d| d.active_element()?.studio_assembly())
             .map(|m| cadrs_core::assembly::solver::coupled_with(m, &moved));
         if let Some((near, true)) = near
             && let Some((flat, solids)) =
@@ -318,13 +318,13 @@ fn update_mate_errors(world: &mut World) {
             && d.doc
                 .elements
                 .iter()
-                .filter_map(|e| e.assembly_model())
+                .filter_map(|e| e.studio_assembly())
                 .all(|a| a.mates.iter().all(|f| f.suppressed || f.mate().is_none()))
     });
     let any_mates = !none_at_all
         && world
             .get_resource::<ActiveDocument>()
-            .and_then(|d| d.active_element()?.assembly_model())
+            .and_then(|d| d.active_element()?.studio_assembly())
             .is_some_and(|a| {
                 cadrs_core::assembly::structure::solver_model(
                     &world.resource::<ActiveDocument>().doc,
@@ -599,7 +599,7 @@ fn rebuild_mate_rows(
     mut commands: Commands,
 ) {
     let Some(doc) = doc else { return };
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = doc.active_element().and_then(|e| e.studio_assembly()) else {
         return;
     };
     let Some((container, added, mut window)) = q_rows
@@ -1218,7 +1218,7 @@ fn on_connector_menu(
             .get_resource::<ActiveDocument>()
             .and_then(|d| {
                 d.active_element()?
-                    .assembly_model()?
+                    .studio_assembly()?
                     .mate(row.0)?
                     .mate()?
                     .all_connectors()
@@ -1341,7 +1341,7 @@ fn on_local_menu_action(
                     .resource::<ActiveDocument>()
                     .active_element()
                     .and_then(|e| {
-                        e.assembly_model()?
+                        e.studio_assembly()?
                             .local_connector(m.0)
                             .map(|c| c.name.clone())
                     })
@@ -1384,7 +1384,7 @@ fn on_local_rename(ev: On<InlineEditCommit>, q: Query<&LocalConnectorRow>, mut c
         let Some(mut c) = world
             .resource::<ActiveDocument>()
             .active_element()
-            .and_then(|e| e.assembly_model()?.local_connector(row.0).cloned())
+            .and_then(|e| e.studio_assembly()?.local_connector(row.0).cloned())
         else {
             return;
         };
@@ -1434,7 +1434,7 @@ fn on_rename(ev: On<InlineEditCommit>, q: Query<&MateRow>, mut commands: Command
             .resource::<ActiveDocument>()
             .active_element()
             .and_then(|e| {
-                e.assembly_model()?
+                e.studio_assembly()?
                     .mate(mate)
                     .map(|f| f.name == name.trim())
             })
@@ -1456,7 +1456,7 @@ fn on_rename(ev: On<InlineEditCommit>, q: Query<&MateRow>, mut commands: Command
 pub fn rename_mate(world: &mut World, mate: MateId) {
     let Some(name) = world.get_resource::<ActiveDocument>().and_then(|d| {
         d.active_element()?
-            .assembly_model()?
+            .studio_assembly()?
             .mate(mate)
             .map(|f| f.name.clone())
     }) else {
@@ -1526,7 +1526,7 @@ pub fn open_mate_menu(world: &mut World, at: Vec2, mate: MateId) {
     };
     let Some(f) = doc
         .active_element()
-        .and_then(|e| e.assembly_model()?.mate(mate).cloned())
+        .and_then(|e| e.studio_assembly()?.mate(mate).cloned())
     else {
         return;
     };
@@ -1594,6 +1594,17 @@ pub fn open_mate_menu(world: &mut World, at: Vec2, mate: MateId) {
     } else {
         MenuItem::new("mate-suppress", tr("common-suppress"))
     };
+    // #490: its suppression and its offset as columns of the studio's table.
+    let configure = {
+        let doc = &world.resource::<ActiveDocument>().doc;
+        let targets = cadrs_core::configuration::assembly_targets::configurable_mate(&f);
+        match doc.element(element) {
+            Some(el) => {
+                crate::configuration_ui::configure_assembly_entries(doc, el, &targets, "mate")
+            }
+            None => MenuItem::new("mate-configure", tr("config-configure")).disabled(true),
+        }
+    };
     // Expand ▸ / Collapse ▸: what to open or close (the mate's connectors).
     // (P3B.8 judge: a Replicate expands to its mates; P3B.9: a relation to its mates.)
     let what = tr(if is_mate {
@@ -1614,7 +1625,7 @@ pub fn open_mate_menu(world: &mut World, at: Vec2, mate: MateId) {
     let parts: Vec<cadrs_core::PartId> = world
         .resource::<ActiveDocument>()
         .active_element()
-        .and_then(|e| e.assembly_model())
+        .and_then(|e| e.studio_assembly())
         .map(|a| {
             a.feature_instances(&f)
                 .into_iter()
@@ -1650,6 +1661,7 @@ pub fn open_mate_menu(world: &mut World, at: Vec2, mate: MateId) {
             .disabled(!movable),
         )
         .item(suppress)
+        .item(configure)
         .separator()
         .item(MenuItem::new("mate-animate", tr("asm-animate-ellipsis")).disabled(!movable))
         .item(off("mate-comment", &tr("common-add-comment")).icon("comments"))
@@ -1697,7 +1709,7 @@ fn act(world: &mut World, menu: MateMenu, item: &str) {
         .resource::<ActiveDocument>()
         .doc
         .element(element)
-        .and_then(|e| e.assembly_model().cloned());
+        .and_then(|e| e.studio_assembly().cloned());
     match item {
         "mate-rename" => rename_mate(world, mate),
         "mate-edit" => super::mate_dialog::edit_mate(world, mate),
@@ -1757,6 +1769,14 @@ fn act(world: &mut World, menu: MateMenu, item: &str) {
                 world.resource_mut::<crate::viewport::Selection>().0.clear();
                 world.resource_mut::<super::triad::Triad>().frame = None;
             }
+        }
+        s if s.starts_with("mate-configure-") => {
+            let targets = model
+                .as_ref()
+                .and_then(|m| m.mate(mate))
+                .map(cadrs_core::configuration::assembly_targets::configurable_mate)
+                .unwrap_or_default();
+            crate::configuration_ui::configure_assembly_action(world, &targets, s);
         }
         "mate-suppress" | "mate-unsuppress" => {
             super::run(

@@ -51,16 +51,29 @@ pub fn defined(
 /// values (translation mm, rotation radians), with `base` defined above the list. Returns
 /// whether anything changed.
 pub fn refresh(base: &[(String, VarValue)], asm: &mut Assembly, units: &Units) -> bool {
-    if !asm
-        .mates
-        .iter()
-        .any(|f| matches!(f.kind, MateKind::Variable(_)) || !f.exprs.is_empty())
+    let ruled = asm.instances.iter().any(|i| i.suppress_by.is_some());
+    if !ruled
+        && !asm.mates.iter().any(|f| {
+            matches!(f.kind, MateKind::Variable(_))
+                || !f.exprs.is_empty()
+                || f.suppress_by.is_some()
+        })
     {
         return false;
     }
     let mut changed = false;
     let mut env: Vec<(String, VarValue)> = base.to_vec();
-    for f in asm.mates.iter_mut().filter(|f| !f.suppressed) {
+    for f in asm.mates.iter_mut() {
+        if let Some(rule) = &f.suppress_by
+            && let Ok(s) = rule.suppresses(&env, &[])
+            && s != f.suppressed
+        {
+            f.suppressed = s;
+            changed = true;
+        }
+        if f.suppressed {
+            continue;
+        }
         let exprs = f.exprs.clone();
         match &mut f.kind {
             MateKind::Variable(v) if v.problem().is_none() => {
@@ -94,6 +107,22 @@ pub fn refresh(base: &[(String, VarValue)], asm: &mut Assembly, units: &Units) -
                 }
             }
             _ => {}
+        }
+    }
+    // The instances' suppression variables see every variable of the list.
+    if ruled {
+        let rules: Vec<(usize, bool)> = asm
+            .instances
+            .iter()
+            .enumerate()
+            .filter_map(|(k, i)| {
+                let s = i.suppress_by.as_ref()?.suppresses(&env, &[]).ok()?;
+                (s != i.suppressed).then_some((k, s))
+            })
+            .collect();
+        for (k, s) in rules {
+            asm.instances[k].suppressed = s;
+            changed = true;
         }
     }
     changed

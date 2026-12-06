@@ -93,7 +93,7 @@ fn rebuild_rows(
     mut commands: Commands,
 ) {
     let Some(doc) = doc else { return };
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = doc.active_element().and_then(|e| e.studio_assembly()) else {
         return;
     };
     let key: RowsKey = model
@@ -178,7 +178,7 @@ pub fn open(world: &mut World, item: Option<ItemId>) {
     let Some(element) = super::active_assembly(doc) else {
         return;
     };
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = doc.active_element().and_then(|e| e.studio_assembly()) else {
         return;
     };
     let (item, editing) = match item.and_then(|i| model.item(i).cloned()) {
@@ -369,6 +369,7 @@ fn sync_dialog(
     let d = commands
         .spawn((
             ItemDialog,
+            super::AssemblyDialog,
             DespawnOnExit(AppState::Document),
             FeatureDialog::new("item-dialog")
                 .title(if s.editing {

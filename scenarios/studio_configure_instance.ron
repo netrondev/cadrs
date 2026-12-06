@@ -1,0 +1,40 @@
+// An instance's menu configures it in the studio's table (#490): Configure ▸ Suppressed makes
+// the column (and a first List), in an Assembly tab as in any studio.
+// 01 The Bench placed in Assembly 1, its row's menu: Configure ▸ Suppressed.
+// 02 The Configuration panel, open on the new column.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("bench"),
+        Click(ui("insert-tab")),
+        WaitFor("create-assembly"),
+        Click(ui("create-assembly")),
+        Wait(10),
+        Click(ui("insert")),
+        WaitFor("insert-dialog"),
+        Click(ui("insert-kind-1")),
+        WaitFor("insert-assembly-bench"),
+        Click(ui("insert-assembly-bench")),
+        Wait(5),
+        Hover(world(150, 80)),
+        Wait(5),
+        Click(world(150, 80)),
+        Click(ui("insert-dialog-accept")),
+        Wait(40),
+        ExpectValue("instances", 1.0),
+        RightClick(ui("instance-row-1")),
+        WaitFor("asm-configure"),
+        Hover(ui("asm-configure")),
+        WaitFor("asm-configure-0"),
+        Screenshot("01-configure-menu"),
+        Click(ui("asm-configure-0")),
+        WaitFor("configuration-panel"),
+        Wait(10),
+        ExpectText("configuration-panel", "Suppressed"),
+        Screenshot("02-column"),
+        Key("Ctrl+Z"),
+        Wait(10),
+        ExpectValue("instances", 1.0),
+    ],
+)

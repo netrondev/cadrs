@@ -1,0 +1,29 @@
+// A placed studio's own parts come into the parent when their rebuild is done, however short a
+// frame waits for it (`rebuild-budget 0`: no walk waits at all).
+// 01 The Bench placed whole in Assembly 1: its base and its plate.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("bench"),
+        Custom("rebuild-budget 0"),
+        Click(ui("insert-tab")),
+        WaitFor("create-assembly"),
+        Click(ui("create-assembly")),
+        Wait(10),
+        Click(ui("insert")),
+        WaitFor("insert-dialog"),
+        Click(ui("insert-kind-1")),
+        WaitFor("insert-assembly-bench"),
+        Click(ui("insert-assembly-bench")),
+        Wait(5),
+        Hover(world(150, 80)),
+        Wait(5),
+        Click(world(150, 80)),
+        Click(ui("insert-dialog-accept")),
+        Wait(200),
+        ExpectValue("instances", 1.0),
+        ExpectValue("parts", 2.0),
+        Screenshot("01-placed"),
+    ],
+)

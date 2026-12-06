@@ -20,7 +20,7 @@ use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use cadrs_core::commands::{AddFeature, ReplaceFeature, SetBoolean};
 use cadrs_core::document::{BooleanFeature, BooleanKind, BooleanOffset};
-use cadrs_core::{ElementId, ElementKind, Feature, FeatureId, PartId};
+use cadrs_core::{ElementId, Feature, FeatureId, PartId};
 use cadrs_ui::ShortcutKey;
 use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::prelude::*;
@@ -136,11 +136,7 @@ pub fn begin_boolean(world: &mut World) {
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
-    let Some(element) = doc
-        .active_element()
-        .filter(|e| matches!(e.kind, ElementKind::PartStudio { .. }))
-        .map(|e| e.id)
-    else {
+    let Some(element) = doc.active_element().filter(|e| e.is_studio()).map(|e| e.id) else {
         return;
     };
     let feature = FeatureId::new();

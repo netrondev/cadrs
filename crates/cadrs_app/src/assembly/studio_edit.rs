@@ -219,6 +219,7 @@ fn sync_dialog(
     let d = commands
         .spawn((
             StudioEditDialog,
+            super::AssemblyDialog,
             DespawnOnExit(AppState::Document),
             FeatureDialog::new("studio-edit-dialog")
                 .title(s.title.clone())

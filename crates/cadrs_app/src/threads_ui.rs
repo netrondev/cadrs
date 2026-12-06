@@ -23,7 +23,7 @@ use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerD
 use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use cadrs_core::{ElementKind, Feature, FeatureKind, Part};
+use cadrs_core::{Feature, FeatureKind, Part};
 
 use crate::parts::PartCache;
 use crate::{ActiveDocument, AppState};
@@ -364,7 +364,7 @@ fn update_threads(
     let el = doc
         .as_ref()
         .and_then(|d| d.active_element())
-        .filter(|el| matches!(el.kind, ElementKind::PartStudio { .. }));
+        .filter(|el| el.is_studio());
     let key = el.map(|el| (el.id, cache.generation, cache.parts.len()));
     if threads.key == key {
         return;

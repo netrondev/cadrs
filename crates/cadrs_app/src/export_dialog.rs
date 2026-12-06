@@ -1030,9 +1030,33 @@ pub(crate) fn items(world: &mut World, source: &ExportSource) -> Result<Vec<Expo
                     .filter_map(|o| Some((o.view_part, cache.part_name(o.view_part)?.to_string())))
                     .collect()
             };
-            let mut parts_of = world.resource_mut::<crate::assembly::AssemblyParts>();
+            // The parts the studio's own features build, first.
             let mut out = Vec::new();
-            for o in occ.iter().filter(|o| !o.hidden || !view.is_empty()) {
+            if el.has_own_parts() {
+                let cache = world.resource::<PartCache>();
+                let features = Arc::new(el.active_features());
+                for p in cache.parts.iter().filter(|p| !cache.is_instance_part(p.id)) {
+                    let listed = view.contains(&p.id);
+                    if !(listed || view.is_empty() && !cache.is_hidden_part(p.id)) {
+                        continue;
+                    }
+                    let name = cache.part_name(p.id).unwrap_or(&p.name).to_string();
+                    out.push(ExportItem {
+                        features: features.clone(),
+                        part: p.id,
+                        name: name.clone(),
+                        pose: None,
+                        source: (el.id, p.id),
+                        source_name: name,
+                        color: Some(cadrs_core::appearance::part_appearance(p, el.part_props())),
+                    });
+                }
+            }
+            let mut parts_of = world.resource_mut::<crate::assembly::AssemblyParts>();
+            for o in occ
+                .iter()
+                .filter(|o| !o.own && (!o.hidden || !view.is_empty()))
+            {
                 if !view.is_empty() && !view.contains(&o.view_part) {
                     continue;
                 }

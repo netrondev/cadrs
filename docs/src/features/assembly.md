@@ -30,6 +30,34 @@ Double-click one to edit it, or right-click it for **Edit…**, **Reset** (back 
 was made), **Apply limit position**, **Suppress**, **Animate…** and more. The Instances list
 shows how many degrees of freedom each instance has left.
 
+## Parts and instances in one studio
+
+A Part Studio and an assembly are the same kind of tab. Any studio can hold features that build
+parts, instances of other studios' parts, and mates between them, so a bench can be modelled
+where its drawers are placed. The panel on the left lists all of it: the features (**Nodes**),
+then **Instances**, **Mate Features** and **Parts**.
+
+- The toolbar's **Assembly** tab holds Insert, Mate and the other tools of this page; with icons
+  only, they follow the modelling tools.
+- A mate can name a part the studio's own features build. That part stays where its features put
+  it, and the instance mated to it moves.
+- In the mate dialog, a default plane picked in the view or in the list is a mate reference too:
+  the mate lands on the Origin, turned to face that plane.
+- A configuration of the studio can suppress an instance or a mate, drive a mate's offset, and
+  choose the configuration an instance shows (see [Node view](../concepts/window.md#node-view)).
+  Right-click an instance or a mate and pick **Configure ▸** to add its column to the studio's
+  Configuration panel, or wire it in the node view.
+- A drawing, a bill of materials, an export and an instance of the studio elsewhere all take the
+  parts it builds together with the instances it places.
+- **Insert** lists every other studio. One with a configuration shows its inputs in the dialog,
+  whether you place a part of it or all of it.
+- While you sketch or a feature's dialog is open, the pointer and the keys belong to the
+  feature: instances are not dragged or boxed until it is closed.
+
+A feature can't cut or drill a placed instance yet: features act on the parts the studio's own
+features build. To cut a part where it sits among others, use
+[Create Part Studio in context](#create-part-studio-in-context).
+
 ## Insert parts and assemblies
 
 Insert parts and assemblies (<kbd>I</kbd>) adds instances to the assembly: parts and whole Part

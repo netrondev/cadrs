@@ -1638,7 +1638,7 @@ fn select_issue(world: &mut World, k: usize) {
         // A mate's own instances too, so the view shows where it is.
         if let Some(asm) = world
             .get_resource::<ActiveDocument>()
-            .and_then(|d| d.active_element()?.assembly_model().cloned())
+            .and_then(|d| super::active_model(d).cloned())
         {
             for m in &issue.mates {
                 if let Some(f) = asm.mate(*m) {

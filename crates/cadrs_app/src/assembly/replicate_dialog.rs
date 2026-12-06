@@ -104,10 +104,10 @@ fn close_others(world: &mut World) {
 
 /// The toolbar's Replicate: the selected instance is the seed.
 pub fn open(world: &mut World) {
-    let Some(doc) = world.get_resource::<ActiveDocument>() else {
+    let Some(element) = super::begin_assembling(world) else {
         return;
     };
-    let Some(element) = super::active_assembly(doc) else {
+    let Some(doc) = world.get_resource::<ActiveDocument>() else {
         return;
     };
     let Some(model) = doc
@@ -226,7 +226,7 @@ fn candidates(world: &mut World, s: &ReplicateSession) -> Vec<MateConnector> {
     };
     let Some(model) = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| d.active_element()?.assembly_model().cloned())
+        .and_then(|d| super::active_model(d).cloned())
     else {
         return Vec::new();
     };
@@ -266,7 +266,7 @@ fn follow_selection(
             Field::Seed => {
                 let Some(model) = world
                     .get_resource::<ActiveDocument>()
-                    .and_then(|d| d.active_element()?.assembly_model().cloned())
+                    .and_then(|d| super::active_model(d).cloned())
                 else {
                     return;
                 };
@@ -544,7 +544,7 @@ fn sync_dialog(
     }
     let model = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| d.active_element()?.assembly_model().cloned());
+        .and_then(|d| super::active_model(d).cloned());
     let seed_items: Vec<String> = s
         .seed
         .map(|i| vec![instance_label(world, i)])
@@ -657,6 +657,7 @@ fn sync_dialog(
     let d = world
         .spawn((
             ReplicateDialog,
+            super::AssemblyDialog,
             key,
             DespawnOnExit(AppState::Document),
             FeatureDialog::new("replicate-dialog")

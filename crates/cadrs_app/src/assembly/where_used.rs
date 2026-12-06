@@ -201,6 +201,7 @@ pub fn open(world: &mut World, instance: InstanceId) {
     let n = rows.len();
     let bundle = (
         WhereUsedDialog,
+        super::AssemblyDialog,
         DespawnOnExit(AppState::Document),
         FeatureDialog::new("where-used-dialog")
             .title(tr("asm-where-used-title"))

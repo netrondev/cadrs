@@ -56,6 +56,9 @@ use crate::document::FeatureRow;
 use crate::parts::PartCache;
 use crate::viewport::{Pick, PickRow, Selection, ViewportArea};
 
+mod studio_box;
+mod studio_nodes;
+
 pub struct NodeViewPlugin;
 
 impl Plugin for NodeViewPlugin {
@@ -85,6 +88,7 @@ impl Plugin for NodeViewPlugin {
         .add_observer(on_body_click)
         .add_observer(on_create_menu)
         .add_observer(on_collapse)
+        .add_observer(studio_nodes::on_expand)
         .add_observer(on_header_preset)
         .add_observer(on_box_selected)
         .add_systems(
@@ -177,7 +181,27 @@ struct NodeKey {
 /// ends with, wired from the last feature that changes it.
 #[derive(Component, Debug, Clone)]
 struct PartsNode {
-    key: (Vec<(cadrs_core::PartId, String)>, u64),
+    key: PartsKey,
+}
+
+/// The Parts node's rows (the studio's own parts, then what it places) and the theme.
+type PartsKey = (
+    Vec<(cadrs_core::PartId, String)>,
+    Vec<(cadrs_core::assembly::InstanceId, String)>,
+    u64,
+);
+
+/// The parts a studio's own features make (not its instances').
+fn own_parts(el: &Element, cache: &PartCache) -> Vec<cadrs_core::Part> {
+    if !el.has_own_parts() {
+        return Vec::new();
+    }
+    cache
+        .parts
+        .iter()
+        .filter(|p| !cache.is_instance_part(p.id))
+        .cloned()
+        .collect()
 }
 
 /// An input node (one per configuration input), and what it was built from.
@@ -226,6 +250,20 @@ enum SocketKey {
     Dimension(FeatureId, cadrs_sketch::DimensionId),
     /// A sketch's "Drive a dimension" input: a wire dropped there asks which dimension.
     DriveDimension(FeatureId),
+    /// What an instance places, on its node's right.
+    InstanceOut(cadrs_core::assembly::InstanceId),
+    /// An instance's suppression variable.
+    InstanceBypass(cadrs_core::assembly::InstanceId),
+    /// An input of the studio an instance comes from.
+    InstanceInput(cadrs_core::assembly::InstanceId, ConfigInputId),
+    /// An instance a mate holds (the nth).
+    MateHolds(cadrs_core::assembly::mate::MateId, usize),
+    /// A field of a mate's offset ("x", "angle").
+    MateSlot(cadrs_core::assembly::mate::MateId, &'static str),
+    /// A mate's suppression variable.
+    MateBypass(cadrs_core::assembly::mate::MateId),
+    /// An instance's row of the Parts node.
+    Placed(cadrs_core::assembly::InstanceId),
 }
 
 /// A node's collapse chevron.
@@ -424,6 +462,8 @@ struct PendingMoves(Vec<(Moved, Vec2)>);
 enum Moved {
     Feature(FeatureId),
     Input(ConfigInputId),
+    Instance(cadrs_core::assembly::InstanceId),
+    Mate(cadrs_core::assembly::mate::MateId),
     Parts,
 }
 
@@ -641,7 +681,10 @@ fn height_guess(f: &Feature, collapsed: bool) -> f32 {
 /// Where the nodes go: each feature's place, and the Parts node's.
 struct Layout {
     features: HashMap<FeatureId, Vec2>,
-    parts: Vec2,
+    /// The Parts node's saved place.
+    parts: Option<Vec2>,
+    /// The features' right edge.
+    right: f32,
 }
 
 /// Where each input node goes: its saved place (the first's, the single Configuration node's of
@@ -813,9 +856,8 @@ fn layout(el: &Element, measured: &HashMap<FeatureId, f32>) -> Layout {
     }
     Layout {
         features: out,
-        parts: saved
-            .and_then(|l| l.parts_node)
-            .map_or(Vec2::new(right.max(COLUMN) + 90.0, 0.0), Vec2::from_array),
+        parts: saved.and_then(|l| l.parts_node).map(Vec2::from_array),
+        right,
     }
 }
 
@@ -1063,8 +1105,18 @@ fn sync_nodes(
     let Layout {
         features: positions,
         parts: parts_pos,
+        right,
     } = layout(&el, &world.resource::<MeasuredHeights>().0);
-    let parts: Vec<cadrs_core::Part> = world.resource::<PartCache>().parts.to_vec();
+    let (instance_pos, mate_pos, edge) = studio_nodes::layout(&doc.doc, &el, right);
+    let parts_pos = parts_pos.unwrap_or(Vec2::new(edge.max(COLUMN) + 90.0, 0.0));
+    let names =
+        crate::assembly::instance_names(&doc.doc, &el.assembly, world.resource::<PartCache>());
+    let placed: Vec<(cadrs_core::assembly::InstanceId, String)> = el
+        .assembly
+        .placed()
+        .filter_map(|i| Some((i.id, names.get(&i.id)?.clone())))
+        .collect();
+    let parts = own_parts(&el, world.resource::<PartCache>());
     let outputs = outputs_of(&parts, el.part_props());
     let collapsed = |f: FeatureId| el.node_layout().is_some_and(|l| l.collapsed.contains(&f));
 
@@ -1166,6 +1218,15 @@ fn sync_nodes(
             changed = true;
         }
     }
+    changed |= studio_nodes::sync(
+        world,
+        &el,
+        canvas.world(),
+        &instance_pos,
+        &mate_pos,
+        tk,
+        &names,
+    );
     // The Parts node.
     let pkey = (
         parts
@@ -1177,6 +1238,7 @@ fn sync_nodes(
                 )
             })
             .collect::<Vec<_>>(),
+        placed,
         tk,
     );
     let mut q_parts = world.query::<(Entity, &PartsNode)>();
@@ -1336,14 +1398,9 @@ fn arrange(world: &mut World, canvas: Entity) {
 }
 
 /// The Parts node: a row for each part, with an input socket.
-fn spawn_parts_node(
-    world: &mut World,
-    key: (Vec<(cadrs_core::PartId, String)>, u64),
-    pos: Vec2,
-    parent: Entity,
-    t: &Theme,
-) {
+fn spawn_parts_node(world: &mut World, key: PartsKey, pos: Vec2, parent: Entity, t: &Theme) {
     let parts = key.0.clone();
+    let placed = key.1.clone();
     let root = world
         .spawn((
             GraphNode::bundle("node-parts", pos),
@@ -1353,6 +1410,7 @@ fn spawn_parts_node(
         .id();
     let tb = t.clone();
     let rows = parts.clone();
+    let placed_rows = placed.clone();
     let card = FeatureDialog::new("node-parts-card")
         .static_copy()
         .width(160.0)
@@ -1360,7 +1418,7 @@ fn spawn_parts_node(
         .header_color(Color::srgba_u8(0x4c, 0xb0, 0x5c, 0x40))
         .body(move |b| {
             let t = &tb;
-            if rows.is_empty() {
+            if rows.is_empty() && placed_rows.is_empty() {
                 b.spawn((
                     t.text(
                         tr("node-view-no-parts"),
@@ -1392,6 +1450,24 @@ fn spawn_parts_node(
                     )],
                 ));
             }
+            for (i, (_, name)) in placed_rows.iter().enumerate() {
+                b.spawn((
+                    Name::new(format!("node-placed-{i}")),
+                    row(),
+                    children![(
+                        t.text(
+                            name.clone(),
+                            t.font_sm,
+                            bevy::text::FontWeight::MEDIUM,
+                            t.foreground
+                        ),
+                        Node {
+                            margin: UiRect::left(Val::Px(8.0)),
+                            ..default()
+                        },
+                    )],
+                ));
+            }
         });
     let card = world.spawn((card.build(t), ChildOf(root))).id();
     if let Some(h) = world.get::<Children>(card).and_then(|c| c.first().copied()) {
@@ -1408,6 +1484,25 @@ fn spawn_parts_node(
             cadrs_ui::node_graph::ReadOnlySocket,
             Socket::bundle(
                 format!("node-part-{i}-in"),
+                SocketSide::In,
+                GEOMETRY,
+                Some(row),
+                socket_color(GEOMETRY),
+                t,
+            ),
+            ChildOf(root),
+        ));
+    }
+    for (i, (id, _)) in placed.iter().enumerate() {
+        let want = squash(&format!("node-placed-{i}"));
+        let Some(row) = named.iter().find(|(n, _)| *n == want).map(|(_, e)| *e) else {
+            continue;
+        };
+        world.spawn((
+            SocketKey::Placed(*id),
+            cadrs_ui::node_graph::ReadOnlySocket,
+            Socket::bundle(
+                format!("node-placed-{i}-in"),
                 SocketSide::In,
                 GEOMETRY,
                 Some(row),
@@ -2202,6 +2297,7 @@ fn graph_wires(
             ));
         }
     }
+    wires.extend(studio_nodes::wires(el, parts));
     wires
 }
 
@@ -2211,9 +2307,11 @@ fn graph_wires(
 /// known. `ui_name` is the node's UI name while the node view shows it (for `get_ui_layout` and
 /// scenario steps).
 pub fn node_graph_json(
+    doc: &cadrs_core::Document,
     el: &Element,
     parts: &[cadrs_core::Part],
     uses: &HashMap<FeatureId, Vec<FeatureId>>,
+    names: &HashMap<cadrs_core::assembly::InstanceId, String>,
 ) -> serde_json::Value {
     use serde_json::json;
     let features = el.features();
@@ -2272,10 +2370,19 @@ pub fn node_graph_json(
             "bypass": f.suppress_by.as_ref().map(|r| r.expr.clone()),
         }));
     }
+    nodes.extend(studio_nodes::json(doc, el, names));
     nodes.push(json!({
         "node": "Parts",
         "ui_name": "node-parts",
-        "inputs": parts.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
+        "inputs": parts
+            .iter()
+            .map(|p| p.name.clone())
+            .chain(
+                el.assembly
+                    .placed()
+                    .filter_map(|i| names.get(&i.id).cloned()),
+            )
+            .collect::<Vec<_>>(),
     }));
     // A socket as (node, socket).
     let end = |k: &SocketKey| -> serde_json::Value {
@@ -2309,11 +2416,17 @@ pub fn node_graph_json(
                 "node": "Parts",
                 "socket": parts.iter().find(|x| x.id == *p).map(|x| x.name.clone()),
             }),
+            k => match studio_nodes::socket_json(doc, el, k, names) {
+                Some((node, socket)) => json!({ "node": node, "socket": socket }),
+                None => serde_json::Value::Null,
+            },
         }
     };
     let kind = |a: &SocketKey, b: &SocketKey| match (a, b) {
-        (_, SocketKey::Bypass(_)) => "bypass",
-        (SocketKey::GeoOut(_), _) => "geometry",
+        (_, SocketKey::Bypass(_) | SocketKey::InstanceBypass(_) | SocketKey::MateBypass(_)) => {
+            "bypass"
+        }
+        (SocketKey::GeoOut(_) | SocketKey::InstanceOut(_), _) => "geometry",
         _ => "value",
     };
     let wires: Vec<serde_json::Value> = graph_wires(el, parts, uses)
@@ -2659,8 +2772,18 @@ fn on_node_moved(
     q_feature: Query<&FeatureNode>,
     q_config: Query<&ConfigNode>,
     q_parts: Query<(), With<PartsNode>>,
+    q_studio: Query<&studio_nodes::StudioNode>,
+    q_mate: Query<&studio_nodes::MateNode>,
     mut moves: ResMut<PendingMoves>,
 ) {
+    if let Ok(n) = q_studio.get(ev.entity) {
+        moves.0.push((Moved::Instance(n.instance), ev.pos));
+        return;
+    }
+    if let Ok(n) = q_mate.get(ev.entity) {
+        moves.0.push((Moved::Mate(n.mate), ev.pos));
+        return;
+    }
     if let Ok(n) = q_feature.get(ev.entity) {
         moves.0.push((Moved::Feature(n.feature), ev.pos));
     } else if let Ok(c) = q_config.get(ev.entity) {
@@ -2702,6 +2825,20 @@ fn flush_moves(world: &mut World) {
                     _ => None,
                 })
                 .collect(),
+            instances: moves
+                .iter()
+                .filter_map(|(m, p)| match m {
+                    Moved::Instance(i) => Some((*i, round(*p))),
+                    _ => None,
+                })
+                .collect(),
+            mates: moves
+                .iter()
+                .filter_map(|(m, p)| match m {
+                    Moved::Mate(i) => Some((*i, round(*p))),
+                    _ => None,
+                })
+                .collect(),
             parts_node: moves
                 .iter()
                 .find(|(m, _)| *m == Moved::Parts)
@@ -2716,7 +2853,11 @@ fn target_of(world: &World, e: Entity) -> Option<SocketKey> {
 }
 
 /// The command that unwires a field or Bypass (what a socket stands for).
-fn unwire(element: ElementId, dst: &SocketKey) -> Option<Box<dyn cadrs_core::Command>> {
+fn unwire(el: &Element, dst: &SocketKey) -> Option<Box<dyn cadrs_core::Command>> {
+    let element = el.id;
+    if studio_nodes::is_ours(dst) {
+        return studio_nodes::unwire(el, dst);
+    }
     match dst {
         SocketKey::Slot(feature, slot) => Some(Box::new(DisconnectParameter {
             element,
@@ -2757,14 +2898,16 @@ fn on_wire_connect(ev: On<WireConnect>, mut commands: Commands) {
             },
             _ => return,
         };
+        // (An instance or a mate comes after every feature: any Variable reaches it.)
         let target = match &dst {
             SocketKey::Slot(f, _)
             | SocketKey::Bypass(f)
             | SocketKey::Dimension(f, _)
-            | SocketKey::DriveDimension(f) => *f,
+            | SocketKey::DriveDimension(f) => Some(*f),
+            k if studio_nodes::is_ours(k) => None,
             _ => return,
         };
-        if let SocketKey::Variable(v) = &src {
+        if let (SocketKey::Variable(v), Some(target)) = (&src, target) {
             let at = |id: FeatureId| el.features().iter().position(|g| g.id == id);
             if at(*v) >= at(target) {
                 let why = tr("node-view-variable-below");
@@ -2797,11 +2940,14 @@ fn on_wire_connect(ev: On<WireConnect>, mut commands: Commands) {
                 world.resource_mut::<ActiveDocument>().set_changed();
                 return;
             }
-            _ => return,
+            k => match studio_nodes::wire(&el, k, &name) {
+                Some(c) => c,
+                None => return,
+            },
         };
         let old = replaces
             .and_then(|r| target_of(world, r))
-            .and_then(|k| unwire(element, &k));
+            .and_then(|k| unwire(&el, &k));
         match old {
             Some(old) => run(
                 world,
@@ -2971,14 +3117,10 @@ fn on_wire_disconnect(ev: On<WireDisconnect>, mut commands: Commands) {
         let Some(dst) = target_of(world, to) else {
             return;
         };
-        let Some(element) = world
-            .resource::<ActiveDocument>()
-            .active_element()
-            .map(|e| e.id)
-        else {
+        let Some(el) = world.resource::<ActiveDocument>().active_element().cloned() else {
             return;
         };
-        if let Some(c) = unwire(element, &dst) {
+        if let Some(c) = unwire(&el, &dst) {
             run(world, c.as_ref());
         }
         world.resource_mut::<ActiveDocument>().set_changed();

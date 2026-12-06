@@ -88,6 +88,10 @@ fn lists(
             ElementKind::Assembly => assemblies.push((to, el.name.clone())),
             _ => {}
         }
+        // A studio that places instances is drawn whole as an assembly too.
+        if matches!(el.kind, ElementKind::PartStudio { .. }) && el.assembly_model().is_some() {
+            assemblies.push((to, el.name.clone()));
+        }
     }
     (studios, assemblies)
 }

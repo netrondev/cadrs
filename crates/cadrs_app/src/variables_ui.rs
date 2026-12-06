@@ -90,6 +90,7 @@ fn sync_active_variables(
     doc: Option<Res<ActiveDocument>>,
     units: Res<crate::WorkspaceUnits>,
     mut vars: ResMut<ActiveVariables>,
+    modelling: Option<Res<crate::assembly::Modelling>>,
 ) {
     let Some(doc) = doc else {
         if !vars.0.is_empty() {
@@ -97,12 +98,27 @@ fn sync_active_variables(
         }
         return;
     };
-    if !doc.is_changed() && !units.is_changed() {
+    if !doc.is_changed()
+        && !units.is_changed()
+        && !modelling.as_ref().is_some_and(|m| m.is_changed())
+    {
         return;
     }
+    let modelling = modelling.is_some_and(|m| m.0);
     let want = doc
         .active_element()
         .map(|e| match e.assembly_model() {
+            // A studio that builds parts too: its Variable features, then its mates' variables.
+            Some(asm) if e.has_own_parts() || !e.features().is_empty() => {
+                let own =
+                    variables::defined_with(&e.variable_base(), &e.active_features(), &units.0);
+                // (A feature's field doesn't read a mate's variable: its rebuild has none.)
+                if modelling {
+                    own
+                } else {
+                    cadrs_core::assembly::vars::defined(&own, asm, &units.0)
+                }
+            }
             // P3F.4 (A1.8): an assembly's own variables, for its mate offsets.
             Some(asm) => cadrs_core::assembly::vars::defined(&e.variable_base(), asm, &units.0),
             // The Variable Studios' variables first, all of them (the rebuild's list has only
@@ -430,10 +446,7 @@ pub fn begin_variable(world: &mut World) {
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
-    let Some(el) = doc
-        .active_element()
-        .filter(|e| matches!(e.kind, ElementKind::PartStudio { .. }))
-    else {
+    let Some(el) = doc.active_element().filter(|e| e.is_studio()) else {
         return;
     };
     let element = el.id;
@@ -1245,6 +1258,31 @@ mod tests {
             .add_observer(on_field_new_variable)
             .add_systems(Update, sync_field_variables);
         (app, element, feature)
+    }
+
+    /// A studio's fields read its Variable features once it places an instance too.
+    #[test]
+    fn a_studio_that_places_an_instance_keeps_its_variables() {
+        use cadrs_core::assembly::{Instance, InstanceId, InstanceSource, Pose};
+        let (mut app, _, _) = dialog_app();
+        app.add_systems(Update, sync_active_variables);
+        let mut doc = app.world_mut().resource_mut::<ActiveDocument>();
+        let other = cadrs_core::Element::part_studio("Other");
+        let source = InstanceSource::Studio {
+            element: other.id,
+            board: None,
+        };
+        doc.doc.elements.push(other);
+        doc.doc.elements[0].assembly.instances.push(Instance::new(
+            InstanceId::new(),
+            source,
+            Pose::IDENTITY,
+        ));
+        assert!(doc.doc.elements[0].assembly_model().is_some());
+        app.update();
+        let vars = app.world().resource::<ActiveVariables>();
+        let names: Vec<&str> = vars.0.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["above", "below"]);
     }
 
     fn names(w: &World, element: ElementId) -> Vec<String> {

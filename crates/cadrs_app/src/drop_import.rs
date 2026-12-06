@@ -24,7 +24,6 @@ use bevy::picking::pointer::{PointerId, PointerLocation};
 use bevy::prelude::*;
 use bevy::window::{FileDragAndDrop, PrimaryWindow};
 use cadrs_core::FeatureId;
-use cadrs_core::document::ElementKind;
 use cadrs_core::import::ImportFormat;
 use cadrs_core::picture::ImageFormat;
 use cadrs_core::vector_import::{AddVectorSketch, InsertVector, VectorFormat, bounds, read_sketch};
@@ -102,7 +101,7 @@ fn page(world: &World) -> Option<Page> {
     let studio = world
         .get_resource::<ActiveDocument>()?
         .active_element()
-        .is_some_and(|e| matches!(e.kind, ElementKind::PartStudio { .. }));
+        .is_some_and(|e| e.is_studio());
     let sketching = world
         .get_resource::<State<PartStudioMode>>()
         .is_some_and(|m| *m.get() == PartStudioMode::Sketching)

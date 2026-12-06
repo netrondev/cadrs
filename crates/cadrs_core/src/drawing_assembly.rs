@@ -89,7 +89,16 @@ pub struct Arranged {
 impl AssemblyState {
     /// The workspace state of assembly `element` of `doc`.
     pub fn of(doc: &Document, element: ElementId) -> Option<Self> {
-        let asm = doc.element(element)?.assembly_model()?;
+        let el = doc.element(element)?;
+        let asm = el.assembly_model()?;
+        // The parts the studio's own features build are drawn with its instances.
+        let whole;
+        let asm = if el.has_own_parts() {
+            whole = asm.with_own_parts(element, crate::assembly::structure::own_part_ids(el));
+            &whole
+        } else {
+            asm
+        };
         let mut out = AssemblyState::default();
         for o in crate::assembly::structure::occurrences(doc, asm) {
             if !out.studios.iter().any(|(e, _)| *e == o.element)
@@ -174,6 +183,30 @@ impl AssemblyState {
             .find(|(e, _)| *e == element)
             .map(|(_, s)| s)
     }
+}
+
+/// Whether a view of `r` in drawing `d` is drawn as an assembly: of a whole studio that places
+/// instances, as the drawing's source of it was taken (a Part Studio's until the view is
+/// updated). A view of one part never is.
+pub fn view_is_assembly(
+    doc: &Document,
+    d: Option<&cadrs_drawing::Drawing>,
+    r: &cadrs_drawing::ObjectRef,
+) -> bool {
+    if r.part.is_some() {
+        return false;
+    }
+    match d.and_then(|d| d.source(r.element)) {
+        Some(src) => src.assembly.is_some(),
+        None => is_assembly(doc, ElementId(r.element)),
+    }
+}
+
+/// The state of studio `element` in a drawing source's snapshot: a Part Studio's, or the
+/// studio's own in an assembly's.
+pub fn studio_in(snapshot: &str, element: ElementId) -> Option<StudioState> {
+    StudioState::parse(snapshot)
+        .or_else(|| AssemblyState::parse(snapshot)?.studio(element).cloned())
 }
 
 /// Whether `element` of `doc` is an Assembly tab.
@@ -322,6 +355,16 @@ pub fn source_of(
                     hash: assembly_hash(doc, element, &shown, &shown_info, builds),
                 }
             }))
+            // The parts the studio itself builds: a view of one of them reads its own hash.
+            .chain(
+                state
+                    .studio(element)
+                    .zip(builds.get(&element))
+                    .map(|(st, b)| crate::drawing_source::part_hashes(b, st))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|h| h.part.is_some()),
+            )
             .collect(),
         assembly: Some(info),
         pinned: false,

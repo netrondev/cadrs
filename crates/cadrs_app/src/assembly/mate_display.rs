@@ -274,7 +274,7 @@ fn draw_mates(
     errors: Res<super::mates_list::MateErrors>,
 ) {
     let Some(doc) = doc else { return };
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = super::active_model(&doc) else {
         return;
     };
     // #193: a mate that doesn't hold, shown or not: a red line from one of its connectors to
@@ -368,9 +368,7 @@ fn place_badges(
     mut commands: Commands,
     mut flat_cache: Local<FlatCache>,
 ) {
-    let model = doc
-        .as_ref()
-        .and_then(|d| d.active_element()?.assembly_model());
+    let model = doc.as_ref().and_then(|d| super::active_model(d));
     let ids = model
         .map(|m| visible(m, &d, &h, &hover))
         .unwrap_or_default();

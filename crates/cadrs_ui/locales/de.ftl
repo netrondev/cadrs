@@ -127,6 +127,7 @@ toolbar-tab-surface = Fläche
 toolbar-tab-insert = Einfügen
 toolbar-tab-sheet-metal = Blech
 toolbar-tab-weldments = Schweißkonstruktionen
+toolbar-tab-assembly = Baugruppe
 toolbar-tab-sketch-draw = Zeichnen
 toolbar-tab-sketch-modify = Ändern
 toolbar-tab-sketch-constrain = Beschränken
@@ -170,7 +171,7 @@ share-tooltip = Dieses Dokument teilen
 rename-document = Dokument umbenennen
 
 ## The feature list (a Part Studio's history of modelling operations).
-features-count = Features ({ $count })
+features-count = Knoten ({ $count })
 filter-placeholder = Nach Name oder Typ filtern
 parts = Teile
 surfaces = Flächen
@@ -4812,3 +4813,15 @@ config-yes = Ja
 config-no = Nein
 node-view-configuration-open = Klicken, um das Konfigurationsfenster zu öffnen
 node-view-configuration-unchecked = Ohne { $name }
+
+# A mate's node: its offset's fields.
+node-view-offset-x = X-Versatz
+node-view-offset-y = Y-Versatz
+node-view-offset-z = Z-Versatz
+node-view-offset-angle = Winkel
+# An instance's node: opens it to the nodes of the studio it comes from, or closes it.
+node-view-enabled = Aktiviert (unterdrückt, solange falsch)
+node-view-show-nodes = Seine Knoten zeigen
+node-view-hide-nodes = Seine Knoten ausblenden
+common-yes = Ja
+common-no = Nein

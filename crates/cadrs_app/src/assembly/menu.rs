@@ -180,6 +180,18 @@ pub fn open_instance_menu(world: &mut World, at: Vec2, instance: InstanceId, han
     } else {
         MenuItem::new("asm-suppress", tr("common-suppress"))
     };
+    // #490: its suppression and its source's inputs as columns of the studio's table.
+    let configure = {
+        let doc = &world.resource::<ActiveDocument>().doc;
+        let targets =
+            cadrs_core::configuration::assembly_targets::configurable_instance(doc, &inst);
+        match doc.element(element) {
+            Some(el) => {
+                crate::configuration_ui::configure_assembly_entries(doc, el, &targets, "asm")
+            }
+            None => MenuItem::new("asm-configure", tr("config-configure")).disabled(true),
+        }
+    };
     // P3G.1: a linked instance's source is a frozen copy: no tab to switch to or edit in context.
     let is_linked = inst.link.is_some();
     let is_version = inst
@@ -440,6 +452,7 @@ pub fn open_instance_menu(world: &mut World, at: Vec2, instance: InstanceId, han
             .item(MenuItem::new("asm-isolate", tr("asm-isolate-ellipsis")))
             .item(transparent_item)
             .item(suppress)
+            .item(configure)
             .item(fix)
             .item(MenuItem::new("asm-show-mates", tr("asm-menu-show-mates")))
             .item(MenuItem::new("asm-hide-mates", tr("asm-menu-hide-mates")))
@@ -917,6 +930,15 @@ fn act(world: &mut World, menu: &AsmMenu, handle: TriadHandle, item: &str) {
     let parts: Vec<cadrs_core::PartId> = super::view_parts(world.resource::<PartCache>(), &targets);
     match item {
         // P3B.6: the instance's part or subassembly properties.
+        s if s.starts_with("asm-configure-") => {
+            let doc = &world.resource::<ActiveDocument>().doc;
+            let targets = menu
+                .instance
+                .and_then(|i| doc.element(element)?.studio_assembly()?.instance(i))
+                .map(|i| cadrs_core::configuration::assembly_targets::configurable_instance(doc, i))
+                .unwrap_or_default();
+            crate::configuration_ui::configure_assembly_action(world, &targets, s);
+        }
         s if s.starts_with("asm-config-") => {
             crate::configuration_ui::instance_menu_action(world, element, targets, s);
         }

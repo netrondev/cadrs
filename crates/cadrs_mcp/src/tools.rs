@@ -783,8 +783,8 @@ pub struct InsertInstance {
     /// Fix the instance in place (the solver keeps it put, as ground); default false.
     #[serde(default)]
     pub fixed: bool,
-    /// For a configured Part Studio: the instance's configuration, input name → value (a
-    /// List's row name, a Checkbox's true or false); inputs
+    /// For a configured Part Studio (a part of it, or all of it placed whole): the instance's
+    /// configuration, input name → value (a List's row name, a Checkbox's true or false); inputs
     /// not given take the Part Studio's active values. Omitted: the active configuration.
     #[serde(default)]
     pub configuration: Option<BTreeMap<String, serde_json::Value>>,

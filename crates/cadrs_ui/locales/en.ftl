@@ -121,6 +121,7 @@ toolbar-tab-surface = Surface
 toolbar-tab-insert = Insert
 toolbar-tab-sheet-metal = Sheet metal
 toolbar-tab-weldments = Weldments
+toolbar-tab-assembly = Assembly
 toolbar-tab-sketch-draw = Draw
 toolbar-tab-sketch-modify = Modify
 toolbar-tab-sketch-constrain = Constrain
@@ -329,9 +330,9 @@ share = Share
 share-tooltip = Share this document
 rename-document = Rename document
 
-## The feature list (a Part Studio's history of modelling operations).
+## The node list (a studio's features in order: its node graph read flat).
 # { $count } is how many features the list has.
-features-count = Features ({ $count })
+features-count = Nodes ({ $count })
 filter-placeholder = Filter by name or type
 # The solid bodies a Part Studio makes.
 parts = Parts
@@ -8014,3 +8015,14 @@ config-configure = Configure
 config-instance-configuration = Configuration
 # The Insert dialog's configuration section for the picked item; { $name } is its Part Studio.
 config-insert-title = Configuration of { $name }
+
+# A mate's node: its offset's fields.
+node-view-offset-x = X offset
+node-view-offset-y = Y offset
+node-view-offset-z = Z offset
+node-view-offset-angle = Angle
+# An instance's node: opens it to the nodes of the studio it comes from, or closes it.
+node-view-show-nodes = Show its nodes
+node-view-hide-nodes = Hide its nodes
+common-yes = Yes
+common-no = No

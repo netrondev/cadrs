@@ -127,6 +127,7 @@ toolbar-tab-surface = Oppervlak
 toolbar-tab-insert = Invoegen
 toolbar-tab-sheet-metal = Plaatwerk
 toolbar-tab-weldments = Lasconstructies
+toolbar-tab-assembly = Samenstelling
 toolbar-tab-sketch-draw = Tekenen
 toolbar-tab-sketch-modify = Wijzigen
 toolbar-tab-sketch-constrain = Beperken
@@ -170,7 +171,7 @@ share-tooltip = Dit document delen
 rename-document = Documentnaam wijzigen
 
 ## The feature list (a Part Studio's history of modelling operations).
-features-count = Features ({ $count })
+features-count = Nodes ({ $count })
 filter-placeholder = Filteren op naam of type
 parts = Onderdelen
 surfaces = Oppervlakken
@@ -4812,3 +4813,15 @@ config-yes = Ja
 config-no = Nee
 node-view-configuration-open = Klik om het paneel Configuratie te openen
 node-view-configuration-unchecked = Geen { $name }
+
+# A mate's node: its offset's fields.
+node-view-offset-x = X-afstand
+node-view-offset-y = Y-afstand
+node-view-offset-z = Z-afstand
+node-view-offset-angle = Hoek
+# An instance's node: opens it to the nodes of the studio it comes from, or closes it.
+node-view-enabled = Ingeschakeld (onderdrukt zolang onwaar)
+node-view-show-nodes = Toon de nodes
+node-view-hide-nodes = Verberg de nodes
+common-yes = Ja
+common-no = Nee

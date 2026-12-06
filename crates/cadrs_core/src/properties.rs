@@ -496,7 +496,7 @@ pub fn exists(doc: &Document, owner: PropertyOwner) -> bool {
     match owner {
         PropertyOwner::Part { element, .. } => doc
             .element(element)
-            .is_some_and(|e| e.assembly_model().is_none()),
+            .is_some_and(|e| !matches!(e.kind, crate::document::ElementKind::Assembly)),
         PropertyOwner::Assembly { element } => doc
             .element(element)
             .is_some_and(|e| e.assembly_model().is_some()),
@@ -722,7 +722,8 @@ pub fn mass(
             Some(rho * b.part(part)?.mass?.volume)
         }
         PropertyOwner::Assembly { element } => {
-            let asm = doc.element(element)?.assembly_model()?;
+            // (With the parts the studio's own features build.)
+            let asm = crate::assembly::structure::child_assembly(doc, element)?;
             let mut total = 0.0;
             for inst in asm.instances.iter().filter(|i| !i.suppressed) {
                 match inst.source {

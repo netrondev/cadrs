@@ -18,7 +18,7 @@ use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use cadrs_core::commands::{ReplaceFeature, SetFeature};
 use cadrs_core::import::{AddImport, ImportFeature, ImportFormat, ImportUnit};
-use cadrs_core::{ElementId, ElementKind, Feature, FeatureId, FeatureKind};
+use cadrs_core::{ElementId, Feature, FeatureId, FeatureKind};
 use cadrs_ui::ShortcutKey;
 use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::prelude::*;
@@ -332,11 +332,7 @@ fn pick_bytes(world: &mut World, name: String, bytes: Vec<u8>) {
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
-    let Some(element) = doc
-        .active_element()
-        .filter(|e| matches!(e.kind, ElementKind::PartStudio { .. }))
-        .map(|e| e.id)
-    else {
+    let Some(element) = doc.active_element().filter(|e| e.is_studio()).map(|e| e.id) else {
         return;
     };
     let feature = FeatureId::new();

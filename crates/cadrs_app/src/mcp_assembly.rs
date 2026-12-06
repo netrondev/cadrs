@@ -30,8 +30,8 @@ fn model<'a>(
     let asm = d
         .doc
         .element(element)
-        .and_then(|e| e.assembly_model())
-        .ok_or("not an Assembly")?;
+        .and_then(|e| e.studio_assembly())
+        .ok_or("not a studio")?;
     Ok((element, asm))
 }
 
@@ -133,12 +133,11 @@ pub fn drag_part(world: &mut World, p: &tools::DragPart) -> Result<Value, String
         },
         Some(name) => {
             let inst = asm.instance(top).ok_or("the instance is gone")?;
-            let child = d
-                .doc
-                .element(inst.source.element())
-                .and_then(|e| e.assembly_model())
+            let child = Some(inst.source)
+                .filter(|s| matches!(s, cadrs_core::assembly::InstanceSource::Assembly { .. }))
+                .and_then(|s| cadrs_core::assembly::structure::child_assembly(&d.doc, s.element()))
                 .ok_or("the instance is not a subassembly: leave part out")?;
-            let cid = instance_named(d, child, name)?;
+            let cid = instance_named(d, &child, name)?;
             cadrs_core::assembly::structure::occurrences(&d.doc, &one(inst))
                 .into_iter()
                 .find(|o| o.child == Some(cid))

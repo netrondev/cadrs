@@ -1079,12 +1079,9 @@ fn on_board_menu(
             }
         }
         Some(b) if b.design().is_some() => {
-            for el in doc
-                .doc
-                .elements
-                .iter()
-                .filter(|e| e.assembly_model().is_none() && e.pcb().is_none())
-            {
+            for el in doc.doc.elements.iter().filter(|e| {
+                (e.assembly_model().is_none() || e.has_own_parts()) && e.pcb().is_none()
+            }) {
                 for f in el.features() {
                     if f.sketch().is_some_and(|s| {
                         !cadrs_sketch::region::regions_shared(&s.geometry).is_empty()

@@ -2004,7 +2004,7 @@ pub struct FormPicker {
 fn doc_forms(doc: &cadrs_core::Document, other: bool) -> Vec<DocForm> {
     doc.elements
         .iter()
-        .filter(|e| matches!(e.kind, cadrs_core::ElementKind::PartStudio { .. }))
+        .filter(|e| e.is_studio())
         .filter(|e| tag_of(e.features()).is_some())
         .map(|e| DocForm {
             document: other.then(|| (doc.id, doc.name.clone())),

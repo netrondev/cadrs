@@ -430,7 +430,7 @@ pub fn sync_context_parts(
     if changed {
         let studio = doc
             .active_element()
-            .filter(|e| e.assembly_model().is_none())
+            .filter(|e| e.assembly_model().is_none() || e.has_own_parts())
             .map(|e| e.id);
         let ctx = studio
             .and_then(|s| active_context(&doc.doc, &active, s))
@@ -639,7 +639,7 @@ fn sync_context_bar(
     }
     let want = doc
         .active_element()
-        .filter(|e| e.assembly_model().is_none())
+        .filter(|e| e.assembly_model().is_none() || e.has_own_parts())
         .and_then(|el| {
             let ctx = active_context(&doc.doc, &active, el.id)?;
             let external = ctx.document.is_some_and(|d| d != doc.doc.id);
@@ -1074,7 +1074,7 @@ fn sync_contexts_row(
     }
     let want = doc
         .active_element()
-        .filter(|e| e.assembly_model().is_none())
+        .filter(|e| e.assembly_model().is_none() || e.has_own_parts())
         .and_then(|el| {
             let all = context::with_pending(&doc.doc, el.id);
             if all.is_empty() {
@@ -1502,7 +1502,7 @@ fn sync_feature_arrows(
     }
     let Some(el) = doc
         .active_element()
-        .filter(|e| e.assembly_model().is_none())
+        .filter(|e| e.assembly_model().is_none() || e.has_own_parts())
     else {
         return;
     };

@@ -364,7 +364,7 @@ fn open_entry(world: &mut World, k: usize, title: String) {
     let Some(element) = world
         .get_resource::<ActiveDocument>()
         .and_then(|d| d.active_element())
-        .filter(|e| e.assembly_model().is_none())
+        .filter(|e| e.assembly_model().is_none() || e.has_own_parts())
         .map(|e| e.id)
     else {
         return;

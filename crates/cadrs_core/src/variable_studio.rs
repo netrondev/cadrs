@@ -568,10 +568,14 @@ pub fn propagate(doc: &mut Document, scope: Option<Scope>) {
         .collect();
     for id in ids {
         let Some(el) = doc.element(id) else { continue };
-        let names = match el.assembly_model() {
-            Some(asm) => assembly_names(asm),
-            None => crate::variables::names_used(el.features()),
-        };
+        let mut names = crate::variables::names_used(el.features());
+        if let Some(asm) = el.assembly_model() {
+            for n in assembly_names(asm) {
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+        }
         let want: Vec<ImportedVariable> = all
             .iter()
             .map(|v| ImportedVariable {
@@ -594,12 +598,11 @@ pub fn propagate(doc: &mut Document, scope: Option<Scope>) {
         if !values_changed {
             continue;
         }
-        if matches!(el.kind, ElementKind::Assembly) {
-            let base = el.variable_base();
-            if let Some(asm) = el.assembly_model_mut() {
-                crate::assembly::vars::refresh(&base, asm, &units);
-            }
-        } else {
+        let base = el.mate_variable_base(&units);
+        if let Some(asm) = el.assembly_model_mut() {
+            crate::assembly::vars::refresh(&base, asm, &units);
+        }
+        if !matches!(el.kind, ElementKind::Assembly) {
             crate::commands::refresh_studio(doc, id);
         }
     }

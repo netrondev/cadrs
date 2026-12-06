@@ -304,8 +304,13 @@ impl ViewCache {
                     if self.parsed.len() > 16 {
                         self.parsed.clear();
                     }
-                    self.parsed
-                        .insert(h, Arc::new(StudioState::parse(&src.snapshot)?));
+                    self.parsed.insert(
+                        h,
+                        Arc::new(cadrs_core::drawing_assembly::studio_in(
+                            &src.snapshot,
+                            ElementId(v.reference.element),
+                        )?),
+                    );
                 }
                 self.parsed.get(&h).cloned()
             } else {
@@ -372,7 +377,7 @@ impl ViewCache {
         d: Option<&Drawing>,
         v: &View,
     ) -> Option<ViewKey> {
-        if cadrs_core::drawing_assembly::is_assembly(doc, ElementId(v.reference.element)) {
+        if cadrs_core::drawing_assembly::view_is_assembly(doc, d, &v.reference) {
             let (element, state, _) = self.assembly_of(doc, d, v)?;
             return Some(ViewKey {
                 element,
@@ -450,9 +455,7 @@ impl ViewCache {
         };
         let frame = self.frame;
         if !self.entries.contains_key(&key) {
-            let shown = if key.part.is_none()
-                && cadrs_core::drawing_assembly::is_assembly(doc, key.element)
-            {
+            let shown = if cadrs_core::drawing_assembly::view_is_assembly(doc, d, &v.reference) {
                 self.assembly_of(doc, d, v)
                     .map(|(_, _, st)| Shown::Assembly(st))
             } else {

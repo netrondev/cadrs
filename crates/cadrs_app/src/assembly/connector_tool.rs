@@ -178,13 +178,13 @@ fn close_others(world: &mut World) {
 
 /// The Mate connector tool (the toolbar button, Ctrl+M): a new connector of the assembly.
 pub fn open_new(world: &mut World) {
+    let Some(element) = super::begin_assembling(world) else {
+        return;
+    };
     let Some(doc) = world.get_resource::<ActiveDocument>() else {
         return;
     };
-    let Some(element) = super::active_assembly(doc) else {
-        return;
-    };
-    let Some(asm) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(asm) = super::active_model(doc) else {
         return;
     };
     let name = next_name(asm);
@@ -214,7 +214,7 @@ pub fn open_at_instance_origin(world: &mut World, instance: InstanceId) {
     let Some(element) = super::active_assembly(doc) else {
         return;
     };
-    let Some(asm) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(asm) = super::active_model(doc) else {
         return;
     };
     let Some(inst) = asm.instance(instance) else {
@@ -365,15 +365,52 @@ fn part_name(cache: &PartCache, i: InstanceId) -> String {
         .to_string()
 }
 
+/// A default plane as a mate connector (#434): on the Origin, its Z the plane's normal and its
+/// X the plane's.
+pub fn plane_connector(k: crate::viewport::PlaneKind) -> MateConnector {
+    let f = k.plane_ref().frame();
+    let (u, v) = (f.u, f.v);
+    MateConnector::at(
+        cadrs_core::assembly::InstanceId::ORIGIN,
+        ConnectorFrame {
+            origin: f.origin,
+            z: [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ],
+            x: u,
+        },
+    )
+}
+
+/// The default plane a connector on the Origin stands for ([`plane_connector`]); none for the
+/// Origin itself.
+pub fn connector_plane(c: &MateConnector) -> Option<crate::viewport::PlaneKind> {
+    if !c.is_origin() || *c == MateConnector::origin() {
+        return None;
+    }
+    crate::viewport::PlaneKind::ALL
+        .into_iter()
+        .find(|k| plane_connector(*k).frame == c.frame)
+}
+
 /// How a field or a list names a connector: "Origin", "Mate connector 2" (an explicit one's
 /// name), "Mate connector of Slot Plate" (an implicit one), "Face of Pin" (a Tangent entity).
 pub fn connector_label(doc: &ActiveDocument, cache: &PartCache, c: &MateConnector) -> String {
+    if let Some(k) = connector_plane(c) {
+        return tr(match k {
+            crate::viewport::PlaneKind::Top => "view-plane-top",
+            crate::viewport::PlaneKind::Front => "view-plane-front",
+            crate::viewport::PlaneKind::Right => "view-plane-right",
+        });
+    }
     if c.is_origin() {
         return tr("asm-connector-origin");
     }
     match c.anchor {
         ConnectorAnchor::Explicit { feature } => {
-            let model = doc.active_element().and_then(|e| e.assembly_model());
+            let model = super::active_model(doc);
             let name = model.and_then(|m| {
                 let o = cadrs_core::assembly::structure::occurrences(&doc.doc, m)
                     .into_iter()
@@ -507,7 +544,7 @@ pub fn explicit_connectors(
         out.push((c, local.moved(&pose)));
     }
     // The subassemblies' own connectors (as Onshape shows them), on their occurrences here.
-    if let Some(m) = doc.active_element().and_then(|e| e.assembly_model()) {
+    if let Some(m) = super::active_model(doc) {
         for (owner, l) in nested_connectors(&doc.doc, m, 0) {
             let Some((pose, s)) = solid(parts, owner) else {
                 continue;
@@ -836,10 +873,13 @@ fn on_button(
         .is_ok_and(|n| n.as_str() == "mate-connector")
     {
         commands.queue(|world: &mut World| {
+            // (In a studio that builds parts too, while it is worked as an assembly.)
+            let assembling = world
+                .get_resource::<super::AssemblyMode>()
+                .is_some_and(|m| m.0);
             if world
                 .get_resource::<ActiveDocument>()
-                .and_then(super::active_assembly)
-                .is_some()
+                .is_some_and(|d| super::instances_only(d) || assembling)
             {
                 open_new(world);
             }
@@ -1179,6 +1219,7 @@ fn sync_dialog(
     let d = commands
         .spawn((
             ToolDialog,
+            super::AssemblyDialog,
             key,
             DespawnOnExit(AppState::Document),
             FeatureDialog::new("mate-connector-dialog")

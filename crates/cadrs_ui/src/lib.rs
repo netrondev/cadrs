@@ -140,7 +140,8 @@ pub use entry_list::{
     EntryState, EntryToggled,
 };
 pub use feature_dialog::{
-    FeatureDialog, FeatureDialogAccept, FeatureDialogCancel, FeatureDialogState,
+    FeatureDialog, FeatureDialogAccept, FeatureDialogCancel, FeatureDialogState, PlainPanel,
+    StaticDialog,
 };
 pub use file_picker::{
     FileGroup, FilePicked, FilePickerState, FilesPicked, open_file_picker,

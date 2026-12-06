@@ -330,7 +330,11 @@ fn snap(
                 }
             }
         }
-        ElementKind::Assembly => {
+        ElementKind::Assembly => {}
+    }
+    // A studio's instances name the copies of what they come from.
+    if copy.is_studio() {
+        {
             let mut map: HashMap<ElementId, ElementId> = HashMap::new();
             for dep in dependencies(el) {
                 let to = snap(source, r, version_name, dep, out, depth + 1)?;
@@ -359,6 +363,14 @@ fn snap(
     let hash = cadrs_kernel::naming::stable_hash(&bytes);
     let new_id = linked_id(source.id, id, hash);
     copy.id = new_id;
+    // Its own parts as ground are the copy's own.
+    for inst in &mut copy.assembly.instances {
+        if inst.own
+            && let InstanceSource::Part { element, .. } = &mut inst.source
+        {
+            *element = new_id;
+        }
+    }
     if out.iter().all(|x| x.id() != new_id) {
         out.push(LinkedElement {
             source: SourceRef {
@@ -378,7 +390,8 @@ fn snap(
 /// The elements an element's instances come from.
 pub(crate) fn dependencies(el: &Element) -> Vec<ElementId> {
     let mut out: Vec<ElementId> = Vec::new();
-    for i in &el.assembly.instances {
+    // (Not the studio's own parts as its mates' ground: they come from itself.)
+    for i in el.assembly.instances.iter().filter(|i| !i.own) {
         let e = i.source.element();
         if !out.contains(&e) {
             out.push(e);

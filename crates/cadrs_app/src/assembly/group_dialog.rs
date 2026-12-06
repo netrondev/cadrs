@@ -57,13 +57,13 @@ struct GroupDialog;
 pub fn open_group_dialog(world: &mut World) {
     world.remove_resource::<super::relation_dialog::RelationSession>();
     world.remove_resource::<super::mate_dialog::MateSession>();
+    let Some(element) = super::begin_assembling(world) else {
+        return;
+    };
     let Some(doc) = world.get_resource::<ActiveDocument>() else {
         return;
     };
-    let Some(element) = super::active_assembly(doc) else {
-        return;
-    };
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = super::active_model(doc) else {
         return;
     };
     let name = next_name(&model.mates, "Group");
@@ -196,6 +196,7 @@ fn group_dialog(t: &Theme, name: &str, items: Vec<String>) -> impl Bundle {
     let valid = items.len() >= 2;
     (
         GroupDialog,
+        super::AssemblyDialog,
         DespawnOnExit(AppState::Document),
         FeatureDialog::new("group-dialog")
             .title(name.to_string())

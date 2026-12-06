@@ -363,6 +363,10 @@ pub struct MateFeature {
     /// offset and re-evaluated when a variable changes ([`super::vars`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exprs: Vec<(OffsetSlot, String)>,
+    /// Its suppression variable, as a feature's: [`MateFeature::suppressed`] follows it
+    /// ([`super::vars::refresh`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suppress_by: Option<crate::variables::SuppressByVariable>,
 }
 
 /// Which offset field an expression is for (P3F.4).
@@ -401,6 +405,7 @@ impl MateFeature {
             kind,
             suppressed: false,
             exprs: Vec::new(),
+            suppress_by: None,
         }
     }
 

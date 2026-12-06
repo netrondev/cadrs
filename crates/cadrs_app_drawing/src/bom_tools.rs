@@ -1252,7 +1252,11 @@ fn callout_preview(
 
 /// Whether view `v` of the active drawing shows an assembly.
 pub fn is_assembly_view(doc: &ActiveDocument, v: &cadrs_drawing::View) -> bool {
-    da::is_assembly(&doc.doc, ElementId(v.reference.element))
+    da::view_is_assembly(
+        &doc.doc,
+        crate::active_drawing(doc).map(|(_, d)| d),
+        &v.reference,
+    )
 }
 
 /// Toolbar → **Insert cut list** (#318): the cut list of the frames in the Part Studio the sheet

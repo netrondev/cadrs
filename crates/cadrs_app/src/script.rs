@@ -187,6 +187,9 @@ impl Plugin for ScriptPlugin {
 /// - `sheet-scale`, `views-at-scale 1:3`: a drawing's first sheet's scale as a factor, and how
 ///   many of its views are drawn at a scale (#330);
 /// - `origin-shown`: 1 while the model origin's bullseye is shown in the view;
+/// - `mates`, `mates-suppressed`, `instances-suppressed`: the shown studio's mates, and how
+///   many of them and of its instances are suppressed; `graph-nodes`, `graph-wires`: the node
+///   view's nodes and wires;
 /// - `instances`: how many instances the shown Assembly has; `drawing-views`: how many views
 ///   the shown Drawing has, on all its sheets; `dialogs-open`: how many dialogs are open (the
 ///   file picker is one); `library-documents`: how many documents the library has outside
@@ -431,14 +434,46 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
             _ => Err("plane-shown takes a plane's name: Top, Front or Right".into()),
         };
     }
-    // The shown Assembly's instances (#265).
+    // The shown studio's instances (#265).
     if what == "instances" {
         return world
             .get_resource::<ActiveDocument>()
             .and_then(|d| d.active_element())
-            .and_then(|e| e.assembly_model())
-            .map(|m| m.instances.len() as f64)
-            .ok_or_else(|| "no Assembly is shown".into());
+            .and_then(|e| e.studio_assembly())
+            .map(|m| m.placed().count() as f64)
+            .ok_or_else(|| "no studio is shown".into());
+    }
+    // Where the shown studio's first instance is along X, mm.
+    if what == "instance-x" {
+        return world
+            .get_resource::<ActiveDocument>()
+            .and_then(|d| d.active_element())
+            .and_then(|e| e.studio_assembly())
+            .and_then(|m| m.placed().next())
+            .map(|i| i.pose.apply([0.0; 3])[0])
+            .ok_or_else(|| "no instance is shown".into());
+    }
+    // The node view's nodes and wires (`graph-nodes`, `graph-wires`), and the shown studio's
+    // mates (`mates`, `mates-suppressed`) and suppressed instances (`instances-suppressed`).
+    if what == "graph-nodes" {
+        let mut q = world.query_filtered::<(), With<cadrs_ui::node_graph::GraphNode>>();
+        return Ok(q.iter(world).count() as f64);
+    }
+    if what == "graph-wires" {
+        let mut q = world.query_filtered::<(), With<cadrs_ui::node_graph::Wire>>();
+        return Ok(q.iter(world).count() as f64);
+    }
+    if let "mates" | "mates-suppressed" | "instances-suppressed" = what {
+        return world
+            .get_resource::<ActiveDocument>()
+            .and_then(|d| d.active_element())
+            .and_then(|e| e.studio_assembly())
+            .map(|m| match what {
+                "mates" => m.mates.len() as f64,
+                "mates-suppressed" => m.mates.iter().filter(|f| f.suppressed).count() as f64,
+                _ => m.placed().filter(|i| i.suppressed).count() as f64,
+            })
+            .ok_or_else(|| "no studio is shown".into());
     }
     // Open dialogs (the file picker and the Import dialog are ones), the shown Drawing's
     // views, and the library's documents that are not in the trash (#265).
@@ -1206,6 +1241,11 @@ fn run_script_commands(
             (Some("configured-plate"), None) => {
                 commands.queue(configured_plate);
             }
+            // One studio: a Part Studio with a part, placed plates, a mate and a configuration
+            // (`cadrs_core::samples::with_hole::bench_in`).
+            (Some("bench"), None) => {
+                commands.queue(bench);
+            }
             // P3I.8: exercise E4's rework after Finish (steps 3–9) on its stand-in.
             (Some("sm-e4-rework"), None) => {
                 commands.queue(sm_e4_rework);
@@ -1901,6 +1941,18 @@ fn configured_plate(world: &mut World) {
     };
     if let Err(e) = cadrs_core::samples::with_hole::configured_in(&mut *doc, element) {
         warn!("configured-plate: {e}");
+    }
+}
+
+fn bench(world: &mut World) {
+    let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
+        return;
+    };
+    let Some(element) = doc.active_element().map(|e| e.id) else {
+        return;
+    };
+    if let Err(e) = cadrs_core::samples::with_hole::bench_in(&mut *doc, element) {
+        warn!("bench: {e}");
     }
 }
 

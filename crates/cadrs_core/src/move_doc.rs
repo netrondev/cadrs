@@ -86,7 +86,7 @@ pub fn tab_dependencies(doc: &Document, el: &Element) -> Vec<ElementId> {
         }
     };
     if let Some(m) = el.assembly_model() {
-        for i in m.instances.iter().filter(|i| i.link.is_none()) {
+        for i in m.placed().filter(|i| i.link.is_none()) {
             add(i.source.element());
         }
     }
@@ -445,6 +445,7 @@ pub fn move_tabs(
             .cloned()
             .expect("moved tabs are tabs");
         el.id = new_id(*e);
+        el.assembly.own_at(el.id);
         remap(&mut el, &map);
         t.elements.push(el);
     }

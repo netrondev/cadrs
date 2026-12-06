@@ -335,9 +335,10 @@ fn structured(
                 }
             }
             InstanceSource::Assembly { element } => {
-                let Some(child) = doc.element(element).and_then(|e| e.assembly_model()) else {
+                let Some(child) = super::structure::child_assembly(doc, element) else {
                     continue;
                 };
+                let child = &*child;
                 if depth >= MAX_DEPTH {
                     continue;
                 }
@@ -502,9 +503,10 @@ fn flattened(
                 }
             }
             InstanceSource::Assembly { element } => {
-                let Some(child) = doc.element(element).and_then(|e| e.assembly_model()) else {
+                let Some(child) = super::structure::child_assembly(doc, element) else {
                     continue;
                 };
+                let child = &*child;
                 if depth >= MAX_DEPTH {
                     continue;
                 }
@@ -593,6 +595,20 @@ pub fn compute_with(
         .element(element)
         .and_then(|e| e.assembly_model())
         .ok_or(CommandError::ElementNotFound(element))?;
+    // The parts the studio's own features build are items too.
+    let whole;
+    let asm = if doc.element(element).is_some_and(|e| e.has_own_parts()) {
+        let own = build_of(element);
+        let own = own.iter().flat_map(|b| b.parts.iter());
+        whole = asm.with_own_parts(
+            element,
+            own.filter(|p| p.kind == crate::PartKind::Solid)
+                .map(|p| p.id),
+        );
+        &whole
+    } else {
+        asm
+    };
     let id = |x: InstanceId| x;
     let nodes = match settings.view {
         BomView::Structured => structured(doc, element, asm, &[], None, &id, 0),

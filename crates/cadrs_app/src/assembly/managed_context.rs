@@ -316,6 +316,7 @@ fn insert_dialog(t: &Theme, items: Vec<String>) -> impl Bundle {
     let valid = !items.is_empty();
     (
         InsertDialog,
+        super::AssemblyDialog,
         DespawnOnExit(AppState::Document),
         FeatureDialog::new("insert-go-dialog")
             .title(tr("asm-insert-and-go-title"))

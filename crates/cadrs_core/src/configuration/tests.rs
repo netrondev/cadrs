@@ -441,6 +441,8 @@ fn copies_follow_the_model_not_the_view() {
         positions: vec![(t.ext, [10.0, 20.0])],
         inputs: Vec::new(),
         parts_node: None,
+        instances: Vec::new(),
+        mates: Vec::new(),
     });
     assert_eq!(copy(&t).0, stamp);
     // The table changed: made again.

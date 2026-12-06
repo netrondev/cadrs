@@ -59,6 +59,7 @@ impl Plugin for PartsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<EdgesOnly>()
             .init_resource::<PartCache>()
+            .init_resource::<InstanceLayer>()
             .init_resource::<PartOverride>()
             .init_resource::<PartGhosts>()
             .init_resource::<FailedReferences>()
@@ -92,6 +93,7 @@ impl Plugin for PartsPlugin {
                 (
                     take_regenerated_sketches,
                     update_part_cache,
+                    sync_instance_layer,
                     crate::assembly::in_context::sync_context_parts,
                     crate::part_batches::sync_batches,
                     sync_part_meshes,
@@ -852,6 +854,17 @@ pub struct PartCache {
     names: Vec<(PartId, String)>,
     /// The Assembly tab whose instances are shown (P3B.1), if one is active.
     pub assembly: Option<ElementId>,
+    /// The studio whose instances' parts follow its own in [`Self::parts`]
+    /// ([`sync_instance_layer`]): one with features and instances both.
+    pub instances: Option<ElementId>,
+    /// Those instances' parts.
+    instance_parts: std::sync::Arc<HashSet<PartId>>,
+    /// How many of [`Self::props`] and [`Self::appearances`] are the studio's own (the
+    /// instances' follow).
+    own_props: usize,
+    own_appearances: usize,
+    /// True while a studio the instances come from is still building.
+    pub instances_rebuilding: bool,
     /// Parts drawn moved from where their solids are (a drag or an animation in an assembly,
     /// [`crate::assembly::AssemblyParts::live`]; a CAM Studio's work turning with the machine's
     /// table, `cadrs_app_cam::machine_view::place_work`): their meshes by their transform, their edges
@@ -960,6 +973,18 @@ impl PartCache {
         self.key = None;
         self.pending = None;
         self.superseded = None;
+    }
+
+    /// Whether the part is an instance's (an assembly's parts all are), not one the studio
+    /// builds.
+    pub fn is_instance_part(&self, part: PartId) -> bool {
+        self.assembly.is_some() || self.instance_parts.contains(&part)
+    }
+
+    /// Whether the instances of `element` are among the parts: as an assembly's, or after the
+    /// studio's own.
+    pub fn shows_instances_of(&self, element: ElementId) -> bool {
+        self.assembly == Some(element) || self.instances == Some(element)
     }
 
     /// P3D.3: the Part Studio and features the parts on screen were rebuilt from, and the
@@ -2161,6 +2186,173 @@ fn take_regenerated_sketches(doc: Option<ResMut<ActiveDocument>>) {
     }
 }
 
+/// The instances of a studio that builds parts of its own, placed as an assembly's are
+/// ([`crate::assembly::update_assembly_parts`]) in a cache of their own, and what of it the
+/// view's cache was last given.
+#[derive(Resource, Default)]
+pub struct InstanceLayer {
+    cache: PartCache,
+    /// The layer's parts and the view's parts as last put together (their versions).
+    shown: Option<(u64, u64, u64)>,
+}
+
+impl PartCache {
+    /// Takes the instances' parts, settings and groups out again (the studio has no instances
+    /// any more, or another tab shows).
+    fn drop_instance_layer(&mut self) {
+        if self.instances.take().is_none() {
+            return;
+        }
+        let ids = std::mem::take(&mut self.instance_parts);
+        if self.assembly.is_none() {
+            if self.parts.iter().any(|p| ids.contains(&p.id)) {
+                let parts: Vec<Part> = self
+                    .parts
+                    .iter()
+                    .filter(|p| !ids.contains(&p.id))
+                    .cloned()
+                    .collect();
+                self.parts.set(parts);
+            }
+            let own = self.own_props.min(self.props.len());
+            if own < self.props.len() {
+                let props = self.props.as_slice()[..own].to_vec();
+                self.props.set(props);
+            }
+            let own = self.own_appearances.min(self.appearances.len());
+            self.appearances.truncate(own);
+            self.set_groups(Vec::new());
+            self.moved.clear();
+        }
+        self.instances_rebuilding = false;
+        self.generation += 1;
+    }
+}
+
+/// Keeps the instances of a studio with features and instances both among the view's parts,
+/// after the parts it builds: placed from their studios' rebuilds as an assembly's, moved by a
+/// drag as an assembly's, and theirs to mate.
+fn sync_instance_layer(
+    doc: Option<Res<ActiveDocument>>,
+    budget: Res<RebuildBudget>,
+    mut cache: ResMut<PartCache>,
+    mut asm: ResMut<crate::assembly::AssemblyParts>,
+    mut layer: ResMut<InstanceLayer>,
+) {
+    let Some(doc) = doc else {
+        return;
+    };
+    let Some(el) = doc.mixed_studio() else {
+        if cache.instances.is_some() {
+            cache.drop_instance_layer();
+        }
+        if layer.shown.is_some() {
+            *layer = InstanceLayer::default();
+        }
+        return;
+    };
+    let layer = layer.bypass_change_detection();
+    // Nothing new while the document and the previews are as they were, no studio is still
+    // building and the view's parts are the ones the instances' were put after.
+    let together = layer.shown.is_some_and(|(l, v, p)| {
+        l == layer.cache.parts.version() && v == cache.parts.version() && p == cache.props.version()
+    });
+    if !doc.is_changed()
+        && !asm.is_changed()
+        && layer.cache.assembly == Some(el.id)
+        && !layer.cache.rebuilding
+        && cache.instances == Some(el.id)
+        && together
+    {
+        return;
+    }
+    let before = (layer.cache.generation, layer.cache.rebuilding);
+    asm.bypass_change_detection().doc_tick = doc.last_changed().get();
+    crate::assembly::update_assembly_parts(
+        &doc,
+        el,
+        &mut layer.cache,
+        asm.bypass_change_detection(),
+        budget.0,
+    );
+    if (layer.cache.generation, layer.cache.rebuilding) != before {
+        asm.set_changed();
+    }
+    // (Placing the instances wrote the table of what each part stands for anew.)
+    let layer_parts: HashSet<PartId> = layer.cache.parts.iter().map(|p| p.id).collect();
+    crate::assembly::register_own_parts(
+        cache
+            .parts
+            .iter()
+            .filter(|p| !layer_parts.contains(&p.id) && !cache.instance_parts.contains(&p.id))
+            .map(|p| p.id),
+    );
+    if cache.instances_rebuilding != layer.cache.rebuilding {
+        cache.instances_rebuilding = layer.cache.rebuilding;
+    }
+    if cache.moved != layer.cache.moved {
+        cache.moved.clone_from(&layer.cache.moved);
+    }
+    if cache.groups_version != layer.cache.groups_version
+        && !std::sync::Arc::ptr_eq(&cache.groups, &layer.cache.groups)
+    {
+        cache.groups = layer.cache.groups.clone();
+        cache.groups_version += 1;
+    }
+    if !std::sync::Arc::ptr_eq(&cache.group_apart, &layer.cache.group_apart)
+        && *cache.group_apart != *layer.cache.group_apart
+    {
+        cache.group_apart = layer.cache.group_apart.clone();
+        cache.apart_version += 1;
+    }
+    let together = cache.instances == Some(el.id)
+        && layer.shown.is_some_and(|(l, v, p)| {
+            l == layer.cache.parts.version()
+                && v == cache.parts.version()
+                && p == cache.props.version()
+        });
+    if together {
+        return;
+    }
+    // The studio's own parts (and an assembly context's), then the instances'.
+    let old = cache.instance_parts.clone();
+    let mut parts: Vec<Part> = cache
+        .parts
+        .iter()
+        .filter(|p| !old.contains(&p.id))
+        .cloned()
+        .collect();
+    parts.extend(layer.cache.parts.iter().cloned());
+    cache.parts.set(parts);
+    let own = if cache.instances.is_some() {
+        cache.own_props.min(cache.props.len())
+    } else {
+        cache.props.len()
+    };
+    let mut props = cache.props.as_slice()[..own].to_vec();
+    props.extend(layer.cache.props.iter().cloned());
+    cache.own_props = own;
+    cache.props.set(props);
+    let own = if cache.instances.is_some() {
+        cache.own_appearances.min(cache.appearances.len())
+    } else {
+        cache.appearances.len()
+    };
+    cache.appearances.truncate(own);
+    cache.own_appearances = own;
+    cache
+        .appearances
+        .extend(layer.cache.appearances.iter().cloned());
+    cache.instance_parts = std::sync::Arc::new(layer.cache.parts.iter().map(|p| p.id).collect());
+    cache.instances = Some(el.id);
+    cache.generation += 1;
+    layer.shown = Some((
+        layer.cache.parts.version(),
+        cache.parts.version(),
+        cache.props.version(),
+    ));
+}
+
 fn update_part_cache(
     doc: Option<Res<ActiveDocument>>,
     over: Res<PartOverride>,
@@ -2175,8 +2367,14 @@ fn update_part_cache(
     let Some(el) = doc.active_element() else {
         return;
     };
-    // An Assembly tab: its instances, as parts in assembly coordinates (P3B.1).
-    if el.assembly_model().is_some() {
+    // A studio with features and instances both builds its own parts here; its instances'
+    // follow them ([`sync_instance_layer`]).
+    let mixed = el.assembly_model().is_some() && el.has_own_parts();
+    // A studio of instances alone: its instances, as parts in assembly coordinates (P3B.1).
+    if el.assembly_model().is_some() && !mixed {
+        if cache.instances.is_some() {
+            cache.bypass_change_detection().drop_instance_layer();
+        }
         // Nothing new while the document and the assembly's previews are as they were and no
         // source studio is still building (working the instances out again each frame compared
         // every source feature, and touching the cache mutably woke everything after it).
@@ -2203,12 +2401,15 @@ fn update_part_cache(
         return;
     }
     // (A big assembly's groups are its own.)
-    if !cache.groups.is_empty() {
+    if !cache.groups.is_empty() && !mixed {
         cache.set_groups(Vec::new());
     }
     // Only an assembly's drag draws parts moved, and a CAM Studio's preview that keeps the
     // machine still (the work turning with its table, `cadrs_app_cam::machine_view::place_work`).
-    if !cache.moved.is_empty() && !matches!(el.kind, cadrs_core::ElementKind::CamStudio(_)) {
+    if !cache.moved.is_empty()
+        && !mixed
+        && !matches!(el.kind, cadrs_core::ElementKind::CamStudio(_))
+    {
         cache.moved.clear();
     }
     // Its sketches on parts regenerating in the background after a command: rebuilt once they
@@ -2240,12 +2441,29 @@ fn update_part_cache(
         el.features().into()
     };
     // Renames and hidden parts (and a change of element ends an isolation).
-    if cache.props.as_slice() != el.part_props() {
-        cache.props.set(el.part_props().to_vec());
+    // (The studio's own: its instances' follow them.)
+    let own = if cache.instances.is_some() {
+        cache.own_props.min(cache.props.len())
+    } else {
+        cache.props.len()
+    };
+    if &cache.props.as_slice()[..own] != el.part_props() {
+        let mut props = el.part_props().to_vec();
+        props.extend_from_slice(&cache.props.as_slice()[own..]);
+        cache.own_props = el.part_props().len();
+        cache.props.set(props);
         cache.generation += 1;
     }
-    if cache.appearances.as_slice() != el.feature_appearances() {
-        cache.appearances = el.feature_appearances().to_vec();
+    let own = if cache.instances.is_some() {
+        cache.own_appearances.min(cache.appearances.len())
+    } else {
+        cache.appearances.len()
+    };
+    if &cache.appearances[..own] != el.feature_appearances() {
+        let mut appearances = el.feature_appearances().to_vec();
+        appearances.extend_from_slice(&cache.appearances[own..]);
+        cache.own_appearances = el.feature_appearances().len();
+        cache.appearances = appearances;
         cache.generation += 1;
     }
     if cache.curve_appearances.as_slice() != el.curve_appearances() {
@@ -7654,6 +7872,7 @@ mod tests {
             .init_resource::<PartOverride>()
             .init_resource::<RebuildBudget>()
             .init_resource::<PartCache>()
+            .init_resource::<InstanceLayer>()
             .init_resource::<crate::assembly::AssemblyParts>()
             .init_resource::<crate::scale_ui::RebuildLog>()
             .add_systems(Update, update_part_cache);

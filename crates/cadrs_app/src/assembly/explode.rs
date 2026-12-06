@@ -231,7 +231,7 @@ fn centre_of(cache: &PartCache, instances: &[InstanceId]) -> Option<Vec3> {
 
 /// The middle of an instance's source part (its own coordinates), for trails.
 fn anchor_of(doc: &ActiveDocument, parts: &mut super::AssemblyParts, id: InstanceId) -> [f64; 3] {
-    let Some(asm) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(asm) = super::active_model(doc) else {
         return [0.0; 3];
     };
     let mut lo = [f64::MAX; 3];
@@ -291,7 +291,7 @@ fn apply_explode(world: &mut World) {
     let ui = world.resource::<ExplodeUi>().clone();
     let asm = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| d.active_element()?.assembly_model().cloned());
+        .and_then(|d| super::active_model(d).cloned());
     let want: HashMap<InstanceId, Pose> = match (asm, view) {
         (Some(asm), Some(v)) => {
             let (v, t) = match &ui.editing {
@@ -450,7 +450,7 @@ pub fn edit_view(world: &mut World, id: ExplodedViewId) {
 pub fn add_view(world: &mut World) {
     let Some(asm) = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| d.active_element()?.assembly_model().cloned())
+        .and_then(|d| super::active_model(d).cloned())
     else {
         return;
     };
@@ -582,7 +582,7 @@ fn sync_panel(
 fn rebuild(world: &mut World) {
     let Some(asm) = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| d.active_element()?.assembly_model().cloned())
+        .and_then(|d| super::active_model(d).cloned())
     else {
         return;
     };
@@ -1355,7 +1355,7 @@ fn compute_draw(world: &mut World) {
     };
     let Some(asm) = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| d.active_element()?.assembly_model().cloned())
+        .and_then(|d| super::active_model(d).cloned())
     else {
         world.remove_resource::<ExplodeDraw>();
         return;

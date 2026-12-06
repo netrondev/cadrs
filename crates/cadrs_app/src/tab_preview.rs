@@ -93,7 +93,7 @@ fn tab_detail(el: &cadrs_core::Element) -> Option<String> {
         )),
         ElementKind::Assembly => el.assembly_model().map(|a| {
             count(
-                a.instances.len(),
+                a.placed().count(),
                 "shell-tab-preview-instance",
                 "shell-tab-preview-instances",
             )
@@ -155,7 +155,11 @@ fn source_studios(
                 InstanceSource::Assembly { element } => {
                     if !seen.contains(&element) {
                         seen.push(element);
-                        if let Some(sub) = doc.element(element).and_then(|e| e.assembly_model()) {
+                        let sub = doc.element(element);
+                        if sub.is_some_and(|e| e.has_own_parts()) && !studios.contains(&element) {
+                            studios.push(element);
+                        }
+                        if let Some(sub) = sub.and_then(|e| e.assembly_model()) {
                             todo.push(sub);
                         }
                     }
@@ -254,7 +258,7 @@ fn fill_thumbs(world: &mut World) {
                 ElementKind::PartStudio { .. } if big => {
                     Draw::Parts(world.resource::<crate::parts::PartCache>().parts.to_vec())
                 }
-                ElementKind::PartStudio { .. } => {
+                ElementKind::PartStudio { .. } if el.assembly_model().is_none() => {
                     let (build, done) = parts.build_within(doc, el.id, now);
                     if !done {
                         return None;
@@ -264,13 +268,17 @@ fn fill_thumbs(world: &mut World) {
                         None => Draw::Nothing,
                     }
                 }
-                ElementKind::Assembly => {
+                ElementKind::PartStudio { .. } | ElementKind::Assembly => {
                     let Some(asm) = el.assembly_model() else {
                         return Some(Draw::Nothing);
                     };
                     let mut builds = HashMap::new();
                     let mut waiting = false;
-                    for e in source_studios(doc, asm) {
+                    let mut studios = source_studios(doc, asm);
+                    if el.has_own_parts() && !studios.contains(&el.id) {
+                        studios.push(el.id);
+                    }
+                    for e in studios {
                         let (b, done) = parts.build_within(doc, e, now);
                         waiting |= !done;
                         builds.insert(e, b);
@@ -306,12 +314,12 @@ fn fill_thumbs(world: &mut World) {
         };
         let img = match draw {
             Draw::Parts(ps) => render(&ps, &props),
-            Draw::Assembly(doc, builds) => job_el.assembly_model().and_then(|asm| {
-                let (ps, props) = cadrs_core::assembly::instance_parts(&doc, asm, |e| {
+            Draw::Assembly(doc, builds) => {
+                let (ps, props) = cadrs_core::assembly::studio_parts(&doc, &job_el, |e| {
                     builds.get(&e).cloned().flatten()
                 });
                 render(&ps, &props)
-            }),
+            }
             Draw::Nothing => None,
         };
         let _ = tx.send(img);

@@ -456,8 +456,18 @@ pub fn machine_key(doc: &Document, element: ElementId) -> u64 {
     let Some(asm) = doc.element(element).and_then(|e| e.assembly_model()) else {
         return 0;
     };
+    // (Fields added since the first keys, left unset, are not in the text: a document's keys
+    // stay what they were.)
+    let text = |mates: &[crate::assembly::mate::MateFeature],
+                instances: &crate::assembly::InstanceList| {
+        format!("{mates:?}{instances:?}")
+            .replace(", suppress_by: None", "")
+            .replace(", configuration_exprs: []", "")
+            .replace(", own: false", "")
+    };
     let mut h = blake3::Hasher::new();
-    h.update(format!("{:?}{:?}{:?}", asm.machine, asm.mates, asm.instances).as_bytes());
+    h.update(format!("{:?}", asm.machine).as_bytes());
+    h.update(text(&asm.mates, &asm.instances).as_bytes());
     // And what its parts are made from (a pivot moved in the machine's Part Studio moves the
     // connectors picked on it), sub-assemblies' too, each source once.
     let mut seen = vec![element];
@@ -478,14 +488,13 @@ pub fn machine_key(doc: &Document, element: ElementId) -> u64 {
         }
         seen.push(e);
         let Some(el) = doc.element(e) else { continue };
-        match el.assembly_model() {
-            Some(sub) => {
-                h.update(format!("{:?}{:?}", sub.mates, sub.instances).as_bytes());
-                sources(sub, &mut todo);
-            }
-            None => {
-                h.update(format!("{:?}", el.features()).as_bytes());
-            }
+        if let Some(sub) = el.assembly_model() {
+            h.update(text(&sub.mates, &sub.instances).as_bytes());
+            sources(sub, &mut todo);
+        }
+        // (A studio with instances builds parts of its own too.)
+        if el.assembly_model().is_none() || el.has_own_parts() {
+            h.update(format!("{:?}", el.features()).as_bytes());
         }
     }
     let b = h.finalize();

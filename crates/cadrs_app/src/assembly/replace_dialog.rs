@@ -71,7 +71,7 @@ struct PartRow(ElementId, PartId);
 
 /// The part instances among `ids` (subassemblies and rigid studios are not replaced).
 fn part_instances(doc: &ActiveDocument, ids: &[InstanceId]) -> Vec<InstanceId> {
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = super::active_model(doc) else {
         return Vec::new();
     };
     ids.iter()
@@ -243,7 +243,10 @@ fn candidates(world: &mut World) -> Vec<(ElementId, PartId, String, String)> {
             .doc
             .elements
             .iter()
-            .filter(|e| e.assembly_model().is_none())
+            // (Not the studio's own parts: they are in it already.)
+            .filter(|e| {
+                (e.assembly_model().is_none() || e.has_own_parts()) && Some(e.id) != doc.active
+            })
         {
             let Some(b) = parts.build(&doc.doc, e.id) else {
                 continue;
@@ -371,6 +374,7 @@ fn sync_dialog(world: &mut World) {
     let chosen = s.with;
     let bundle = (
         ReplaceDialog,
+        super::AssemblyDialog,
         key,
         DespawnOnExit(AppState::Document),
         FeatureDialog::new("replace-dialog")

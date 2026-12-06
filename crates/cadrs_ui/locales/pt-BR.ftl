@@ -127,6 +127,7 @@ toolbar-tab-surface = Superfície
 toolbar-tab-insert = Inserir
 toolbar-tab-sheet-metal = Chapa metálica
 toolbar-tab-weldments = Soldagens
+toolbar-tab-assembly = Montagem
 toolbar-tab-sketch-draw = Desenhar
 toolbar-tab-sketch-modify = Modificar
 toolbar-tab-sketch-constrain = Restringir
@@ -170,7 +171,7 @@ share-tooltip = Compartilhar este documento
 rename-document = Renomear documento
 
 ## The feature list (a Part Studio's history of modelling operations).
-features-count = Recursos ({ $count })
+features-count = Nós ({ $count })
 filter-placeholder = Filtrar por nome ou tipo
 parts = Peças
 surfaces = Superfícies
@@ -4812,3 +4813,15 @@ config-yes = Sim
 config-no = Não
 node-view-configuration-open = Clique para abrir o painel Configuração
 node-view-configuration-unchecked = Sem { $name }
+
+# A mate's node: its offset's fields.
+node-view-offset-x = Deslocamento X
+node-view-offset-y = Deslocamento Y
+node-view-offset-z = Deslocamento Z
+node-view-offset-angle = Ângulo
+# An instance's node: opens it to the nodes of the studio it comes from, or closes it.
+node-view-enabled = Ativado (suprimido enquanto for falso)
+node-view-show-nodes = Mostrar seus nós
+node-view-hide-nodes = Ocultar seus nós
+common-yes = Sim
+common-no = Não

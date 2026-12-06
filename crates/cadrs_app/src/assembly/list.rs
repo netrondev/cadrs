@@ -296,23 +296,18 @@ fn rows(
     // the rows near what it shows): the others' instances are only counted.
     built: &dyn Fn(usize) -> bool,
 ) -> Option<Vec<RowSpec>> {
-    let model = doc.active_element()?.assembly_model()?;
+    let model = doc.active_element()?.studio_assembly()?;
+    let names = super::instance_names(&doc.doc, model, cache);
     let name_of = |i: &cadrs_core::assembly::Instance| -> String {
         if i.source.is_composite() {
             let base = cadrs_core::assembly::source_part_name(&doc.doc, &i.source, None);
             return i.name(&base);
         }
-        cache
-            .part_name(i.id.part_id())
-            .map(str::to_string)
-            .or_else(|| {
-                // Suppressed, or not in the view yet (still rebuilding): the source's name as the
-                // document has it (waiting for the rebuild here froze the app; the rows are made
-                // again when the parts come).
-                Some(i.name(&cadrs_core::assembly::source_part_name(
-                    &doc.doc, &i.source, None,
-                )))
-            })
+        // (Suppressed, or not in the view yet: a built instance of its part's name, else the
+        // source's as the document has it; waiting for the rebuild here froze the app.)
+        names
+            .get(&i.id)
+            .cloned()
             .unwrap_or_else(|| tr_with("asm-missing-part", &[("index", &i.index.to_string())]))
     };
     let dof_of = |i: &cadrs_core::assembly::Instance| -> u32 {
@@ -402,7 +397,7 @@ fn rows(
         following: i.follow.filter(|_| !i.flexible).and_then(|f| {
             doc.doc
                 .element(i.source.element())?
-                .assembly_model()?
+                .studio_assembly()?
                 .named_position(f)
                 .map(|p| p.name.clone())
         }),
@@ -469,11 +464,11 @@ fn rows(
         let Some(child) = doc
             .doc
             .element(i.source.element())
-            .and_then(|e| e.assembly_model())
+            .and_then(|e| e.studio_assembly())
         else {
             return;
         };
-        for c in &child.instances {
+        for c in child.placed() {
             let name = if c.source.is_assembly() {
                 c.name(&cadrs_core::assembly::source_part_name(
                     &doc.doc, &c.source, None,
@@ -512,7 +507,7 @@ fn rows(
             ),
         });
     };
-    for inst in &model.instances {
+    for inst in model.placed() {
         let folder =
             cadrs_core::assembly::folders::folder_of(model, FolderList::Instances, item(inst.id))
                 .cloned();
@@ -640,7 +635,7 @@ fn rebuild_instance_rows(
     mut seen_doc: Local<u32>,
 ) {
     let Some(doc) = doc else { return };
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = doc.active_element().and_then(|e| e.studio_assembly()) else {
         return;
     };
     let doc_tick = doc.last_changed().get();
@@ -724,7 +719,7 @@ fn rebuild_instance_rows(
         };
         specs = again;
     }
-    let n = model.instances.len();
+    let n = model.placed().count();
     let count = tr_with("asm-instances-count", &[("count", &n.to_string())]);
     for mut t in &mut q_count {
         if t.0 != count {
@@ -1339,6 +1334,22 @@ fn spawn_replicate_row(
 #[derive(Resource, Debug, Default, Clone)]
 pub struct PanelWidths(pub std::collections::HashMap<&'static str, f32>);
 
+/// The kind of tab the list panel is as wide as: a studio that places instances is an
+/// assembly's, whichever of its toolbar's tabs shows.
+fn panel_kind(
+    kind: crate::viewport::ActiveKind,
+    doc: Option<&ActiveDocument>,
+) -> crate::viewport::ActiveKind {
+    let places = doc
+        .and_then(|d| d.active_element())
+        .is_some_and(|e| e.assembly_model().is_some());
+    if kind == crate::viewport::ActiveKind::PartStudio && places {
+        crate::viewport::ActiveKind::Assembly
+    } else {
+        kind
+    }
+}
+
 /// The kind of tab the list panel's width goes with.
 fn width_key(kind: crate::viewport::ActiveKind) -> &'static str {
     match kind {
@@ -1355,12 +1366,15 @@ pub fn on_panel_resized(
     ev: On<cadrs_ui::dock::DockPanelResized>,
     q: Query<&Name>,
     kind: Res<crate::viewport::ActiveKind>,
+    doc: Option<Res<ActiveDocument>>,
     mut widths: ResMut<PanelWidths>,
 ) {
     if q.get(ev.entity)
         .is_ok_and(|n| n.as_str() == "feature-panel")
     {
-        widths.0.insert(width_key(*kind), ev.width);
+        widths
+            .0
+            .insert(width_key(panel_kind(*kind, doc.as_deref())), ev.width);
     }
 }
 
@@ -1368,6 +1382,7 @@ pub fn on_panel_resized(
 /// ("Base Frame Bar <1>") fit beside their state icons (P3B.8 judge); a width dragged to wins.
 fn list_width(
     kind: Res<crate::viewport::ActiveKind>,
+    doc: Option<Res<ActiveDocument>>,
     widths: Res<PanelWidths>,
     areas: Res<crate::areas::Areas>,
     mut q: Query<(&Name, &mut cadrs_ui::dock::DockPanelState)>,
@@ -1377,11 +1392,12 @@ fn list_width(
     if q_grip.iter().any(|g| g.dragging()) {
         return;
     }
+    let kind = panel_kind(*kind, doc.as_deref());
     let want = widths
         .0
-        .get(width_key(*kind))
+        .get(width_key(kind))
         .copied()
-        .unwrap_or(match *kind {
+        .unwrap_or(match kind {
             crate::viewport::ActiveKind::Assembly => ASSEMBLY_LIST_W,
             // (An area's own kind of tab: the CAM Studio's panel, the Render Studio's.)
             k => areas
@@ -1538,7 +1554,7 @@ fn sync_root_state(
     if !doc.is_changed() && last.is_some_and(|s| (s.0 || s.1) != q_state.is_empty()) {
         return;
     }
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = doc.active_element().and_then(|e| e.studio_assembly()) else {
         return;
     };
     let fixed = cadrs_core::assembly::structure::root_fixed(model);
@@ -1693,7 +1709,7 @@ pub fn reveal_instance(world: &mut World, id: InstanceId) {
     };
     let (folder, replicate) = {
         let doc = world.resource::<ActiveDocument>();
-        let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+        let Some(model) = doc.active_element().and_then(|e| e.studio_assembly()) else {
             return;
         };
         let folder = cadrs_core::assembly::folders::folder_of(

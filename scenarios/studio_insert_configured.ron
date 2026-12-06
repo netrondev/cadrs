@@ -1,0 +1,41 @@
+// A configured studio placed whole takes the configuration picked in the Insert dialog: the
+// Bench (`bench`: Light suppresses its spare plate, Heavy has it) inserted as Heavy into a
+// Part Studio with a beam of its own.
+// 01 Insert, Assemblies, the Bench's row: its Variant in the dialog, Heavy picked.
+// 02 Placed: the beam, and the Bench's base and both plates.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("bench"),
+        Click(ui("insert-tab")),
+        WaitFor("create-part-studio"),
+        Click(ui("create-part-studio")),
+        Wait(5),
+        Custom("simulation-beam"),
+        Wait(10),
+        Key("F"),
+        ExpectValue("parts", 1.0),
+        Click(ui("insert")),
+        WaitFor("insert-dialog"),
+        Click(ui("insert-kind-1")),
+        WaitFor("insert-assembly-bench"),
+        Click(ui("insert-assembly-bench")),
+        WaitFor("insert-config-1"),
+        Click(ui("insert-config-1")),
+        WaitFor("insert-config-menu"),
+        Click(ui("insert-config-row-1")),
+        Wait(5),
+        Screenshot("01-heavy-picked"),
+        Hover(world(150, 80)),
+        Wait(5),
+        Click(world(150, 80)),
+        Click(ui("insert-dialog-accept")),
+        Wait(40),
+        ExpectValue("dialogs-open", 0.0),
+        ExpectValue("instances", 1.0),
+        ExpectValue("parts", 4.0),
+        ExpectValue("errors", 0.0),
+        Screenshot("02-placed"),
+    ],
+)

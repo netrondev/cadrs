@@ -127,6 +127,7 @@ toolbar-tab-surface = サーフェス
 toolbar-tab-insert = 挿入
 toolbar-tab-sheet-metal = 板金
 toolbar-tab-weldments = 溶接構造
+toolbar-tab-assembly = アセンブリ
 toolbar-tab-sketch-draw = 作成
 toolbar-tab-sketch-modify = 修正
 toolbar-tab-sketch-constrain = 拘束
@@ -170,7 +171,7 @@ share-tooltip = このドキュメントを共有
 rename-document = ドキュメント名を変更
 
 ## The feature list (a Part Studio's history of modelling operations).
-features-count = フィーチャー ({ $count })
+features-count = ノード ({ $count })
 filter-placeholder = 名前または種類で絞り込み
 parts = パーツ
 surfaces = サーフェス
@@ -4812,3 +4813,15 @@ config-yes = はい
 config-no = いいえ
 node-view-configuration-open = クリックしてコンフィギュレーションパネルを開く
 node-view-configuration-unchecked = { $name } なし
+
+# A mate's node: its offset's fields.
+node-view-offset-x = X オフセット
+node-view-offset-y = Y オフセット
+node-view-offset-z = Z オフセット
+node-view-offset-angle = 角度
+# An instance's node: opens it to the nodes of the studio it comes from, or closes it.
+node-view-enabled = 有効（偽の間は抑制）
+node-view-show-nodes = ノードを表示
+node-view-hide-nodes = ノードを隠す
+common-yes = はい
+common-no = いいえ

@@ -132,15 +132,26 @@ A feature folder's menu also has **Delete folder and its features**. An assembly
 
 ## Node view
 
-Node view shows a Part Studio's feature list as a graph, in a panel under the view. Each feature
-is a node with its dialog's fields, and wires show where its values and its geometry come from.
-The feature list stays on the left.
+Node view shows a studio as a graph, in a panel under the view. Each feature is a node with its
+dialog's fields, and wires show where its values and its geometry come from. The list on the
+left (**Nodes**) stays: it is the same graph read flat, in order, and both follow the
+configuration shown.
 
 - Click a node to edit its feature (a sketch: double-click). Right-click it for the feature's
   menu.
 - A field that takes its value from a configuration input or a variable is wired to it. Drop a
   wire on a field's socket to connect the field, and drag it off again to put the value back.
 - **Create** adds an **Input Configuration** node.
+- An instance the studio places is a **Studio** node: a whole Part Studio or assembly as one
+  node. Its sockets on the left are the configuration inputs of the studio it comes from; wire
+  one to an input of this studio and the instance follows it. Its **Enabled** socket suppresses
+  the instance when the wired value is off. **Show its nodes** opens the node into a box with
+  the source studio's own network inside (its inputs on the left, its features, instances and
+  mates along their wires, its parts last), and **Hide its nodes** closes it to one node again.
+- A mate is a node between the instances it holds, with sockets for its offsets and angle and an
+  **Enabled** socket.
+- The **Parts** node lists what the studio ends with: the parts its features build, then its
+  instances.
 - **Auto arrange** lays the nodes out again, and **Fit all nodes** shows them all.
 
 Drag the panel's top edge to make it taller or shorter. Nodes stay where you drag them; that is

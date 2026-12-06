@@ -220,7 +220,7 @@ const INSET: f32 = 10.0;
 fn studio(world: &World) -> Option<(ElementId, Element)> {
     let d = world.get_resource::<ActiveDocument>()?;
     let el = d.active_element()?;
-    matches!(el.kind, cadrs_core::ElementKind::PartStudio { .. }).then(|| (el.id, el.clone()))
+    el.is_studio().then(|| (el.id, el.clone()))
 }
 
 /// Runs a command; an error shows as a toast. Whether it was applied.
@@ -268,11 +268,10 @@ fn sync_panel(
     let problem_changed = *last_problem != now;
     *last_problem = now;
     let want = *open == SidePanel::Configuration
-        && *kind == ActiveKind::PartStudio
-        && doc.as_ref().is_some_and(|d| {
-            d.active_element()
-                .is_some_and(|e| matches!(e.kind, cadrs_core::ElementKind::PartStudio { .. }))
-        });
+        && matches!(*kind, ActiveKind::PartStudio | ActiveKind::Assembly)
+        && doc
+            .as_ref()
+            .is_some_and(|d| d.active_element().is_some_and(|e| e.is_studio()));
     if !want {
         for e in &q_panel {
             commands.entity(e).try_despawn();
@@ -289,7 +288,7 @@ fn sync_panel(
     }
 }
 
-/// The tab bar's Configuration button shows in Part Studios only (set on every button when the
+/// The tab bar's Configuration button shows in studios only (set on every button when the
 /// tab kind changes, and on one just spawned).
 fn sync_button(
     kind: Res<ActiveKind>,
@@ -300,7 +299,7 @@ fn sync_button(
     if !kind.is_changed() && !fresh {
         return;
     }
-    let d = if *kind == ActiveKind::PartStudio {
+    let d = if matches!(*kind, ActiveKind::PartStudio | ActiveKind::Assembly) {
         Display::Flex
     } else {
         Display::None
@@ -985,7 +984,8 @@ fn configure_target(
     }
     // Else one step: off any other input, onto this one (a new List when there is none),
     // each row starting with the value it has now.
-    let Some(now) = cfg::current(&target, el.features(), el.suppressed(), el.part_props()) else {
+    let now = cfg::current_in(&target, &world.resource::<ActiveDocument>().doc, el);
+    let Some(now) = now else {
         return;
     };
     let mut new_input = None;
@@ -1024,6 +1024,47 @@ fn configure_target(
             world.insert_resource(PendingName(id));
         }
     }
+}
+
+/// An instance's or a mate's menu's **Configure ▸** entries (`<prefix>-configure-<p>`, `p`
+/// indexing `targets`), checked where the table has the column already.
+pub fn configure_assembly_entries(
+    doc: &cadrs_core::Document,
+    el: &Element,
+    targets: &[ParamTarget],
+    prefix: &str,
+) -> MenuItem {
+    let entries: Vec<MenuEntry> = targets
+        .iter()
+        .enumerate()
+        .map(|(p, t)| {
+            let full = cfg::label_in(t, doc, el, &|_| String::new());
+            let label = full
+                .split_once(" · ")
+                .map_or(full.clone(), |(_, l)| l.to_string());
+            MenuItem::new(format!("{prefix}-configure-{p}"), label)
+                .checked(el.configuration.param(t).is_some())
+                .into()
+        })
+        .collect();
+    MenuItem::new(format!("{prefix}-configure"), tr("config-configure"))
+        .icon("configurations")
+        .disabled(entries.is_empty())
+        .submenu(entries)
+}
+
+/// A [`configure_assembly_entries`] item picked: the column is made, or removed if it is there.
+pub fn configure_assembly_action(world: &mut World, targets: &[ParamTarget], item: &str) {
+    let Some((element, el)) = studio(world) else {
+        return;
+    };
+    let Some(t) = item
+        .rsplit_once("-configure-")
+        .and_then(|(_, p)| targets.get(p.parse::<usize>().ok()?))
+    else {
+        return;
+    };
+    configure_target(world, element, &el, t.clone(), None);
 }
 
 // ---- Configure ▸ (the part menu) -----------------------------------------------------------
@@ -1123,8 +1164,7 @@ fn instances_studio(
         }
     }
     let el = doc.elements.iter().find(|e| Some(e.id) == studio)?;
-    if el.configuration.is_empty() || !matches!(el.kind, cadrs_core::ElementKind::PartStudio { .. })
-    {
+    if el.configuration.is_empty() || !el.is_studio() {
         return None;
     }
     let values = values
@@ -1273,11 +1313,12 @@ struct InsertConfigCheck(ElementId, ConfigInputId);
 #[derive(Component, Debug, Clone, Copy)]
 struct InsertConfigMenu(ElementId, ConfigInputId);
 
-/// The configured Part Studio a source comes from (a tab of this document with a
-/// configuration; not a linked copy or a board).
+/// The configured studio a source comes from (a tab of this document with a configuration,
+/// placed as a part, rigid or whole; not a linked copy or a board).
 fn configured_studio(world: &World, source: &InstanceSource) -> Option<Element> {
     let element = match source {
         InstanceSource::Part { element, .. }
+        | InstanceSource::Assembly { element }
         | InstanceSource::Studio {
             element,
             board: None,

@@ -78,6 +78,9 @@ pub struct Occurrence {
     pub base: bool,
     /// Its part in the view: `top`'s own part for a part instance, else `PartId(top, k)`.
     pub view_part: PartId,
+    /// A part this very studio builds, here as ground for its mates ([`Instance::own`]): the
+    /// studio's own view shows the part itself, not this.
+    pub own: bool,
 }
 
 /// Every part of `asm` at any depth, in list order (suppressed instances and missing tabs left
@@ -103,7 +106,9 @@ fn own_occurrences(doc: &Document, inst: &Instance, out: &mut Vec<Occurrence>) {
             hidden: inst.hidden,
             fixed: inst.fixed,
             base: false,
-            view_part: inst.id.part_id(),
+            // (A part the studio builds is itself in the view.)
+            view_part: if inst.own { part } else { inst.id.part_id() },
+            own: inst.own,
         }),
         InstanceSource::Studio { element, .. } => {
             for (k, part) in inst.rigid_parts(doc).iter().enumerate() {
@@ -122,11 +127,161 @@ fn own_occurrences(doc: &Document, inst: &Instance, out: &mut Vec<Occurrence>) {
                     fixed: inst.fixed,
                     base: false,
                     view_part: PartId::new(FeatureId(inst.id.0), k as u32 + 1),
+                    own: false,
                 });
             }
         }
         InstanceSource::Assembly { .. } => {}
     }
+}
+
+/// The studio `element` as a parent's instance of it places it: its instances and mates, with
+/// every part its own features build as ground ([`Assembly::with_own_parts`]).
+pub fn child_assembly(
+    doc: &Document,
+    element: ElementId,
+) -> Option<std::borrow::Cow<'_, Assembly>> {
+    let el = doc.element(element)?;
+    let asm = el.studio_assembly()?;
+    if !el.has_own_parts() {
+        return Some(std::borrow::Cow::Borrowed(asm));
+    }
+    Some(std::borrow::Cow::Owned(
+        asm.with_own_parts(element, own_part_ids(el)),
+    ))
+}
+
+/// What [`own_part_ids`] found for a studio, and what it was found from.
+struct OwnParts {
+    /// Where the studio's features were, how many, and [`crate::command::revision_now`] then:
+    /// all the same, the features are (no deep comparison).
+    seen: (usize, usize, u64),
+    features: Vec<crate::Feature>,
+    ids: Vec<PartId>,
+    /// The rebuild of changed features that is under way.
+    pending: Option<(Vec<crate::Feature>, crate::rebuild::Pending)>,
+    /// Whether a walk took `ids` while `pending` was under way.
+    walked: bool,
+    /// [`POLLS`] when a walk last asked.
+    asked: u64,
+}
+
+static OWN_PARTS: std::sync::Mutex<Option<std::collections::HashMap<ElementId, OwnParts>>> =
+    std::sync::Mutex::new(None);
+/// How long a walk waits for a studio's rebuild, in ms (`u64::MAX`: until it is done).
+static WAIT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+static FOUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// For an app: a walk waits at most `wait` for a studio's rebuild and has the parts it had
+/// before (none, the first time) until [`poll_own_parts`] finds it done. `None` waits for
+/// every rebuild, as a walk does unless told.
+pub fn own_parts_wait(wait: Option<std::time::Duration>) {
+    let ms = wait.map_or(u64::MAX, |d| (d.as_millis() as u64).min(u64::MAX - 1));
+    WAIT_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Counts the rebuilds that changed a studio's parts after a walk had them: when it moves,
+/// what was walked before is out of date.
+pub fn own_parts_found() -> u64 {
+    FOUND.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// How many [`poll_own_parts`] a studio no walk asks about is remembered for.
+const KEPT_POLLS: u64 = 20_000;
+static POLLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Takes the rebuilds that are done and forgets the studios no walk has asked about for long
+/// (a closed document's): an app calls it every frame.
+pub fn poll_own_parts() {
+    let now = POLLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let Ok(mut memo) = OWN_PARTS.lock() else {
+        return;
+    };
+    let Some(memo) = memo.as_mut() else {
+        return;
+    };
+    memo.retain(|_, m| m.pending.is_some() || now - m.asked < KEPT_POLLS);
+    for m in memo.values_mut() {
+        m.take_done(Some(std::time::Duration::ZERO));
+    }
+}
+
+impl OwnParts {
+    /// Takes the pending rebuild if it is done within `wait`.
+    fn take_done(&mut self, wait: Option<std::time::Duration>) {
+        let Some(build) = self.pending.as_mut().and_then(|(_, p)| p.wait(wait)) else {
+            return;
+        };
+        let (features, _) = self.pending.take().expect("checked above");
+        let ids = solid_ids(&build);
+        if ids != self.ids && self.walked {
+            FOUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.features = features;
+        self.ids = ids;
+        self.walked = false;
+    }
+}
+
+fn solid_ids(build: &crate::rebuild::Build) -> Vec<PartId> {
+    build
+        .parts
+        .iter()
+        .filter(|p| p.kind == crate::PartKind::Solid)
+        .map(|p| p.id)
+        .collect()
+}
+
+/// The solid parts of the studio `el` as another tab places it: what
+/// [`crate::document::Element::assembly_features`] build (no suppressed feature's, whatever
+/// the rollback bar). Remembered until the features change.
+pub fn own_part_ids(el: &crate::document::Element) -> Vec<PartId> {
+    let seen = (
+        el.features().as_ptr() as usize,
+        el.features().len(),
+        crate::command::revision_now(),
+    );
+    let ms = WAIT_MS.load(std::sync::atomic::Ordering::Relaxed);
+    let wait = (ms != u64::MAX).then(|| std::time::Duration::from_millis(ms));
+    let Ok(mut memo) = OWN_PARTS.lock() else {
+        return solid_ids(&crate::rebuild::build(&el.assembly_features()));
+    };
+    let memo = memo.get_or_insert_with(Default::default);
+    let now = POLLS.load(std::sync::atomic::Ordering::Relaxed);
+    if let Some(m) = memo.get_mut(&el.id)
+        && m.seen == seen
+        && m.pending.is_none()
+    {
+        m.asked = now;
+        return m.ids.clone();
+    }
+    let features: Vec<crate::Feature> = el.assembly_features().into_owned();
+    let m = memo.entry(el.id).or_insert_with(|| OwnParts {
+        seen,
+        // (No studio's features: a first rebuild is always asked for.)
+        features: vec![],
+        ids: vec![],
+        pending: None,
+        walked: false,
+        asked: now,
+    });
+    m.seen = seen;
+    m.asked = now;
+    if m.features == features {
+        m.pending = None;
+        return m.ids.clone();
+    }
+    // (Only the walk that asks for a rebuild waits for it: the next ones look.)
+    if m.pending.as_ref().is_some_and(|(f, _)| *f == features) {
+        m.take_done(Some(std::time::Duration::ZERO));
+    } else {
+        let p = crate::rebuild::request(features.clone());
+        m.pending = Some((features, p));
+        m.take_done(wait);
+    }
+    // (A walk that got the parts of before is told when the rebuild has others.)
+    m.walked = m.pending.is_some();
+    m.ids.clone()
 }
 
 fn occurrences_at(doc: &Document, asm: &Assembly, depth: usize) -> Vec<Occurrence> {
@@ -140,18 +295,17 @@ fn occurrences_at(doc: &Document, asm: &Assembly, depth: usize) -> Vec<Occurrenc
                 if depth >= MAX_DEPTH {
                     continue;
                 }
-                let Some(child) = doc.element(element).and_then(|e| e.assembly_model()) else {
+                let Some(child) = child_assembly(doc, element) else {
                     continue;
                 };
+                let child = &*child;
                 // A16.2: a rigid subassembly following a Named position of its tab.
                 let followed = inst
                     .follow
                     .filter(|_| !inst.flexible)
                     .and_then(|f| child.named_position(f));
-                for (k, o) in occurrences_at(doc, child, depth + 1)
-                    .into_iter()
-                    .enumerate()
-                {
+                let inner = occurrences_at(doc, child, depth + 1);
+                for (k, o) in inner.into_iter().enumerate() {
                     let Some(c) = child.instance(o.top) else {
                         continue;
                     };
@@ -174,6 +328,7 @@ fn occurrences_at(doc: &Document, asm: &Assembly, depth: usize) -> Vec<Occurrenc
                         fixed: inst.fixed,
                         base: c.fixed,
                         view_part: PartId::new(FeatureId(inst.id.0), k as u32 + 1),
+                        own: false,
                     });
                 }
             }
@@ -271,6 +426,7 @@ impl Group {
                     fixed: place.fixed,
                     base: if deep { place.base } else { o.fixed },
                     view_part: place.view_part(j),
+                    own: false,
                 }
             })
             .collect()
@@ -328,6 +484,7 @@ fn is_leaf(doc: &Document, element: ElementId) -> bool {
 /// its own for its parts.
 fn groupable(doc: &Document, inst: &Instance) -> bool {
     matches!(inst.source, InstanceSource::Assembly { element } if is_leaf(doc, element))
+        && inst.parts.is_empty()
         && inst.follow.is_none()
         && inst.overrides.is_empty()
         && inst.appearance.is_none()
@@ -402,9 +559,10 @@ fn layout_at(
         if depth >= MAX_DEPTH {
             continue;
         }
-        let Some(child) = doc.element(element).and_then(|e| e.assembly_model()) else {
+        let Some(child) = child_assembly(doc, element) else {
             continue;
         };
+        let child = &*child;
         if groupable(doc, inst) {
             let n = inner
                 .entry(element)
@@ -466,6 +624,7 @@ fn layout_at(
                     fixed: inst.fixed,
                     base: fixed_there,
                     view_part: PartId::new(FeatureId(inst.id.0), k as u32 + 1),
+                    own: false,
                 },
             ));
         }
@@ -507,16 +666,25 @@ pub fn studio_part_key(part: PartId) -> InstanceId {
     ))
 }
 
+/// The instance a studio's own part `part` is to its mates: ground, where its features build
+/// it. A mate connector on it names this id; in a parent, [`derive`] of the subassembly's
+/// instance and this.
+pub fn own_part_instance(part: PartId) -> InstanceId {
+    derive(InstanceId::OWN, studio_part_key(part))
+}
+
 /// True if the Assembly tab `container` is `target` or has it inside, at any depth.
 pub fn contains_assembly(doc: &Document, container: ElementId, target: ElementId) -> bool {
     fn walk(doc: &Document, el: ElementId, target: ElementId, depth: usize) -> bool {
-        if el == target {
+        // (An instance in a configuration names its studio's configured copy.)
+        let studio = |e| crate::configuration::copy_of(doc, e).map_or(e, |(s, _)| s);
+        if studio(el) == studio(target) {
             return true;
         }
         if depth > MAX_DEPTH {
             return true;
         }
-        let Some(asm) = doc.element(el).and_then(|e| e.assembly_model()) else {
+        let Some(asm) = doc.element(el).and_then(|e| e.studio_assembly()) else {
             return false;
         };
         asm.instances.iter().any(|i| match i.source {
@@ -647,16 +815,13 @@ fn solver_model_at(doc: &Document, asm: &Assembly, depth: usize) -> Assembly {
             }
             continue;
         }
-        let Some(child) = doc
-            .element(inst.source.element())
-            .and_then(|e| e.assembly_model())
-        else {
+        let Some(child) = child_assembly(doc, inst.source.element()) else {
             continue;
         };
         if depth >= MAX_DEPTH {
             continue;
         }
-        for mut f in solver_model_at(doc, child, depth + 1).mates {
+        for mut f in solver_model_at(doc, &child, depth + 1).mates {
             let s = inst.id;
             map_instances(&mut f, &|x| derive(s, x));
             f.id = MateId(derive(s, InstanceId(f.id.0)).0);
@@ -735,7 +900,8 @@ pub fn place_in(
     let mut occ: Option<HashMap<InstanceId, Occurrence>> = None;
     let mut done: HashSet<InstanceId> = HashSet::new();
     for (id, pose) in poses {
-        if let Some(i) = asm.instance_mut(*id) {
+        // (A part the studio's own features build stays where they build it.)
+        if let Some(i) = asm.instance_mut(*id).filter(|i| !i.own) {
             i.pose = *pose;
             continue;
         }
@@ -772,7 +938,7 @@ pub fn place_in(
 
 /// Every id of `ids` is a top-level instance of `asm`.
 fn check_top(asm: &Assembly, ids: &[InstanceId]) -> Result<(), CommandError> {
-    match ids.iter().find(|i| asm.instance(**i).is_none()) {
+    match ids.iter().find(|i| asm.instance(**i).is_none_or(|i| i.own)) {
         Some(i) => Err(CommandError::Invalid(format!("instance {i} not found"))),
         None => Ok(()),
     }
@@ -1403,6 +1569,12 @@ impl Command for SetInstancesSuppressed {
     fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
         let asm = assembly_mut(doc, self.element)?;
         check_top(asm, &self.instances)?;
+        if (asm.instances.iter()).any(|i| self.instances.contains(&i.id) && i.suppress_by.is_some())
+        {
+            return Err(CommandError::Invalid(
+                "a variable suppresses this instance: change the variable, or unwire it".into(),
+            ));
+        }
         for i in asm
             .instances
             .iter_mut()

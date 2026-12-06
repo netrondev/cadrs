@@ -188,6 +188,7 @@ impl Command for DuplicateElement {
             .ok_or(CommandError::ElementNotFound(self.source))?;
         let mut copy = source.clone();
         copy.id = self.id;
+        copy.assembly.own_at(self.id);
         let mut n = 1;
         copy.name = loop {
             let name = format!("{} ({n})", source.name);
@@ -269,6 +270,7 @@ fn insert_feature(
     let el = doc
         .element_mut(element)
         .ok_or(CommandError::ElementNotFound(element))?;
+    el.hold_features();
     let at = el.rollback_index();
     let ElementKind::PartStudio {
         features, rollback, ..
@@ -1795,19 +1797,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(feature_names(&d, ps)[2], "Base");
-        // Sketches only live in Part Studios.
+        // An Assembly tab of an earlier document takes a sketch too: it is a studio.
         let asm = d.elements[1].id;
-        assert!(
-            h.execute(
-                &mut d,
-                &AddSketch {
-                    element: asm,
-                    feature: FeatureId::new(),
-                    plane: None
-                }
-            )
-            .is_err()
-        );
+        h.execute(
+            &mut d,
+            &AddSketch {
+                element: asm,
+                feature: FeatureId::new(),
+                plane: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(feature_names(&d, asm), ["Sketch 1"]);
+        h.undo(&mut d).unwrap();
+        assert!(matches!(d.elements[1].kind, ElementKind::Assembly));
         // Ids must be unique.
         assert!(
             h.execute(

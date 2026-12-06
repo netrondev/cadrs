@@ -155,7 +155,7 @@ fn face_of_rim(
 }
 
 /// The centre connector of the circle `edge`, owned by its face along `sign`·Z.
-fn rim_connector(
+pub fn rim_connector(
     instance: InstanceId,
     s: &Solid,
     c: [f64; 3],

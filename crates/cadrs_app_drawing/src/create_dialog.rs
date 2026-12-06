@@ -975,7 +975,9 @@ fn accept(world: &mut World) {
 /// measuring it before any view is projected.
 pub(crate) fn reference_parts(doc: &cadrs_core::Document, r: ObjectRef) -> Vec<cadrs_core::Part> {
     // An assembly's (P3C.5): its occurrences' meshes where they are placed.
-    if cadrs_core::drawing_assembly::is_assembly(doc, cadrs_core::ElementId(r.element)) {
+    if r.part.is_none()
+        && cadrs_core::drawing_assembly::is_assembly(doc, cadrs_core::ElementId(r.element))
+    {
         let Some(state) =
             cadrs_core::drawing_assembly::AssemblyState::of(doc, cadrs_core::ElementId(r.element))
         else {

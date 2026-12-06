@@ -1,0 +1,299 @@
+//! Configurations of a studio's instances and mates (#490): an input suppresses an instance,
+//! picks the configuration of an instance of a configured studio, and reaches the studios
+//! placed in studios placed in it.
+
+use cadrs_core::assembly::commands::InsertInstance;
+use cadrs_core::assembly::{Instance, InstanceId, InstanceSource, Pose};
+use cadrs_core::commands::{AddElement, NewElementKind};
+use cadrs_core::configuration::{
+    CellValue, ColumnKind, ConfigInput, ConfigValues, Configuration, ConfigureParameter,
+    EditConfiguration, InputKind, InputValue, InstanceConfiguration, ParamTarget,
+    SetActiveConfiguration, UnconfigureParameter,
+};
+use cadrs_core::document::Document;
+use cadrs_core::rebuild;
+use cadrs_core::samples::gear_cover::DocHistory;
+use cadrs_core::samples::with_hole::{self as wh, HOLE_VOLUME, PLATE_PART};
+use cadrs_core::{ConfigInputId, ElementId, History};
+
+const AREA: f64 = 60.0 * 40.0;
+
+struct Doc {
+    d: Document,
+    h: History,
+    plate: ElementId,
+    asm: ElementId,
+}
+
+impl Doc {
+    /// The plate (Size: Thin, Thick; Hole) and an assembly of a Thin and a Thick one.
+    fn new() -> Self {
+        let mut d = Document::new("Configured plate");
+        let plate = d.elements[0].id;
+        let mut h = History::default();
+        let asm = wh::configured_in(&mut DocHistory(&mut d, &mut h), plate).unwrap();
+        Self { d, h, plate, asm }
+    }
+
+    fn run(&mut self, cmd: &dyn cadrs_core::Command) {
+        self.h.execute(&mut self.d, cmd).unwrap();
+    }
+
+    fn cfg(&self, el: ElementId) -> Configuration {
+        self.d.element(el).unwrap().configuration.clone()
+    }
+
+    fn edit(&mut self, f: impl FnOnce(&mut Configuration)) {
+        let mut c = self.cfg(self.asm);
+        f(&mut c);
+        self.run(&EditConfiguration {
+            element: self.asm,
+            configuration: c,
+            label: "Edit configuration".into(),
+        });
+    }
+
+    fn input(&self, el: ElementId, name: &str) -> ConfigInput {
+        self.cfg(el).input_named(name).unwrap().clone()
+    }
+
+    fn row(&self, el: ElementId, input: &str, row: &str) -> InputValue {
+        let InputKind::List { rows, .. } = self.input(el, input).kind else {
+            panic!("{input} is not a list")
+        };
+        InputValue::Row(rows.iter().find(|r| r.name == row).unwrap().id)
+    }
+
+    fn pick(&mut self, input: &str, v: InputValue) {
+        let mut values = ConfigValues::default();
+        values.set(self.input(self.asm, input).id, v);
+        self.run(&SetActiveConfiguration {
+            element: self.asm,
+            values,
+        });
+    }
+
+    fn instances(&self) -> Vec<Instance> {
+        self.d
+            .element(self.asm)
+            .unwrap()
+            .assembly_model()
+            .unwrap()
+            .instances
+            .to_vec()
+    }
+
+    fn instance(&self, id: InstanceId) -> Instance {
+        self.instances().into_iter().find(|i| i.id == id).unwrap()
+    }
+
+    /// The volume of the plate the element `el` (a tab or a copy) builds.
+    fn volume(&self, el: ElementId) -> f64 {
+        let b = rebuild::build(&self.d.element(el).unwrap().active_features());
+        assert!(b.errors.is_empty(), "{:?}", b.errors);
+        b.part(PLATE_PART).unwrap().mass.unwrap().volume
+    }
+
+    fn configure(&mut self, input: ConfigInputId, target: ParamTarget) {
+        self.run(&ConfigureParameter {
+            element: self.asm,
+            input,
+            target,
+            name: None,
+        });
+    }
+
+    fn column(&self, target: &ParamTarget) -> (ConfigInputId, usize) {
+        let c = self.cfg(self.asm);
+        let (i, _) = c.param(target).unwrap();
+        (
+            i.id,
+            i.params.iter().position(|p| p.target == *target).unwrap(),
+        )
+    }
+
+    fn set_cell(&mut self, target: &ParamTarget, row: usize, v: CellValue) {
+        let (input, k) = self.column(target);
+        self.edit(|c| c.input_mut(input).unwrap().params[k].values[row] = v);
+    }
+}
+
+#[track_caller]
+fn rel(a: f64, b: f64) {
+    assert!(((a - b) / b).abs() <= 1e-6, "got {a}, expected {b}");
+}
+
+/// A "Variant" List (Light, Heavy) on the assembly.
+fn with_variant() -> (Doc, ConfigInputId) {
+    let mut d = Doc::new();
+    d.edit(|c| {
+        c.inputs
+            .push(ConfigInput::list("Variant", &["Light", "Heavy"]))
+    });
+    let id = d.input(d.asm, "Variant").id;
+    (d, id)
+}
+
+#[test]
+fn a_list_row_suppresses_an_instance() {
+    let (mut d, variant) = with_variant();
+    let second = d.instances()[1].id;
+    let target = ParamTarget::InstanceSuppressed { instance: second };
+    d.configure(variant, target.clone());
+    d.set_cell(&target, 0, CellValue::Bool(true));
+    // Light is shown: the second plate is suppressed, by the column's variable.
+    assert!(d.instance(second).suppressed);
+    assert!(d.instance(second).suppress_by.is_some());
+    d.pick("Variant", d.row(d.asm, "Variant", "Heavy"));
+    assert!(!d.instance(second).suppressed);
+    d.h.undo(&mut d.d).unwrap();
+    assert!(d.instance(second).suppressed);
+
+    // No longer configured: the instance keeps what it shows.
+    d.run(&UnconfigureParameter {
+        element: d.asm,
+        target,
+    });
+    let i = d.instance(second);
+    assert!(i.suppressed && i.suppress_by.is_none());
+    d.pick("Variant", d.row(d.asm, "Variant", "Heavy"));
+    assert!(d.instance(second).suppressed);
+}
+
+#[test]
+fn a_list_row_picks_an_instances_configuration() {
+    let (mut d, variant) = with_variant();
+    let first = d.instances()[0].id;
+    let size = d.input(d.plate, "Size").id;
+    let target = ParamTarget::InstanceInput {
+        instance: first,
+        input: size,
+        kind: ColumnKind::Text,
+    };
+    d.configure(variant, target.clone());
+    // Each row starts with the instance's row now.
+    let (input, k) = d.column(&target);
+    let cells = d.cfg(d.asm).input(input).unwrap().params[k].values.clone();
+    assert_eq!(cells, vec![CellValue::Expr("Thin".into()); 2]);
+    d.set_cell(&target, 1, CellValue::Expr("Thick".into()));
+    rel(
+        d.volume(d.instance(first).source.element()),
+        AREA * 10.0 - HOLE_VOLUME,
+    );
+
+    d.pick("Variant", d.row(d.asm, "Variant", "Heavy"));
+    let i = d.instance(first);
+    let c = i.configuration.clone().unwrap();
+    assert_eq!(c.values.get(size), Some(&d.row(d.plate, "Size", "Thick")));
+    // It names the Thick copy, which both instances now share.
+    assert_eq!(i.source.element(), c.copy_id());
+    assert_eq!(d.d.configured.len(), 1);
+    rel(d.volume(i.source.element()), AREA * 20.0 - HOLE_VOLUME);
+
+    d.pick("Variant", d.row(d.asm, "Variant", "Light"));
+    rel(
+        d.volume(d.instance(first).source.element()),
+        AREA * 10.0 - HOLE_VOLUME,
+    );
+    assert_eq!(d.d.configured.len(), 2);
+}
+
+#[test]
+fn a_checkbox_reaches_an_instances_checkbox() {
+    let mut d = Doc::new();
+    d.edit(|c| c.inputs.push(ConfigInput::checkbox("Holes", false)));
+    let holes = d.input(d.asm, "Holes").id;
+    let first = d.instances()[0].id;
+    let hole = d.input(d.plate, "Hole").id;
+    let target = ParamTarget::InstanceInput {
+        instance: first,
+        input: hole,
+        kind: ColumnKind::Boolean,
+    };
+    d.configure(holes, target.clone());
+    // Row 0 is unchecked, row 1 checked.
+    d.set_cell(&target, 0, CellValue::Bool(false));
+    d.set_cell(&target, 1, CellValue::Bool(true));
+    let checked = |d: &Doc| {
+        d.instance(first)
+            .configuration
+            .unwrap()
+            .values
+            .get(hole)
+            .cloned()
+    };
+    assert_eq!(checked(&d), Some(InputValue::Checked(false)));
+    rel(d.volume(d.instance(first).source.element()), AREA * 10.0);
+    d.pick("Holes", InputValue::Checked(true));
+    assert_eq!(checked(&d), Some(InputValue::Checked(true)));
+    rel(
+        d.volume(d.instance(first).source.element()),
+        AREA * 10.0 - HOLE_VOLUME,
+    );
+}
+
+#[test]
+fn a_configured_assembly_placed_in_another_builds_its_own_copies() {
+    let (mut d, variant) = with_variant();
+    let first = d.instances()[0].id;
+    let size = d.input(d.plate, "Size").id;
+    let target = ParamTarget::InstanceInput {
+        instance: first,
+        input: size,
+        kind: ColumnKind::Text,
+    };
+    d.configure(variant, target.clone());
+    d.set_cell(&target, 1, CellValue::Expr("Thick".into()));
+
+    let top = ElementId::new();
+    d.run(&AddElement {
+        id: top,
+        kind: NewElementKind::Assembly,
+        name: None,
+        after: None,
+    });
+    let mut values = ConfigValues::default();
+    values.set(variant, d.row(d.asm, "Variant", "Heavy"));
+    let heavy = InstanceConfiguration {
+        studio: d.asm,
+        values,
+    };
+    let sub = InstanceId::new();
+    let mut i = Instance::new(
+        sub,
+        InstanceSource::Assembly { element: d.asm },
+        Pose::default(),
+    );
+    i.configuration = Some(heavy.clone());
+    d.run(&InsertInstance {
+        element: top,
+        instance: i,
+    });
+    // The tab still shows Light; the placed one is its Heavy copy, whose first plate is Thick.
+    rel(
+        d.volume(d.instance(first).source.element()),
+        AREA * 10.0 - HOLE_VOLUME,
+    );
+    let placed =
+        d.d.element(top)
+            .unwrap()
+            .assembly_model()
+            .unwrap()
+            .instance(sub)
+            .unwrap()
+            .clone();
+    assert_eq!(placed.source.element(), heavy.copy_id());
+    let copy = d.d.element(heavy.copy_id()).expect("the Heavy copy");
+    let inner = copy.assembly.instance(first).unwrap();
+    assert_eq!(
+        inner.configuration.as_ref().unwrap().values.get(size),
+        Some(&d.row(d.plate, "Size", "Thick"))
+    );
+    rel(d.volume(inner.source.element()), AREA * 20.0 - HOLE_VOLUME);
+
+    // A saved document keeps it all, and undo drops the copies nothing names.
+    let back: Document = ron::from_str(&ron::to_string(&d.d).unwrap()).unwrap();
+    assert_eq!(back, d.d);
+    d.h.undo(&mut d.d).unwrap();
+    assert!(d.d.element(heavy.copy_id()).is_none());
+}

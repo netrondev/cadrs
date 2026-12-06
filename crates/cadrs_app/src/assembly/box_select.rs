@@ -156,17 +156,20 @@ pub(super) fn box_select(
         Option<Res<crate::applied::AppliedSession>>,
         Commands,
     ),
-    (mode, q_dialogs, xyz, ring, knob): (
+    (mode, q_dialogs, xyz, ring, knob, assembling): (
         Option<Res<State<crate::sketch::PartStudioMode>>>,
         Query<(), With<cadrs_ui::FeatureDialogState>>,
         Res<crate::transform_ui::XyzArrows>,
         Res<crate::transform_ui::RotateRing>,
         Res<crate::gear_ui::PairKnob>,
+        Option<Res<super::AssemblyMode>>,
     ),
 ) {
-    let in_assembly = doc
-        .as_deref()
-        .is_some_and(|d| super::active_assembly(d).is_some());
+    // A studio that builds parts too boxes its instances only while worked as an assembly.
+    let in_assembly = doc.as_deref().is_some_and(|d| {
+        super::active_assembly(d).is_some()
+            && (d.mixed_studio().is_none() || assembling.as_ref().is_some_and(|m| m.0))
+    });
     // P3H.6: in a Part Studio, the Composite part dialog and the Transform's Parts to transform
     // take a box's parts.
     let to_transform =
@@ -176,7 +179,7 @@ pub(super) fn box_select(
     let in_studio = doc
         .as_deref()
         .and_then(|d| d.active_element())
-        .is_some_and(|e| matches!(e.kind, cadrs_core::ElementKind::PartStudio { .. }));
+        .is_some_and(|e| e.is_studio());
     let plain_studio = !in_assembly
         && !studio_box
         && in_studio

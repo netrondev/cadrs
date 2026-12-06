@@ -370,13 +370,13 @@ pub fn open_mate_dialog(world: &mut World, t: MateType) {
     world.remove_resource::<super::relation_dialog::RelationSession>();
     world.remove_resource::<super::group_dialog::GroupSession>();
     super::animate::stop(world);
+    let Some(element) = super::begin_assembling(world) else {
+        return;
+    };
     let Some(doc) = world.get_resource::<ActiveDocument>() else {
         return;
     };
-    let Some(element) = super::active_assembly(doc) else {
-        return;
-    };
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = super::active_model(doc) else {
         return;
     };
     let name = next_name(&model.mates, t.label());
@@ -496,7 +496,7 @@ pub fn model_and_solids_of(
         let doc = world.get_resource::<ActiveDocument>()?;
         let element_model = match part {
             Some(p) => p,
-            None => doc.active_element()?.assembly_model()?,
+            None => super::active_model(doc)?,
         };
         // The parts at any depth (P3B.4): subassemblies rigid or flexible, as the solver sees
         // them; the solutions are placements of these occurrences.
@@ -658,24 +658,34 @@ pub fn accept(world: &mut World) {
     let Some(poses) = run_solve(world, s, false) else {
         return;
     };
-    let ok = if editing {
-        super::run(
-            world,
-            &SetMateFeature {
-                element,
-                feature,
-                poses,
-            },
-        )
+    // A part of the studio's own the mate is on becomes ground for it, in the same step.
+    let ground = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| super::ground_for(d, &feature));
+    let label = feature.name.clone();
+    let mate: Box<dyn cadrs_core::Command> = if editing {
+        Box::new(SetMateFeature {
+            element,
+            feature,
+            poses,
+        })
     } else {
-        super::run(
+        Box::new(AddMateFeature {
+            element,
+            feature,
+            poses,
+        })
+    };
+    let ok = match ground {
+        Some(g) => super::run(
             world,
-            &AddMateFeature {
-                element,
-                feature,
-                poses,
+            &cadrs_core::command::Batch {
+                label,
+                scope: cadrs_core::Scope::Element(element),
+                commands: vec![Box::new(g), mate],
             },
-        )
+        ),
+        None => super::run(world, mate.as_ref()),
     };
     if ok {
         cancel(world);
@@ -873,7 +883,7 @@ fn on_button(a: On<bevy::ui_widgets::Activate>, q: Query<&Name>, mut commands: C
                 } else {
                     let Some(doc) = world
                         .get_resource::<ActiveDocument>()
-                        .and_then(|d| d.active_element()?.assembly_model().cloned())
+                        .and_then(|d| super::active_model(d).cloned())
                     else {
                         return;
                     };
@@ -983,7 +993,7 @@ fn on_list_activate(
 fn tangent_side(world: &World, s: &MateSession) -> bool {
     let Some(model) = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| d.active_element()?.assembly_model())
+        .and_then(|d| super::active_model(d))
     else {
         return false;
     };
@@ -1096,7 +1106,14 @@ fn mate_picks(
             .map(|(c, _)| c);
         let origin = (s.mate_type.uses_connectors() && p.0 == Some(crate::viewport::Pick::Origin))
             .then(MateConnector::origin);
-        let conn = match explicit.or(origin) {
+        // #434: a default plane, as a connector on the Origin whose Z is the plane's normal.
+        let plane = match p.0 {
+            Some(crate::viewport::Pick::Plane(k)) if s.mate_type.uses_connectors() => {
+                Some(super::connector_tool::plane_connector(k))
+            }
+            _ => None,
+        };
+        let conn = match explicit.or(origin).or(plane) {
             Some(c) => {
                 if s.mate_type != MateType::Width
                     && s.connectors
@@ -1469,6 +1486,7 @@ fn mate_dialog(theme: &Theme, s: &MateSession, lists: Lists, tx: Texts) -> impl 
     let can_animate = valid && !mate_type.dof().is_empty();
     (
         MateDialog,
+        super::AssemblyDialog,
         layout,
         DespawnOnExit(AppState::Document),
         FeatureDialog::new("mate-dialog")

@@ -308,12 +308,12 @@ mod tests {
         assert_eq!(tr_in("af", "parts"), "Onderdele");
         assert_eq!(
             fill(&tr_in("de", "features-count"), &[("count", "4")]),
-            "Features (4)"
+            "Knoten (4)"
         );
         // A value is never read as a placeholder; an unknown one stays.
         assert_eq!(
             fill(&tr_in("de", "features-count"), &[("count", "{ $count }")]),
-            "Features ({ $count })"
+            "Knoten ({ $count })"
         );
         assert_eq!(fill("{ $a } and { $b }", &[("a", "1")]), "1 and { $b }");
         assert_eq!(tr_in("de", "no-such-key"), "no-such-key");

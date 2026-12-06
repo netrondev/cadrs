@@ -260,6 +260,7 @@ impl Command for PasteFeatures {
         let el = doc
             .element_mut(self.element)
             .ok_or(CommandError::ElementNotFound(self.element))?;
+        el.hold_features();
         let at = el.rollback_index();
         let ElementKind::PartStudio {
             features,
@@ -315,7 +316,7 @@ pub fn paste_features(
         .elements
         .iter()
         .find(|e| e.id == element)
-        .filter(|e| matches!(e.kind, ElementKind::PartStudio { .. }))
+        .filter(|e| e.is_studio())
         .ok_or("Features are pasted into a Part Studio")?;
     let mut from = package
         .elements
@@ -445,6 +446,7 @@ pub fn paste(target: &Document, package: &Document, after: Option<ElementId>) ->
         let mut el = el.clone();
         if taken {
             el.id = ElementId::new();
+            el.assembly.own_at(el.id);
         }
         let base = el.name.clone();
         let mut n = 1;

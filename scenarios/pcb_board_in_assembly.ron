@@ -74,7 +74,7 @@ Scenario(
         Wait(30),
         Hover(world(64.3, -3.7)),
         Screenshot("03-mated"),
-        ExpectText("instances-pane", "Fastened 1"),
+        ExpectText("mates-section", "Fastened 1"),
         Click(ui("panel-bom")),
         Wait(10),
         DoubleClick(ui("bom-cell-6-0")),

@@ -129,7 +129,7 @@ fn movement_targets(
     selection: &crate::viewport::Selection,
     grabbed: InstanceId,
 ) -> Vec<InstanceId> {
-    let Some(asm) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(asm) = super::active_model(doc) else {
         return Vec::new();
     };
     // The occurrences that can be among them: those of the grabbed instance and of the
@@ -356,13 +356,16 @@ fn instance_drag(
         Res<crate::section_view::SectionViews>,
     ),
     mut state: ResMut<InstanceDrag>,
+    modelling: Option<Res<super::Modelling>>,
     mut commands: Commands,
 ) {
     let Some(doc) = doc else {
         inputs.clear();
         return;
     };
-    let Some(element) = super::active_assembly(&doc) else {
+    let element = super::active_assembly(&doc)
+        .filter(|_| super::instances_take_pointer(&doc, modelling.as_deref()));
+    let Some(element) = element else {
         inputs.clear();
         // (Only written when set: not an assembly tab every frame.)
         if state.press.is_some() || state.active.is_some() {
@@ -529,7 +532,7 @@ fn top_level_moves(
     changed: Vec<(InstanceId, Pose)>,
     flexed: &[InstanceId],
 ) -> Vec<(InstanceId, Pose)> {
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = super::active_model(doc) else {
         return changed;
     };
     let mut out: Vec<(InstanceId, Pose)> = Vec::new();

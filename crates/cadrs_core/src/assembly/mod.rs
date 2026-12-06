@@ -62,6 +62,10 @@ impl InstanceId {
     /// origin): ground, at the identity placement. It is not in the Instances list's model.
     pub const ORIGIN: InstanceId = InstanceId(Uuid::from_u128(0x0419_6f72_6967_696e));
 
+    /// What a studio's own parts are derived from as mates' instances
+    /// ([`structure::own_part_instance`]); never an instance itself.
+    pub const OWN: InstanceId = InstanceId(Uuid::from_u128(0x0004_196f_776e_7061_7274));
+
     pub fn new() -> Self {
         Self(Uuid::new_v4())
     }
@@ -331,9 +335,35 @@ pub struct Instance {
     /// copy in [`Document::configured`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configuration: Option<crate::configuration::InstanceConfiguration>,
+    /// Inputs of its studio's configuration given as expressions (`#size`: this studio's own
+    /// input passed down), over [`Instance::configuration`]'s values, which follow them
+    /// ([`crate::configuration::assembly_targets::refresh`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub configuration_exprs: Vec<(crate::ids::ConfigInputId, String)>,
+    /// Its suppression variable, as a feature's: [`Instance::suppressed`] follows it
+    /// ([`vars::refresh`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suppress_by: Option<crate::variables::SuppressByVariable>,
+    /// A part this studio builds itself, as ground for the mates on it
+    /// ([`Instance::own_part`]): fixed where the features build it, and not listed or drawn as
+    /// an instance (the part is).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
 }
 
 impl Instance {
+    /// The studio `element`'s own part `part` as its mates' ground.
+    pub fn own_part(element: ElementId, part: PartId) -> Self {
+        let mut i = Self::new(
+            structure::own_part_instance(part),
+            InstanceSource::Part { element, part },
+            Pose::IDENTITY,
+        );
+        i.fixed = true;
+        i.own = true;
+        i
+    }
+
     /// A new instance of `source` at `pose` (its number is given when it is inserted).
     pub fn new(id: InstanceId, source: InstanceSource, pose: Pose) -> Self {
         Self {
@@ -352,6 +382,9 @@ impl Instance {
             replicate: None,
             link: None,
             configuration: None,
+            configuration_exprs: Vec::new(),
+            suppress_by: None,
+            own: false,
         }
     }
 
@@ -467,9 +500,29 @@ pub struct Assembly {
     /// controller. `None`: an ordinary assembly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<Box<machine::MachineDef>>,
+    /// Where the node view puts the nodes of an Assembly of an earlier document (a studio
+    /// keeps its own, [`crate::document::Element::node_layout`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_layout: Option<Box<crate::configuration::NodeLayout>>,
 }
 
 impl Assembly {
+    /// Whether it places or mates anything: what makes a studio with features an assembly too.
+    pub fn places_anything(&self) -> bool {
+        !self.instances.is_empty() || !self.mates.is_empty() || !self.connectors.is_empty()
+    }
+
+    /// Whether a studio with features reads as an assembly too: it places something, or holds
+    /// what only an assembly has (its properties, items, positions, exploded views, machine).
+    pub fn has_content(&self) -> bool {
+        self.places_anything()
+            || !self.properties.is_empty()
+            || !self.items.is_empty()
+            || !self.named_positions.is_empty()
+            || !self.exploded_views.is_empty()
+            || self.machine.is_some()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.instances.is_empty()
             && self.mates.is_empty()
@@ -482,6 +535,7 @@ impl Assembly {
             && self.exploded_views.is_empty()
             && self.items.is_empty()
             && self.machine.is_none()
+            && self.node_layout.is_none()
     }
 
     pub fn local_connector(
@@ -489,6 +543,55 @@ impl Assembly {
         id: connector::LocalConnectorId,
     ) -> Option<&connector::LocalConnector> {
         self.connectors.iter().find(|c| c.id == id)
+    }
+
+    /// Drops the studio's own parts kept as ground ([`Instance::own`]) that no mate feature
+    /// names any more.
+    pub fn prune_own(&mut self) {
+        if !self.instances.iter().any(|i| i.own) {
+            return;
+        }
+        let used: std::collections::HashSet<InstanceId> = self
+            .mates
+            .iter()
+            .flat_map(|f| self.feature_instances(f))
+            .collect();
+        self.instances.retain(|i| !i.own || used.contains(&i.id));
+    }
+
+    /// Points the ground of the studio's own parts at `element`: the studio under a new id (a
+    /// copy of the tab).
+    pub fn own_at(&mut self, element: ElementId) {
+        for i in self.instances.iter_mut().filter(|i| i.own) {
+            if let InstanceSource::Part { element: e, .. } = &mut i.source {
+                *e = element;
+            }
+        }
+    }
+
+    /// The studio `element`'s instances with one for each part its features build (`parts`),
+    /// mated or not, first: what a parts list or a drawing of the whole studio counts.
+    pub fn with_own_parts(
+        &self,
+        element: ElementId,
+        parts: impl IntoIterator<Item = PartId>,
+    ) -> Assembly {
+        let mut all = self.clone();
+        all.instances = parts
+            .into_iter()
+            .map(|p| {
+                self.instance(structure::own_part_instance(p))
+                    .cloned()
+                    .unwrap_or_else(|| Instance::own_part(element, p))
+            })
+            .chain(self.placed().cloned())
+            .collect();
+        all
+    }
+
+    /// The instances a person placed: without the studio's own parts kept as ground.
+    pub fn placed(&self) -> impl Iterator<Item = &Instance> {
+        self.instances.iter().filter(|i| !i.own)
     }
 
     /// The mates that fasten an instance to the Origin (A16.3), not suppressed.
@@ -766,6 +869,29 @@ pub fn instance_parts(
     instance_parts_placed(doc, asm, build_of, &mut PlacedSolids::default())
 }
 
+/// Everything the studio `el` holds, as parts in its coordinates: the parts its features
+/// build, with their settings, then its instances' ([`instance_parts`]). What a drawing, a
+/// render, an export or a parent's instance of it shows.
+pub fn studio_parts(
+    doc: &Document,
+    el: &crate::document::Element,
+    mut build_of: impl FnMut(ElementId) -> Option<Arc<Build>>,
+) -> (Vec<Part>, Vec<PartProps>) {
+    let (mut parts, mut props) = (Vec::new(), Vec::new());
+    if el.has_own_parts()
+        && let Some(b) = build_of(el.id)
+    {
+        parts.extend(b.parts.iter().cloned());
+        props.extend(el.part_props().iter().cloned());
+    }
+    if let Some(asm) = el.assembly_model() {
+        let (p, q) = instance_parts(doc, asm, &mut build_of);
+        parts.extend(p);
+        props.extend(q);
+    }
+    (parts, props)
+}
+
 /// The solids [`instance_parts_placed`] moved into place, by occurrence: one whose source solid
 /// and pose are the same again is the same `Arc` (a drag moves a few instances of many; the view
 /// keeps the others' meshes and edges, which it knows by their solid).
@@ -808,6 +934,10 @@ pub fn occurrence_parts(
     let mut parts = Vec::new();
     let mut props = Vec::new();
     for o in occurrences {
+        // (The studio's own part: its view has the part itself.)
+        if o.own {
+            continue;
+        }
         let (element, part) = (o.element, o.part);
         let Some(build) = build_of(element) else {
             continue;
@@ -983,7 +1113,8 @@ pub fn document_occurrence_solids(
             return Some(b.clone());
         }
         let el = doc.element(e)?;
-        el.assembly_model().is_none().then_some(())?;
+        // (Not an assembly of earlier documents: it has no features to build.)
+        (!matches!(el.kind, crate::document::ElementKind::Assembly)).then_some(())?;
         let b = crate::rebuild::build(&el.part_features());
         builds.insert(e, b.clone());
         Some(b)

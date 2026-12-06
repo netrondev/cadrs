@@ -7,6 +7,7 @@ mod support_reach;
 
 mod applied;
 mod assembly_bom;
+mod assembly_configuration;
 mod assembly_connectors;
 mod assembly_drag;
 mod assembly_machine;
@@ -93,6 +94,8 @@ mod sketch_pattern;
 mod spline;
 mod standard_content;
 mod step_export;
+mod studio;
+mod studio_bench;
 mod suppress_by_variable;
 mod surfacing;
 mod tab_folders;

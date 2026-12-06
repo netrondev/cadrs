@@ -286,7 +286,7 @@ pub fn set_threads_cosmetic(
     p: &tools::SetThreadsCosmetic,
 ) -> Result<Value, String> {
     let e = tab(world, p.tab.as_deref())?;
-    if !matches!(e.kind, ElementKind::PartStudio { .. }) {
+    if !e.is_studio() {
         return Err(format!("{:?} is not a Part Studio", e.name));
     }
     let (id, name) = (e.id, e.name.clone());

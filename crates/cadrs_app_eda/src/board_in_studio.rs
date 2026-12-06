@@ -1361,7 +1361,7 @@ pub(crate) fn press_to_edit(
 fn layout_item_under(world: &World, pos: Vec2) -> Option<(FeatureId, usize)> {
     let doc = world.resource::<ActiveDocument>();
     let el = doc.active_element()?;
-    if el.assembly_model().is_some() {
+    if el.assembly_model().is_some() && !el.has_own_parts() {
         return None;
     }
     let view = &world.resource::<cadrs_app::viewport::ViewportView>().view;

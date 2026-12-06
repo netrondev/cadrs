@@ -103,7 +103,11 @@ fn on_dialog_look(ev: On<Add<DialogLook>>, q: Query<&DialogLook>, mut commands: 
     let Ok(l) = q.get(ev.entity) else { return };
     let mut e = commands.entity(ev.entity);
     if l.embedded {
-        e.insert((BackgroundColor(l.fill), BorderColor::all(l.rim)));
+        e.insert((
+            BackgroundColor(l.fill),
+            BorderColor::all(l.rim),
+            StaticDialog,
+        ));
     } else {
         e.insert((
             crate::glass::Glass::panel().material(crate::glass::GlassMaterial::Frosted),
@@ -130,6 +134,10 @@ struct PlainTitle;
 /// into a feature's node.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct PlainPanel;
+
+/// A dialog made as a card to look at ([`FeatureDialog::static_copy`]): nothing is edited in it.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct StaticDialog;
 
 /// Builder for a feature dialog.
 pub struct FeatureDialog {

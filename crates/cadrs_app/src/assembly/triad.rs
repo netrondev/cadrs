@@ -448,7 +448,7 @@ fn whole_selection_frame(
     selection: &Selection,
     cache: &PartCache,
 ) -> Option<TriadFrame> {
-    let model = doc.active_element()?.assembly_model()?;
+    let model = super::active_model(doc)?;
     let ids = super::selected_instances(selection);
     let instance = ids
         .iter()
@@ -506,6 +506,7 @@ fn place_on_pick(
     sessions: PickSessions,
     mut triad: ResMut<Triad>,
     eda: Res<crate::eda_area::Eda2d>,
+    modelling: Option<Res<super::Modelling>>,
 ) {
     let Some(doc) = doc else { return };
     // The pointer system cancels any in-flight widget drag while editing a section.
@@ -518,7 +519,7 @@ fn place_on_pick(
         triad.hidden = hidden;
     }
     // (Gone too while a board's layout is edited in context.)
-    if super::active_assembly(&doc).is_none()
+    if !super::instances_take_pointer(&doc, modelling.as_deref())
         || eda.plane().is_some()
         || insert.is_some()
         || sessions.0.is_some()

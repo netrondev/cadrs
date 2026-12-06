@@ -148,7 +148,7 @@ pub fn add_to_folder(
     let Some(element) = super::active_assembly(doc) else {
         return;
     };
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = super::active_model(doc) else {
         return;
     };
     // In list order.
@@ -239,7 +239,7 @@ fn folder_of(
 ) -> Option<(cadrs_core::ElementId, cadrs_core::document::FeatureFolder)> {
     let doc = world.get_resource::<ActiveDocument>()?;
     let el = super::active_assembly(doc)?;
-    let model = doc.active_element()?.assembly_model()?;
+    let model = super::active_model(doc)?;
     Some((
         el,
         folders(model, list).iter().find(|f| f.id == id)?.clone(),
@@ -534,10 +534,7 @@ fn on_drag_start(
     if ev.button != PointerButton::Primary {
         return;
     }
-    let Some(model) = doc
-        .as_ref()
-        .and_then(|d| d.active_element()?.assembly_model())
-    else {
+    let Some(model) = doc.as_ref().and_then(|d| super::active_model(d)) else {
         return;
     };
     let pointer = ev.pointer.position;
@@ -743,10 +740,7 @@ fn place_drop_line(
         }
         return;
     };
-    let Some(model) = doc
-        .as_ref()
-        .and_then(|d| d.active_element()?.assembly_model())
-    else {
+    let Some(model) = doc.as_ref().and_then(|d| super::active_model(d)) else {
         return;
     };
     let mut rows: Vec<ScreenRow> = Vec::new();

@@ -148,7 +148,7 @@ fn studio_board(
 fn drawn(doc: &cadrs_core::Document) -> Drawn {
     for e in &doc.elements {
         match &e.kind {
-            ElementKind::PartStudio { .. } => {
+            ElementKind::PartStudio { .. } if e.assembly_model().is_none() => {
                 let features = e.active_features();
                 let shows = features.iter().any(|f| {
                     f.is_part_feature()
@@ -164,12 +164,12 @@ fn drawn(doc: &cadrs_core::Document) -> Drawn {
                     };
                 }
             }
-            ElementKind::Assembly => {
+            ElementKind::PartStudio { .. } | ElementKind::Assembly => {
                 let Some(asm) = e.assembly_model() else {
                     continue;
                 };
                 let occurrences = cadrs_core::assembly::structure::occurrences(doc, asm);
-                if occurrences.is_empty() {
+                if occurrences.is_empty() && !e.has_own_parts() {
                     continue;
                 }
                 let mut sources: Vec<(ElementId, Vec<Feature>, Vec<cadrs_core::PartProps>)> =
@@ -266,10 +266,10 @@ fn content(world: &mut World, drawn: &Drawn, wait: bool) -> Option<Content> {
         Drawn::Assembly { element, .. } => {
             world.resource_scope(|world, mut builds: Mut<crate::assembly::AssemblyParts>| {
                 let doc = &world.get_resource::<ActiveDocument>()?.doc;
-                let asm = doc.element(*element)?.assembly_model()?;
+                let el = doc.element(*element)?;
                 let budget = (!wait).then_some(std::time::Duration::ZERO);
                 let mut ready = true;
-                let (mut parts, props) = cadrs_core::assembly::instance_parts(doc, asm, |e| {
+                let (mut parts, props) = cadrs_core::assembly::studio_parts(doc, el, |e| {
                     let (build, done) = builds.build_within(doc, e, budget);
                     ready &= done;
                     build

@@ -127,6 +127,7 @@ toolbar-tab-surface = Поверхность
 toolbar-tab-insert = Вставка
 toolbar-tab-sheet-metal = Листовой металл
 toolbar-tab-weldments = Сварные конструкции
+toolbar-tab-assembly = Сборка
 toolbar-tab-sketch-draw = Рисование
 toolbar-tab-sketch-modify = Изменение
 toolbar-tab-sketch-constrain = Ограничения
@@ -170,7 +171,7 @@ share-tooltip = Поделиться этим документом
 rename-document = Переименовать документ
 
 ## The feature list (a Part Studio's history of modelling operations).
-features-count = Элементы ({ $count })
+features-count = Узлы ({ $count })
 filter-placeholder = Фильтр по имени или типу
 parts = Детали
 surfaces = Поверхности
@@ -4812,3 +4813,15 @@ config-yes = Да
 config-no = Нет
 node-view-configuration-open = Нажмите, чтобы открыть панель «Конфигурация»
 node-view-configuration-unchecked = Без { $name }
+
+# A mate's node: its offset's fields.
+node-view-offset-x = Смещение по X
+node-view-offset-y = Смещение по Y
+node-view-offset-z = Смещение по Z
+node-view-offset-angle = Угол
+# An instance's node: opens it to the nodes of the studio it comes from, or closes it.
+node-view-enabled = Включено (подавлено, пока ложно)
+node-view-show-nodes = Показать его узлы
+node-view-hide-nodes = Скрыть его узлы
+common-yes = Да
+common-no = Нет

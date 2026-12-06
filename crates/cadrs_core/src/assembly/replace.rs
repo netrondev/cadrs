@@ -261,6 +261,11 @@ impl Command for ReplaceInstances {
                 "instances are replaced by a part".into(),
             ));
         };
+        if studio == self.element {
+            return Err(CommandError::Invalid(
+                "a studio's own part is in it already".into(),
+            ));
+        }
         if !doc
             .element(studio)
             .is_some_and(|e| matches!(e.kind, crate::document::ElementKind::PartStudio { .. }))
@@ -277,7 +282,7 @@ impl Command for ReplaceInstances {
             let Some(i) = asm.instance(*id) else {
                 return Err(CommandError::Invalid(format!("instance {id} not found")));
             };
-            if i.source.part().is_none() {
+            if i.source.part().is_none() || i.own {
                 return Err(CommandError::Invalid(
                     "only part instances are replaced".into(),
                 ));

@@ -259,7 +259,7 @@ pub fn update_now(doc: &Document, d: &cadrs_drawing::Drawing) -> Option<cadrs_dr
             sources.push(live_source(doc, element)?);
         }
         // An assembly view (P3C.5): projected from the assembly's old and new states.
-        if crate::drawing_assembly::is_assembly(doc, element) {
+        if v.reference.part.is_none() && crate::drawing_assembly::is_assembly(doc, element) {
             use crate::drawing_assembly::{AssemblyState, project};
             let old = d
                 .source(element.0)
@@ -272,7 +272,7 @@ pub fn update_now(doc: &Document, d: &cadrs_drawing::Drawing) -> Option<cadrs_dr
         let live = StudioState::of(doc.element(element)?)?;
         let old = d
             .source(element.0)
-            .and_then(|s| StudioState::parse(&s.snapshot))
+            .and_then(|s| crate::drawing_assembly::studio_in(&s.snapshot, element))
             .and_then(|st| crate::views::project(&st.features, view_request(&st, v)).ok());
         let new = crate::views::project(&live.features, view_request(&live, v)).ok()?;
         models.push((*id, old, new));

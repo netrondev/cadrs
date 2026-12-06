@@ -127,6 +127,7 @@ toolbar-tab-surface = 곡면
 toolbar-tab-insert = 삽입
 toolbar-tab-sheet-metal = 판금
 toolbar-tab-weldments = 용접 구조물
+toolbar-tab-assembly = 어셈블리
 toolbar-tab-sketch-draw = 그리기
 toolbar-tab-sketch-modify = 수정
 toolbar-tab-sketch-constrain = 구속
@@ -170,7 +171,7 @@ share-tooltip = 이 문서 공유
 rename-document = 문서 이름 바꾸기
 
 ## The feature list (a Part Studio's history of modelling operations).
-features-count = 피처 ({ $count })
+features-count = 노드 ({ $count })
 filter-placeholder = 이름 또는 유형으로 필터링
 parts = 파트
 surfaces = 서피스
@@ -4812,3 +4813,15 @@ config-yes = 예
 config-no = 아니요
 node-view-configuration-open = 클릭하여 구성 패널 열기
 node-view-configuration-unchecked = { $name } 없음
+
+# A mate's node: its offset's fields.
+node-view-offset-x = X 오프셋
+node-view-offset-y = Y 오프셋
+node-view-offset-z = Z 오프셋
+node-view-offset-angle = 각도
+# An instance's node: opens it to the nodes of the studio it comes from, or closes it.
+node-view-enabled = 사용 (거짓인 동안 억제됨)
+node-view-show-nodes = 노드 표시
+node-view-hide-nodes = 노드 숨기기
+common-yes = 예
+common-no = 아니요

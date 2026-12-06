@@ -120,8 +120,7 @@ pub fn open_view_menu(world: &mut World, pos: Vec2, id: ViewId) {
         .map(|e| e.name.clone())
         .unwrap_or_else(|| tr("drawing-view-menu-the-referenced-tab"));
     // Insert BOM is for a view of an assembly (P3C.5, D11.1).
-    let is_assembly =
-        cadrs_core::drawing_assembly::is_assembly(&doc.doc, ElementId(v.reference.element));
+    let is_assembly = super::bom_tools::is_assembly_view(doc, &v);
     // The sections this view leads to: itself, and those cut on it.
     let sections = cadrs_app::drawing_sections::sections_at_view(&doc.doc, id);
     // Configuration ▸ for a view of a configured Part Studio (`super::view_config`).
