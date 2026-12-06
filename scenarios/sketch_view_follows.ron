@@ -1,0 +1,30 @@
+// Issue #557: the view follows a sketch that a change takes out of it. A circle drawn 30 mm
+// across is given a diameter of 4000 mm: it would reach far past the viewport, so the view
+// zooms out to fit it (from about a quarter of a millimetre to the pixel to several), still
+// centred on the circle.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Click(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Click(world(-43.7, -43.9)),
+        Key("N"),
+        Key("C"),
+        ClickWorld(0, 0),
+        ClickWorld(15, 0),
+        Key("Escape"),
+        Key("Escape"),
+        ExpectNear("view-scale", 0.5, 0.5),
+        Key("D"),
+        ClickWorld(15, 0),
+        ClickWorld(25, 20),
+        Type("4000"),
+        Key("Enter"),
+        Key("Escape"),
+        Screenshot("01-circle-fitted-after-its-dimension"),
+        ExpectNear("view-scale", 8.0, 4.0),
+        ExpectNear("view-focus-x", 0.0, 1.0),
+        ExpectNear("view-focus-y", 0.0, 1.0),
+    ],
+)

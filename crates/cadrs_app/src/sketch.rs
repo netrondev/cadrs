@@ -64,6 +64,7 @@ impl Plugin for SketchPlugin {
                         .run_if(in_state(PartStudioMode::Sketching)),
                     sync_session,
                     fit_sketch_plane,
+                    follow_sketch,
                     sync_sketch_dialog.after(crate::sketch_constrain::update_analysis),
                     sync_sketch_status,
                     sync_sketch_toolbar,
@@ -838,6 +839,100 @@ fn fit_sketch_plane(
         s.plane_center = c;
         s.plane_extent = h;
     }
+}
+
+/// How much of the viewport [`follow_sketch`] fills with a sketch that shrank: less than zoom to
+/// fit, for room to go on drawing and for the dimensions beside it.
+const FOLLOW_FILL: f32 = 0.6;
+
+/// A sketch drawn smaller than this (px, its longer side) is too small to work on.
+const FOLLOW_MIN_PX: f32 = 24.0;
+
+/// What [`follow_sketch`] last saw of the sketch being edited.
+#[derive(Default)]
+struct Followed {
+    feature: Option<FeatureId>,
+    bounds: Option<(Vec2, Vec2)>,
+    /// How many points and curves it had.
+    count: usize,
+    /// All of it was in the viewport.
+    inside: bool,
+    /// It was at least [`FOLLOW_MIN_PX`] across.
+    large: bool,
+}
+
+/// Whether the points are all drawn in a viewport of half-size `half`, and whether they span
+/// [`FOLLOW_MIN_PX`].
+fn sketch_in_view(view: &crate::camera::ViewState, corners: &[Vec3], half: Vec2) -> (bool, bool) {
+    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for p in corners {
+        let q = view.project(*p);
+        lo = lo.min(q);
+        hi = hi.max(q);
+    }
+    (
+        lo.cmpge(-half).all() && hi.cmple(half).all(),
+        (hi - lo).max_element() >= FOLLOW_MIN_PX,
+    )
+}
+
+/// Issue #557: a change to the sketch that takes it out of the view zooms to fit, as F does, and
+/// one that shrinks it to a speck (a typed dimension, mostly) zooms in on the sketch. A sketch
+/// that was already out of view or that small is left alone (someone chose that view), and so
+/// is one that only lost geometry (an undo, a delete).
+fn follow_sketch(
+    mut commands: Commands,
+    doc: Option<Res<ActiveDocument>>,
+    session: Option<Res<SketchSession>>,
+    rect: Res<ViewportRect>,
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
+    mut view: ResMut<ViewportView>,
+    mut seen: Local<Followed>,
+) {
+    // A drag is judged when it ends, so the view never moves under a held pointer.
+    if mouse.is_some_and(|m| m.get_pressed().len() > 0) {
+        return;
+    }
+    let sketch = session.as_deref().and_then(|s| {
+        let g = doc.as_deref()?.doc.element(s.element)?.feature(s.feature)?;
+        Some((s.feature, g.sketch()?))
+    });
+    let Some((feature, sketch, plane)) = sketch.and_then(|(f, s)| Some((f, s, s.plane?))) else {
+        *seen = Followed::default();
+        return;
+    };
+    let f = plane.frame();
+    let (u, v, o) = (to_vec3(f.u), to_vec3(f.v), to_vec3(f.origin));
+    let bounds = contents_bounds(&sketch.geometry);
+    let corners: Vec<Vec3> = bounds.map_or(Vec::new(), |(lo, hi)| {
+        [lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)]
+            .map(|p| o + u * p.x + v * p.y)
+            .to_vec()
+    });
+    let size = rect.0.size();
+    let (mut inside, mut large) = match bounds {
+        Some(_) => sketch_in_view(&view.target(), &corners, size / 2.0),
+        None => (true, false),
+    };
+    let count = sketch.geometry.points.len() + sketch.geometry.curves.len();
+    let changed = seen.feature == Some(feature) && seen.bounds != bounds && count >= seen.count;
+    // (A lone point has no size to fit.)
+    let sized = bounds.is_some_and(|(lo, hi)| (hi - lo).max_element() > 1e-6);
+    if changed && sized && seen.inside && !inside {
+        commands.queue(crate::viewport::zoom_to_fit);
+        (inside, large) = (true, true);
+    } else if changed && sized && seen.large && !large {
+        let to = view.target().fitted(&corners, size, FOLLOW_FILL);
+        view.animate_to(to);
+        (inside, large) = (true, true);
+    }
+    *seen = Followed {
+        feature: Some(feature),
+        bounds,
+        count,
+        inside,
+        large,
+    };
 }
 
 fn set_plane(world: &mut World, plane: Option<PlaneRef>) {
@@ -2838,6 +2933,125 @@ mod tests {
                 },
             })
             .unwrap();
+    }
+
+    fn edit(world: &mut World, op: SketchOp) {
+        let s = world.resource::<SketchSession>().clone();
+        world
+            .resource_mut::<ActiveDocument>()
+            .execute(&EditSketch {
+                element: s.element,
+                feature: s.feature,
+                op,
+            })
+            .unwrap();
+    }
+
+    /// Whether the sketch's line (drawn by `draw_line`, scaled by `k`) is in the view the app
+    /// is going to, and how long it is drawn there (px).
+    fn line_seen(world: &World, k: f32) -> (bool, f32) {
+        let view = world.resource::<ViewportView>().target();
+        let half = world.resource::<ViewportRect>().0.size() / 2.0;
+        let f = PlaneRef::Top.frame();
+        let end = (to_vec3(f.u) * 20.0 + to_vec3(f.v) * 5.0) * k;
+        let (a, b) = (view.project(Vec3::ZERO), view.project(end));
+        let inside = |p: Vec2| p.abs().cmple(half).all();
+        (inside(a) && inside(b), a.distance(b))
+    }
+
+    /// Issue #557: a sketch that a change takes out of the view, or shrinks to a speck, is
+    /// zoomed to fit; one that someone moved out of view themselves is left where it is.
+    #[test]
+    fn the_view_follows_a_sketch_that_outgrows_it() {
+        let mut app = app();
+        app.add_systems(Update, follow_sketch);
+        app.init_resource::<crate::viewport::ActiveKind>()
+            .insert_resource(crate::viewport::PlanesVisible([false; 3]))
+            .init_resource::<crate::viewport::DialogInset>();
+        let w = app.world_mut();
+        begin_sketch(w);
+        set_plane(w, Some(PlaneRef::Top));
+        draw_line(w);
+        app.update();
+        let start = app.world().resource::<ViewportView>().target();
+        assert!(line_seen(app.world(), 1.0).0, "the line starts in view");
+
+        // Grown a thousand times (as a typed dimension does): out of the view, so fitted.
+        let scale = |app: &mut App, factor: f64| {
+            edit(
+                app.world_mut(),
+                SketchOp::Scale {
+                    center: SVec2::new(0.0, 0.0),
+                    factor,
+                },
+            );
+            app.update();
+        };
+        scale(&mut app, 1000.0);
+        let (inside, px) = line_seen(app.world(), 1000.0);
+        assert!(inside && px > 200.0, "fitted: {inside}, {px} px");
+        let grown = app.world().resource::<ViewportView>().target();
+        assert!(grown.scale > start.scale * 10.0);
+
+        // Shrunk to a speck: fitted again.
+        scale(&mut app, 1e-5);
+        let (inside, px) = line_seen(app.world(), 0.01);
+        assert!(inside && px > 200.0, "fitted: {inside}, {px} px");
+
+        // A change that keeps it in view leaves the view alone.
+        let before = app.world().resource::<ViewportView>().target();
+        scale(&mut app, 1.2);
+        assert_eq!(app.world().resource::<ViewportView>().target(), before);
+
+        // Panned out of view by hand: a change doesn't bring the view back.
+        let mut away = before;
+        away.focus += away.right() * 1e4;
+        *app.world_mut().resource_mut::<ViewportView>() = ViewportView {
+            view: away,
+            ..default()
+        };
+        app.update();
+        scale(&mut app, 1.0 / 1.2);
+        assert_eq!(app.world().resource::<ViewportView>().target(), away);
+
+        // Nor does a change made while a button is held (a drag); it is judged on release.
+        *app.world_mut().resource_mut::<ViewportView>() = ViewportView {
+            view: before,
+            ..default()
+        };
+        app.update();
+        app.init_resource::<ButtonInput<MouseButton>>();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        scale(&mut app, 1000.0);
+        assert_eq!(app.world().resource::<ViewportView>().target(), before);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Left);
+        app.update();
+        assert_ne!(app.world().resource::<ViewportView>().target(), before);
+
+        // Geometry taken away (an undo) leaves the view too, however small what is left.
+        scale(&mut app, 1e-4);
+        edit(
+            app.world_mut(),
+            SketchOp::AddPolyline {
+                points: vec![SVec2::new(0.0, 0.0), SVec2::new(300.0, 100.0)],
+                closed: false,
+                construction: false,
+                label: "Add line",
+            },
+        );
+        app.update();
+        let wide = app.world().resource::<ViewportView>().target();
+        app.world_mut().resource_mut::<ActiveDocument>().undo();
+        app.update();
+        assert!(
+            line_seen(app.world(), 1e-3).1 < 1.0,
+            "the line left is a speck"
+        );
+        assert_eq!(app.world().resource::<ViewportView>().target(), wide);
     }
 
     fn curves(world: &World) -> Vec<usize> {

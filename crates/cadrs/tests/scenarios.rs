@@ -526,6 +526,12 @@ fn scenario_dimension_rectangle_full() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_view_follows() {
+    run_scenario("sketch_view_follows");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_dimension_circle() {
     run_scenario("dimension_circle");
 }
