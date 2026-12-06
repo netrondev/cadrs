@@ -3671,6 +3671,22 @@ fn mitre(
     v: usize,
     all: &[usize],
 ) -> Result<(Mitre, End, End)> {
+    // Along strip 1 towards the vertex and past it; where that fails and the rails cross past
+    // the vertex already, on strip 1 run on, the other way, on from the crossing.
+    mitre_marching(b, efs, a, bb, v, all, false)
+        .or_else(|e| mitre_marching(b, efs, a, bb, v, all, true).map_err(|_| e))
+}
+
+/// [`mitre`] marching along strip 1 towards the vertex (`outward` off) or away from it.
+fn mitre_marching(
+    b: &Body,
+    efs: &[EdgeFillet],
+    a: (usize, usize),
+    bb: (usize, usize),
+    v: usize,
+    all: &[usize],
+    outward: bool,
+) -> Result<(Mitre, End, End)> {
     let (s1, j1, s2, j2) = (&efs[a.0], a.1, &efs[bb.0], bb.1);
     let r = s1.r();
     let shared: Vec<usize> = s1
@@ -3808,7 +3824,20 @@ fn mitre(
     // March from the corner ball's section towards the vertex and past it, until the mitre
     // reaches a strip's other rail.
     let n = 32;
+    // The mitre goes on past the vertex the way strip 1 runs there. Where the rails cross past
+    // it already (on the strip run on), that is away from the crossing's way to the vertex, up
+    // to the third edge; marched back along the strip instead, the mitre follows the other
+    // strip's surface where the two stay nearly parallel (a boss hugging a drum for 15 mm), to
+    // a far end by another corner.
     let dt = (t1e - t1s) / (n / 2) as f64;
+    let dt = if outward {
+        if (t1s - t1e) * (t1e - b.edges[s1.e].t[1 - j1]) <= 0.0 {
+            return Err(unsupported("a mitre whose rails cross before the vertex"));
+        }
+        -dt
+    } else {
+        dt
+    };
     let mut cur = (t1s, ball1s);
     let mut st2 = (t2s, ball2s);
     let mut prev_u = 0.0;
@@ -4149,6 +4178,11 @@ fn mitre(
         |s: &EdgeFillet, j: usize, ko: usize, end_ball: &Ball, from: Mark| -> Result<MitreEnd> {
             let x = rail_exit(b, s, j, ko, end_ball, Which::Edge(e3))?
                 .ok_or_else(|| unsupported("a mitre whose strip doesn't reach the third edge"))?;
+            if x.into == OPEN {
+                return Err(unsupported(
+                    "a mitre whose strip leaves across an open edge",
+                ));
+            }
             let pts = march_on(b, s, &from, &Mark::rail(x.t, x.ball, ko), &b.faces[x.into])?;
             // Outside the face beyond (the strip running past the third edge's end there): not a
             // mitre (where that edge turns the other way, a mixed corner instead).
@@ -7456,7 +7490,124 @@ fn march_on(b: &Body, ef: &EdgeFillet, a: &Mark, z: &Mark, g: &Face) -> Result<V
             break;
         }
     }
-    Ok(out.into_iter().map(|x| (x.1, x.3)).collect())
+    let pts: Vec<(f64, P3)> = out.into_iter().map(|x| (x.1, x.3)).collect();
+    // A curve whose fraction w doesn't run one way from `a` to `z` (it turns back across the
+    // section, as the strip's cut by a plane it leaves the face's edge across does) has no point
+    // at the even fractions on its way: the march jumps to `z` at the end, past the strip's
+    // other points. Traced along the curve instead.
+    let len: f64 = pts.windows(2).map(|x| (x[1].1 - x[0].1).norm()).sum();
+    let longest = pts
+        .windows(2)
+        .map(|x| (x[1].1 - x[0].1).norm())
+        .fold(0.0, f64::max);
+    if pts.len() > 8
+        && longest > 0.4 * len
+        && let Some(traced) = trace_cut(b, ef, a, z, &sd)
+    {
+        return Ok(traced);
+    }
+    Ok(pts)
+}
+
+/// The curve where the strip of `ef` meets a face (its signed distance `sd` zero), from `a` to
+/// `z`, followed step by step in the (spine parameter, fraction across) plane: each step along
+/// the curve's tangent there and corrected back on to it. `None` where it leaves the strip's
+/// sections or doesn't reach `z`.
+fn trace_cut(
+    b: &Body,
+    ef: &EdgeFillet,
+    a: &Mark,
+    z: &Mark,
+    sd: &dyn Fn(&P3) -> f64,
+) -> Option<Vec<(f64, P3)>> {
+    let r = ef.r();
+    // The plane's units: lengths along the spine and across the section.
+    let lt = |t: f64| ef.spine.curve.d2(t).1.norm().max(tol::DEGENERATE);
+    let lw = 2.0 * r;
+    let sc = 1.0 + a.ball.c.coords.abs().max() + r;
+    // The signed distance at (t, w) with the ball moved on from `from` (at t0): the ball too.
+    let at = |t: f64, w: f64, from: &Ball, t0: f64| -> Option<(f64, Ball)> {
+        let bl = ef.ball_from(b, from, t0, t)?;
+        Some((sd(&bl.arc_point(w)), bl))
+    };
+    let mut out = vec![(a.t, a.p)];
+    let (mut t, mut w, mut ball) = (a.t, a.w, a.ball);
+    let mut prev: Option<(f64, f64)> = None;
+    let mut h = 0.1 * r;
+    for _ in 0..800 {
+        let p = ball.arc_point(w);
+        if (p - z.p).norm() < 1.5 * h && out.len() > 2 {
+            out.push((z.t, z.p));
+            return Some(out);
+        }
+        // The curve's tangent in the plane: across the gradient of the distance there.
+        let grad = |t: f64, w: f64, ball: &Ball| -> Option<(f64, f64, f64)> {
+            let (et, ew) = (1e-5 * r / lt(t), 1e-5);
+            let (g0, _) = at(t, w, ball, t)?;
+            let (gt, _) = at(t + et, w, ball, t)?;
+            let (gw, _) = at(t, w + ew, ball, t)?;
+            Some((g0, (gt - g0) / et, (gw - g0) / ew))
+        };
+        let (_, gt, gw) = grad(t, w, &ball)?;
+        // (In the plane's lengths: per length along the spine, per length across.)
+        let (gs0, gs1) = (gt / lt(t), gw / lw);
+        let n = gs0.hypot(gs1);
+        if n < tol::DEGENERATE {
+            return None;
+        }
+        let mut tau = (-gs1 / n, gs0 / n);
+        let want = match prev {
+            Some(d) => d,
+            None => ((z.t - t) * lt(t), (z.w - w) * lw),
+        };
+        if tau.0 * want.0 + tau.1 * want.1 < 0.0 {
+            tau = (-tau.0, -tau.1);
+        }
+        // A step, corrected back on to the curve (Newton along the gradient).
+        let mut done = None;
+        'shrink: while h >= 1e-3 * r {
+            let (mut tn, mut wn) = (t + h * tau.0 / lt(t), w + h * tau.1 / lw);
+            let mut bn = ball;
+            let mut tf = t;
+            for _ in 0..8 {
+                let Some((g, bl)) = at(tn, wn, &bn, tf) else {
+                    h *= 0.5;
+                    continue 'shrink;
+                };
+                (bn, tf) = (bl, tn);
+                if g.abs() < 1e-10 * sc {
+                    if !(-1e-9..=1.0 + 1e-9).contains(&wn)
+                        || (tn - t).abs() * lt(t) > 2.0 * h
+                        || (wn - w).abs() * lw > 2.0 * h
+                    {
+                        h *= 0.5;
+                        continue 'shrink;
+                    }
+                    done = Some((tn, wn, bn));
+                    break 'shrink;
+                }
+                let Some((_, gt, gw)) = grad(tn, wn, &bn) else {
+                    h *= 0.5;
+                    continue 'shrink;
+                };
+                let (a0, a1) = (gt / lt(tn), gw / lw);
+                let nn = a0 * a0 + a1 * a1;
+                if nn < tol::DEGENERATE {
+                    h *= 0.5;
+                    continue 'shrink;
+                }
+                tn -= g * a0 / nn / lt(tn);
+                wn -= g * a1 / nn / lw;
+            }
+            h *= 0.5;
+        }
+        let (tn, wn, bn) = done?;
+        prev = Some(((tn - t) * lt(t), (wn - w) * lw));
+        (t, w, ball) = (tn, wn, bn);
+        out.push((t, ball.arc_point(w)));
+        h = (h * 1.5).min(0.1 * r);
+    }
+    None
 }
 
 /// The strip of `ef`: exact where it can be, else a B-spline through sections at stations
@@ -13437,12 +13588,10 @@ fn trim(
                         if inside[i] {
                             // Inside its face the cut splits it (the faces meeting at the edges
                             // between them, not past the vertex).
-                            if before.is_some() || after.is_some() {
-                                return Err(unsupported(
-                                    "a fillet end over several faces outside them",
-                                ));
-                            }
-                            out.cuts.entry(g).or_default().push(ee);
+                            let cs = out.cuts.entry(g).or_default();
+                            cs.extend(before.map(|x| x.0));
+                            cs.push(ee);
+                            cs.extend(after.map(|x| x.0));
                             continue;
                         }
                         // Outside, the face grows by the region between its cut and the vertex
