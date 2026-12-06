@@ -3035,6 +3035,15 @@ drawing-title-checked-date = 검토일
 drawing-title-approved-by = 승인자
 drawing-title-approved-date = 승인일
 drawing-title-company = 회사
+drawing-title-title = 제목
+drawing-title-number = 도면 번호
+drawing-title-revision = 리비전
+drawing-title-note = 공차 주기
+drawing-title-captions = 기타 표제
+drawing-title-help = 셀의 텍스트는 중괄호로 속성을 읽을 수 있습니다: {"{"}Part number{"}"}, {"{"}Sheet scale{"}"} 또는 직접 만든 속성의 이름. 빈 셀은 회색 글자가 가리키는 것을 읽습니다. 좁은 칸은 셀의 표제입니다.
+drawing-title-template-name = 템플릿 이름
+drawing-title-save-template = 템플릿으로 저장
+drawing-title-template-saved = 내 템플릿에 { $name }(으)로 저장했습니다
 drawing-sheet-referenced-object = 참조 대상
 drawing-sheet-reference-help = 표제란과 파라메트릭 노트는 이 파트나 어셈블리의 속성을 읽습니다.
 

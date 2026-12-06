@@ -3035,6 +3035,15 @@ drawing-title-checked-date = Verificado em
 drawing-title-approved-by = Aprovado por
 drawing-title-approved-date = Aprovado em
 drawing-title-company = Empresa
+drawing-title-title = Título
+drawing-title-number = Número do desenho
+drawing-title-revision = Revisão
+drawing-title-note = Nota de tolerâncias
+drawing-title-captions = Outras legendas
+drawing-title-help = O texto de uma célula pode ler propriedades entre chaves: {"{"}Part number{"}"}, {"{"}Sheet scale{"}"} ou uma propriedade sua pelo nome. Uma célula vazia lê o que o texto cinza indica. A caixa estreita é a legenda da célula.
+drawing-title-template-name = Nome do modelo
+drawing-title-save-template = Salvar como modelo
+drawing-title-template-saved = Salvo em Meus modelos como { $name }
 drawing-sheet-referenced-object = Objeto referenciado
 drawing-sheet-reference-help = O bloco de título e as notas paramétricas leem as propriedades desta peça ou montagem.
 

@@ -92,8 +92,11 @@ fn create_drawing(world: &mut World, p: &tools::CreateDrawing) -> Result<Value, 
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| format!("Drawing {}", drawings + 1));
     let mut drawing = cadrs_drawing::Drawing::from_template(&template, Some(r));
-    drawing.title.drawn_by = Some(world.resource::<UserProfile>().display_name.clone());
-    drawing.title.drawn_date = Some(crate::create_dialog::today(world.resource::<AppClock>()));
+    let t = &mut drawing.title;
+    t.drawn_by
+        .get_or_insert_with(|| world.resource::<UserProfile>().display_name.clone());
+    t.drawn_date
+        .get_or_insert_with(|| crate::create_dialog::today(world.resource::<AppClock>()));
     if p.four_views.unwrap_or(true) {
         let mut views = crate::create_dialog::four_views_of(&doc(world)?.doc, &drawing, r);
         if views.is_empty() {

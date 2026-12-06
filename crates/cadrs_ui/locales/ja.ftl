@@ -3035,6 +3035,15 @@ drawing-title-checked-date = 検図日
 drawing-title-approved-by = 承認者
 drawing-title-approved-date = 承認日
 drawing-title-company = 会社名
+drawing-title-title = タイトル
+drawing-title-number = 図面番号
+drawing-title-revision = リビジョン
+drawing-title-note = 公差注記
+drawing-title-captions = その他の見出し
+drawing-title-help = セルのテキストは波かっこでプロパティを読み込めます: {"{"}Part number{"}"}、{"{"}Sheet scale{"}"}、または独自のプロパティ名。空のセルは灰色の文字が示すものを読み込みます。幅の狭い欄はセルの見出しです。
+drawing-title-template-name = テンプレート名
+drawing-title-save-template = テンプレートとして保存
+drawing-title-template-saved = マイテンプレートに { $name } として保存しました
 drawing-sheet-referenced-object = 参照オブジェクト
 drawing-sheet-reference-help = 表題欄とパラメトリック注記は、このパーツまたはアセンブリのプロパティを読み取ります。
 

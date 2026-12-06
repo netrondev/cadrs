@@ -21,7 +21,8 @@ use crate::views::ViewGeometry;
 /// X3), from the property model (P3B.6, [`crate::properties`]; P3C.5): a part's Name (its
 /// rename, else its studio's name), Part number, Description, Revision, Material and Vendor; an
 /// assembly's (its tab name and its own properties); a whole Part Studio's name only. Undefined
-/// properties are `None` (the title block shows dashes).
+/// properties are `None` (the title block shows dashes). `more` holds every property by its
+/// name, custom ones included, empty where it has no value (#555).
 pub fn reference_props(doc: &Document, r: Option<ObjectRef>) -> ReferenceProps {
     use crate::properties::{PropertyKey, PropertyOwner, text};
     let Some(r) = r else {
@@ -36,6 +37,14 @@ pub fn reference_props(doc: &Document, r: Option<ObjectRef>) -> ReferenceProps {
         configuration: Some(crate::configuration::describe_element(doc, el.id))
             .filter(|c| !c.trim().is_empty()),
         ..Default::default()
+    };
+    // Every property's name, with no value.
+    let named = || -> Vec<(String, String)> {
+        doc.properties
+            .all_keys()
+            .into_iter()
+            .map(|k| (k.label(&doc.properties), String::new()))
+            .collect()
     };
     let owner = match r.part {
         Some((f, index)) => {
@@ -52,7 +61,11 @@ pub fn reference_props(doc: &Document, r: Option<ObjectRef>) -> ReferenceProps {
             }
         }
         None if el.assembly_model().is_some() => PropertyOwner::Assembly { element: el.id },
-        None => return props,
+        // A whole Part Studio has no properties: one named in a title block shows dashes.
+        None => {
+            props.more = named();
+            return props;
+        }
     };
     let get = |k: PropertyKey| Some(text(doc, owner, k, None)).filter(|v| !v.trim().is_empty());
     props.part_number = get(PropertyKey::PartNumber);
@@ -60,6 +73,12 @@ pub fn reference_props(doc: &Document, r: Option<ObjectRef>) -> ReferenceProps {
     props.revision = get(PropertyKey::Revision);
     props.material = get(PropertyKey::Material);
     props.vendor = get(PropertyKey::Vendor);
+    props.more = doc
+        .properties
+        .all_keys()
+        .into_iter()
+        .map(|k| (k.label(&doc.properties), get(k).unwrap_or_default()))
+        .collect();
     props
 }
 

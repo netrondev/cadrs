@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::standard::{Orientation, Projection, SheetFormat, SheetSize, Standard};
 use crate::style::DrawingStyle;
+use crate::title_block::TitleProps;
 
 /// The units a drawing's dimensions are shown in (the template's `_INCH` / `_MM`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -56,6 +57,9 @@ pub struct Template {
     pub units: DrawingUnits,
     pub projection: Projection,
     pub source: TemplateSource,
+    /// The title block's texts a drawing made from it starts with.
+    #[serde(default)]
+    pub title: TitleProps,
 }
 
 impl Template {
@@ -79,6 +83,7 @@ impl Template {
             units,
             projection: std.default_projection(),
             source: TemplateSource::BuiltIn,
+            title: TitleProps::default(),
         }
     }
 
@@ -99,6 +104,30 @@ impl Template {
         t.projection = projection;
         t.source = TemplateSource::Custom;
         t
+    }
+
+    /// A template of the user's own name: a drawing's sheet settings and title block (#555).
+    pub fn saved(
+        name: &str,
+        format: SheetFormat,
+        units: DrawingUnits,
+        projection: Projection,
+        title: TitleProps,
+    ) -> Self {
+        let name = name.trim();
+        let name = format!("{}.dwt", name.strip_suffix(".dwt").unwrap_or(name).trim());
+        Self {
+            // A built-in's name would find the built-in.
+            name: match builtin(&name) {
+                Some(_) => format!("Custom_{name}"),
+                None => name,
+            },
+            format,
+            units,
+            projection,
+            source: TemplateSource::Custom,
+            title,
+        }
     }
 
     pub fn standard_kind(&self) -> Standard {

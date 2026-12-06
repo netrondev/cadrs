@@ -3035,6 +3035,15 @@ drawing-title-checked-date = 审核日期
 drawing-title-approved-by = 批准
 drawing-title-approved-date = 批准日期
 drawing-title-company = 公司
+drawing-title-title = 标题
+drawing-title-number = 图号
+drawing-title-revision = 修订版
+drawing-title-note = 公差说明
+drawing-title-captions = 其他栏目名
+drawing-title-help = 单元格的文字可以用花括号读取属性：{"{"}Part number{"}"}、{"{"}Sheet scale{"}"}，或按名称读取自定义属性。空单元格读取灰色文字所指的内容。窄框是单元格的栏目名。
+drawing-title-template-name = 模板名称
+drawing-title-save-template = 另存为模板
+drawing-title-template-saved = 已保存到“我的模板”，名称为 { $name }
 drawing-sheet-referenced-object = 参考对象
 drawing-sheet-reference-help = 标题栏和参数化注释会读取此零件或装配体的属性。
 

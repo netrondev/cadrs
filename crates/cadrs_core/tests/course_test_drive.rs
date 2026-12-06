@@ -574,6 +574,7 @@ fn step7_the_drawing() {
     let fields = resolve(&TitleContext {
         reference: &props,
         props: &d.title,
+        sheet_name: &s0.name,
         size: s0.format.size,
         scale: s0.scale,
         projection: d.projection,

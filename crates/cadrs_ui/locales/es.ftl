@@ -3035,6 +3035,15 @@ drawing-title-checked-date = Fecha de revisión
 drawing-title-approved-by = Aprobado por
 drawing-title-approved-date = Fecha de aprobación
 drawing-title-company = Empresa
+drawing-title-title = Título
+drawing-title-number = Número de plano
+drawing-title-revision = Revisión
+drawing-title-note = Nota de tolerancias
+drawing-title-captions = Otros rótulos
+drawing-title-help = El texto de una celda puede leer propiedades entre llaves: {"{"}Part number{"}"}, {"{"}Sheet scale{"}"} o una propiedad propia por su nombre. Una celda vacía lee lo que indica su texto gris. El cuadro estrecho es el rótulo de la celda.
+drawing-title-template-name = Nombre de la plantilla
+drawing-title-save-template = Guardar como plantilla
+drawing-title-template-saved = Guardado en Mis plantillas como { $name }
 drawing-sheet-referenced-object = Objeto referenciado
 drawing-sheet-reference-help = El cuadro de rotulación y las notas paramétricas leen las propiedades de esta pieza o ensamblaje.
 

@@ -1,0 +1,13 @@
+No GPU in this session: no screenshots. The scenario's checks, run headless (--no-gpu):
+
+$ cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored scenario_drawing_title_block scenario_course_drw_sheets
+running 2 tests
+test scenario_drawing_title_block ... ok
+test scenario_course_drw_sheets ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 405 filtered out; finished in 8.41s
+
+$ cargo test -r -p cadrs_core --test core -- a_title_block
+test drawing_assembly::a_title_block_cell_reads_a_custom_property ... ok
+
+Before the change none of this could be written: `TitleProps` had no cell texts, captions or
+note, and `title-block-shows` did not exist.

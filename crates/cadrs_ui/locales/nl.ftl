@@ -3035,6 +3035,15 @@ drawing-title-checked-date = Gecontroleerd op
 drawing-title-approved-by = Goedgekeurd door
 drawing-title-approved-date = Goedgekeurd op
 drawing-title-company = Bedrijf
+drawing-title-title = Titel
+drawing-title-number = Tekeningnummer
+drawing-title-revision = Revisie
+drawing-title-note = Tolerantienotitie
+drawing-title-captions = Andere bijschriften
+drawing-title-help = De tekst van een cel kan eigenschappen tussen accolades lezen: {"{"}Part number{"}"}, {"{"}Sheet scale{"}"} of een eigen eigenschap op naam. Een lege cel leest wat de grijze tekst noemt. Het smalle vak is het bijschrift van de cel.
+drawing-title-template-name = Sjabloonnaam
+drawing-title-save-template = Opslaan als sjabloon
+drawing-title-template-saved = Opgeslagen in Mijn sjablonen als { $name }
 drawing-sheet-referenced-object = Verwezen object
 drawing-sheet-reference-help = Het titelblok en de parametrische notities lezen de eigenschappen van dit onderdeel of deze samenstelling.
 

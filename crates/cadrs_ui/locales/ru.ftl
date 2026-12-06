@@ -3035,6 +3035,15 @@ drawing-title-checked-date = Дата проверки
 drawing-title-approved-by = Утвердил
 drawing-title-approved-date = Дата утверждения
 drawing-title-company = Организация
+drawing-title-title = Название
+drawing-title-number = Номер чертежа
+drawing-title-revision = Редакция
+drawing-title-note = Примечание о допусках
+drawing-title-captions = Другие подписи
+drawing-title-help = Текст ячейки может читать свойства в фигурных скобках: {"{"}Part number{"}"}, {"{"}Sheet scale{"}"} или собственное свойство по его имени. Пустая ячейка читает то, что названо серым текстом. Узкое поле — подпись ячейки.
+drawing-title-template-name = Имя шаблона
+drawing-title-save-template = Сохранить как шаблон
+drawing-title-template-saved = Сохранено в «Мои шаблоны» как { $name }
 drawing-sheet-referenced-object = Указанный объект
 drawing-sheet-reference-help = Основная надпись и параметрические примечания берут свойства этой детали или сборки.
 

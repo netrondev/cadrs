@@ -3035,6 +3035,15 @@ drawing-title-checked-date = Geprüft am
 drawing-title-approved-by = Freigegeben von
 drawing-title-approved-date = Freigegeben am
 drawing-title-company = Firma
+drawing-title-title = Titel
+drawing-title-number = Zeichnungsnummer
+drawing-title-revision = Revision
+drawing-title-note = Toleranzhinweis
+drawing-title-captions = Weitere Beschriftungen
+drawing-title-help = Der Text einer Zelle kann Eigenschaften in geschweiften Klammern lesen: {"{"}Part number{"}"}, {"{"}Sheet scale{"}"} oder eine eigene Eigenschaft über ihren Namen. Eine leere Zelle liest, was ihr grauer Text nennt. Das schmale Feld ist die Beschriftung der Zelle.
+drawing-title-template-name = Vorlagenname
+drawing-title-save-template = Als Vorlage speichern
+drawing-title-template-saved = In „Meine Vorlagen“ als { $name } gespeichert
 drawing-sheet-referenced-object = Referenziertes Objekt
 drawing-sheet-reference-help = Schriftfeld und parametrische Notizen lesen die Eigenschaften dieses Teils oder dieser Baugruppe.
 

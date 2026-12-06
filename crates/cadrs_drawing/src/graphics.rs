@@ -138,6 +138,7 @@ pub fn sheet_graphics(drawing: &Drawing, index: usize, reference: &ReferenceProp
         let ctx = TitleContext {
             reference,
             props: &drawing.title,
+            sheet_name: &sheet.name,
             size: sheet.format.size,
             scale: sheet.scale,
             projection: drawing.projection,

@@ -3035,6 +3035,15 @@ drawing-title-checked-date = Controllato il
 drawing-title-approved-by = Approvato da
 drawing-title-approved-date = Approvato il
 drawing-title-company = Azienda
+drawing-title-title = Titolo
+drawing-title-number = Numero del disegno
+drawing-title-revision = Revisione
+drawing-title-note = Nota sulle tolleranze
+drawing-title-captions = Altre didascalie
+drawing-title-help = Il testo di una cella può leggere proprietà tra parentesi graffe: {"{"}Part number{"}"}, {"{"}Sheet scale{"}"} o una proprietà personalizzata tramite il suo nome. Una cella vuota legge ciò che indica il suo testo grigio. Il campo stretto è la didascalia della cella.
+drawing-title-template-name = Nome del modello
+drawing-title-save-template = Salva come modello
+drawing-title-template-saved = Salvato in I miei modelli come { $name }
 drawing-sheet-referenced-object = Oggetto referenziato
 drawing-sheet-reference-help = Il cartiglio e le note parametriche leggono le proprietà di questa parte o di questo assieme.
 

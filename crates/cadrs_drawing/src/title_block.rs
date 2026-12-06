@@ -7,12 +7,17 @@
 //! projection, sheet number), the drawing's own properties (drawn/checked/approved) and the
 //! referenced part or assembly (name, description, part number, revision, material). An empty
 //! field shows [`DASHES`].
+//!
+//! The layout is fixed; what it says is the drawing's (#555): each cell's text, each
+//! [`Caption`] and the tolerance note can be given their own text, and a text reads properties
+//! in braces ([`expand`]): `{Part number}-{Revision}`, or a custom property by its name.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::graphics::{Align, GText, Graphics, Weight};
+use crate::rich::{RefProp, ReferenceProperties};
 use crate::standard::{Projection, Rect, Scale, SheetSize};
 use crate::template::DrawingUnits;
 
@@ -20,7 +25,7 @@ use crate::template::DrawingUnits;
 pub const DASHES: &str = "--";
 
 /// A title-block field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum TitleField {
     Title,
     Description,
@@ -40,6 +45,67 @@ pub enum TitleField {
     Projection,
 }
 
+/// A caption or fixed line of the block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Caption {
+    Title,
+    Material,
+    Number,
+    Revision,
+    Drawn,
+    Checked,
+    Approved,
+    Company,
+    Name,
+    Date,
+    DoNotScale,
+    Projection,
+    Size,
+    Scale,
+    Sheet,
+}
+
+impl Caption {
+    pub const ALL: [Caption; 15] = [
+        Caption::Title,
+        Caption::Material,
+        Caption::Number,
+        Caption::Revision,
+        Caption::Drawn,
+        Caption::Checked,
+        Caption::Approved,
+        Caption::Company,
+        Caption::Name,
+        Caption::Date,
+        Caption::DoNotScale,
+        Caption::Projection,
+        Caption::Size,
+        Caption::Scale,
+        Caption::Sheet,
+    ];
+
+    /// What the block says unless the drawing gives its own.
+    pub fn default_text(self) -> &'static str {
+        match self {
+            Caption::Title => "TITLE",
+            Caption::Material => "MATERIAL",
+            Caption::Number => "DWG. NO.",
+            Caption::Revision => "REV",
+            Caption::Drawn => "DRAWN",
+            Caption::Checked => "CHECKED",
+            Caption::Approved => "APPROVED",
+            Caption::Company => "COMPANY",
+            Caption::Name => "NAME",
+            Caption::Date => "DATE",
+            Caption::DoNotScale => "DO NOT SCALE DRAWING",
+            Caption::Projection => "PROJECTION",
+            Caption::Size => "SIZE",
+            Caption::Scale => "SCALE",
+            Caption::Sheet => "SHEET",
+        }
+    }
+}
+
 /// The referenced part's or assembly's properties (the property model of P3B.6 fills the ones
 /// cadrs does not have yet).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -54,9 +120,12 @@ pub struct ReferenceProps {
     /// The configuration drawn, every input ("M8, 40, A4"), for a configured part; the title
     /// shows it after the name.
     pub configuration: Option<String>,
+    /// Every property by its name and value, custom ones included: what `{Finish}` reads.
+    pub more: Vec<(String, String)>,
 }
 
-/// The drawing's own title-block properties (who drew, checked and approved it, and when).
+/// The drawing's own title-block properties: who drew, checked and approved it, and when, and
+/// the texts it gives the block in place of the block's own.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TitleProps {
     #[serde(default)]
@@ -73,6 +142,61 @@ pub struct TitleProps {
     pub approved_date: Option<String>,
     #[serde(default)]
     pub company: Option<String>,
+    /// The title cell's text; `None`: the referenced part's name and configuration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// `None`: the referenced part's description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// `None`: the referenced part's material.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    /// The drawing number cell's text; `None`: the referenced part's part number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<String>,
+    /// `None`: the referenced part's revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    /// The tolerance note, a line per line; `None`: the units' own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// The captions given their own text.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub captions: BTreeMap<Caption, String>,
+}
+
+impl TitleProps {
+    pub fn caption(&self, c: Caption) -> &str {
+        self.captions
+            .get(&c)
+            .map(String::as_str)
+            .unwrap_or(c.default_text())
+    }
+
+    /// Sets a caption; its default text or none takes the block's own back.
+    pub fn set_caption(&mut self, c: Caption, text: &str) {
+        let text = text.trim();
+        if text.is_empty() || text == c.default_text() {
+            self.captions.remove(&c);
+        } else {
+            self.captions.insert(c, text.to_string());
+        }
+    }
+
+    /// What a template keeps: all but the names and dates typed for one drawing (one that reads
+    /// a property stays).
+    pub fn for_template(&self) -> TitleProps {
+        let keep = |v: &Option<String>| v.clone().filter(|t| t.contains('{'));
+        TitleProps {
+            drawn_by: keep(&self.drawn_by),
+            drawn_date: keep(&self.drawn_date),
+            checked_by: keep(&self.checked_by),
+            checked_date: keep(&self.checked_date),
+            approved_by: keep(&self.approved_by),
+            approved_date: keep(&self.approved_date),
+            ..self.clone()
+        }
+    }
 }
 
 /// Everything a title block reads.
@@ -80,6 +204,7 @@ pub struct TitleProps {
 pub struct TitleContext<'a> {
     pub reference: &'a ReferenceProps,
     pub props: &'a TitleProps,
+    pub sheet_name: &'a str,
     pub size: SheetSize,
     pub scale: Scale,
     pub projection: Projection,
@@ -88,38 +213,131 @@ pub struct TitleContext<'a> {
     pub sheet_count: usize,
 }
 
+fn filled(v: Option<&str>) -> Option<&str> {
+    v.map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// The property `name` names, any case: a property of the referenced part (a note's reference
+/// properties, then any other by its name), of the sheet, or one of the block's own. The inner
+/// `None`: it has no value.
+fn property(name: &str, ctx: &TitleContext) -> Option<Option<String>> {
+    let name = name.trim().to_lowercase();
+    let is = |label: &str| label.to_lowercase() == name;
+    let (r, p) = (ctx.reference, ctx.props);
+    if let Some(prop) = RefProp::ALL.into_iter().find(|p| is(p.label())) {
+        return Some(r.reference_property(prop));
+    }
+    let n = ctx.sheet_index + 1;
+    let of = ctx.sheet_count.max(1);
+    let own: [(&str, Option<String>); 13] = [
+        ("Sheet scale", Some(ctx.scale.label())),
+        ("Sheet name", Some(ctx.sheet_name.to_string())),
+        ("Sheet number", Some(n.to_string())),
+        ("Number of sheets", Some(of.to_string())),
+        ("Sheet n of m", Some(format!("{n} of {of}"))),
+        ("Sheet size", Some(ctx.size.letter().to_string())),
+        ("Projection", Some(ctx.projection.label().to_string())),
+        ("Drawn by", p.drawn_by.clone()),
+        ("Drawn on", p.drawn_date.clone()),
+        ("Checked by", p.checked_by.clone()),
+        ("Checked on", p.checked_date.clone()),
+        ("Approved by", p.approved_by.clone()),
+        ("Approved on", p.approved_date.clone()),
+    ];
+    if let Some((_, v)) = own.into_iter().find(|(label, _)| is(label)) {
+        return Some(v);
+    }
+    if is("Company") {
+        return Some(p.company.clone());
+    }
+    r.more
+        .iter()
+        .find(|(label, _)| is(label))
+        .map(|(_, v)| Some(v.clone()))
+}
+
+/// `text` with every `{property}` replaced by the property's value ([`DASHES`] when it has
+/// none); braces that name no property stay as typed.
+pub fn expand(text: &str, ctx: &TitleContext) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(close) = rest.find('}') {
+        let Some(open) = rest[..close].rfind('{') else {
+            out.push_str(&rest[..=close]);
+            rest = &rest[close + 1..];
+            continue;
+        };
+        out.push_str(&rest[..open]);
+        match property(&rest[open + 1..close], ctx) {
+            Some(v) => out.push_str(filled(v.as_deref()).unwrap_or(DASHES)),
+            None => out.push_str(&rest[open..=close]),
+        }
+        rest = &rest[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The tolerance note's lines: the drawing's own, else the units'.
+pub fn note_lines(ctx: &TitleContext, units: DrawingUnits) -> Vec<String> {
+    if let Some(note) = filled(ctx.props.note.as_deref()) {
+        return note.lines().map(|l| expand(l.trim(), ctx)).collect();
+    }
+    let (unit_line, tol) = match units {
+        DrawingUnits::Inch => (
+            "DIMENSIONS ARE IN INCHES",
+            ["TOLERANCES:", "X.XX ±.01  X.XXX ±.005", "ANGLES ±0.5°"],
+        ),
+        DrawingUnits::Millimeter => (
+            "DIMENSIONS ARE IN MILLIMETERS",
+            ["GENERAL TOLERANCES:", "ISO 2768-m", "ANGLES ±0.5°"],
+        ),
+    };
+    [
+        "UNLESS OTHERWISE SPECIFIED:",
+        unit_line,
+        tol[0],
+        tol[1],
+        tol[2],
+    ]
+    .map(str::to_string)
+    .to_vec()
+}
+
 /// The value each field shows.
 pub fn resolve(ctx: &TitleContext) -> BTreeMap<TitleField, String> {
-    let val = |v: &Option<String>| {
-        v.as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| DASHES.to_string())
-    };
     let r = ctx.reference;
     let p = ctx.props;
+    // A cell's own text with its properties put in, else what the block reads for it.
+    let cell = |own: &Option<String>, default: &Option<String>| {
+        let v = match filled(own.as_deref()) {
+            Some(t) => Some(expand(t, ctx)),
+            None => default.clone(),
+        };
+        filled(v.as_deref()).unwrap_or(DASHES).to_string()
+    };
+    // A configured part's title names its configuration: "Bolt (M8, 40, A4)".
+    let title = match (
+        filled(r.name.as_deref()),
+        filled(r.configuration.as_deref()),
+    ) {
+        (Some(n), Some(c)) => Some(format!("{n} ({c})")),
+        (n, _) => n.map(str::to_string),
+    };
     use TitleField as F;
     BTreeMap::from([
-        // A configured part's title names its configuration: "Bolt (M8, 40, A4)".
-        (
-            F::Title,
-            match (val(&r.name), r.configuration.as_deref().map(str::trim)) {
-                (n, Some(c)) if !c.is_empty() && n != DASHES => format!("{n} ({c})"),
-                (n, _) => n,
-            },
-        ),
-        (F::Description, val(&r.description)),
-        (F::Material, val(&r.material)),
-        (F::Number, val(&r.part_number)),
-        (F::Revision, val(&r.revision)),
-        (F::DrawnBy, val(&p.drawn_by)),
-        (F::DrawnDate, val(&p.drawn_date)),
-        (F::CheckedBy, val(&p.checked_by)),
-        (F::CheckedDate, val(&p.checked_date)),
-        (F::ApprovedBy, val(&p.approved_by)),
-        (F::ApprovedDate, val(&p.approved_date)),
-        (F::Company, val(&p.company)),
+        (F::Title, cell(&p.title, &title)),
+        (F::Description, cell(&p.description, &r.description)),
+        (F::Material, cell(&p.material, &r.material)),
+        (F::Number, cell(&p.number, &r.part_number)),
+        (F::Revision, cell(&p.revision, &r.revision)),
+        (F::DrawnBy, cell(&p.drawn_by, &None)),
+        (F::DrawnDate, cell(&p.drawn_date, &None)),
+        (F::CheckedBy, cell(&p.checked_by, &None)),
+        (F::CheckedDate, cell(&p.checked_date, &None)),
+        (F::ApprovedBy, cell(&p.approved_by, &None)),
+        (F::ApprovedDate, cell(&p.approved_date, &None)),
+        (F::Company, cell(&p.company, &None)),
         (F::Size, ctx.size.letter().to_string()),
         (F::Scale, ctx.scale.label()),
         (
@@ -193,47 +411,39 @@ pub fn draw(g: &mut Graphics, rect: Rect, ctx: &TitleContext, units: DrawingUnit
 
     let cap = 1.4; // caption height
     let pad = 0.8;
-    let caption = |g: &mut Graphics, fx: f64, k: f64, s: &str| {
-        g.text(GText::new([x(fx) + pad, y(k) - pad], cap, s).align(Align::TopLeft));
+    let p = ctx.props;
+    let caption = |g: &mut Graphics, fx: f64, k: f64, c: Caption| {
+        g.text(GText::new([x(fx) + pad, y(k) - pad], cap, p.caption(c)).align(Align::TopLeft));
+    };
+    // The height at which `s` is no wider than `room`, `h` at most.
+    let fit = |s: &str, h: f64, bold: bool, room: f64| {
+        let mut style = cadrs_sketch::text::TextStyle::new(s);
+        style.bold = bold;
+        let w = cadrs_sketch::text::layout(&style).width;
+        if w * h > room && w > 0.0 { room / w } else { h }
     };
     let value = |g: &mut Graphics, fx0: f64, fx1: f64, k0: f64, k1: f64, h: f64, s: &str| {
         let cx = (x(fx0) + x(fx1)) / 2.0;
         let cy = (y(k0) + y(k1)) / 2.0 - cap * 0.3;
+        let h = fit(s, h, false, x(fx1) - x(fx0) - 2.0 * pad);
         g.text(GText::new([cx, cy], h, s).align(Align::Center));
     };
     let val = |f: TitleField| v[&f].clone();
 
     // Left column.
-    let unit_line = match units {
-        DrawingUnits::Inch => "DIMENSIONS ARE IN INCHES",
-        DrawingUnits::Millimeter => "DIMENSIONS ARE IN MILLIMETERS",
-    };
-    let tol: [&str; 3] = match units {
-        DrawingUnits::Inch => ["TOLERANCES:", "X.XX ±.01  X.XXX ±.005", "ANGLES ±0.5°"],
-        DrawingUnits::Millimeter => ["GENERAL TOLERANCES:", "ISO 2768-m", "ANGLES ±0.5°"],
-    };
-    let lines = [
-        "UNLESS OTHERWISE SPECIFIED:",
-        unit_line,
-        tol[0],
-        tol[1],
-        tol[2],
-    ];
-    let lh = (2.0 * r - 2.0 * pad) / lines.len() as f64;
+    let lines = note_lines(ctx, units);
+    let lh = (2.0 * r - 2.0 * pad) / lines.len().max(1) as f64;
     for (i, s) in lines.iter().enumerate() {
+        let h = fit(s, cap.min(lh * 0.8), false, x(c1) - x(0.0) - 2.0 * pad);
         g.text(
-            GText::new(
-                [x(0.0) + pad, y(5.0) - pad - lh * i as f64],
-                cap.min(lh * 0.8),
-                *s,
-            )
-            .align(Align::TopLeft),
+            GText::new([x(0.0) + pad, y(5.0) - pad - lh * i as f64], h, s.as_str())
+                .align(Align::TopLeft),
         );
     }
-    caption(g, 0.0, 3.0, "MATERIAL");
+    caption(g, 0.0, 3.0, Caption::Material);
     value(g, 0.0, c1, 2.0, 3.0, 2.2, &val(TitleField::Material));
-    value(g, 0.0, c1, 1.0, 2.0, 2.2, "DO NOT SCALE DRAWING");
-    caption(g, 0.0, 1.0, "PROJECTION");
+    value(g, 0.0, c1, 1.0, 2.0, 2.2, p.caption(Caption::DoNotScale));
+    caption(g, 0.0, 1.0, Caption::Projection);
     projection_symbol(g, [x(c1 * 0.5), y(0.42)], r * 0.55, ctx.projection);
     g.text(
         GText::new(
@@ -246,19 +456,25 @@ pub fn draw(g: &mut Graphics, rect: Rect, ctx: &TitleContext, units: DrawingUnit
 
     // Middle column.
     let mid = |f0: f64, f1: f64| (f0 + f1) / 2.0;
-    g.text(GText::new([x(mid(c1, cn)), y(4.5)], cap, "NAME").align(Align::Center));
-    g.text(GText::new([x(mid(cn, c2)), y(4.5)], cap, "DATE").align(Align::Center));
+    for (f0, f1, c) in [(c1, cn, Caption::Name), (cn, c2, Caption::Date)] {
+        g.text(GText::new([x(mid(f0, f1)), y(4.5)], cap, p.caption(c)).align(Align::Center));
+    }
     for (k, label, name, date) in [
-        (3.0, "DRAWN", TitleField::DrawnBy, TitleField::DrawnDate),
+        (
+            3.0,
+            Caption::Drawn,
+            TitleField::DrawnBy,
+            TitleField::DrawnDate,
+        ),
         (
             2.0,
-            "CHECKED",
+            Caption::Checked,
             TitleField::CheckedBy,
             TitleField::CheckedDate,
         ),
         (
             1.0,
-            "APPROVED",
+            Caption::Approved,
             TitleField::ApprovedBy,
             TitleField::ApprovedDate,
         ),
@@ -267,43 +483,40 @@ pub fn draw(g: &mut Graphics, rect: Rect, ctx: &TitleContext, units: DrawingUnit
         value(g, c1, cn, k, k + 1.0, 1.9, &val(name));
         value(g, cn, c2, k, k + 1.0, 1.9, &val(date));
     }
-    caption(g, c1, 1.0, "COMPANY");
+    caption(g, c1, 1.0, Caption::Company);
     value(g, c1, c2, 0.0, 1.0, 2.2, &val(TitleField::Company));
 
     // Right column.
-    caption(g, c2, 5.0, "TITLE");
-    // Long titles and descriptions shrink to fit the cell.
-    let fit = |s: &str, h: f64, bold: bool| {
-        let mut style = cadrs_sketch::text::TextStyle::new(s);
-        style.bold = bold;
-        let w = cadrs_sketch::text::layout(&style).width;
-        let room = x(1.0) - x(c2) - 4.0 * pad;
-        if w * h > room && w > 0.0 { room / w } else { h }
-    };
+    caption(g, c2, 5.0, Caption::Title);
+    let room = x(1.0) - x(c2) - 4.0 * pad;
     let title = val(TitleField::Title);
     let description = val(TitleField::Description);
     g.text(
-        GText::new([x(mid(c2, 1.0)), y(3.75)], fit(&title, 3.6, true), title)
-            .align(Align::Center)
-            .bold(),
+        GText::new(
+            [x(mid(c2, 1.0)), y(3.75)],
+            fit(&title, 3.6, true, room),
+            title,
+        )
+        .align(Align::Center)
+        .bold(),
     );
     g.text(
         GText::new(
             [x(mid(c2, 1.0)), y(2.7)],
-            fit(&description, 2.5, false),
+            fit(&description, 2.5, false, room),
             description,
         )
         .align(Align::Center),
     );
-    caption(g, c2, 2.0, "SIZE");
+    caption(g, c2, 2.0, Caption::Size);
     value(g, c2, cs, 1.0, 2.0, 4.0, &val(TitleField::Size));
-    caption(g, cs, 2.0, "DWG. NO.");
+    caption(g, cs, 2.0, Caption::Number);
     value(g, cs, cr, 1.0, 2.0, 2.5, &val(TitleField::Number));
-    caption(g, cr, 2.0, "REV");
+    caption(g, cr, 2.0, Caption::Revision);
     value(g, cr, 1.0, 1.0, 2.0, 2.5, &val(TitleField::Revision));
-    caption(g, c2, 1.0, "SCALE");
+    caption(g, c2, 1.0, Caption::Scale);
     value(g, c2, csh, 0.0, 1.0, 2.5, &val(TitleField::Scale));
-    caption(g, csh, 1.0, "SHEET");
+    caption(g, csh, 1.0, Caption::Sheet);
     value(g, csh, 1.0, 0.0, 1.0, 2.5, &val(TitleField::Sheet));
 }
 
@@ -346,12 +559,12 @@ pub fn projection_symbol(g: &mut Graphics, center: [f64; 2], h: f64, projection:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rich::ReferenceProperties;
 
     fn ctx<'a>(r: &'a ReferenceProps, p: &'a TitleProps) -> TitleContext<'a> {
         TitleContext {
             reference: r,
             props: p,
+            sheet_name: "Sheet2",
             size: SheetSize::AnsiA,
             scale: Scale::new(1, 2),
             projection: Projection::Third,
@@ -370,6 +583,7 @@ mod tests {
             material: Some("Steel".into()),
             vendor: None,
             configuration: None,
+            more: Vec::new(),
         };
         let p = TitleProps {
             drawn_by: Some("K. Owner".into()),
@@ -418,6 +632,102 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(resolve(&ctx(&r, &p))[&TitleField::Title], DASHES);
+    }
+
+    #[test]
+    fn a_cell_reads_any_property_by_name() {
+        let r = ReferenceProps {
+            name: Some("Flange".into()),
+            part_number: Some("PRT-316".into()),
+            revision: Some("B".into()),
+            more: vec![("Finish".into(), "Anodised".into())],
+            ..Default::default()
+        };
+        let p = TitleProps {
+            number: Some("{part number}-{Revision}".into()),
+            material: Some("{Finish}".into()),
+            description: Some("{Vendor} {no such} {Sheet name} {Sheet n of m}".into()),
+            company: Some("ACME".into()),
+            drawn_by: Some("{Company} / {Drawn on}".into()),
+            ..Default::default()
+        };
+        let v = resolve(&ctx(&r, &p));
+        assert_eq!(v[&TitleField::Number], "PRT-316-B");
+        assert_eq!(v[&TitleField::Material], "Anodised");
+        // No value: dashes; no such property: as typed.
+        assert_eq!(v[&TitleField::Description], "-- {no such} Sheet2 2 of 3");
+        assert_eq!(v[&TitleField::DrawnBy], "ACME / --");
+        // A cell without its own text still reads the part.
+        assert_eq!(v[&TitleField::Title], "Flange");
+        let c = ctx(&r, &p);
+        assert_eq!(expand("a } {b {Name}} {", &c), "a } {b Flange} {");
+    }
+
+    #[test]
+    fn captions_and_the_note_are_the_drawings() {
+        let r = ReferenceProps {
+            more: vec![("Finish".into(), "Anodised".into())],
+            ..Default::default()
+        };
+        let mut p = TitleProps::default();
+        let strings = |p: &TitleProps| {
+            let mut g = Graphics::default();
+            let rect = Rect::new(0.0, 0.0, 150.0, 45.0);
+            draw(&mut g, rect, &ctx(&r, p), DrawingUnits::Millimeter);
+            g.strings()
+                .into_iter()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        let before = strings(&p);
+        for c in Caption::ALL {
+            assert!(before.iter().any(|s| s == c.default_text()), "{c:?}");
+        }
+        assert!(before.iter().any(|s| s == "ISO 2768-m"));
+        p.set_caption(Caption::Material, "FINISH");
+        p.set_caption(Caption::Number, " DWG. NO. ");
+        p.material = Some("{Finish}".into());
+        p.note = Some("ISO 2768-f\nFINISH: {Finish}".into());
+        assert_eq!(p.captions.len(), 1, "a default caption is not kept");
+        let after = strings(&p);
+        assert!(after.iter().any(|s| s == "FINISH"));
+        assert!(!after.iter().any(|s| s == "MATERIAL" || s == "ISO 2768-m"));
+        assert!(after.iter().any(|s| s == "ISO 2768-f"));
+        assert!(after.iter().any(|s| s == "FINISH: Anodised"));
+        // Text too wide for its cell shrinks into it.
+        p.material = Some("A very long material name that would not fit its cell".into());
+        let mut g = Graphics::default();
+        let rect = Rect::new(0.0, 0.0, 150.0, 45.0);
+        draw(&mut g, rect, &ctx(&r, &p), DrawingUnits::Millimeter);
+        let t = g
+            .texts
+            .iter()
+            .find(|t| t.text.starts_with("A very"))
+            .unwrap();
+        assert!(t.height < 2.2);
+    }
+
+    #[test]
+    fn a_template_keeps_the_block_but_not_one_drawings_names() {
+        let mut p = TitleProps {
+            drawn_by: Some("K. Owner".into()),
+            drawn_date: Some("2026-09-28".into()),
+            checked_by: Some("{Checker}".into()),
+            company: Some("ACME".into()),
+            number: Some("{Part number}-{Revision}".into()),
+            ..Default::default()
+        };
+        p.set_caption(Caption::Number, "DOC. NO.");
+        let t = p.for_template();
+        assert_eq!((t.drawn_by.clone(), t.drawn_date.clone()), (None, None));
+        assert_eq!(t.checked_by.as_deref(), Some("{Checker}"));
+        assert_eq!(t.company.as_deref(), Some("ACME"));
+        assert_eq!(t.caption(Caption::Number), "DOC. NO.");
+        let template = crate::template::Template {
+            title: t.clone(),
+            ..crate::template::builtin("ISO_A3_MM.dwt").unwrap()
+        };
+        assert_eq!(crate::Drawing::from_template(&template, None).title, t);
     }
 
     #[test]

@@ -3035,6 +3035,15 @@ drawing-title-checked-date = Nagegaan op
 drawing-title-approved-by = Goedgekeur deur
 drawing-title-approved-date = Goedgekeur op
 drawing-title-company = Maatskappy
+drawing-title-title = Titel
+drawing-title-number = Tekeningnommer
+drawing-title-revision = Hersiening
+drawing-title-note = Toleransienota
+drawing-title-captions = Ander opskrifte
+drawing-title-help = 'n Sel se teks kan eienskappe in krulhakies lees: {"{"}Part number{"}"}, {"{"}Sheet scale{"}"}, of 'n eienskap van jou eie op sy naam. 'n Leë sel lees wat sy grys teks noem. Die smal blokkie is die sel se opskrif.
+drawing-title-template-name = Sjabloonnaam
+drawing-title-save-template = Stoor as sjabloon
+drawing-title-template-saved = Gestoor in My sjablone as { $name }
 drawing-sheet-referenced-object = Verwysde voorwerp
 drawing-sheet-reference-help = Die titelblok en parametriese notas lees hierdie onderdeel of samestelling se eienskappe.
 

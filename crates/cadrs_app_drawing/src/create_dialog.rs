@@ -108,7 +108,7 @@ pub struct TemplateLibrary {
 const LIBRARY_FILE: &str = "drawing-templates.ron";
 
 impl TemplateLibrary {
-    fn ensure_loaded(&mut self, store: &DocumentStore) {
+    pub(crate) fn ensure_loaded(&mut self, store: &DocumentStore) {
         if self.loaded {
             return;
         }
@@ -125,7 +125,7 @@ impl TemplateLibrary {
         }
     }
 
-    fn save(&self, store: &DocumentStore) {
+    pub(crate) fn save(&self, store: &DocumentStore) {
         let path = store.0.root().join(LIBRARY_FILE);
         let _ = cadrs_fs::create_dir_all(store.0.root());
         match ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default()) {
@@ -918,8 +918,12 @@ fn accept(world: &mut World) {
         lib.save(&store);
     }
     let mut drawing = Drawing::from_template(&template, state.reference);
-    drawing.title.drawn_by = Some(world.resource::<UserProfile>().display_name.clone());
-    drawing.title.drawn_date = Some(today(world.resource::<AppClock>()));
+    // (A template's title block may read these from a property.)
+    let t = &mut drawing.title;
+    t.drawn_by
+        .get_or_insert_with(|| world.resource::<UserProfile>().display_name.clone());
+    t.drawn_date
+        .get_or_insert_with(|| today(world.resource::<AppClock>()));
     let four = state.four_views && state.reference.is_some() && !state.flat;
     if four
         && let Some(r) = state.reference

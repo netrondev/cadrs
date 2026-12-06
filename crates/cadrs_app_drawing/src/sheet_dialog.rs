@@ -1,18 +1,20 @@
 //! Sheet properties (D2.8, X5): opened from a right-click on empty sheet space ("Sheet
 //! properties…") or from a sheet's context menu in the Sheets flyout ("Properties…"). It edits
 //! only that sheet: its name, scale, size and orientation, border, zones and title block, and
-//! the referenced part or assembly the title block reads, and the title block's own fields
-//! (drawn, checked and approved by and when, and the company: the drawing's, shown on every
-//! sheet, #267). OK applies it as one undoable step.
+//! the referenced part or assembly the title block reads, and what the title block says (the
+//! drawing's, shown on every sheet, #267): each cell's text, which reads properties in braces,
+//! its captions and its tolerance note (#555). OK applies it as one undoable step; **Save as
+//! template** keeps the title block in My templates.
 
 use bevy::prelude::*;
 use bevy::text::FontWeight;
 use bevy::ui_widgets::{Activate, observe};
 use cadrs_core::ElementKind;
 use cadrs_core::commands::EditDrawing;
+use cadrs_drawing::title_block::Caption;
 use cadrs_drawing::{
     DrawingOp, ObjectRef, Orientation, Scale, SheetFormat, SheetId, SheetProps, SheetSize,
-    TitleProps,
+    Template, TitleProps,
 };
 use cadrs_ui::Button;
 use cadrs_ui::i18n::{Translated, tr, tr_with};
@@ -39,20 +41,82 @@ struct SheetPropsDialog {
     scales: Vec<Scale>,
 }
 
-/// The title block's own fields as the dialog lists them: (field name, catalog key).
-const TITLE_FIELDS: [(&str, &str); 7] = [
-    ("drawn-by", "drawing-title-drawn-by"),
-    ("drawn-date", "drawing-title-drawn-date"),
-    ("checked-by", "drawing-title-checked-by"),
-    ("checked-date", "drawing-title-checked-date"),
-    ("approved-by", "drawing-title-approved-by"),
-    ("approved-date", "drawing-title-approved-date"),
-    ("company", "drawing-title-company"),
+/// The title block's cells as the dialog lists them: field name, catalog key, the caption that
+/// heads the cell, and what an empty cell reads.
+const TITLE_CELLS: [(&str, &str, Option<Caption>, &str); 12] = [
+    (
+        "title",
+        "drawing-title-title",
+        Some(Caption::Title),
+        "{Name}",
+    ),
+    ("description", "common-description", None, "{Description}"),
+    (
+        "material",
+        "common-material",
+        Some(Caption::Material),
+        "{Material}",
+    ),
+    (
+        "number",
+        "drawing-title-number",
+        Some(Caption::Number),
+        "{Part number}",
+    ),
+    (
+        "revision",
+        "drawing-title-revision",
+        Some(Caption::Revision),
+        "{Revision}",
+    ),
+    (
+        "drawn-by",
+        "drawing-title-drawn-by",
+        Some(Caption::Drawn),
+        "",
+    ),
+    ("drawn-date", "drawing-title-drawn-date", None, ""),
+    (
+        "checked-by",
+        "drawing-title-checked-by",
+        Some(Caption::Checked),
+        "",
+    ),
+    ("checked-date", "drawing-title-checked-date", None, ""),
+    (
+        "approved-by",
+        "drawing-title-approved-by",
+        Some(Caption::Approved),
+        "",
+    ),
+    ("approved-date", "drawing-title-approved-date", None, ""),
+    (
+        "company",
+        "drawing-title-company",
+        Some(Caption::Company),
+        "",
+    ),
 ];
 
-/// The title block field `name` of [`TITLE_FIELDS`].
+/// The captions that head no cell of [`TITLE_CELLS`].
+const OTHER_CAPTIONS: [Caption; 7] = [
+    Caption::Name,
+    Caption::Date,
+    Caption::DoNotScale,
+    Caption::Projection,
+    Caption::Size,
+    Caption::Scale,
+    Caption::Sheet,
+];
+
+/// The title block field `name` of [`TITLE_CELLS`].
 fn title_field<'a>(t: &'a mut TitleProps, name: &str) -> Option<&'a mut Option<String>> {
     Some(match name {
+        "title" => &mut t.title,
+        "description" => &mut t.description,
+        "material" => &mut t.material,
+        "number" => &mut t.number,
+        "revision" => &mut t.revision,
         "drawn-by" => &mut t.drawn_by,
         "drawn-date" => &mut t.drawn_date,
         "checked-by" => &mut t.checked_by,
@@ -62,6 +126,103 @@ fn title_field<'a>(t: &'a mut TitleProps, name: &str) -> Option<&'a mut Option<S
         "company" => &mut t.company,
         _ => return None,
     })
+}
+
+/// The name of a caption's input.
+fn caption_input(c: Caption) -> String {
+    format!("sheet-props-caption-{}", format!("{c:?}").to_lowercase())
+}
+
+/// The title block as the dialog's fields have it now, `old` where it has none.
+fn typed_title(world: &mut World, old: &TitleProps) -> TitleProps {
+    let mut qt = world.query::<(&Name, &bevy::text::EditableText)>();
+    let typed: std::collections::HashMap<String, String> = qt
+        .iter(world)
+        .filter(|(n, _)| {
+            n.starts_with("sheet-props-title-") || n.starts_with("sheet-props-caption-")
+        })
+        .map(|(n, t)| (n.as_str().to_string(), t.value().to_string()))
+        .collect();
+    let mut title = old.clone();
+    let text = |v: &String| Some(v.trim().to_string()).filter(|v| !v.is_empty());
+    for (name, ..) in TITLE_CELLS {
+        if let Some(v) = typed.get(&format!("sheet-props-title-{name}-field"))
+            && let Some(f) = title_field(&mut title, name)
+        {
+            *f = text(v);
+        }
+    }
+    if let Some(v) = typed.get("sheet-props-title-note-field") {
+        title.note = text(v);
+    }
+    for c in Caption::ALL {
+        if let Some(v) = typed.get(&format!("{}-field", caption_input(c))) {
+            title.set_caption(c, v);
+        }
+    }
+    title
+}
+
+/// **Save as template**: the title block as typed, with the sheet's size and the drawing's
+/// units and projection, kept in My templates under the name typed (one of that name is
+/// replaced).
+fn save_as_template(world: &mut World) {
+    let mut q = world.query::<&SheetPropsDialog>();
+    let Some(sheet) = q.iter(world).next().map(|d| d.sheet) else {
+        return;
+    };
+    let Some((format, units, projection, old, drawing_name)) =
+        world.get_resource::<ActiveDocument>().and_then(|doc| {
+            let (id, d) = active_drawing(doc)?;
+            let name = doc.doc.element(id).map(|e| e.name.clone())?;
+            Some((
+                d.sheet(sheet)?.format,
+                d.units,
+                d.projection,
+                d.title.clone(),
+                name,
+            ))
+        })
+    else {
+        return;
+    };
+    let title = typed_title(world, &old).for_template();
+    // The size and orientation as the dialog has them now.
+    let mut qs = world.query::<(&Name, &SelectState)>();
+    let mut picked = |name: &str| {
+        qs.iter(world)
+            .find(|(n, _)| n.as_str() == name)
+            .map(|(_, s)| s.selected)
+    };
+    let size = picked("sheet-props-size").and_then(|i| SheetSize::ALL.get(i).copied());
+    let orientation =
+        picked("sheet-props-orientation").and_then(|i| Orientation::ALL.get(i).copied());
+    let format = SheetFormat::new(
+        size.unwrap_or(format.size),
+        orientation.unwrap_or(format.orientation),
+    );
+    let mut qt = world.query::<(&Name, &bevy::text::EditableText)>();
+    let name = qt
+        .iter(world)
+        .find(|(n, _)| n.as_str() == "sheet-props-template-name-field")
+        .map(|(_, t)| t.value().to_string())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or(drawing_name);
+    let template = Template::saved(&name, format, units, projection, title);
+    let store = world.resource::<cadrs_app::DocumentStore>().clone();
+    let mut lib = world.resource_mut::<crate::create_dialog::TemplateLibrary>();
+    lib.ensure_loaded(&store);
+    lib.custom.retain(|t| t.name != template.name);
+    lib.custom.push(template.clone());
+    lib.save(&store);
+    let theme = world.resource::<Theme>().clone();
+    let mut commands = world.commands();
+    cadrs_ui::show_toast(
+        &mut commands,
+        &theme,
+        tr_with("drawing-title-template-saved", &[("name", &template.name)]),
+    );
+    world.flush();
 }
 
 /// The anchor of the sheet's right-click menu.
@@ -164,13 +325,19 @@ pub fn open_sheet_properties(world: &mut World, sheet: SheetId) {
     let mut title = d.title.clone();
     // Locked drawing properties (Drawing properties ▸ Lock) lock the title block's too.
     let title_locked = d.locked;
-    let title_values: Vec<(&str, &str, String)> = TITLE_FIELDS
+    let title_values: Vec<(&str, &str, String)> = TITLE_CELLS
         .iter()
-        .map(|(name, key)| {
+        .map(|(name, key, ..)| {
             let v = title_field(&mut title, name).and_then(|v| v.clone());
             (*name, *key, v.unwrap_or_default())
         })
         .collect();
+    let note = title.note.clone().unwrap_or_default();
+    let captions = title.captions.clone();
+    let template_name = active_drawing(doc)
+        .and_then(|(id, _)| doc.doc.element(id))
+        .map(|e| e.name.clone())
+        .unwrap_or_default();
     // Reference choices: none, then every Part Studio and Assembly of the document.
     let mut refs: Vec<Option<ObjectRef>> = vec![None];
     let mut ref_labels = vec![tr("common-none")];
@@ -229,7 +396,7 @@ pub fn open_sheet_properties(world: &mut World, sheet: SheetId) {
                 "drawing-sheet-properties-title",
                 &[("name", &name)],
             ))
-            .width(440.0)
+            .width(560.0)
             .body(move |b| {
                 let t = &tb;
                 let lw = 150.0;
@@ -351,21 +518,132 @@ pub fn open_sheet_properties(world: &mut World, sheet: SheetId) {
                         ..default()
                     },
                 ));
-                for (name, key, value) in &title_values {
+                b.spawn((
+                    Name::new("sheet-props-title-help"),
+                    t.text(
+                        tr("drawing-title-help"),
+                        t.font_sm,
+                        FontWeight::NORMAL,
+                        t.muted_foreground,
+                    ),
+                    Translated("drawing-title-help"),
+                    Node {
+                        max_width: Val::Px(500.0),
+                        ..default()
+                    },
+                ))
+                .insert(TextLayout::new(
+                    bevy::text::Justify::Left,
+                    bevy::text::LineBreak::WordBoundary,
+                ));
+                // A caption's input shows the block's own caption until one is typed.
+                let caption = |c: Caption| {
+                    TextInput::new(caption_input(c))
+                        .value(captions.get(&c).cloned().unwrap_or_default())
+                        .placeholder(c.default_text())
+                        .width(Val::Px(130.0))
+                        .disabled(title_locked)
+                        .build(t)
+                };
+                for ((name, key, value), (_, _, heads, reads)) in
+                    title_values.iter().zip(TITLE_CELLS)
+                {
                     b.spawn(form_row(
                         t,
                         format!("sheet-props-title-{name}-row"),
                         tr(key),
                         lw,
                     ))
-                    .with_child(
-                        TextInput::new(format!("sheet-props-title-{name}"))
-                            .value(value.clone())
-                            .width(Val::Px(220.0))
+                    .with_children(|r| {
+                        r.spawn(
+                            TextInput::new(format!("sheet-props-title-{name}"))
+                                .value(value.clone())
+                                .placeholder(reads)
+                                .width(Val::Px(220.0))
+                                .disabled(title_locked)
+                                .build(t),
+                        );
+                        if let Some(c) = heads {
+                            r.spawn(caption(c));
+                        }
+                    });
+                }
+                b.spawn((
+                    Name::new("sheet-props-title-note-row"),
+                    Node {
+                        column_gap: Val::Px(12.0),
+                        ..default()
+                    },
+                ))
+                .with_children(|r| {
+                    r.spawn((
+                        t.text(
+                            tr("drawing-title-note"),
+                            t.font_base,
+                            FontWeight::MEDIUM,
+                            t.foreground,
+                        ),
+                        Translated("drawing-title-note"),
+                        Node {
+                            width: Val::Px(lw),
+                            flex_shrink: 0.0,
+                            margin: UiRect::top(Val::Px(6.0)),
+                            ..default()
+                        },
+                    ));
+                    r.spawn(
+                        TextInput::new("sheet-props-title-note")
+                            .value(note.clone())
+                            .lines(5)
+                            .width(Val::Px(362.0))
                             .disabled(title_locked)
                             .build(t),
                     );
+                });
+                b.spawn((
+                    t.text(
+                        tr("drawing-title-captions"),
+                        t.font_base,
+                        FontWeight::SEMIBOLD,
+                        t.foreground,
+                    ),
+                    Translated("drawing-title-captions"),
+                    Node {
+                        margin: UiRect::top(Val::Px(6.0)),
+                        ..default()
+                    },
+                ));
+                for c in OTHER_CAPTIONS {
+                    b.spawn(form_row(
+                        t,
+                        format!("{}-row", caption_input(c)),
+                        c.default_text(),
+                        lw,
+                    ))
+                    .with_child(caption(c));
                 }
+                b.spawn(form_row(
+                    t,
+                    "sheet-props-template-row",
+                    tr("drawing-title-template-name"),
+                    lw,
+                ))
+                .with_children(|r| {
+                    r.spawn(
+                        TextInput::new("sheet-props-template-name")
+                            .value(template_name.clone())
+                            .width(Val::Px(220.0))
+                            .build(t),
+                    );
+                    r.spawn((
+                        Button::new("sheet-props-save-template")
+                            .label(tr("drawing-title-save-template"))
+                            .build(t),
+                        observe(|_: On<Activate>, mut commands: Commands| {
+                            commands.queue(save_as_template);
+                        }),
+                    ));
+                });
             })
             .footer(move |f| {
                 let t = &tf;
@@ -448,11 +726,6 @@ fn apply_sheet_properties(world: &mut World) {
         .iter(world)
         .find(|(n, _)| n.as_str() == "sheet-props-scale-custom-field")
         .and_then(|(_, t)| Scale::parse(t.value().to_string().as_str()));
-    let typed: std::collections::HashMap<String, String> = qt
-        .iter(world)
-        .filter(|(n, _)| n.as_str().starts_with("sheet-props-title-"))
-        .map(|(n, t)| (n.as_str().to_string(), t.value().to_string()))
-        .collect();
     let Some((element, sheet, old_title)) =
         world.get_resource::<ActiveDocument>().and_then(|doc| {
             let (id, d) = active_drawing(doc)?;
@@ -461,15 +734,7 @@ fn apply_sheet_properties(world: &mut World) {
     else {
         return;
     };
-    let mut title = old_title.clone();
-    for (name, _) in TITLE_FIELDS {
-        if let Some(v) = typed.get(&format!("sheet-props-title-{name}-field"))
-            && let Some(f) = title_field(&mut title, name)
-        {
-            let v = v.trim();
-            *f = (!v.is_empty()).then(|| v.to_string());
-        }
-    }
+    let title = typed_title(world, &old_title);
     let get = |k: &str| selects.get(k).copied();
     let props = SheetProps {
         format: SheetFormat::new(

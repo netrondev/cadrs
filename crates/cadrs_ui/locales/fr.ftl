@@ -3035,6 +3035,15 @@ drawing-title-checked-date = Vérifié le
 drawing-title-approved-by = Approuvé par
 drawing-title-approved-date = Approuvé le
 drawing-title-company = Société
+drawing-title-title = Titre
+drawing-title-number = Numéro de plan
+drawing-title-revision = Révision
+drawing-title-note = Note de tolérances
+drawing-title-captions = Autres libellés
+drawing-title-help = Le texte d'une cellule peut lire des propriétés entre accolades : {"{"}Part number{"}"}, {"{"}Sheet scale{"}"} ou une propriété personnalisée par son nom. Une cellule vide lit ce qu'indique son texte gris. Le champ étroit est le libellé de la cellule.
+drawing-title-template-name = Nom du modèle
+drawing-title-save-template = Enregistrer comme modèle
+drawing-title-template-saved = Enregistré dans Mes modèles sous { $name }
 drawing-sheet-referenced-object = Objet référencé
 drawing-sheet-reference-help = Le cartouche et les notes paramétriques lisent les propriétés de cette pièce ou de cet assemblage.
 

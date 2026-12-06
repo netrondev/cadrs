@@ -4485,6 +4485,15 @@ drawing-title-checked-date = Checked on
 drawing-title-approved-by = Approved by
 drawing-title-approved-date = Approved on
 drawing-title-company = Company
+drawing-title-title = Title
+drawing-title-number = Drawing number
+drawing-title-revision = Revision
+drawing-title-note = Tolerance note
+drawing-title-captions = Other captions
+drawing-title-help = A cell's text can read properties in braces: {"{"}Part number{"}"}, {"{"}Sheet scale{"}"}, or a property of your own by its name. An empty cell reads what its grey text names. The narrow box is the cell's caption.
+drawing-title-template-name = Template name
+drawing-title-save-template = Save as template
+drawing-title-template-saved = Saved to My templates as { $name }
 # The part or assembly whose properties the sheet's title block shows.
 drawing-sheet-referenced-object = Referenced object
 drawing-sheet-reference-help = The title block and parametric notes read this part's or assembly's properties.

@@ -539,6 +539,95 @@ fn old_descriptions_migrate_to_the_property_model() {
     );
 }
 
+/// #555: a title block cell reads any property of the sheet's part by its name, one defined in
+/// the document too, and a caption says what the drawing gives it.
+#[test]
+fn a_title_block_cell_reads_a_custom_property() {
+    use cadrs_core::properties::{
+        AddPropertyDefinition, PropertyKind, PropertyOwner, PropertyValue, SetProperties,
+    };
+    use cadrs_drawing::title_block::Caption;
+    let mut doc = cadrs_core::samples::ujoint::document().unwrap();
+    let mut h = History::default();
+    let part = cadrs_core::samples::ujoint::PART;
+    let el = doc.elements[0].id;
+    h.execute(
+        &mut doc,
+        &AddPropertyDefinition {
+            name: "Finish".into(),
+            kind: PropertyKind::Text,
+        },
+    )
+    .unwrap();
+    let finish = PropertyKey::Custom(doc.properties.definitions[0].id);
+    h.execute(
+        &mut doc,
+        &SetProperties {
+            owners: vec![PropertyOwner::Part { element: el, part }],
+            values: vec![
+                (finish, PropertyValue::Text("Anodised".into())),
+                (PropertyKey::Category, PropertyValue::Text("Drive".into())),
+            ],
+            label: "Edit property".into(),
+        },
+    )
+    .unwrap();
+    let r = ObjectRef {
+        element: el.0,
+        part: Some((part.feature.0, 0)),
+    };
+    let t = template::builtin("ISO_A3_MM.dwt").unwrap();
+    let mut d = Drawing::from_template(&t, Some(r));
+    let strings = |d: &Drawing, doc: &Document| -> Vec<String> {
+        let props = cadrs_core::drawing_export::reference_props(doc, Some(r));
+        cadrs_drawing::sheet_graphics(d, 0, &props)
+            .strings()
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    };
+    let before = strings(&d, &doc);
+    assert!(before.iter().any(|s| s == "MATERIAL"));
+    // A property the part has no value for is dashes, not braces; so is any of a whole Part
+    // Studio's.
+    let unit = |r| {
+        let props = cadrs_core::drawing_export::reference_props(&doc, Some(r));
+        props
+            .more
+            .iter()
+            .find(|(n, _)| n == "Vendor")
+            .cloned()
+    };
+    assert_eq!(unit(r), Some(("Vendor".into(), String::new())));
+    let studio = ObjectRef { part: None, ..r };
+    assert_eq!(
+        unit(studio),
+        Some(("Vendor".into(), String::new()))
+    );
+    assert!(!before.iter().any(|s| s.contains("Anodised")));
+    let mut title = d.title.clone();
+    title.material = Some("{finish}".into());
+    title.set_caption(Caption::Material, "FINISH");
+    title.revision = Some("{Category}/{Sheet number}".into());
+    d.apply(&DrawingOp::SetTitle(title)).unwrap();
+    let after = strings(&d, &doc);
+    assert!(after.iter().any(|s| s == "FINISH"), "{after:?}");
+    assert!(after.iter().any(|s| s == "Anodised"), "{after:?}");
+    assert!(after.iter().any(|s| s == "Drive/1"), "{after:?}");
+    assert!(!after.iter().any(|s| s == "MATERIAL"));
+    // The cell follows the property.
+    h.execute(
+        &mut doc,
+        &SetProperties {
+            owners: vec![PropertyOwner::Part { element: el, part }],
+            values: vec![(finish, PropertyValue::Text("Bare".into()))],
+            label: "Edit property".into(),
+        },
+    )
+    .unwrap();
+    assert!(strings(&d, &doc).iter().any(|s| s == "Bare"));
+}
+
 /// Prints where each BOM item's parts are on the Ex2 sheet (for writing the scenario).
 #[test]
 #[ignore]
