@@ -1,0 +1,33 @@
+    Finished `release` profile [optimized] target(s) in 52m 20s
+     Running tests/scenarios.rs (target/release/build/cadrs/3547535d9908919a/out/scenarios-3547535d9908919a)
+
+running 1 test
+test scenario_toolbar_labels ... FAILED
+
+failures:
+
+---- scenario_toolbar_labels stdout ----
+
+thread 'scenario_toolbar_labels' (32376) panicked at crates/cadrs/tests/scenarios.rs:169:9:
+scenario toolbar_labels failed (exit status: 1):
+cannot close cleanly on a signal: Ctrl-C error: Ctrl-C signal handler already registered
+2026-12-06T12:11:04.142810Z ERROR bevy_extract::extract_resource: Sub app did not exist when trying to add `extract_resource` for <bevy_camera::clear_color::ClearColor>.
+2026-12-06T12:11:04.192611Z  WARN bevy_gizmos_render: bevy_render feature is enabled but RenderApp was not detected. Are you sure you loaded GizmoPlugin after RenderPlugin?
+2026-12-06T12:11:04.363677Z  WARN bevy_render::texture: CompressedImageFormatSupport resource not found. It should either be initialized in finish() of RenderPlugin, or manually if not using the RenderPlugin or the WGPU backend.
+2026-12-06T12:11:05.413107Z ERROR cadrs_harness::runner: scenario failed: ExpectValue("inside search-tools toolbar", 1.0): got 0 (off by -1e0)
+scenario failed: ExpectValue("inside search-tools toolbar", 1.0): got 0 (off by -1e0)
+
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: scenarios::run_scenario_with
+   3: <scenarios::scenario_toolbar_labels::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    scenario_toolbar_labels
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 405 filtered out; finished in 1.47s
+
+error: test failed, to rerun pass `-p cadrs --test scenarios`

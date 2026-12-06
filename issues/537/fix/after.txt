@@ -1,0 +1,9 @@
+    Finished `release` profile [optimized] target(s) in 7m 36s
+     Running tests/scenarios.rs (target/release/build/cadrs/3547535d9908919a/out/scenarios-3547535d9908919a)
+
+running 2 tests
+test scenario_course_ps2_search_tools ... ok
+test scenario_toolbar_labels ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 404 filtered out; finished in 11.77s
+
