@@ -137,15 +137,12 @@ pub fn dim_at(overlay: &SketchOverlay, p: Vec2) -> Option<DimensionId> {
         .map(|l| l.id)
 }
 
-/// The text a dimension shows: "50", "Ø20", "R8", "30°" (`live` shows 5 decimals, as while the
-/// dimension follows the cursor), in the workspace units.
-pub fn dimension_text(d: &Dimension, live: bool, u: &units::Units) -> String {
+/// The text a dimension shows: "50", "Ø20", "R8", "30°", in the workspace units and to their
+/// decimal places, also while the dimension follows the cursor (#536); with their **Show units
+/// on dimensions** on, a length carries its unit: "50 mm", "Ø20 mm".
+pub fn dimension_text(d: &Dimension, u: &units::Units) -> String {
     let q = d.kind.quantity();
-    let v = if live {
-        u.live_value(d.value, q)
-    } else {
-        u.value(d.value, q)
-    };
+    let v = u.value(d.value, q) + &u.suffix(q);
     match d.kind {
         DimensionKind::Diameter { .. } | DimensionKind::Diametral { .. } => format!("Ø{v}"),
         DimensionKind::Radius { .. } => format!("R{v}"),
@@ -181,11 +178,10 @@ pub fn dimension_text_of(
     sketch: &cadrs_sketch::Sketch,
     id: DimensionId,
     d: &Dimension,
-    live: bool,
     u: &units::Units,
     expressions: bool,
 ) -> String {
-    let v = dimension_text(d, live, u);
+    let v = dimension_text(d, u);
     match shown_formula(sketch, id, d, u).filter(|_| expressions) {
         Some(e) => match d.kind {
             DimensionKind::Diameter { .. } | DimensionKind::Diametral { .. } => format!("Ø{e}"),
@@ -436,7 +432,7 @@ fn place(world: &mut World, mut d: Dimension) {
         // Placed where it was shown while following the cursor.
         if let Some(map) = map {
             let u = world.resource::<crate::WorkspaceUnits>().0;
-            let text = dimension_text(&d, true, &u);
+            let text = dimension_text(&d, &u);
             d = crate::sketch_draw::clear_of_arrows(sk, &map, d, &text);
         }
     }
@@ -1126,19 +1122,29 @@ mod tests {
         let c = s.add_line(SVec2::ZERO, SVec2::new(1.0, 0.0));
         let (a, b) = s.curve_ends(c).unwrap();
         assert_eq!(
-            dimension_text(&d(DimensionKind::Aligned { a, b }, 50.0), false, &mm),
+            dimension_text(&d(DimensionKind::Aligned { a, b }, 50.0), &mm),
             "50"
         );
         assert_eq!(
-            dimension_text(&d(DimensionKind::Aligned { a, b }, 33.173_891), true, &mm),
-            "33.17389"
+            dimension_text(&d(DimensionKind::Aligned { a, b }, 33.173_891), &mm),
+            "33.174"
+        );
+        // To the workspace's decimal places, trailing zeros dropped (#536).
+        let two = units::Units::new(units::LengthUnit::Millimeter, 2);
+        assert_eq!(
+            dimension_text(&d(DimensionKind::Aligned { a, b }, 33.173_891), &two),
+            "33.17"
         );
         assert_eq!(
-            dimension_text(&d(DimensionKind::Diameter { curve: c }, 20.0), false, &mm),
+            dimension_text(&d(DimensionKind::Aligned { a, b }, 50.0), &two),
+            "50"
+        );
+        assert_eq!(
+            dimension_text(&d(DimensionKind::Diameter { curve: c }, 20.0), &mm),
             "Ø20"
         );
         assert_eq!(
-            dimension_text(&d(DimensionKind::Radius { curve: c }, 8.5), false, &mm),
+            dimension_text(&d(DimensionKind::Radius { curve: c }, 8.5), &mm),
             "R8.5"
         );
         let cr = cadrs_sketch::CurveRef::Curve(c);
@@ -1154,7 +1160,6 @@ mod tests {
                     },
                     47.7291
                 ),
-                false,
                 &mm
             ),
             "47.729°"
@@ -1162,12 +1167,47 @@ mod tests {
         // In inches.
         let inch = units::Units::new(units::LengthUnit::Inch, 3);
         assert_eq!(
-            dimension_text(&d(DimensionKind::Aligned { a, b }, 50.8), false, &inch),
+            dimension_text(&d(DimensionKind::Aligned { a, b }, 50.8), &inch),
             "2"
         );
         assert_eq!(
-            dimension_text(&d(DimensionKind::Diameter { curve: c }, 25.4), false, &inch),
+            dimension_text(&d(DimensionKind::Diameter { curve: c }, 25.4), &inch),
             "Ø1"
+        );
+        // With the unit shown (#536): lengths carry it, angles and side counts don't.
+        let inch = inch.with_show_unit(true);
+        let mm = mm.with_show_unit(true);
+        assert_eq!(
+            dimension_text(&d(DimensionKind::Aligned { a, b }, 50.8), &inch),
+            "2 in"
+        );
+        assert_eq!(
+            dimension_text(&d(DimensionKind::Diameter { curve: c }, 25.4), &inch),
+            "Ø1 in"
+        );
+        assert_eq!(
+            dimension_text(&d(DimensionKind::Radius { curve: c }, 8.5), &mm),
+            "R8.5 mm"
+        );
+        assert_eq!(
+            dimension_text(&d(DimensionKind::Aligned { a, b }, 33.173_891), &mm),
+            "33.174 mm"
+        );
+        assert_eq!(
+            dimension_text(
+                &d(
+                    DimensionKind::Angle {
+                        a: cr,
+                        b: cr,
+                        flip_a: false,
+                        flip_b: false,
+                        ccw: None,
+                    },
+                    47.7291
+                ),
+                &mm
+            ),
+            "47.729°"
         );
     }
 
@@ -1309,7 +1349,7 @@ mod tests {
             (
                 d.value,
                 shown_formula(s, dim, &d, u).map(str::to_string),
-                dimension_text_of(s, dim, &d, false, u, true),
+                dimension_text_of(s, dim, &d, u, true),
             )
         };
         set_value(w, dim, 50.0, " 100/2 ");

@@ -1,7 +1,9 @@
 //! The "Workspace units" dialog (X1), opened from the document menu (☰), like Onshape's:
 //! the length unit (Millimeter, Centimeter, Meter, Inch, Foot, Yard), the mass unit
 //! (Kilogram, Gram, Pound, Ounce; X8, P3.5) and the decimals
-//! length and angle dimensions show. OK changes the document's units as one undoable step
+//! length and angle dimensions show, and whether sketch dimensions and live labels show the
+//! length unit after their values (**Show units on dimensions**, off by default; #536).
+//! OK changes the document's units as one undoable step
 //! ([`cadrs_core::commands::SetUnits`]); they are saved with the document. Values stay stored in
 //! millimetres: dimension values, live labels, quick-dimension boxes and the area readout
 //! display in the chosen unit, and a bare number typed into a value box is read in it.
@@ -12,7 +14,7 @@ use cadrs_core::commands::SetUnits;
 use cadrs_sketch::units::{LengthUnit, MAX_DECIMALS, MassUnit, Units};
 use cadrs_ui::i18n::tr;
 use cadrs_ui::prelude::*;
-use cadrs_ui::{Button, DialogClose, Select, SelectState, form_row};
+use cadrs_ui::{Button, Checkbox, CheckboxState, DialogClose, Select, SelectState, form_row};
 
 use crate::{ActiveDocument, AppState, WorkspaceUnits};
 
@@ -108,6 +110,14 @@ pub fn open_units_dialog(world: &mut World) {
                     150.0,
                 ))
                 .with_child(decimals_select("units-angle-decimals", units.angle_decimals).build(t));
+                // The unit after sketch dimension values (#536), under the lists it follows.
+                b.spawn(form_row(t, "units-show-unit-row", String::new(), 150.0))
+                    .with_child(
+                        Checkbox::new("units-show-unit")
+                            .label(tr("io-units-show-unit"))
+                            .checked(units.show_unit)
+                            .build(t),
+                    );
                 // Room under the rows, so the length list (opening down from the first row)
                 // ends above OK and Cancel (T2 judge).
                 b.spawn((
@@ -171,6 +181,11 @@ fn save_units(world: &mut World) {
             _ => {}
         }
     }
+    let show_unit = world
+        .query::<(&Name, &CheckboxState)>()
+        .iter(world)
+        .find(|(name, _)| name.as_str() == "units-show-unit")
+        .map(|(_, s)| s.checked);
     if let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() {
         let current = doc.doc.units;
         let units = Units::new(
@@ -178,7 +193,8 @@ fn save_units(world: &mut World) {
             decimals.unwrap_or(current.decimals),
         )
         .with_angle_decimals(angle_decimals.unwrap_or(current.angle_decimals))
-        .with_mass(mass.unwrap_or(current.mass));
+        .with_mass(mass.unwrap_or(current.mass))
+        .with_show_unit(show_unit.unwrap_or(current.show_unit));
         if let Err(e) = doc.execute(&SetUnits { units }) {
             warn!("cannot change the units: {e}");
         }

@@ -877,7 +877,6 @@ fn draw_sketches(
                     &sk.geometry,
                     k,
                     &d,
-                    false,
                     &units.0,
                     false,
                 );
@@ -1415,7 +1414,6 @@ fn draw_sketches(
                     sketch,
                     k,
                     &d,
-                    false,
                     &units.0,
                     settings.show_expressions,
                 );
@@ -1428,7 +1426,7 @@ fn draw_sketches(
                     .as_ref()
                     .and_then(|s| external.get(s.feature))
                     .map_or(sketch, |(_, e)| &e.sketch);
-                let text = crate::sketch_dimension::dimension_text(&d, true, &units.0);
+                let text = crate::sketch_dimension::dimension_text(&d, &units.0);
                 let d = clear_of_arrows(sketch, &map, d, &text);
                 dimension_obstacles(sketch, &map, &d, &text)
             }))
@@ -1649,7 +1647,6 @@ fn draw_sketches(
                 sketch,
                 k,
                 &d,
-                false,
                 &units.0,
                 settings.show_expressions,
             );
@@ -1711,7 +1708,7 @@ fn draw_sketches(
             .and_then(|s| external.get(s.feature))
             .map_or(sketch, |(_, e)| &e.sketch);
         if let Some(d) = dim_tool.preview {
-            let text = crate::sketch_dimension::dimension_text(&d, true, &units.0);
+            let text = crate::sketch_dimension::dimension_text(&d, &units.0);
             // The value sits on the cursor, clear of the arrowheads (`screens/16a`).
             let d = clear_of_arrows(dim_sketch, &map, d, &text);
             let style = if cadrs_sketch::dimension::over_defines(dim_sketch, &d) {
@@ -1805,7 +1802,7 @@ fn draw_sketches(
             let away =
                 (map.to_screen(at) - map.to_screen(sketch.pos(live.corner))).normalize_or_zero();
             out.push(live_label(
-                format!("{prefix}{}", units.0.live(live.size)),
+                format!("{prefix}{}", units.0.live_text(live.size)),
                 map.to_screen(at),
                 Some((-away, 12.0)),
             ));
@@ -1821,7 +1818,7 @@ fn draw_sketches(
                 let hi = pts.iter().fold(pts[0], |a, b| a.max(*b));
                 let at = map.to_screen(SVec2::new(lo.x, (lo.y + hi.y) / 2.0));
                 out.push(live_label(
-                    units.0.live(v),
+                    units.0.live_text(v),
                     at,
                     Some((-map.x.normalize(), 13.0)),
                 ));
@@ -2225,7 +2222,7 @@ fn draw_rubber(
             };
             labels.push(LabelSpec {
                 avoid_axes: false,
-                ..live_label(format!("R{}", u.live(arc.radius)), at, Some(push))
+                ..live_label(format!("R{}", u.live_text(arc.radius)), at, Some(push))
             });
         };
     // The center of a tangent arc being drawn: a 5 px dot.
@@ -2246,7 +2243,7 @@ fn draw_rubber(
             let hi = c[0].max(c[2]);
             let left = -map.x.normalize_or_zero();
             labels.push(live_label(
-                u.live(hi.y - lo.y),
+                u.live_text(hi.y - lo.y),
                 map.to_screen(SVec2::new(lo.x, (lo.y + hi.y) / 2.0)),
                 Some((left, 13.0)),
             ));
@@ -2314,12 +2311,12 @@ fn draw_rubber(
             let down = -map.y.normalize_or_zero();
             let left = -map.x.normalize_or_zero();
             labels.push(live_label(
-                u.live(w),
+                u.live_text(w),
                 map.to_screen(SVec2::new((lo.x + hi.x) / 2.0, lo.y)),
                 Some((down, 12.0)),
             ));
             labels.push(live_label(
-                u.live(h),
+                u.live_text(h),
                 map.to_screen(SVec2::new(lo.x, (lo.y + hi.y) / 2.0)),
                 Some((left, 13.0)),
             ));
@@ -2350,7 +2347,7 @@ fn draw_rubber(
             }
             // Halfway along the radius, inside the circle, turned to read along it, and set 8 px
             // off the radius line (on its upper side) so it clears the line and the center dot.
-            let text = format!("Ø{}", u.live(2.0 * r));
+            let text = format!("Ø{}", u.live_text(2.0 * r));
             let n = Vec2::new(d.y, -d.x);
             let n = if n.y > 0.0 { -n } else { n };
             // Halfway along by default; if the label would cover other geometry (or an axis),
@@ -2497,7 +2494,7 @@ fn draw_rubber(
             labels.push(LabelSpec {
                 avoid_axes: false,
                 ..live_label(
-                    u.live(a.distance(b)),
+                    u.live_text(a.distance(b)),
                     map.to_screen(mid),
                     Some((down, 10.0)),
                 )
@@ -2534,7 +2531,7 @@ fn draw_rubber(
                 let mid = c[i].midpoint(c[j]);
                 let out = (map.to_screen(mid) - map.to_screen(center)).normalize_or_zero();
                 labels.push(live_label(
-                    u.live(c[i].distance(c[j])),
+                    u.live_text(c[i].distance(c[j])),
                     map.to_screen(mid),
                     Some((out, 12.0)),
                 ));
@@ -2568,7 +2565,7 @@ fn draw_rubber(
                     ring_at(cursor);
                     // "Ø…" just above the center.
                     labels.push(live_label(
-                        format!("Ø{}", u.live(2.0 * r)),
+                        format!("Ø{}", u.live_text(2.0 * r)),
                         map.to_screen(center),
                         Some((Vec2::new(0.0, -1.0), 12.0)),
                     ));
@@ -2611,7 +2608,11 @@ fn draw_rubber(
                 let mid = map.to_screen(center + dir * (r * 0.6));
                 let n = map.to_screen(center + away) - map.to_screen(center);
                 // The whole axis, as the box and the dimensions give it (T4 judge).
-                live_label(u.live(2.0 * r), mid, Some((n.normalize_or_zero(), 10.0)))
+                live_label(
+                    u.live_text(2.0 * r),
+                    mid,
+                    Some((n.normalize_or_zero(), 10.0)),
+                )
             };
             labels.push(axis_label(el.u(), el.major(), -el.u().perp()));
             if major.is_some() {
@@ -2645,7 +2646,7 @@ fn draw_rubber(
                 None => {
                     // The diameter, as the box that follows sets it (T3 judge).
                     let mut l = chord_label((map, u), center, cursor, obstacles);
-                    l.text = format!("Ø{}", u.live(2.0 * r));
+                    l.text = format!("Ø{}", u.live_text(2.0 * r));
                     labels.push(l);
                 }
                 Some(_) => {
@@ -2670,7 +2671,7 @@ fn chord_label(
     obstacles: &[(SVec2, SVec2)],
 ) -> LabelSpec {
     let (sa, sb) = (map.to_screen(a), map.to_screen(b));
-    let text = u.live(a.distance(b));
+    let text = u.live_text(a.distance(b));
     match free_spot(map, sa, sb, &text, 13.0, obstacles) {
         Some((at, n)) => LabelSpec {
             avoid_axes: false,

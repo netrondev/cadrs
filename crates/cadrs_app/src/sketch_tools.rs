@@ -1223,7 +1223,7 @@ pub(crate) fn sketch_pointer(
                         value,
                         ..*d
                     };
-                    let text = crate::sketch_dimension::dimension_text(&moved, false, &units.0);
+                    let text = crate::sketch_dimension::dimension_text(&moved, &units.0);
                     let moved = crate::sketch_draw::clear_of_arrows(sketch, &map, moved, &text);
                     draw.label_drag = Some((id, moved.offset, moved.along, value));
                     continue;

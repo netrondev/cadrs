@@ -472,6 +472,11 @@ pub struct Units {
     /// Decimals of committed angle values (the units dialog's "Angle decimal places").
     #[serde(default = "default_angle_decimals")]
     pub angle_decimals: u8,
+    /// Whether sketch dimensions and the live values while drawing show the length unit after
+    /// the number ("50 mm", "Ø1 in"; issue #536). Off by default, and not written when off, so
+    /// files saved without it read the same.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub show_unit: bool,
 }
 
 fn default_angle_decimals() -> u8 {
@@ -485,6 +490,7 @@ impl Default for Units {
             mass: MassUnit::Kilogram,
             decimals: 3,
             angle_decimals: 3,
+            show_unit: false,
         }
     }
 }
@@ -524,7 +530,29 @@ impl Units {
             mass: MassUnit::Kilogram,
             decimals: decimals.min(MAX_DECIMALS),
             angle_decimals: 3,
+            show_unit: false,
         }
+    }
+
+    /// The same units with the length unit shown after dimension values or not.
+    pub fn with_show_unit(self, show_unit: bool) -> Self {
+        Self { show_unit, ..self }
+    }
+
+    /// What follows a dimension value of `q` on the sketch: " mm" (the workspace unit) after a
+    /// length when [`Self::show_unit`] is on, otherwise nothing (angles carry their "°").
+    pub fn suffix(&self, q: Quantity) -> String {
+        match q {
+            Quantity::Length if self.show_unit => format!(" {}", self.length.symbol()),
+            _ => String::new(),
+        }
+    }
+
+    /// A live length label while drawing: to the workspace decimals as a dimension shows it
+    /// (#536; trailing zeros dropped), with the unit when it is shown ("12.5 mm"). Edit boxes
+    /// keep [`Self::live`]'s 5 decimals.
+    pub fn live_text(&self, mm: f64) -> String {
+        self.value(mm, Quantity::Length) + &self.suffix(Quantity::Length)
     }
 
     /// The same units with `mass` for masses.
@@ -1692,6 +1720,14 @@ mod tests {
         assert_eq!(inch.value(50.0, Quantity::Length), "1.969");
         assert_eq!(inch.live(50.0), "1.9685");
         assert_eq!(inch.with_unit(25.4, Quantity::Length), "1 in");
+        // Live labels (#536): to the workspace decimals, without the unit unless it is shown.
+        assert_eq!(inch.live_text(50.0), "1.969");
+        assert_eq!(Units::new(LengthUnit::Inch, 2).live_text(50.0), "1.97");
+        let shown = inch.with_show_unit(true);
+        assert_eq!(shown.live_text(50.0), "1.969 in");
+        assert_eq!(shown.suffix(Quantity::Length), " in");
+        assert_eq!(shown.suffix(Quantity::Angle), "");
+        assert_eq!(shown.suffix(Quantity::Count), "");
         // Angles are not lengths.
         assert_eq!(inch.value(30.0, Quantity::Angle), "30");
         // Input: a bare number is in inches; explicit units win.

@@ -1314,6 +1314,17 @@ mod tests {
         assert_ne!(p34, text);
         let back: Document = ron::from_str(&p34).unwrap();
         assert_eq!(back.units, inch);
+        // Show units on dimensions (#536): not written while off (so the files above, which
+        // don't have it, are what a document saves today), saved and read back when on.
+        assert!(!text.contains("show_unit"));
+        let shown = inch.with_show_unit(true);
+        h.execute(&mut d, &SetUnits { units: shown }).unwrap();
+        let text = ron::to_string(&d).unwrap();
+        assert!(text.contains("show_unit:true"));
+        let back: Document = ron::from_str(&text).unwrap();
+        assert_eq!(back.units, shown);
+        h.undo(&mut d);
+        assert_eq!(d.units, inch);
         h.undo(&mut d);
         assert_eq!(d.units, Units::default());
         h.redo(&mut d);

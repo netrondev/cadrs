@@ -5823,6 +5823,8 @@ io-units-radian = Radian
 io-units-mass = Mass units
 io-units-length-decimals = Length decimal places
 io-units-angle-decimals = Angle decimal places
+# A checkbox: sketch dimensions show their length unit after the number ("50 mm").
+io-units-show-unit = Show units on dimensions
 
 ## crates/cadrs_app/src/window_title.rs
 # The window's title while the Documents page is open (cadrs is the app's name).
