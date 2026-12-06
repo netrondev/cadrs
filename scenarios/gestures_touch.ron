@@ -70,5 +70,9 @@ Scenario(
         ExpectValue("menus-open", 1),
         Tap(ui("view-zoom-to-fit")),
         ExpectValue("menus-open", 0),
+        // Issue #524: a finger dragged on the view ball turns the view as the mouse does there,
+        // 0.4° to the pixel (22 px here).
+        TouchDrag(ui_at("view-cube-image", 0.5, 0.5), ui_at("view-cube-image", 0.75, 0.5)),
+        ExpectNear("view-azimuth", -40.8, 0.01),
     ],
 )

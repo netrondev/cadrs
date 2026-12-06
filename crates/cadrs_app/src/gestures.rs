@@ -8,8 +8,8 @@
 //! - over the 3D view, it rotates it, as a touch screen's 3D views do everywhere;
 //! - but where a drag is a tool's, it is the left button: a sketch being edited, a flat view
 //!   (a drawing's sheet, a board, a schematic), the zoom window, a finger that lands on a
-//!   handle made to be dragged (a manipulator arrow, the assembly's triad), and in an assembly
-//!   one that lands on a part (which it drags);
+//!   handle made to be dragged (a manipulator arrow, the assembly's triad, the view ball,
+//!   issue #524), and in an assembly one that lands on a part (which it drags);
 //! - on a menu's item it points: the pointer goes with it, so the items light up, and the one
 //!   it lifts on is chosen (issue #545); so it does from a button whose menu opened under it,
 //!   up or down to the menu, while sideways it scrolls the toolbar the button is in;
@@ -110,9 +110,10 @@ fn swipe_role(
         Option<Res<ViewportView>>,
         Option<Res<ViewportRect>>,
     ),
-    (q_arrows, triad): (
+    (q_arrows, triad, on_ball): (
         Query<&crate::manipulator::Arrow3d>,
         Option<Res<crate::assembly::triad::Triad>>,
+        crate::view_cube::OnBall,
     ),
     targets: cadrs_ui::FingerTargets,
     mut role: ResMut<SwipeRole>,
@@ -150,6 +151,8 @@ fn swipe_role(
         SwipeRole::Point
     } else if targets.on_button() {
         SwipeRole::Menu
+    } else if on_ball.get() {
+        SwipeRole::Drag
     } else if !over {
         SwipeRole::Scroll
     } else if flat

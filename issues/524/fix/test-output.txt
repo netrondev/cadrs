@@ -1,0 +1,8 @@
+Before the fix (scenario_gestures_touch):
+test scenario_gestures_touch ... FAILED
+scenario failed: ExpectNear("view-azimuth", -40.8, 0.01): got -32 (off by +8.799999999999997e0)
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 398 filtered out; finished in 10.25s
+
+After the fix:
+test scenario_gestures_touch ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 398 filtered out
