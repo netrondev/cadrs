@@ -30,6 +30,16 @@ pub enum DualLocation {
     Right,
 }
 
+/// Where a dimension's text sits on its dimension line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum DimTextPosition {
+    /// In a break of the line (ASME Y14.5).
+    #[default]
+    InLine,
+    /// Above the unbroken line (ISO 129-1).
+    Above,
+}
+
 /// Arrowhead shapes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum ArrowStyle {
@@ -93,6 +103,9 @@ pub struct DrawingStyle {
     pub tolerance_trailing_zeros: bool,
     // Dimensions (lengths in sheet mm)
     pub dim_text_height: f64,
+    /// Absent in drawings saved before it existed.
+    #[serde(default)]
+    pub dim_text_position: DimTextPosition,
     pub dim_arrow: ArrowStyle,
     pub dim_arrow_length: f64,
     pub extension_gap: f64,
@@ -154,6 +167,7 @@ impl DrawingStyle {
             tolerance_leading_zeros: !inch,
             tolerance_trailing_zeros: true,
             dim_text_height: if inch { 0.12 * 25.4 } else { 3.5 },
+            dim_text_position: DimTextPosition::InLine,
             dim_arrow: ArrowStyle::Filled,
             dim_arrow_length: if inch { 0.125 * 25.4 } else { 3.0 },
             extension_gap: if inch { 0.0625 * 25.4 } else { 1.0 },
@@ -233,6 +247,7 @@ impl DrawingStyle {
             "tolerance_leading_zeros" => Bool(self.tolerance_leading_zeros),
             "tolerance_trailing_zeros" => Bool(self.tolerance_trailing_zeros),
             "dim_text_height" => Choice(len(key, self.dim_text_height)),
+            "dim_text_position" => Choice(self.dim_text_position as usize),
             "dim_arrow" => Choice(self.dim_arrow as usize),
             "dim_arrow_length" => Choice(len(key, self.dim_arrow_length)),
             "extension_gap" => Choice(len(key, self.extension_gap)),
@@ -300,6 +315,10 @@ impl DrawingStyle {
                     "dual_precision" => self.dual_precision = i as u8,
                     "dual_tolerance_precision" => self.dual_tolerance_precision = i as u8,
                     "dim_text_height" => self.dim_text_height = preset(key),
+                    "dim_text_position" => {
+                        self.dim_text_position =
+                            [DimTextPosition::InLine, DimTextPosition::Above][i]
+                    }
                     "dim_arrow" => self.dim_arrow = ARROWS[i],
                     "dim_arrow_length" => self.dim_arrow_length = preset(key),
                     "extension_gap" => self.extension_gap = preset(key),
@@ -357,6 +376,7 @@ impl DrawingStyle {
             "dual_location" => ["Top", "Bottom", "Left", "Right"]
                 .map(String::from)
                 .to_vec(),
+            "dim_text_position" => vec!["In line".into(), "Above line".into()],
             "dim_arrow" | "leader_arrow" => arrows(),
             "tangent_edges" => ["Hidden", "Solid", "Phantom"].map(String::from).to_vec(),
             "virtual_sharp" => ["Mark", "Extension lines"].map(String::from).to_vec(),
@@ -635,6 +655,7 @@ pub const FIELDS: &[StyleField] = &[
         "Tolerance trailing zeros",
     ),
     f("dim_text_height", S::Dimensions, "Text", "Text height"),
+    f("dim_text_position", S::Dimensions, "Text", "Text position"),
     f("dim_arrow", S::Dimensions, "Arrows", "Arrow style"),
     f("dim_arrow_length", S::Dimensions, "Arrows", "Arrow length"),
     f(
@@ -706,6 +727,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_style_saved_before_text_position_still_loads() {
+        let saved = ron::to_string(&DrawingStyle::default()).unwrap();
+        let old = saved.replace("dim_text_position:InLine,", "");
+        assert_ne!(old, saved);
+        assert_eq!(
+            ron::from_str::<DrawingStyle>(&old).unwrap(),
+            DrawingStyle::default()
+        );
     }
 
     #[test]

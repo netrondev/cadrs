@@ -1671,6 +1671,8 @@ struct Sizes {
     beyond: f64,
     mark: f64,
     extension: f64,
+    /// Dimension text sits above an unbroken dimension line.
+    above: bool,
 }
 
 impl Sizes {
@@ -1682,6 +1684,7 @@ impl Sizes {
             beyond: style.extension_beyond,
             mark: style.centermark_size,
             extension: style.centerline_extension,
+            above: style.dim_text_position == crate::style::DimTextPosition::Above,
         }
     }
 }
@@ -2084,6 +2087,11 @@ fn label_extent(half: P2, dir: P2, gap: f64) -> f64 {
     to_edge + gap
 }
 
+/// How far a label's box reaches from its centre along `dir`.
+fn box_reach(half: P2, dir: P2) -> f64 {
+    dir[0].abs() * half[0] + dir[1].abs() * half[1]
+}
+
 /// The extension line from `p` (on the geometry, or the nearest end of the segment `seg`) to
 /// `to` on the dimension line.
 fn extension(g: &mut AnnGraphics, sz: &Sizes, p: P2, to: P2) {
@@ -2122,9 +2130,19 @@ fn linear_graphics(
             -1.0
         };
         add(t, mul(tn, side * (half[0] + 0.8)))
+    } else if sz.above {
+        // Under the text; left of it where the line is vertical.
+        let down = if tn[1] > 1e-9 || (tn[1].abs() <= 1e-9 && tn[0] < 0.0) {
+            mul(tn, -1.0)
+        } else {
+            tn
+        };
+        add(t, mul(down, box_reach(half, tn) + 0.8))
     } else {
         t
     };
+    // The line runs past the text unbroken.
+    let clear = beside || sz.above;
     // The dimension line, along u.
     let d1 = add(p1, mul(tn, dot(sub(line_at, p1), tn)));
     let d2 = add(p2, mul(tn, dot(sub(line_at, p2), tn)));
@@ -2135,20 +2153,26 @@ fn linear_graphics(
     let l = dist(d1, d2);
     let dir = if l < 1e-9 { u } else { unit(sub(d2, d1)) };
     let tpos = dot(sub(t, d1), dir);
-    let e = if beside {
+    let e = if clear {
         0.0
     } else {
         label_extent(half, dir, 0.8)
     };
     // Arrows inside when they and the text (if it sits between them) fit; else outside.
-    let text_between = !beside && tpos > 0.0 && tpos < l;
+    let text_between = !clear && tpos > 0.0 && tpos < l;
     let inside = l >= 2.0 * sz.arrow + 1.0 && (!text_between || l >= 2.0 * e + 2.0 * sz.arrow);
+    // A text above the line has the line under all of it.
+    let under = if sz.above && !beside {
+        box_reach(half, dir)
+    } else {
+        -e
+    };
     let (lo, hi) = if inside {
-        ((tpos + e).min(0.0), (tpos - e).max(l))
+        ((tpos - under).min(0.0), (tpos + under).max(l))
     } else {
         (
-            (tpos + e).min(-2.0 * sz.arrow),
-            (tpos - e).max(l + 2.0 * sz.arrow),
+            (tpos - under).min(-2.0 * sz.arrow),
+            (tpos + under).max(l + 2.0 * sz.arrow),
         )
     };
     let at = |s: f64| add(d1, mul(dir, s));
@@ -2189,10 +2213,14 @@ fn angle_graphics(
         sweep += std::f64::consts::TAU;
     }
     // The arc runs through the text, broken around it; when it is too short to hold the text
-    // and both arrowheads, it runs just inside the text instead (the text sits outside it).
+    // and both arrowheads, or the text goes above the line, it runs just inside the text
+    // instead (the text sits outside it).
     let d = dist(t, x);
     let text_along = 2.0 * half[0].max(half[1]);
-    let rho = if d * sweep.abs() < text_along + 2.0 * sz.arrow {
+    let rho = if sz.above {
+        // Clear of the whole box, so nothing is cut out of the arc.
+        (d - box_reach(half, unit(sub(t, x))) - 0.8).max(sz.arrow * 2.0)
+    } else if d * sweep.abs() < text_along + 2.0 * sz.arrow {
         (d - label_extent(half, unit(sub(t, x)), 0.8)).max(sz.arrow * 2.0)
     } else {
         d.max(sz.arrow * 2.0)
@@ -2873,6 +2901,70 @@ mod tests {
         let (p0, p1) = centerline_ends(&v, &m, &cl).unwrap();
         assert!((p0[0] - 20.0).abs() < 1e-9 && (p1[0] - 20.0).abs() < 1e-9);
         assert!((p0[1] - p1[1]).abs() > 29.9);
+    }
+
+    #[test]
+    fn text_above_the_line_leaves_it_unbroken() {
+        let m = model();
+        let v = front(Scale::new(1, 2));
+        let d = propose(
+            DimTool::Smart,
+            &v,
+            &m,
+            &[Pick::Edge(r(&m, 1)), Pick::Edge(r(&m, 3))],
+            [20.0, 40.0],
+        )
+        .unwrap();
+        let a = Annotation::new(AnnotationKind::Dimension(d));
+        // The dimension line's pieces: horizontal strokes, as (y, x from, x to).
+        let line = |style: &DrawingStyle| {
+            let g = annotation_graphics(style, &v, &m, &a).unwrap();
+            let mut l: Vec<(f64, f64, f64)> = g
+                .strokes
+                .iter()
+                .filter(|s| (s[0][1] - s[1][1]).abs() < 1e-9)
+                .map(|s| (s[0][1], s[0][0].min(s[1][0]), s[0][0].max(s[1][0])))
+                .collect();
+            l.sort_by(|a, b| a.1.total_cmp(&b.1));
+            (l, g.boxes[0], g.fills.len())
+        };
+        let mut style = DrawingStyle::default();
+        let (inline, text, _) = line(&style);
+        // In line: through the text's middle, with a break for it.
+        assert_eq!(inline.len(), 2);
+        assert!((inline[0].0 - (text.0[1] + text.1[1]) / 2.0).abs() < 1e-9);
+        assert!(inline[0].2 < text.0[0] && inline[1].1 > text.1[0]);
+        style
+            .set("dim_text_position", crate::style::FieldValue::Choice(1))
+            .unwrap();
+        let (above, text_above, arrows) = line(&style);
+        // Above: the text stays where it was put, and the line runs under it from one
+        // extension line to the other.
+        assert_eq!(text_above, text);
+        assert!(above.iter().all(|l| (l.0 - (text.0[1] - 0.8)).abs() < 1e-9));
+        assert!(above.windows(2).all(|w| (w[0].2 - w[1].1).abs() < 1e-9));
+        // The in-line text left no room for the arrows between the extension lines (20 mm
+        // apart), so its line ran on past them; above the line they fit.
+        let (from, to) = (above[0].1, above.last().unwrap().2);
+        assert!((to - from - 20.0).abs() < 1e-9);
+        assert!(inline[0].1 < from - 1.0 && inline[1].2 > to + 1.0);
+        assert_eq!(arrows, 2);
+        // An angle's arc is cut where it passes through the text; above, it passes inside it.
+        let angle = Annotation::new(AnnotationKind::Dimension(Dimension {
+            kind: DimKind::Angle {
+                a: r(&m, 0),
+                b: r(&m, 1),
+            },
+            text: [-20.0, 50.0],
+            format: DimFormat::default(),
+            last: None,
+        }));
+        let arcs = |style: &DrawingStyle| {
+            let g = annotation_graphics(style, &v, &m, &angle).unwrap();
+            g.strokes.iter().filter(|s| s.len() > 2).count()
+        };
+        assert_eq!(arcs(&DrawingStyle::default()), 2);
+        assert_eq!(arcs(&style), 1);
     }
 
     #[test]

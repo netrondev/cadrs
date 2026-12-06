@@ -535,6 +535,9 @@ whole drawing is drawn with, such as its units, precision, text heights and arro
 - Its icon tabs are **Units and precision**, **Dimensions**, **Annotations**, **Views**,
   **Construction geometry**, **Formats** and **Tables**.
 - A change applies to every sheet of the drawing at once, and is one undo step.
+- **Dimensions** › **Text position** puts a dimension's value **In line**, in a break of the
+  dimension line, or **Above line**, over a line that runs unbroken under it, as ISO drawings
+  have it. It applies to linear and angular dimensions.
 - **Update properties from a template…** replaces the drawing's properties, units and
   projection with a template's.
 - **Lock drawing properties** keeps the properties from being changed until it is turned off.
