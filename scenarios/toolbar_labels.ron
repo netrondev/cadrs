@@ -13,12 +13,15 @@
 //    dragged before Model.
 // 05b-e The + after the tabs: a tab of one's own, a tab hidden and shown, tabs deleted, and
 //    the toolbar reset.
-// 06 Buttons only again: no tabs, every tool is back, as an icon.
+// 06 Buttons only again: no tabs, every tool is back, as an icon, and the search box is in
+//    the toolbar again (#537).
 Scenario(
     start: Some("document"),
     steps: [
         WaitFor("document-shell"),
         Wait(10),
+        // Buttons only: the search box is in the toolbar, not in a row of its own over it (#537).
+        ExpectValue("inside search-tools toolbar", 1),
         Click(ui("app-menu")),
         WaitFor("app-preferences"),
         Click(ui("app-preferences")),
@@ -30,6 +33,8 @@ Scenario(
         Click(ui("pref-ok")),
         WaitFor("toolbar-tabs-surface"),
         Wait(5),
+        // With labels it is a tab at the end of the tabs' row.
+        ExpectValue("inside search-tools toolbar-tab-row", 1),
         Screenshot("01-model"),
         Hover(ui("toolbar-group-model-modify")),
         WaitFor("toolbar-group-menu-0"),
@@ -126,6 +131,7 @@ Scenario(
         Click(ui("pref-ok")),
         WaitFor("sweep"),
         Wait(5),
+        ExpectValue("inside search-tools toolbar", 1),
         Screenshot("06-buttons-only"),
         Click(ui("sweep")),
         WaitFor("sweep-dialog"),

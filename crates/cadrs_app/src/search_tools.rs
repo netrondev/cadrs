@@ -289,13 +289,18 @@ pub fn open(world: &mut World) {
     };
     // As wide as the box, or wider to the left (the box is at the toolbar's right end).
     let w = width.max(250.0);
+    // In the window, also when the box is scrolled out of it (a toolbar wider than the window).
+    let mut windows = world.query::<&Window>();
+    let window = windows.iter(world).next().map_or(f32::MAX, |w| w.width());
+    let window = window / world.get_resource::<UiScale>().map_or(1.0, |s| s.0);
+    let left = (left + width - w).min(window - w - 4.0).max(4.0);
     let tools = gather(world);
     let theme = world.resource::<Theme>().clone();
     let palette = world
         .spawn((
             CommandPalette::new(PALETTE)
                 .placeholder(tr("shell-search-placeholder"))
-                .at(left + width - w, top, w)
+                .at(left, top, w)
                 .build(&theme),
             DespawnOnExit(AppState::Document),
         ))
