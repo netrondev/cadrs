@@ -18,6 +18,8 @@
 //! - #515: the foot of a post on a plate whose walls are tangent to the post, rounded; and the
 //!   foot of a stadium post and the floor of a stadium pocket, whose own flat sides are no such
 //!   walls.
+//! - #574: a disc swept up from a block's top along a path that bulges sideways and comes back,
+//!   cut by rings and discs about the disc's own circle, narrower, the same size and wider.
 //!
 //! A test that fails today is `#[ignore]`d with the gap it waits on, as the springrep suites'.
 
@@ -2231,4 +2233,158 @@ fn a_narrow_elliptic_window_across_a_ball_s_seam_is_cut() {
     let prism = std::f64::consts::PI * 0.5 * 0.25;
     assert!(taken < prism && taken > prism - 0.01, "{taken}");
     assert_eq!(k.faces(cut).unwrap().len(), 4);
+}
+
+// ---------------------------------------------------------------------------------------------
+// #574: a sweep that bulges out of its base circle, cut by tools about that circle.
+
+/// The sweep's disc and the block's top, and the height the sweep ends at.
+const BULGE_R: f64 = 5.0;
+const BULGE_Z: (f64, f64) = (10.0, 20.0);
+
+/// How far the bulging sweep's section is from the Z axis at `t` of its path, the height
+/// there, and the height's rate.
+fn bulge_at(t: f64) -> (f64, f64, f64) {
+    let u = 1.0 - t;
+    let x = 4.5 * t * u;
+    let z = 10.0 + 9.0 * t * u * u + 21.0 * t * t * u + 10.0 * t * t * t;
+    let dz = 9.0 * (u * u - 2.0 * t * u) + 21.0 * (2.0 * t * u - t * t) + 30.0 * t * t;
+    (x, z, dz)
+}
+
+/// The area two discs of radii `a` and `b` share, their centres `d` apart.
+fn discs_share(a: f64, b: f64, d: f64) -> f64 {
+    let small = a.min(b);
+    if d <= (a - b).abs() {
+        return PI * small * small;
+    }
+    if d >= a + b {
+        return 0.0;
+    }
+    let half = |r: f64, other: f64| {
+        let x = (d * d + r * r - other * other) / (2.0 * d);
+        r * r * (x / r).acos() - x * (r * r - x * x).sqrt()
+    };
+    half(a, b) + half(b, a)
+}
+
+/// The volume of the bulging sweep within `r` of the Z axis.
+fn bulge_within(r: f64) -> f64 {
+    integral(
+        |t| {
+            let (x, _, dz) = bulge_at(t);
+            discs_share(BULGE_R, r, x) * dz
+        },
+        0.0,
+        1.0,
+        2000,
+    )
+}
+
+/// A 40 × 40 block 10 high with a disc of radius 5 swept up from its top to z = 20, keeping
+/// its orientation, along a path that leaves the Z axis by up to 1.125 and returns to it.
+fn block_with_bulging_sweep(k: &mut NativeKernel) -> BodyId {
+    let s = 20.0;
+    let block = polygon(k, &[(-s, -s), (s, -s), (s, s), (-s, s)], BULGE_Z.0);
+    let top = Plane {
+        origin: Point3::new(0.0, 0.0, BULGE_Z.0),
+        ..Plane::top()
+    };
+    let disc = Curve2::Circle {
+        center: Point2::origin(),
+        radius: BULGE_R,
+        source: None,
+    };
+    let region = Region {
+        outer: Loop { curves: vec![disc] },
+        holes: vec![],
+        source: None,
+    };
+    let path = PathCurve::Bezier3 {
+        poles: vec![
+            Point3::new(0.0, 0.0, 10.0),
+            Point3::new(1.5, 0.0, 13.0),
+            Point3::new(1.5, 0.0, 17.0),
+            Point3::new(0.0, 0.0, 20.0),
+        ],
+        weights: vec![],
+    };
+    let spec = SweepSpec {
+        body: BodyKind::Solid,
+        path: vec![path],
+        control: SweepControl::KeepOrientation,
+        corners: Default::default(),
+        faces: vec![],
+    };
+    let sweep = k
+        .sweep_with(&Profile::new(top, vec![region]), &spec)
+        .unwrap()
+        .bodies[0];
+    k.boolean(BoolOp::Union, block, &[sweep]).unwrap().bodies[0]
+}
+
+/// The region between the circles of radii `inner` (0: none) and `outer` about the origin on
+/// the block's top, extruded up to the sweep's end.
+fn bulge_tool(k: &mut NativeKernel, inner: f64, outer: f64) -> BodyId {
+    let circle = |r: f64| Loop {
+        curves: vec![Curve2::Circle {
+            center: Point2::origin(),
+            radius: r,
+            source: None,
+        }],
+    };
+    let region = Region {
+        outer: circle(outer),
+        holes: if inner > 0.0 {
+            vec![circle(inner)]
+        } else {
+            vec![]
+        },
+        source: None,
+    };
+    let top = Plane {
+        origin: Point3::new(0.0, 0.0, BULGE_Z.0),
+        ..Plane::top()
+    };
+    k.extrude(
+        &Profile::new(top, vec![region]),
+        Extent::Blind(BULGE_Z.1 - BULGE_Z.0),
+    )
+    .unwrap()
+    .bodies[0]
+}
+
+/// Issue #574: a Remove whose wall ran through or round the sweep's base circle took the
+/// sweep's side face whole, as all outside the tool (nothing removed) or all inside it (the
+/// sweep gone). The tools here are rings and discs about that circle.
+#[test]
+fn a_cut_about_a_bulging_sweeps_base_circle_takes_its_share() {
+    let mut whole = NativeKernel::new();
+    let body = block_with_bulging_sweep(&mut whole);
+    let all = volume(&whole, body);
+    let sweep = bulge_within(100.0);
+    close(all, 16000.0 + sweep, 0.05, "the block and its sweep");
+    for (inner, outer) in [
+        (5.0, 7.0),
+        (4.9, 7.0),
+        (5.1, 7.0),
+        (4.0, 7.0),
+        (0.0, 5.0),
+        (0.0, 5.5),
+        (0.0, 4.5),
+    ] {
+        let what = format!("cut by r {inner}…{outer}");
+        let mut k = NativeKernel::new();
+        let body = block_with_bulging_sweep(&mut k);
+        let tool = bulge_tool(&mut k, inner, outer);
+        // (What a Remove with no parts chosen asks first: none, and it has nothing to cut.)
+        assert!(k.overlaps(body, tool).unwrap(), "{what}: they overlap");
+        let cut = k.boolean(BoolOp::Subtract, body, &[tool]).unwrap().bodies;
+        let left: f64 = cut.iter().map(|&b| volume(&k, b)).sum();
+        let removed = bulge_within(outer) - bulge_within(inner);
+        close(all - left, removed, 1e-3, &what);
+        for &b in &cut {
+            sound(&k, b, &what);
+        }
+    }
 }

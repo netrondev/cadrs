@@ -5011,6 +5011,47 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                     prev = cur;
                 }
             }
+            // An edge of one face lying on the other's surface crosses no face, so the edge
+            // stages make no vertex where a curve leaves it, the faces tangent there (#574).
+            if missed && ps.len() < 2 {
+                let span = (ic.t1 - ic.t0).abs();
+                let mut ends: Vec<(f64, P3)> = Vec::new();
+                for t in [ic.t0, ic.t1] {
+                    let p = ic.c.point(t);
+                    if ps.iter().any(|&(pt, v)| {
+                        (pt - t).abs() < tol::REL * (1.0 + span)
+                            || (pool.verts[v] - p).norm() < tf * 10.0
+                    }) {
+                        continue;
+                    }
+                    let end = [(fa, fb), (fb, fa)].into_iter().find_map(|(f, g)| {
+                        face_edges[f].iter().find_map(|&e| {
+                            let ed = &pool.edges[e];
+                            if ed.degenerate || !ebox[e].grow(tf).contains(&p) {
+                                return None;
+                            }
+                            let s =
+                                ed.curve
+                                    .closest(&p, ed.t[0].min(ed.t[1]), ed.t[0].max(ed.t[1]));
+                            let q = ed.curve.point(s);
+                            ((q - p).norm() < tf && edge_on_surface(ed, &faces[g].surf, run_tol))
+                                .then_some((t, q))
+                        })
+                    });
+                    ends.extend(end);
+                }
+                // (One end alone makes no edge: nothing is split for it.)
+                if ps.len() + ends.len() >= 2 {
+                    for (t, q) in ends {
+                        if super::env_flag!("CADRS_BOOL_DEBUG") {
+                            eprintln!(
+                                "curve of faces {fa}×{fb} leaves an edge lying on the other face at {q:?}"
+                            );
+                        }
+                        ps.push((t, pool.vertex_tol(q, ft)));
+                    }
+                }
+            }
             if sectioning && !ic.closed {
                 for t in [ic.t0, ic.t1] {
                     if !ps

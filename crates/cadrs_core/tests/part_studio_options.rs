@@ -10,8 +10,8 @@
 use std::f64::consts::PI;
 
 use cadrs_core::advanced::{
-    LoftCondition, LoftFeature, LoftProfile, PathRef, SweepFeature, SweepScale, SweepTwist,
-    TwistType,
+    LoftCondition, LoftFeature, LoftProfile, PathRef, ProfileControl, SweepFeature, SweepScale,
+    SweepTwist, TwistType,
 };
 use cadrs_core::applied::{
     DomeFeature, EdgeOrFace, EdgePoint, FilletFeature, HoleFeature, HolePoint, PartialBound,
@@ -2113,4 +2113,100 @@ fn a_plane_through_an_edge_point_follows_the_edge() {
 
 fn c_ref(d: &Doc, plane: FeatureId) -> PlaneRef {
     cadrs_core::parts::plane_feature_ref(&d.features(), plane).unwrap()
+}
+
+/// Issue #574: a 40 × 40 block with a disc of radius 5 swept up from its top (Add, Keep profile
+/// orientation) along a Bézier that leaves the disc's axis by up to 1.125 mm and returns. A
+/// Remove extrude of a ring or disc about the disc's circle takes what the closed form says (the
+/// circles' overlap integrated up the path), with the parts it cuts found by itself or with
+/// merge all. A wall on the disc's own circle took the sweep whole: nothing, or all of it.
+#[test]
+fn a_remove_about_a_bulging_sweeps_base_circle() {
+    let v = Vec2::new;
+    let circle = |r: f64| SketchOp::AddCircle {
+        center: v(0.0, 0.0),
+        radius: r,
+        construction: false,
+    };
+    // The area discs of radii 5 and `r` share, their centres `d` apart.
+    let share = |r: f64, d: f64| {
+        let a = 5.0_f64;
+        if d <= (a - r).abs() {
+            return PI * a.min(r).powi(2);
+        }
+        let half = |r: f64, o: f64| {
+            let x = (d * d + r * r - o * o) / (2.0 * d);
+            r * r * (x / r).acos() - x * (r * r - x * x).sqrt()
+        };
+        half(a, r) + half(r, a)
+    };
+    // The sweep's volume within `r` of its base's axis (Simpson's rule along the path).
+    let within = |r: f64| {
+        let n = 2000;
+        let f = |t: f64| {
+            let u = 1.0 - t;
+            let dz = 9.0 * (u * u - 2.0 * t * u) + 21.0 * (2.0 * t * u - t * t) + 30.0 * t * t;
+            share(r, 4.5 * t * u) * dz
+        };
+        let inner: f64 = (1..n)
+            .map(|i| f(i as f64 / n as f64) * if i % 2 == 1 { 4.0 } else { 2.0 })
+            .sum();
+        (f(0.0) + inner + f(1.0)) / (3.0 * n as f64)
+    };
+    let all = 16000.0 + within(100.0);
+    let mut wrong = Vec::new();
+    for (inner, outer, merge_all) in [
+        (5.0, 7.0, true),
+        (5.0, 7.0, false),
+        (4.9, 7.0, false),
+        (5.1, 7.0, false),
+        (0.0, 5.0, false),
+        (0.0, 5.5, false),
+    ] {
+        let mut d = Doc::new();
+        let b = d.sketch(PlaneRef::Top, vec![rect(-20.0, -20.0, 20.0, 20.0)]);
+        d.extrude(b, &[v(0.0, 0.0)], 10.0, |e| e.flip = true);
+        let c = d.sketch(PlaneRef::Top, vec![circle(5.0)]);
+        let path = d.sketch(
+            PlaneRef::Front,
+            vec![SketchOp::AddBezier {
+                points: [v(0.0, 0.0), v(1.5, 3.0), v(1.5, 7.0), v(0.0, 10.0)],
+                construction: false,
+            }],
+        );
+        d.add(AddFeature {
+            element: d.el,
+            feature: FeatureId::new(),
+            base_name: "Sweep".into(),
+            kind: FeatureKind::Sweep(SweepFeature {
+                sketches: vec![c],
+                path: vec![PathRef::Sketch(path)],
+                op: BooleanOp::Add,
+                merge_all: true,
+                control: ProfileControl::KeepOrientation,
+                ..SweepFeature::default()
+            }),
+        });
+        close(d.volume(), all, 1e-3);
+        let mut ops = vec![circle(outer)];
+        if inner > 0.0 {
+            ops.push(circle(inner));
+        }
+        let s = d.sketch(PlaneRef::Top, ops);
+        d.extrude(s, &[v(0.5 * (inner + outer), 0.0)], 10.0, |e| {
+            e.op = BooleanOp::Remove;
+            e.merge_all = merge_all;
+        });
+        let build = d.build();
+        let left: f64 = build.parts.iter().map(|p| p.mass.unwrap().volume).sum();
+        let removed = within(outer) - within(inner);
+        if !build.errors.is_empty() || (all - left - removed).abs() > 1e-3 {
+            wrong.push(format!(
+                "r {inner}…{outer}, merge all {merge_all}: removed {}, expected {removed}, errors {:?}",
+                all - left,
+                build.errors
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

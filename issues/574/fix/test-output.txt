@@ -1,0 +1,30 @@
+cargo test -r -p cadrs_core --test core bulging        (the features, as the app builds them)
+
+Before the fix (main 7a3d5ec):
+
+  part_studio_options::a_remove_about_a_bulging_sweeps_base_circle ... FAILED
+  r 5…7, merge all true:  removed 0.000000000003637978807091713, expected 76.38772828492142, errors []
+  r 5…7, merge all false: removed 0.000000000003637978807091713, expected 76.38772828492142,
+      errors ["Nothing to remove: the extrude doesn't reach a part"]
+  r 0…5, merge all false: removed 785.3981633974545, expected 709.0104351125278, errors []
+
+  (r 4.9…7, r 5.1…7 and r 0…5.5 were right already in this rebuild of the model.)
+
+After it:
+
+  part_studio_options::a_remove_about_a_bulging_sweeps_base_circle ... ok
+
+cargo test -r -p cadrs_kernel --test kernel bulging    (the kernel's boolean alone)
+
+Before: cut by r 5…7: got 0, expected 76.38772828492131
+
+After (removed volume, mm³, against the closed form):
+
+  cut by r 5…7:   removed 76.38772730363053 of 76.38772828492131
+  cut by r 4.9…7: removed 92.42858411146517 of 92.4285633794949
+  cut by r 5.1…7: removed 62.57020933081003 of 62.570188179110346
+  cut by r 4…7:   removed 283.47559484431986 of 283.47559080252694
+  cut by r 0…5:   removed 709.0104360938185 of 709.0104351125278
+  cut by r 0…5.5: removed 762.7325000286601 of 762.7325210093846
+  cut by r 0…4.5: removed 615.6790038605886 of 615.6790228279598
+  issue_reports::a_cut_about_a_bulging_sweeps_base_circle_takes_its_share ... ok
