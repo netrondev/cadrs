@@ -1,0 +1,8 @@
+$ cargo test -r -p cadrs_app --lib -- crash
+test crash::native::tests::context_round_trips ... ok
+test crash::native::tests::summary_is_the_message_and_cadrs_frames ... ok
+test crash::tests::issue_links_are_encoded ... ok
+test crash::native::tests::a_session_left_unlocked_is_reported_and_a_locked_one_is_not ... ok
+test crash::native::tests::a_start_that_crashed_in_the_renderer_asks_for_the_next_backend ... ok
+test crash::native::tests::the_document_that_was_open_is_added_as_a_package ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 418 filtered out

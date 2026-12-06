@@ -19,6 +19,11 @@
 //! sent anywhere without the person. The app menu's *Report a problem…* opens the same dialog
 //! for the running session.
 //!
+//! A session that ended in its first frames with no panic is taken for a graphics driver's crash
+//! (issue #540: Vulkan on an Intel UHD 620, every start): the next start asks for the other
+//! backend, where there is one (Windows: Vulkan, then DirectX 12), and `renderer` in the data dir
+//! keeps the choice. `WGPU_BACKEND` decides instead when it is set.
+//!
 //! In a page (the browser build) there are no files: *Report a problem…* opens a new issue.
 
 use bevy::prelude::*;
@@ -37,8 +42,14 @@ pub struct CrashPlugin;
 impl Plugin for CrashPlugin {
     fn build(&self, app: &mut App) {
         #[cfg(not(target_arch = "wasm32"))]
-        app.add_systems(Update, (native::track_context, native::open_pending))
-            .add_systems(Last, native::closing);
+        app.add_systems(
+            Update,
+            (
+                (native::past_start, native::track_context).chain(),
+                native::open_pending,
+            ),
+        )
+        .add_systems(Last, native::closing);
         let _ = app;
     }
 }
@@ -349,6 +360,15 @@ mod native {
     const KEEP: usize = 10;
     /// The log lines a report ends with.
     const LOG_TAIL: usize = 200;
+    /// A session's start: Bevy compiles its first pipelines in these frames, and a driver may
+    /// still be at them for these seconds.
+    const START_FRAMES: u32 = 30;
+    const START_SECONDS: f32 = 5.0;
+    /// The graphics backends compiled in, wgpu's first choice first.
+    #[cfg(target_os = "windows")]
+    const BACKENDS: &[&str] = &["vulkan", "dx12"];
+    #[cfg(not(target_os = "windows"))]
+    const BACKENDS: &[&str] = &[];
 
     pub(super) static SESSION: OnceLock<Session> = OnceLock::new();
 
@@ -358,6 +378,10 @@ mod native {
         pub version: String,
         pub started: String,
         pub gpu: String,
+        /// The graphics backend the session asked for (empty: wgpu's own choice).
+        pub renderer: String,
+        /// Until the session's start is over ([`START_FRAMES`], [`START_SECONDS`]).
+        pub starting: bool,
         pub document: Option<(DocumentId, String)>,
         pub tab: String,
     }
@@ -366,10 +390,12 @@ mod native {
         fn write(&self) -> String {
             let one = |s: &str| s.replace(['\n', '\r'], " ");
             let mut s = format!(
-                "version={}\nstarted={}\ngpu={}\ntab={}\n",
+                "version={}\nstarted={}\ngpu={}\nrenderer={}\nstarting={}\ntab={}\n",
                 one(&self.version),
                 one(&self.started),
                 one(&self.gpu),
+                one(&self.renderer),
+                u8::from(self.starting),
                 one(&self.tab)
             );
             if let Some((id, name)) = &self.document {
@@ -391,6 +417,8 @@ mod native {
                     "version" => c.version = v,
                     "started" => c.started = v,
                     "gpu" => c.gpu = v,
+                    "renderer" => c.renderer = v,
+                    "starting" => c.starting = v == "1",
                     "tab" => c.tab = v,
                     "document" => doc = uuid::Uuid::parse_str(&v).ok().map(DocumentId),
                     "document_name" => doc_name = v,
@@ -415,6 +443,12 @@ mod native {
                 },
                 self.started
             );
+            if !self.renderer.is_empty() {
+                s.push_str(&format!("Backend asked for: {}\n", self.renderer));
+            }
+            if self.starting {
+                s.push_str("Ended in its first frames\n");
+            }
             if let Some((id, name)) = &self.document {
                 s.push_str(&format!("Document: {name} ({id})\n"));
             }
@@ -422,6 +456,36 @@ mod native {
                 s.push_str(&format!("Tab: {}\n", self.tab));
             }
             s
+        }
+    }
+
+    /// The backend this start asks for (`None`: wgpu's own choice), kept in `<root>/renderer`.
+    /// `crashed` is the last session that ended without closing, and whether it panicked: one
+    /// that ended at its start with no panic (a driver's crash) moves on to the backend after
+    /// its own in `order`, and so does any end at the start on a backend chosen here (it may
+    /// have no adapter at all, which panics).
+    fn renderer_for_start(
+        root: &Path,
+        order: &[&'static str],
+        crashed: Option<(&Context, bool)>,
+    ) -> Option<&'static str> {
+        if order.len() < 2 {
+            return None;
+        }
+        let file = root.join("renderer");
+        let at = |name: &str| order.iter().position(|b| *b == name);
+        match crashed {
+            Some((c, panicked)) if c.starting && !(panicked && c.renderer.is_empty()) => {
+                let next = order[(at(&c.renderer).unwrap_or(0) + 1) % order.len()];
+                if let Err(e) = fs::write(&file, next) {
+                    eprintln!("cannot write {}: {e}", file.display());
+                }
+                Some(next)
+            }
+            _ => fs::read_to_string(&file)
+                .ok()
+                .and_then(|s| at(s.trim()))
+                .map(|i| order[i]),
         }
     }
 
@@ -436,6 +500,7 @@ mod native {
         log: Arc<File>,
         lock: Mutex<File>,
         context: Mutex<Context>,
+        renderer: Option<&'static str>,
     }
 
     /// A session found ended without closing, for the dialog at start.
@@ -466,9 +531,25 @@ mod native {
         if lock.try_lock().is_err() {
             return None;
         }
+        let newest = previous.into_iter().max_by(|a, b| a.0.cmp(&b.0));
+        let order = if std::env::var_os("WGPU_BACKEND").is_some() {
+            &[]
+        } else {
+            BACKENDS
+        };
+        let renderer = renderer_for_start(
+            root,
+            order,
+            newest.as_ref().map(|(id, c)| {
+                let panics = fs::read_to_string(crashes.join(id).join("panic.txt"));
+                (c, panics.is_ok_and(|p| !p.trim().is_empty()))
+            }),
+        );
         let context = Context {
             version: VERSION.into(),
             started: now.format("%Y-%m-%d %H:%M:%S %z").to_string(),
+            renderer: renderer.unwrap_or_default().into(),
+            starting: true,
             ..default()
         };
         let session = Session(Arc::new(Inner {
@@ -478,6 +559,7 @@ mod native {
             log: Arc::new(log),
             lock: Mutex::new(lock),
             context: Mutex::new(Context::default()),
+            renderer,
         }));
         session.set_context(context);
         let _ = SESSION.set(session.clone());
@@ -485,7 +567,7 @@ mod native {
         // The newest session that ended without closing gets the report; older ones (several
         // crashes without a start between, which can't happen, or a lock left by a copy of the
         // data dir) only lose their lock.
-        if let Some((id, context)) = previous.into_iter().max_by(|a, b| a.0.cmp(&b.0)) {
+        if let Some((id, context)) = newest {
             match write_report(&logs, &crashes, &id, &context, true) {
                 Ok(r) => {
                     app.insert_resource(PendingReport(r));
@@ -675,6 +757,17 @@ mod native {
     }
 
     impl Session {
+        /// The graphics backend this start is to use, after one that crashed at start; `None`
+        /// leaves the choice to wgpu.
+        pub fn backends(&self) -> Option<bevy::render::settings::Backends> {
+            use bevy::render::settings::Backends;
+            match self.0.renderer? {
+                "vulkan" => Some(Backends::VULKAN),
+                "dx12" => Some(Backends::DX12),
+                _ => None,
+            }
+        }
+
         fn set_context(&self, c: Context) {
             let Ok(mut cur) = self.0.context.lock() else {
                 return;
@@ -743,6 +836,27 @@ mod native {
             chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
             thread.name().unwrap_or("unnamed"),
         )
+    }
+
+    /// Notes in the session's lock file that its first frames are drawn.
+    pub(super) fn past_start(
+        session: Option<Res<Session>>,
+        time: Res<Time<Real>>,
+        mut frames: Local<u32>,
+        mut done: Local<bool>,
+    ) {
+        *frames = frames.saturating_add(1);
+        if *done || *frames < START_FRAMES || time.elapsed_secs() < START_SECONDS {
+            return;
+        }
+        *done = true;
+        let Some(session) = session else {
+            return;
+        };
+        if let Ok(mut c) = session.0.context.lock().map(|c| c.clone()) {
+            c.starting = false;
+            session.set_context(c);
+        }
     }
 
     /// Keeps the session's lock file saying what is going on: the GPU, the open document and
@@ -825,6 +939,8 @@ mod native {
                 version: "0.2.9".into(),
                 started: "2026-11-24 17:43:02 +0200".into(),
                 gpu: "AMD (Vulkan, radv\nMesa)".into(),
+                renderer: "dx12".into(),
+                starting: true,
                 document: Some((DocumentId::new(), "Untitled = 1".into())),
                 tab: "Drawing 2".into(),
             };
@@ -832,6 +948,8 @@ mod native {
             assert_eq!(back.document, c.document);
             assert_eq!(back.gpu, "AMD (Vulkan, radv Mesa)");
             assert_eq!(back.tab, c.tab);
+            assert_eq!(back.renderer, "dx12");
+            assert!(back.starting);
         }
 
         #[test]
@@ -887,6 +1005,57 @@ mod native {
             assert!(!lock_path(&logs, "20260101-000000-1").exists());
             assert!(lock_path(&logs, "20260101-000001-2").exists());
             drop(running);
+            let _ = fs::remove_dir_all(&root);
+        }
+
+        /// Issue #540: Vulkan on an Intel UHD 620 crashed every start, with DirectX 12 unused.
+        #[test]
+        fn a_start_that_crashed_in_the_renderer_asks_for_the_next_backend() {
+            let root = std::env::temp_dir().join(format!("cadrs-crash-{}", uuid::Uuid::new_v4()));
+            fs::create_dir_all(&root).unwrap();
+            let order = ["vulkan", "dx12"];
+            assert_eq!(renderer_for_start(&root, &order, None), None);
+            let mut c = Context {
+                starting: true,
+                ..default()
+            };
+            assert_eq!(
+                renderer_for_start(&root, &order, Some((&c, false))),
+                Some("dx12")
+            );
+            // Kept for the starts after it.
+            assert_eq!(renderer_for_start(&root, &order, None), Some("dx12"));
+            // A panic on wgpu's own choice, or a crash after the start, is not the backend's.
+            assert_eq!(
+                renderer_for_start(&root, &order, Some((&c, true))),
+                Some("dx12")
+            );
+            c.renderer = "dx12".into();
+            c.starting = false;
+            assert_eq!(
+                renderer_for_start(&root, &order, Some((&c, false))),
+                Some("dx12")
+            );
+            // The second one crashing too: round to the first.
+            c.starting = true;
+            assert_eq!(
+                renderer_for_start(&root, &order, Some((&c, false))),
+                Some("vulkan")
+            );
+            // A machine with no Vulkan panics on it (no adapter): on again, not stuck there.
+            c.renderer = "vulkan".into();
+            assert_eq!(
+                renderer_for_start(&root, &order, Some((&c, true))),
+                Some("dx12")
+            );
+            // With one backend (Linux, macOS) there is nothing to move on to.
+            assert_eq!(
+                renderer_for_start(&root, &["vulkan"], Some((&c, false))),
+                None
+            );
+            // What the lock file keeps of it; one of an older version says neither.
+            assert_eq!(Context::parse(&c.write()), c);
+            assert!(!Context::parse("version=0.1\n").starting);
             let _ = fs::remove_dir_all(&root);
         }
     }

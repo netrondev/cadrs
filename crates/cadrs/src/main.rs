@@ -281,6 +281,9 @@ fn main() -> AppExit {
         .then(|| data_dir.clone().or_else(Store::default_root))
         .flatten()
         .and_then(|root| cadrs_app::crash::start(&root, &mut app));
+    if let Some(session) = &crash_session {
+        opts.backends = session.backends();
+    }
     app.add_plugins(
         cadrs_harness::default_plugins(&opts).set(bevy::log::LogPlugin {
             filter: cadrs_app::log_filter(),
@@ -291,6 +294,9 @@ fn main() -> AppExit {
     if let Some(path) = &opts.open {
         if !path.is_file() {
             eprintln!("cannot open {}: no such file", path.display());
+            if crash_session.is_some() {
+                cadrs_app::crash::clean_exit();
+            }
             return AppExit::from_code(2);
         }
         app.insert_resource(OpenAtStart(path.clone()));

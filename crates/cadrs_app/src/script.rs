@@ -2286,7 +2286,10 @@ fn write_step(path: &str, sample: cadrs_core::samples::StepFixture) {
             if let Some(dir) = path.parent() {
                 let _ = cadrs_fs::create_dir_all(dir);
             }
-            if let Err(e) = cadrs_fs::write(&path, b) {
+            // Scenarios run side by side write and read the same fixture: renamed into place,
+            // none reads it half written.
+            let part = path.with_extension(format!("{}.tmp", std::process::id()));
+            if let Err(e) = cadrs_fs::write(&part, b).and_then(|_| cadrs_fs::rename(&part, &path)) {
                 warn!("step-fixture {}: {e}", path.display());
             }
         }

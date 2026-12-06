@@ -62,6 +62,9 @@ pub struct HarnessOptions {
     /// `--no-gpu` (headless only): no renderer at all. Nothing is drawn and screenshots fail,
     /// but UI layout, picking, input and the document run as usual, on any machine (CI).
     pub no_gpu: bool,
+    /// The graphics backends a windowed run may use; `None` leaves the choice to wgpu (and
+    /// `WGPU_BACKEND`).
+    pub backends: Option<bevy::render::settings::Backends>,
 }
 
 impl Default for HarnessOptions {
@@ -76,6 +79,7 @@ impl Default for HarnessOptions {
             no_cursor: false,
             open: None,
             no_gpu: false,
+            backends: None,
         }
     }
 }
@@ -313,6 +317,17 @@ pub fn default_plugins(opts: &HarnessOptions) -> PluginGroupBuilder {
             plugins
         } else {
             plugins.disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>()
+        };
+        let plugins = match opts.backends {
+            Some(backends) => plugins.set(RenderPlugin {
+                render_creation: bevy::render::settings::WgpuSettings {
+                    backends: Some(backends),
+                    ..default()
+                }
+                .into(),
+                ..default()
+            }),
+            None => plugins,
         };
         plugins.set(WindowPlugin {
             primary_window: Some(Window {

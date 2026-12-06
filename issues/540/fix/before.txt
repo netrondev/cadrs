@@ -1,0 +1,7 @@
+$ cargo test -r -p cadrs_app --lib -- a_start_that_crashed
+test crash::native::tests::a_start_that_crashed_in_the_renderer_asks_for_the_next_backend ... FAILED
+panicked at crates/cadrs_app/src/crash.rs:922:13:
+assertion `left == right` failed
+  left: None
+ right: Some("dx12")
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 423 filtered out
