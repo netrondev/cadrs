@@ -1809,7 +1809,14 @@ fn search_tools(tb: &mut ChildSpawnerCommands, t: &Theme, inline: bool) {
             ..default()
         };
         let e = search(tb, node);
-        tb.commands().entity(e).insert(SearchToolsPlace);
+        let toolbar = tb.target_entity();
+        // Right after the tools: under a read-only document's veil, which is added after them.
+        tb.commands()
+            .entity(e)
+            .insert(SearchToolsPlace)
+            .commands()
+            .entity(toolbar)
+            .insert_children(1, &[e]);
         return;
     }
     // As the toolbar's tabs are: glass, open below.
