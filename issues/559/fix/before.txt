@@ -1,0 +1,7 @@
+18:thread 'sheetmetal_flat::an_ordinary_extrude_remove_of_a_flat_sketch_cuts_in_the_flat' (10898) panicked at crates/cadrs_core/tests/sheetmetal_flat.rs:383:9:
+19--5: the flat lost 606.2133986422887 of 313.2628613281238
+20-stack backtrace:
+21-   0: __rustc::rust_begin_unwind
+22-   1: core::panicking::panic_fmt
+23-   2: <core::sheetmetal_flat::an_ordinary_extrude_remove_of_a_flat_sketch_cuts_in_the_flat::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+24-note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.

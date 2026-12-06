@@ -765,6 +765,19 @@ fn extrude_picks(
 
 /// A pick goes to the active selection field.
 fn take_pick(world: &mut World, field: ExtrudeField, pick: Pick) {
+    // Issue 559: a flat-pattern sketch picked into a new, still empty Extrude gets the flat one.
+    if field == ExtrudeField::Input
+        && world
+            .get_resource::<ExtrudeSession>()
+            .is_some_and(|s| s.is_new)
+        && params(world).is_some_and(|e| e.is_empty())
+        && crate::flat_ui::on_flat(world, pick)
+    {
+        cancel_extrude(world);
+        world.insert_resource(crate::viewport::Selection(vec![pick]));
+        crate::flat_ui::extrude_redirect(world);
+        return;
+    }
     let _ = take_pick_inner(world, field, pick);
 }
 

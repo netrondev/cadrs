@@ -14,7 +14,8 @@
 //!   (`rebuild/kernel_ops/sheetmetal_flat.rs`) edits the model's definition, lays it flat again
 //!   and refolds its parts.
 //! - **SM14.3**: an ordinary Extrude of a flat-pattern sketch fails with Onshape's
-//!   [`MODEL_SPACE`] message.
+//!   [`MODEL_SPACE`] message, unless it is a solid Add or Remove of flat-pattern sketches alone,
+//!   which rebuilds as the flat extrude ([`as_flat_extrude`], issue 559).
 
 use cadrs_sheetmetal::Model;
 use cadrs_sheetmetal::flat::FlatPart;
@@ -72,6 +73,34 @@ pub fn on_flat(features: &[Feature], sketches: &[FeatureId]) -> bool {
     sketches
         .iter()
         .any(|s| sketch_target(features, *s).is_some())
+}
+
+/// The flat extrude a 3D Extrude stands for when it is a solid Add or Remove of nothing but
+/// flat-pattern sketches' regions.
+pub fn as_flat_extrude(
+    features: &[Feature],
+    e: &crate::document::ExtrudeFeature,
+) -> Option<FlatExtrudeFeature> {
+    use crate::document::{BodyType, BooleanOp};
+    let remove = match e.op {
+        BooleanOp::Remove => true,
+        BooleanOp::Add => false,
+        _ => return None,
+    };
+    let sketches = e.sketches();
+    let flat = e.body == BodyType::Solid
+        && e.faces.is_empty()
+        && e.curves.is_empty()
+        && e.profile_curves.is_empty()
+        && !sketches.is_empty()
+        && sketches
+            .iter()
+            .all(|s| sketch_target(features, *s).is_some());
+    flat.then(|| FlatExtrudeFeature {
+        remove,
+        regions: e.regions.clone(),
+        sketches: e.sketches.clone(),
+    })
 }
 
 /// The flat pattern plane of `part` in 3D: on its anchor wall (its first), with the flat's 2D

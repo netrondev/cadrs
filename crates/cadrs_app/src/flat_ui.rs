@@ -140,6 +140,16 @@ pub fn extrude_redirect(world: &mut World) -> bool {
     flat
 }
 
+/// Whether `pick` is a flat-pattern sketch or a region of one.
+pub fn on_flat(world: &World, pick: Pick) -> bool {
+    match pick {
+        Pick::Region(s, _) | Pick::Feature(s) => {
+            features(world).is_some_and(|f| sketch_target(&f, s).is_some())
+        }
+        _ => false,
+    }
+}
+
 /// A pick into the regions field. False if it doesn't fit.
 pub fn pick(world: &mut World, kind: &mut FeatureKind, field: AppliedField, pick: Pick) -> bool {
     let (FeatureKind::FlatExtrude(x), AppliedField::FlatRegions) = (kind, field) else {

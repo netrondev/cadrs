@@ -3066,6 +3066,19 @@ impl Rebuilder {
             dots: None,
             uses: Vec::new(),
         };
+        // P3I.6: before the sheet metal cut, which would take a flat-pattern sketch as a 3D one.
+        if let FeatureKind::Extrude(e) = &f.kind
+            && crate::sheetmetal_flat::on_flat(before, &e.sketches())
+        {
+            #[cfg(feature = "brep")]
+            if let Some(x) = crate::sheetmetal_flat::as_flat_extrude(before, e) {
+                return self
+                    .flat_extrude(before, f.id, &f.name, &x, state)
+                    .unwrap_or_else(fail);
+            }
+            // SM14.3: no other Extrude can take one.
+            return fail(crate::sheetmetal_flat::MODEL_SPACE.into());
+        }
         // P3I.5 (SM1.6, SM12): Extrude → Remove, Fillet, Chamfer and Face patterns on an active
         // sheet metal model edit its definition.
         #[cfg(feature = "brep")]
@@ -3097,10 +3110,6 @@ impl Rebuilder {
                     dots: None,
                     uses: Vec::new(),
                 }
-            }
-            // P3I.6 (SM14.3): an ordinary Extrude can't take a flat-pattern sketch.
-            FeatureKind::Extrude(e) if crate::sheetmetal_flat::on_flat(before, &e.sketches()) => {
-                fail(crate::sheetmetal_flat::MODEL_SPACE.into())
             }
             #[cfg(feature = "brep")]
             FeatureKind::Extrude(e) => match self.extrude(before, f.id, e, state) {

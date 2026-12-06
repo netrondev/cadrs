@@ -1,0 +1,3 @@
+cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored scenario_sm_559 scenario_sm_p3i6_flat_cut_and_tab
+test scenario_sm_559_extrude_flat_circle ... ok   (volume Part 1: 26005.49 -> 25288.37 mm³)
+test scenario_sm_p3i6_flat_cut_and_tab ... ok

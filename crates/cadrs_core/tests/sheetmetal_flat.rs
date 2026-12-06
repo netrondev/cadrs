@@ -5,7 +5,7 @@
 #![cfg(feature = "brep")]
 
 use cadrs_core::commands::{AddExtrude, AddFeature, AddSketch, EditSketch, SetExtrude};
-use cadrs_core::document::{Document, ExtrudeFeature, FeatureKind};
+use cadrs_core::document::{BooleanOp, Document, EndType, ExtrudeFeature, FeatureKind};
 use cadrs_core::rebuild::Build;
 use cadrs_core::sheetmetal::{SheetMetalModelFeature, SheetMetalOp};
 use cadrs_core::sheetmetal_flat::{FlatExtrudeFeature, MODEL_SPACE, flat_plane_id};
@@ -114,6 +114,33 @@ impl Studio {
             ..Default::default()
         };
         self.add("Sheet metal model", FeatureKind::SheetMetalModel(x))
+    }
+
+    /// An ordinary (3D) Extrude.
+    fn extrude(&mut self, extrude: ExtrudeFeature) -> FeatureId {
+        let feature = FeatureId::new();
+        self.h
+            .execute(
+                &mut self.d,
+                &AddExtrude {
+                    element: self.el,
+                    feature,
+                    extrude: ExtrudeFeature::default(),
+                },
+            )
+            .unwrap();
+        self.h
+            .execute(
+                &mut self.d,
+                &SetExtrude {
+                    element: self.el,
+                    feature,
+                    extrude,
+                    label: "Extrude".into(),
+                },
+            )
+            .unwrap();
+        feature
     }
 
     /// A sketch on the model's first flat part (its plane as the rebuild has it).
@@ -328,6 +355,119 @@ fn an_ordinary_extrude_of_a_flat_sketch_fails() {
     );
     let b = st.build();
     assert!(!b.errors.iter().any(|(id, _)| *id == g), "{:?}", b.errors);
+}
+
+/// Issue 559: the 3D Extrude's Remove of a flat-pattern sketch cuts in the flat, on both sides
+/// of a bend.
+#[test]
+fn an_ordinary_extrude_remove_of_a_flat_sketch_cuts_in_the_flat() {
+    for off in [-5.0, 5.0] {
+        let mut st = Studio::new();
+        let model = st.channel();
+        let b = st.ok();
+        let v0 = volume(&b.parts[0]);
+        let area0 = b.sheet_metal[0].flat.parts[0].area();
+        let bend = b.sheet_metal[0].flat.parts[0].bends[0].clone();
+        let mid = P2::from((bend.center.a.coords + bend.center.b.coords) / 2.0);
+        let c = mid + perp(bend.center.dir()) * off;
+        let (r, n) = (10.0, 48);
+        let ring: Vec<(f64, f64)> = (0..n)
+            .map(|k| {
+                let a = std::f64::consts::TAU * k as f64 / n as f64;
+                (c.x + r * a.cos(), c.y + r * a.sin())
+            })
+            .collect();
+        let hole = n as f64 / 2.0 * r * r * (std::f64::consts::TAU / n as f64).sin();
+        let s = st.flat_sketch(model, vec![poly(&ring, true)]);
+        st.extrude(ExtrudeFeature {
+            sketches: vec![s],
+            op: BooleanOp::Remove,
+            end: EndType::ThroughAll,
+            ..Default::default()
+        });
+        let b = st.ok();
+        assert_eq!(b.parts.len(), 1);
+        let flat = &b.sheet_metal[0].flat.parts[0];
+        assert!(
+            (area0 - flat.area() - hole).abs() < 1e-6,
+            "{off}: the flat lost {} of {hole}",
+            area0 - flat.area()
+        );
+        // The folded bend loses the round cut in slices (`wedge_boxes`), a little more than it.
+        let v1 = volume(&b.parts[0]);
+        assert!(close(v1, predicted(&b), 1e-3), "{v1} vs {}", predicted(&b));
+        assert!(v0 - v1 > hole * 2.0 * 0.9, "{off}: {v0} → {v1}");
+    }
+}
+
+/// The 3D Extrude's Add of a flat-pattern sketch grows the sheet in the flat.
+#[test]
+fn an_ordinary_extrude_add_of_a_flat_sketch_adds_in_the_flat() {
+    let mut st = Studio::new();
+    let model = st.channel();
+    let b = st.ok();
+    let v0 = volume(&b.parts[0]);
+    let (lo, hi) = b.sheet_metal[0].flat.parts[0].bounds().unwrap();
+    let mx = (lo.x + hi.x) / 2.0;
+    let s = st.flat_sketch(
+        model,
+        vec![poly(
+            &[
+                (mx - 10.0, lo.y - 8.0),
+                (mx + 10.0, lo.y - 8.0),
+                (mx + 10.0, lo.y),
+                (mx - 10.0, lo.y),
+            ],
+            true,
+        )],
+    );
+    st.extrude(ExtrudeFeature {
+        sketches: vec![s],
+        op: BooleanOp::Add,
+        ..Default::default()
+    });
+    let b = st.ok();
+    let v1 = volume(&b.parts[0]);
+    assert!(close(v1 - v0, 20.0 * 8.0 * 2.0, 1e-6), "{}", v1 - v0);
+}
+
+/// A 3D Extrude Remove of a flat-pattern sketch and a model-space one together is refused, not
+/// cut in 3D.
+#[test]
+fn an_extrude_remove_mixing_flat_and_model_sketches_fails() {
+    let mut st = Studio::new();
+    let model = st.channel();
+    let (lo, hi) = st.ok().sheet_metal[0].flat.parts[0].bounds().unwrap();
+    let (cx, cy) = ((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0);
+    let square = |x: f64, y: f64| {
+        poly(
+            &[
+                (x - 5.0, y - 5.0),
+                (x + 5.0, y - 5.0),
+                (x + 5.0, y + 5.0),
+                (x - 5.0, y + 5.0),
+            ],
+            true,
+        )
+    };
+    let flat = st.flat_sketch(model, vec![square(cx, cy)]);
+    let top = st.sketch(PlaneRef::Top, vec![square(30.0, 50.0)]);
+    let f = st.extrude(ExtrudeFeature {
+        sketches: vec![flat, top],
+        op: BooleanOp::Remove,
+        end: EndType::ThroughAll,
+        ..Default::default()
+    });
+    let b = st.build();
+    assert_eq!(
+        b.errors
+            .iter()
+            .find(|(id, _)| *id == f)
+            .map(|(_, e)| e.as_str()),
+        Some(MODEL_SPACE),
+        "{:?}",
+        b.errors
+    );
 }
 
 #[test]

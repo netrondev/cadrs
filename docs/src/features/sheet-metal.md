@@ -279,12 +279,14 @@ in the flat view, and the flat's bend centre lines are in it as construction lin
 from.
 
 With regions of that sketch selected, **Extrude** (on the toolbar, or
-<kbd>Shift</kbd>+<kbd>E</kbd>) opens a short dialog, also called **Extrude**:
+<kbd>Shift</kbd>+<kbd>E</kbd>) opens a short dialog, also called **Extrude**. So does picking
+such a region as the first thing in an Extrude opened with nothing selected:
 
 - **Add** or **Remove:** it starts on **Remove** when every picked region lies on material, and
   on **Add** otherwise.
 - **Faces and sketch regions to extrude:** the regions, picked in the flat view. They show
   orange there and, folded, on the 3D part.
 
-The flat pattern changes and the part is folded again from it. An ordinary 3D extrude of a flat
-pattern sketch doesn't work.
+The flat pattern changes and the part is folded again from it. A 3D extrude changed to use a
+flat pattern sketch does the same when it is a solid **Add** or **Remove** of nothing else (its
+depth then means nothing); any other 3D extrude of a flat pattern sketch doesn't work.

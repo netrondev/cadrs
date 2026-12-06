@@ -2563,6 +2563,12 @@ fn scenario_sm_p3i6_export_dialog() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sm_559_extrude_flat_circle() {
+    run_scenario("sm_559_extrude_flat_circle");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sm_p3i6_flat_cut_and_tab() {
     run_scenario("sm_p3i6_flat_cut_and_tab");
 }

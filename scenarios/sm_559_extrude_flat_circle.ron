@@ -1,0 +1,45 @@
+// Issue 559: a circle drawn on the flat pattern across Bend A, with Extrude opened first and the
+// circle's region picked in the flat view afterwards: the 3D Extrude gives way to the abbreviated
+// flat Extrude, on Remove, and both walls and the bend lose the circle.
+// The channel is `sm_p3i6_flat_cut_and_tab`'s (50 up, 120 across, 50 up, 120 deep).
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("sketch front chain 0 50 0 0 120 0 120 50"),
+        Key("Numpad0"),
+        Click(ui("sheet-metal-model")),
+        WaitFor("sheet-metal-model-dialog"),
+        Click(ui("sheet-metal-model-operation-1")),
+        Click(xyz(60, 0, 0)),
+        Click(xyz(0, 0, 25)),
+        Click(xyz(120, 0, 25)),
+        Click(ui("sm-depth-field")),
+        Key("Ctrl+A"),
+        Type("120"),
+        Key("Tab"),
+        Click(ui("sheet-metal-model-dialog-accept")),
+        ExpectNear("volume Part 1", 26005.49, 0.5),
+        Click(ui("panel-sheet-metal")),
+        Key("F"),
+        RightClick(ui("smt-flat")),
+        Click(ui("smt-flat-sketch")),
+        WaitFor("sketch-dialog"),
+        // Ø30, its centre 6 mm past Bend A's centre line (x = 49.1).
+        Key("C"),
+        ClickWorld(55, -60),
+        ClickWorld(70, -60),
+        Key("Escape"),
+        Click(ui("sketch-dialog-accept")),
+        Key("Shift+E"),
+        WaitFor("extrude-dialog"),
+        Click(flat(55, -60)),
+        WaitFor("flat-extrude-dialog"),
+        Click(ui("flat-extrude-dialog-accept")),
+        ExpectValue("errors", 0),
+        ExpectValue("parts", 1),
+        ExpectValue("features", 4),
+        // Less the Ø30 through the 1 mm sheet: 706.9 mm³ flat, a little more round the bend.
+        ExpectNear("volume Part 1", 25288.37, 0.5),
+    ],
+)
