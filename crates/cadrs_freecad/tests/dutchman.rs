@@ -31,7 +31,6 @@ const KNOWN: &[(&str, &str)] = &[
         "N13b",
         "the report measures the Bodies shown, the manifest a hidden one too",
     ),
-    ("N05a", "a hyperbola arc's pad is 1.2e-4 short of volume"),
     // (FreeCAD's box of a swept B-spline face is its control points', 1 mm past the pipe.)
     (
         "P10a",
