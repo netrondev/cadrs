@@ -197,6 +197,8 @@ impl Plugin for ScriptPlugin {
 ///   `eda-zoom`, `eda-center-x`, `-y` a schematic's or a layout's (`cadrs_app_eda`);
 /// - `scroll-y pref-page`, `scroll-x toolbar`: how far the UI node with that name, or what it
 ///   is scrolled in, is scrolled (logical px);
+/// - `inside search-tools toolbar`: 1 while the shown UI node of the first name is somewhere in
+///   one of the second name, else 0 (#537);
 /// - `planes-shown`: how many of the default planes are shown; `plane-shown Front`: 1 if that
 ///   one (`Top`, `Front`, `Right`) is, else 0 (#204).
 /// - `dialogs-folded`: how many feature dialogs are folded to their title bar (#545);
@@ -538,6 +540,25 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
             at = world.get::<ChildOf>(e).map(|c| c.parent());
         }
         return Err(format!("no scrolling node at {name:?}"));
+    }
+    if what == "inside" {
+        let (name, around) = part
+            .and_then(|p| p.split_once(' '))
+            .ok_or("which nodes? `inside search-tools toolbar`")?;
+        let mut q = world.query::<(Entity, &Name, &InheritedVisibility)>();
+        let node = q
+            .iter(world)
+            .find(|(_, n, vis)| n.as_str() == name && vis.get())
+            .map(|(e, ..)| e)
+            .ok_or_else(|| format!("no UI element named {name:?} is shown"))?;
+        let mut at = world.get::<ChildOf>(node).map(|c| c.parent());
+        while let Some(e) = at {
+            if world.get::<Name>(e).is_some_and(|n| n.as_str() == around) {
+                return Ok(1.0);
+            }
+            at = world.get::<ChildOf>(e).map(|c| c.parent());
+        }
+        return Ok(0.0);
     }
     // The 3D view (what navigation changes): `view-scale` (mm to the logical pixel),
     // `view-azimuth`, `view-elevation`, `view-roll` (degrees), `view-focus-x`, `-y`, `-z`
