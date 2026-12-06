@@ -87,11 +87,24 @@ up with the Machine Builder.
 - **Machine from:** **Catalogue** or **From assembly**.
 - **Machine:** a catalogue machine: mills, CNC routers, lasers, plasma tables or a waterjet,
   each with its controller, then the machines you saved.
+- **Machine type** and **Controller:** what the machine does and what runs it, chosen apart: a
+  plasma table can run on LinuxCNC (QtPlasmaC), Mach3 or GRBL. Changing either sets the post
+  settings to that pair's usual ones.
 - **Builder** and **Model:** the machine's name.
 - Travel and rates: **X travel**, **Y travel**, **Z travel**, **Rapid rate** and **Fastest
   feed**.
 - **Post settings:** the program's output unit, sequence numbers, arcs, decimal places,
   retracts and comments.
+- **Own start of program** and **Own end of program:** the G-code lines every program starts
+  and ends with, in place of the controller's usual ones. Ticking one fills in the usual lines
+  to change; each line has a field, the empty one after them adds a line, and emptying a line
+  removes it. The end lines replace the stop and the program end (`M30`) too.
+- **Z moves in the program** (laser, plasma, waterjet): untick it for a table whose torch has
+  no Z axis the program drives; the program then has X and Y moves only.
+
+A plasma table's height control is its torch's: the tool's **Torch height control**. Only
+QtPlasmaC is told of it by the program; on the other controllers the pierce is a dwell at the
+pierce height and the torch then drops to its cut height.
 
 **Save to my machines** keeps the machine as it is set here, under its builder and model, and
 lists it under **Machine** in every document from then on; saving one of the same name again
@@ -147,7 +160,12 @@ as one program.
   bottom on it, **Manual** moves it by offsets.
 - **Work plane origin:** **World**, **Component box point**, **Stock box point** or **Manual**.
 - **Tool axis (Z)** and **X direction:** a model axis, or **Normal of a picked face** for Z.
-- **Override datum:** **Automatic**, or G54 to G59.
+- **Override datum:** the work offset the program selects on the machine: **Automatic**
+  (G54), or G54 to G59.
+
+The origin is the program's X0 Y0 Z0: the point of the work the machine is zeroed on. The tool
+points down the work coordinate system's −Z and lifts along +Z, and **X direction** is the way
+the machine's X axis runs along the work.
 
 A box point is set by **Position X**, **Position Y** and **Position Z**, each **Minimum**,
 **Middle** or **Maximum**; a new setup's origin is the top centre of the stock. **Show work
@@ -251,6 +269,45 @@ template** applies a template saved earlier with **Save as template** on the **M
   sheet and a slower feed for small holes.
 
 Warnings from the calculation are listed at the foot of the dialog.
+
+### Picking edges
+
+The drive list takes clicks in the view as soon as the dialog opens (it is outlined while it
+does; click another pick list to pick for that one, and the drive list to come back).
+
+- Click an edge to add it and again to take it out. With **Pick whole loops** ticked (as it is
+  on a laser, plasma table or waterjet), one click takes every edge of the closed outline the
+  edge is part of: the outline of the flat face it borders.
+- Click a face to take all of its boundary edges.
+
+### Cutting sheet with a beam
+
+**Cut** with no edges picked cuts every hole and then the outline of the job's bodies. Pick
+edges to cut only those, one operation for each group of cuts you want to order or set apart.
+
+- **Kerf compensation:** **Automatic** runs the beam half a kerf outside outlines and inside
+  holes, **Outside** and **Inside** force a side, and **On the line** turns it off: the beam's
+  centre follows the edges exactly. **Extra offset** adds to the half kerf.
+- A cut that is not a closed loop (a slot one kerf wide, a slit) is a line of its own: pick its
+  edge with **Pick whole loops** off and set **Kerf compensation** to **On the line**. It is
+  pierced at one end and cut to the other.
+- **Entry points:** where the cuts start. Click the list, then a vertex, or an edge for its
+  middle: the contour nearest each point is pierced beside it and led in there, and an open cut
+  starts from the end nearer its point. Contours without one start where the beam comes from.
+  The lead-in itself is on the **Link** tab.
+
+## What is kept
+
+Everything set in the dialogs is saved in the document, with the job: its machine and post
+settings, each setup, tool and toolpath. Nothing has to be set again when the document is
+opened, and a new job starts from the catalogue's values. To carry settings to other
+documents:
+
+- **Save to my machines** in the Machine dialog keeps the machine with its post settings.
+- The tool library keeps tools with their cutting data (**Export tool library…** and **Import
+  tool library…** in the Tool dialog).
+- **Save as template** on a toolpath's **Misc** tab keeps its settings for **Start from
+  template**.
 
 ## Create work plane
 

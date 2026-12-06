@@ -276,6 +276,20 @@ pub fn cut(input: &Input) -> Result<Toolpath, String> {
         })
         .collect();
     by_depth.sort_by_key(|x| std::cmp::Reverse(x.0));
+    // Each picked entry point goes to the contour nearest it (a contour's first one counts).
+    let mut entry: Vec<Option<P2>> = vec![None; by_depth.len()];
+    for e in &p.drive.entries {
+        let near = by_depth
+            .iter()
+            .enumerate()
+            .map(|(i, x)| (i, contour_distance(&x.1, *e)))
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, _)) = near
+            && entry[i].is_none()
+        {
+            entry[i] = Some(*e);
+        }
+    }
     let z = heights(input);
     let room = room(input);
     let mut b = Builder::new(input);
@@ -295,21 +309,33 @@ pub fn cut(input: &Input) -> Result<Toolpath, String> {
             .take_while(|x| x.0 == d)
             .map(|x| (x.1.clone(), x.2))
             .collect();
+        let first = i;
         i += group.len();
         let holes: Vec<bool> = group.iter().map(|g| g.1).collect();
         let cs: Vec<Contour> = group.into_iter().map(|g| g.0).collect();
         for (k, c) in nearest_order_indexed(cs, from) {
             let hole = holes[k];
+            let picked = entry[first + k];
+            let start = picked.unwrap_or(from);
             // The region's rings have the part (and its kerf) on their left; the part on the
             // right (climb) is every ring reversed.
             let c = if c.closed && p.direction == Direction::Climb {
-                c.reversed().starting_near(from)
+                c.reversed().starting_near(start)
             } else if c.closed {
-                c.starting_near(from)
-            } else if p.direction == Direction::Climb {
-                c.reversed()
+                c.starting_near(start)
             } else {
-                c
+                let c = if p.direction == Direction::Climb {
+                    c.reversed()
+                } else {
+                    c
+                };
+                // (An open cut starts at the end its entry point is nearer.)
+                match picked {
+                    Some(e) if dist2(e, c.pts[c.pts.len() - 1]) < dist2(e, c.pts[0]) => {
+                        c.reversed()
+                    }
+                    _ => c,
+                }
             };
             // A hole's pierce and lead stay in its own scrap.
             let hole_room = (hole && c.closed).then(|| room_in(&c, t.radius()));
@@ -347,6 +373,28 @@ pub fn cut(input: &Input) -> Result<Toolpath, String> {
     let mut tp = b.finish();
     tp.steps.retain(|s| !matches!(s, Step::Spindle { .. }));
     Ok(tp)
+}
+
+const NO_LEAD: &str = "A lead-in doesn't fit beside a contour: it is pierced on the cut";
+
+/// How far `p` is from a contour.
+fn contour_distance(c: &Contour, p: P2) -> f64 {
+    if c.closed {
+        return dist2(p, c.starting_near(p).pts[0]);
+    }
+    c.pts
+        .windows(2)
+        .map(|w| {
+            let d = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
+            let l2 = d[0] * d[0] + d[1] * d[1];
+            let t = if l2 > 0.0 {
+                (((p[0] - w[0][0]) * d[0] + (p[1] - w[0][1]) * d[1]) / l2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            dist2(p, lerp2(w[0], w[1], t))
+        })
+        .fold(f64::INFINITY, f64::min)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -393,6 +441,15 @@ fn cut_one(
         };
         if k > 0 {
             beam_off(b, z);
+        }
+        // Pierced on the cut itself: the crater is in the part's edge.
+        if c.closed
+            && lead.is_none()
+            && l.lead_in != LeadKind::None
+            && l.lead_radius > 0.0
+            && !b.warnings.iter().any(|w| w == NO_LEAD)
+        {
+            b.warnings.push(NO_LEAD.into());
         }
         pierce(b, lead.map_or(start, |(s, _)| s), z, power, delay);
         if let Some((_, arc)) = lead {
@@ -646,6 +703,103 @@ mod tests {
                 .iter()
                 .any(|s| matches!(s, Step::Rapid(p) if (p[2] - 6.8).abs() < 1e-9))
         );
+    }
+
+    /// Where each beam cut's own moves start (after its lead-in): the first cutting feed's
+    /// start is the last lead or pierce point.
+    fn cut_starts(tp: &Toolpath) -> Vec<P3> {
+        let mut out = Vec::new();
+        let (mut at, mut on, mut cutting) = ([0.0; 3], false, false);
+        for s in &tp.steps {
+            match s {
+                Step::BeamOn { .. } => (on, cutting) = (true, false),
+                Step::BeamOff => on = false,
+                Step::Rapid(p) => at = *p,
+                Step::Feed { to, kind, .. } => {
+                    if on && !cutting && *kind == FeedKind::Cut {
+                        out.push(at);
+                        cutting = true;
+                    }
+                    at = *to;
+                }
+                Step::Arc { to, .. } => at = *to,
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Issue #539: a picked entry point is where its contour's cut starts.
+    #[test]
+    fn a_cut_starts_at_its_entry_point() {
+        let tp = run(
+            Pattern::Cut,
+            MachineKind::Plasma,
+            Tool::new(ToolKind::Plasma, 1.5),
+            |p| p.drive.entries = vec![[100.0, 30.0], [50.0, 40.0]],
+        )
+        .unwrap();
+        let starts = cut_starts(&tp);
+        assert_eq!(starts.len(), 2, "{starts:?}");
+        // The hole from the middle of its far side, the outline from the middle of its right.
+        assert!(
+            (starts[0][0] - 50.0).abs() < 1e-6 && (starts[0][1] - 39.25).abs() < 1e-6,
+            "{starts:?}"
+        );
+        assert!(
+            (starts[1][0] - 100.75).abs() < 1e-6 && (starts[1][1] - 30.0).abs() < 1e-6,
+            "{starts:?}"
+        );
+    }
+
+    /// Issue #539: a single line cut on the line is one pierce and the line itself, from the
+    /// end its entry point is nearer.
+    #[test]
+    fn a_line_is_cut_on_the_line() {
+        let mut m = plate();
+        m.edges.push(crate::model::Edge {
+            name: "slot".into(),
+            body: 0,
+            points: vec![[10.0, 50.0, 3.0], [30.0, 50.0, 3.0]],
+            circle: None,
+        });
+        let tool = Tool::new(ToolKind::Plasma, 1.5);
+        let stock = Stock::block(Aabb::new([-5.0, -5.0, 0.0], [105.0, 65.0, 3.0]));
+        let mut p = Params::new(Pattern::Cut, &tool, MachineKind::Plasma);
+        p.drive.edges = vec!["slot".into()];
+        p.side = crate::strategy::Side::On;
+        p.drive.entries = vec![[30.0, 50.0]];
+        let tp = generate(&Input {
+            model: &m,
+            stock: &stock,
+            tool: &tool,
+            machine: MachineKind::Plasma,
+            params: &p,
+            rest: None,
+            fixtures: &[],
+        })
+        .unwrap();
+        let ons = tp
+            .steps
+            .iter()
+            .filter(|s| matches!(s, Step::BeamOn { .. }))
+            .count();
+        assert_eq!(ons, 1);
+        let cuts: Vec<P3> = tp
+            .steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Feed {
+                    to,
+                    kind: FeedKind::Cut,
+                    ..
+                } => Some(*to),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cut_starts(&tp)[0][0], 30.0);
+        assert_eq!(cuts.len(), 1, "{cuts:?}");
+        assert!((cuts[0][0] - 10.0).abs() < 1e-9 && (cuts[0][1] - 50.0).abs() < 1e-9);
     }
 
     /// A plate with a round hole (the hole's triangles a fan, as a kernel tessellates it): the

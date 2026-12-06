@@ -4816,3 +4816,20 @@ config-yes = 是
 config-no = 否
 node-view-configuration-open = 点击打开配置面板
 node-view-configuration-unchecked = 无 { $name }
+
+## The CAM Studio for a plasma table (issue 539): crates/cadrs_app/src/machine_form.rs, crates/cadrs_app_cam/src/dialogs
+cam-machine-type = 机床类型
+cam-output-z = 在程序中输出 Z 向移动
+cam-own-start = 自定义程序开头
+cam-own-start-note = 每个程序都以这些行开头,代替控制器的常规行。清空一行即可删除。
+cam-own-end = 自定义程序结尾
+cam-own-end-note = 每个程序都以这些行结尾,代替控制器的常规行(包括停止和程序结束)。清空一行即可删除。
+cam-pick-loops = 选取整个环
+cam-kerf-compensation = 切缝补偿
+cam-entry-points = 切入点(顶点,或边线的中点)
+cam-entry-at = 切入点 ({ $x }, { $y })
+cam-my-machines = 我的机床
+cam-machine-saved-note = 作业将此处设置的这台机床保存在文档中。保存到我的机床后,可在其他文档中选用。
+cam-origin-note = 程序的 X0 Y0 Z0:在工件上将机床对零的位置。
+cam-orientation-note = 刀具指向 −Z,沿 +Z 抬起;X 是机床 X 轴沿工件的方向。
+cam-datum-note = 程序在机床上选用的工件偏置。自动:G54。

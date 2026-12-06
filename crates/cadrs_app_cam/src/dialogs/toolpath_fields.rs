@@ -366,6 +366,7 @@ pub(super) fn toolpath_fields(
     machine: MachineKind,
     rotaries: usize,
     picking: Option<&str>,
+    loops: bool,
 ) {
     f.push(Field::text("name", &tr("common-name"), &op.name));
     // Start from a template saved in the library (one this tool and machine can run).
@@ -459,6 +460,9 @@ pub(super) fn toolpath_fields(
             picking == Some("drive"),
         ));
     }
+    if kind == Type::Edges {
+        f.push(Field::check("loops", &tr("cam-pick-loops"), loops));
+    }
     if kind == Type::Edges && !p.drive.edges.is_empty() {
         f.push(Field::check(
             "reverse",
@@ -469,9 +473,26 @@ pub(super) fn toolpath_fields(
     if matches!(pat, Profile2D | Cut) {
         f.push(Field::select(
             "side",
-            &tr("cam-side"),
+            // A beam's side is where its kerf is taken off; "On the line" takes none off.
+            &tr(if tk.is_beam() {
+                "cam-kerf-compensation"
+            } else {
+                "cam-side"
+            }),
             labels(&Side::ALL, Side::label),
             index_of(&Side::ALL, p.side),
+        ));
+    }
+    if pat == Cut {
+        f.push(Field::picks(
+            "entries",
+            &tr("cam-entry-points"),
+            p.drive
+                .entries
+                .iter()
+                .map(|e| tr_with("cam-entry-at", &[("x", &fmt(e[0])), ("y", &fmt(e[1]))]))
+                .collect(),
+            picking == Some("entries"),
         ));
     }
     if pat == Profile2D && p.side != Side::On {

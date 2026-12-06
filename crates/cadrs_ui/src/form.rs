@@ -323,10 +323,12 @@ pub fn spawn_fields(b: &mut ChildSpawner, t: &Theme, prefix: &str, fields: &[Fie
                     t.text(text, 11.0, FontWeight::NORMAL, c),
                     Node {
                         margin: UiRect::vertical(Val::Px(2.0)),
-                        max_width: Val::Percent(100.0),
+                        width: Val::Percent(100.0),
                         ..default()
                     },
-                ));
+                ))
+                // (Wrapped at the dialog's width: a long note was one line cut off.)
+                .insert(TextLayout::default());
             }
             Field::Number {
                 key,

@@ -109,6 +109,7 @@ pub(super) fn axis_index(v: [f64; 3]) -> Option<usize> {
 /// A work plane's fields (`p` prefixes the keys).
 pub(super) fn plane_fields(out: &mut Vec<Field>, w: &WorkPlane, picking: bool, with_type: bool) {
     out.push(Field::section(&tr("cam-section-origin")));
+    out.push(Field::note(tr("cam-origin-note")));
     let o = match w.origin {
         Origin::World => 0,
         Origin::ComponentBox(_) => 1,
@@ -140,6 +141,7 @@ pub(super) fn plane_fields(out: &mut Vec<Field>, w: &WorkPlane, picking: bool, w
         Origin::World => {}
     }
     out.push(Field::section(&tr("cam-section-orientation")));
+    out.push(Field::note(tr("cam-orientation-note")));
     let zi = axis_index(w.z);
     let mut zs: Vec<String> = AXES
         .iter()
@@ -190,6 +192,7 @@ pub(super) fn plane_fields(out: &mut Vec<Field>, w: &WorkPlane, picking: bool, w
         datums,
         w.datum.map_or(0, |d| d.min(6) as usize),
     ));
+    out.push(Field::note(tr("cam-datum-note")));
     out.push(Field::check(
         "p-triad",
         &tr("cam-show-work-coordinate-system"),
@@ -666,6 +669,8 @@ impl Draft {
             source_fields(f, ctx.doc, source.as_ref(), other);
         } else {
             controller_fields(f, machine, *by_kind, true, machine.rotary_axes() > 0);
+            f.push(Field::section(&tr("cam-my-machines")));
+            f.push(Field::note(tr("cam-machine-saved-note")));
             f.push(Field::button(
                 "machine-save",
                 &tr("cam-save-machine"),
@@ -1037,7 +1042,11 @@ impl Draft {
     /// The Toolpath draft's fields.
     fn toolpath_fields(&self, f: &mut Vec<Field>, ctx: &Ctx, picking: Option<&str>, tab: usize) {
         let Draft::Toolpath {
-            op, kind, setup, ..
+            op,
+            kind,
+            setup,
+            loops,
+            ..
         } = self
         else {
             return;
@@ -1154,7 +1163,7 @@ impl Draft {
                     }
                 }
             }
-            _ => toolpath_fields(f, ctx, op, p, *kind, tk, machine, rotaries, picking),
+            _ => toolpath_fields(f, ctx, op, p, *kind, tk, machine, rotaries, picking, *loops),
         }
         if tool.is_none() {
             f.push(Field::error(tr("cam-no-tool-above-toolpath")));
@@ -1255,6 +1264,84 @@ pub(super) fn picked_point(ctx: &Ctx, pick: Pick) -> Option<[f64; 3]> {
         .find(|p| p.id == part)
         .and_then(|p| p.solid.vertices.iter().find(|v| v.name == name))
         .map(|v| v.point)
+}
+
+/// The middle of a picked edge, along it (model coordinates).
+pub(super) fn edge_middle(ctx: &Ctx, pick: Pick) -> Option<[f64; 3]> {
+    use cadrs_core::cam::cadrs_cam::geom::{dist, lerp};
+    let Pick::Edge(part, name) = pick else {
+        return None;
+    };
+    let pts = &ctx
+        .parts
+        .iter()
+        .find(|p| p.id == part)
+        .and_then(|p| p.solid.edges.iter().find(|e| e.name == name))?
+        .points;
+    let mut left = pts.windows(2).map(|w| dist(w[0], w[1])).sum::<f64>() / 2.0;
+    for w in pts.windows(2) {
+        let d = dist(w[0], w[1]);
+        if d >= left && d > 0.0 {
+            return Some(lerp(w[0], w[1], left / d));
+        }
+        left -= d;
+    }
+    pts.first().copied()
+}
+
+/// The edges of the loop `name` is part of (itself among them): those of a planar face it
+/// borders that join it end to end, the face most square to `z` (the tool's axis) where it
+/// borders two. Alone where it borders no planar face.
+pub(super) fn edge_loop(
+    ctx: &Ctx,
+    part: PartId,
+    name: &cadrs_core::solid::EdgeName,
+    z: Option<[f64; 3]>,
+) -> Vec<cadrs_core::solid::EdgeName> {
+    use cadrs_core::cam::cadrs_cam::geom::{cross, dist, dot, normalize};
+    let alone = vec![name.clone()];
+    let Some(solid) = ctx.parts.iter().find(|p| p.id == part).map(|p| &p.solid) else {
+        return alone;
+    };
+    let square = |f: &cadrs_core::SolidFace| {
+        f.plane.map(|pl| {
+            let n = normalize(cross(pl.u, pl.v));
+            z.map_or(1.0, |z| dot(n, z).abs())
+        })
+    };
+    let face = solid
+        .faces
+        .iter()
+        .filter(|f| name.faces.contains(&f.name))
+        .filter_map(|f| square(f).map(|s| (s, &f.name)))
+        .max_by(|a, b| a.0.total_cmp(&b.0));
+    let Some((_, face)) = face else {
+        return alone;
+    };
+    let mut rest: Vec<&cadrs_core::SolidEdge> = solid
+        .edges
+        .iter()
+        .filter(|e| e.name.faces.contains(face) && e.points.len() >= 2)
+        .collect();
+    let Some(at) = rest.iter().position(|e| e.name == *name) else {
+        return alone;
+    };
+    let first = rest.swap_remove(at);
+    let ends = |e: &cadrs_core::SolidEdge| [e.points[0], e.points[e.points.len() - 1]];
+    // Grown from both of its ends until nothing more joins on.
+    let mut open = ends(first).to_vec();
+    let mut out = alone;
+    while let Some(q) = open.pop() {
+        while let Some(i) = rest
+            .iter()
+            .position(|e| ends(e).iter().any(|p| dist(*p, q) < 1e-6))
+        {
+            let e = rest.swap_remove(i);
+            out.push(e.name.clone());
+            open.extend(ends(e));
+        }
+    }
+    out
 }
 
 /// "(1.5, 0, -20)".

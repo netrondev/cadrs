@@ -2896,6 +2896,26 @@ fn scenario_cam_studio_plasma() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_cam_plasma_grbl() {
+    // Issue #539: a plasma table on GRBL: the machine's own first and last lines, no Z, the
+    // torch on and off for the hole and the outline.
+    if run_scenario("cam_plasma_grbl").is_none() {
+        return;
+    }
+    let nc = std::fs::read_to_string(
+        workspace().join("target/exports/cam_plasma_grbl/Job_1_Setup_1.gcode"),
+    )
+    .unwrap();
+    let body: Vec<&str> = nc.lines().filter(|l| !l.starts_with('(')).collect();
+    assert_eq!(body[..2], ["G90 G94 G21", "G92 X0 Y0"], "{nc}");
+    assert_eq!(body[body.len() - 2..], ["G0 X0 Y0", "M2"], "{nc}");
+    assert!(body.iter().all(|l| !l.contains('Z')), "{nc}");
+    assert_eq!(body.iter().filter(|l| **l == "M3").count(), 2, "{nc}");
+    assert_eq!(body.iter().filter(|l| **l == "M5").count(), 2, "{nc}");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_cam_studio_3d() {
     // CAM Studio 3D: adaptive clearing and a parallel finish of the reflector's dish from
     // below (the scenario checks Verify finds no gouges and no collisions).

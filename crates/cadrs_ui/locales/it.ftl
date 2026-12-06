@@ -4816,3 +4816,20 @@ config-yes = Sì
 config-no = No
 node-view-configuration-open = Fai clic per aprire il pannello Configurazione
 node-view-configuration-unchecked = Senza { $name }
+
+## The CAM Studio for a plasma table (issue 539): crates/cadrs_app/src/machine_form.rs, crates/cadrs_app_cam/src/dialogs
+cam-machine-type = Tipo di macchina
+cam-output-z = Movimenti in Z nel programma
+cam-own-start = Inizio programma personalizzato
+cam-own-start-note = Queste righe iniziano ogni programma, al posto di quelle solite del controllo. Svuota una riga per rimuoverla.
+cam-own-end = Fine programma personalizzata
+cam-own-end-note = Queste righe terminano ogni programma, al posto di quelle solite del controllo (anche l'arresto e la fine programma). Svuota una riga per rimuoverla.
+cam-pick-loops = Seleziona contorni interi
+cam-kerf-compensation = Compensazione del solco di taglio
+cam-entry-points = Punti di ingresso (un vertice, o uno spigolo per il suo punto medio)
+cam-entry-at = Ingresso in ({ $x }, { $y })
+cam-my-machines = Le mie macchine
+cam-machine-saved-note = Il lavoro conserva questa macchina, come impostata qui, nel documento. Salvala nelle mie macchine per sceglierla in altri documenti.
+cam-origin-note = X0 Y0 Z0 del programma: dove la macchina viene azzerata sul pezzo.
+cam-orientation-note = L'utensile punta verso −Z e si solleva lungo +Z; X è il verso dell'asse X della macchina lungo il pezzo.
+cam-datum-note = L'origine pezzo che il programma seleziona sulla macchina. Automatico: G54.

@@ -182,6 +182,21 @@ pub struct PostSettings {
     /// Rotary axes: tool centre point control, feeds, tolerances.
     #[serde(default)]
     pub rotary: RotaryPost,
+    /// The program's first lines in place of the controller's ([`preamble`]); `None`: the
+    /// controller's.
+    #[serde(default)]
+    pub preamble: Option<Vec<String>>,
+    /// Its last lines in place of the controller's ([`postamble`]).
+    #[serde(default)]
+    pub postamble: Option<Vec<String>>,
+    /// Z moves are written (off for a beam machine whose head has no Z axis the program
+    /// drives).
+    #[serde(default = "yes")]
+    pub output_z: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl PostSettings {
@@ -212,6 +227,22 @@ impl PostSettings {
             comments: true,
             laser_mode: LaserMode::Dynamic,
             rotary: RotaryPost::for_dialect(d),
+            preamble: None,
+            postamble: None,
+            output_z: true,
+        }
+    }
+
+    /// The defaults for another controller or machine kind, keeping what is the person's
+    /// own whatever the controller: the unit, comments, their start and end lines, Z moves.
+    pub fn changed_to(&self, d: Dialect, kind: MachineKind) -> PostSettings {
+        PostSettings {
+            output_unit: self.output_unit,
+            comments: self.comments,
+            preamble: self.preamble.clone(),
+            postamble: self.postamble.clone(),
+            output_z: self.output_z,
+            ..PostSettings::for_dialect(d, kind)
         }
     }
 
@@ -461,6 +492,20 @@ impl<'a> Writer<'a> {
         self.number_next = false;
     }
 
+    /// A line of the person's own start or end of the program: as typed, a comment unnumbered.
+    fn own(&mut self, line: &str) {
+        let line = line.trim();
+        if line.starts_with('(') || line.starts_with(';') {
+            self.raw(line);
+        } else if !line.is_empty() {
+            self.block(line);
+        }
+        // (What it left the machine in is unknown: every word written again.)
+        self.at = [None; 3];
+        self.feed = None;
+        self.mode = None;
+    }
+
     fn comment(&mut self, text: &str) {
         if let Some(mut ax) = self.rot.take() {
             ax.flush(self);
@@ -648,6 +693,7 @@ pub fn post_on(
             )));
         }
     }
+    let beam = machine.kind.is_cutting();
     let mut w = Writer::new(s, d);
     if d.program_number() {
         w.raw("%");
@@ -692,31 +738,14 @@ pub fn post_on(
             w.comment(&format!("{code}: {}{at}{ops}", o.origin));
         }
     }
-    let unit = match s.output_unit {
-        Unit::Mm => "G21",
-        Unit::Inch => "G20",
-    };
-    let plane = if machine.kind.is_milling() {
-        " G17"
-    } else {
-        ""
-    };
-    match d {
-        Dialect::Grbl => w.block(&format!("G90 G94{plane} {unit}")),
-        // QtPlasmaC's own preamble (its path blending tolerance).
-        Dialect::LinuxCnc if qtplasmac(machine) => w.block(&format!(
-            "{unit} G40 G49 G64 P{} G80 G90 G92.1 G94 G97",
-            if s.output_unit == Unit::Inch {
-                "0.004"
-            } else {
-                "0.1"
-            }
-        )),
-        Dialect::LinuxCnc => w.block(&format!("G90 G94{plane} G40 G49 {unit} G64 P0.01")),
-        _ => w.block(&format!("G90 G94{plane} G40 G49 G80 {unit}")),
+    for line in s.preamble.clone().unwrap_or_else(|| preamble(machine, s)) {
+        w.own(&line);
     }
     if qtplasmac(machine) {
         w.comment("QtPlasmaC: torch heights and pierce delay from the material table");
+        w.no_z = true;
+    }
+    if beam && !s.output_z {
         w.no_z = true;
     }
     let chain = machine.kinematics();
@@ -748,7 +777,6 @@ pub fn post_on(
     let mut tilted: Option<Tilt> = None;
     let mut datum: Option<u32> = None;
     let mut coolant = Coolant::Off;
-    let beam = machine.kind.is_cutting();
     for op in &program.operations {
         if op.toolpath.is_empty() {
             continue;
@@ -942,25 +970,90 @@ pub fn post_on(
     if turned.is_some() {
         rotary::unturn(&mut w, &chain, d, s, turned.as_deref());
     }
-    if beam {
-        // The beam off if an operation left it on.
-        if w.beam_on {
-            w.block(if qtplasmac(machine) { "M5 $0" } else { "M5" });
+    // The beam off if an operation left it on.
+    if beam && w.beam_on {
+        w.block(if qtplasmac(machine) { "M5 $0" } else { "M5" });
+    }
+    match &s.postamble {
+        Some(lines) => {
+            for line in lines {
+                w.own(line);
+            }
         }
-    } else {
-        w.block("M5");
-        if coolant != Coolant::Off {
-            w.block("M9");
-        }
-        if s.force_retract_on_end {
-            retract_home(&mut w, d);
+        None => {
+            if !beam {
+                w.block("M5");
+                if coolant != Coolant::Off {
+                    w.block("M9");
+                }
+                if s.force_retract_on_end {
+                    retract_home(&mut w, d);
+                }
+            }
+            w.block(if d == Dialect::Grbl { "M2" } else { "M30" });
         }
     }
-    w.block(if d == Dialect::Grbl { "M2" } else { "M30" });
     if d.program_number() {
         w.raw("%");
     }
     Ok(w.out)
+}
+
+/// The lines a program for `machine` starts with unless it has its own
+/// ([`PostSettings::preamble`]): the modes it is written in.
+pub fn preamble(machine: &Machine, s: &PostSettings) -> Vec<String> {
+    let unit = match s.output_unit {
+        Unit::Mm => "G21",
+        Unit::Inch => "G20",
+    };
+    let plane = if machine.kind.is_milling() {
+        " G17"
+    } else {
+        ""
+    };
+    vec![match machine.dialect {
+        Dialect::Grbl => format!("G90 G94{plane} {unit}"),
+        // QtPlasmaC's own preamble (its path blending tolerance).
+        Dialect::LinuxCnc if qtplasmac(machine) => format!(
+            "{unit} G40 G49 G64 P{} G80 G90 G92.1 G94 G97",
+            if s.output_unit == Unit::Inch {
+                "0.004"
+            } else {
+                "0.1"
+            }
+        ),
+        Dialect::LinuxCnc => format!("G90 G94{plane} G40 G49 {unit} G64 P0.01"),
+        _ => format!("G90 G94{plane} G40 G49 G80 {unit}"),
+    }]
+}
+
+/// The lines a program for `machine` ends with unless it has its own
+/// ([`PostSettings::postamble`]); a mill's coolant goes off only where it was on.
+pub fn postamble(machine: &Machine, s: &PostSettings) -> Vec<String> {
+    let d = machine.dialect;
+    let mut out = Vec::new();
+    if machine.kind.is_milling() {
+        out.push("M5".to_string());
+        out.push("M9".to_string());
+        if s.force_retract_on_end {
+            out.extend(retract_lines(d, s).iter().map(|l| l.to_string()));
+        }
+    }
+    out.push(if d == Dialect::Grbl { "M2" } else { "M30" }.to_string());
+    out
+}
+
+/// The blocks that take Z to the machine's home.
+fn retract_lines(d: Dialect, s: &PostSettings) -> Vec<String> {
+    match d {
+        Dialect::Fanuc | Dialect::Haas => vec!["G91 G28 Z0.".into(), "G90".into()],
+        Dialect::LinuxCnc | Dialect::Mach3 => vec!["G53 G0 Z0".into()],
+        // GRBL's machine Z is negative down from home: just under it.
+        Dialect::Grbl => vec![format!(
+            "G53 G0 Z{}",
+            decimal(-1.0 / s.output_unit.mm(), s.decimals, s.decimal_point)
+        )],
+    }
 }
 
 /// Out of a tilted working plane: up clear, cancel it, the rotary axes back to zero (G69 leaves
@@ -990,17 +1083,8 @@ fn retract_home(w: &mut Writer, d: Dialect) {
     if w.home {
         return;
     }
-    match d {
-        Dialect::Fanuc | Dialect::Haas => w.block("G91 G28 Z0."),
-        Dialect::LinuxCnc | Dialect::Mach3 => w.block("G53 G0 Z0"),
-        // GRBL's machine Z is negative down from home: just under it.
-        Dialect::Grbl => {
-            let z = w.num(-1.0);
-            w.block(&format!("G53 G0 Z{z}"))
-        }
-    }
-    if matches!(d, Dialect::Fanuc | Dialect::Haas) {
-        w.block("G90");
+    for line in retract_lines(d, w.s) {
+        w.block(&line);
     }
     w.at[2] = None;
     w.mode = None;

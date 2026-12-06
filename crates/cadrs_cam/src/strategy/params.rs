@@ -636,6 +636,11 @@ pub struct Drive {
     /// Reverse the picked edges' direction.
     #[serde(default)]
     pub reverse: bool,
+    /// Where cuts start (beam cutting; the toolpath's coordinates): the contour nearest each
+    /// is entered at its point nearest it. A contour without one starts where the beam comes
+    /// from.
+    #[serde(default)]
+    pub entries: Vec<[f64; 2]>,
 }
 
 impl Drive {

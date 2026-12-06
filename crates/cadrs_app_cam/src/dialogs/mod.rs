@@ -141,6 +141,8 @@ pub enum Draft {
         is_new: bool,
         /// The type picked (the patterns offered).
         kind: Type,
+        /// A picked edge takes the whole loop it is part of.
+        loops: bool,
     },
     WorkPlane {
         setup: CamId,
@@ -292,8 +294,10 @@ fn versions(world: &World) -> Vec<(String, cadrs_core::history_log::VersionId)> 
 /// Opens a dialog on a draft (closing any other first).
 pub fn open(world: &mut World, draft: Draft) {
     close(world);
+    // A toolpath's drive list takes picks from the start (issue #539: nothing said it had to
+    // be clicked first).
     let picking = match &draft {
-        Draft::Job { job, .. } if job.bodies.is_empty() => None,
+        Draft::Toolpath { .. } => Some("drive".to_string()),
         _ => None,
     };
     world.insert_resource(CamDialog {
@@ -741,6 +745,7 @@ pub fn create_toolpath(world: &mut World) {
             op: Box::new(op),
             is_new: true,
             kind: t,
+            loops: kind.is_cutting(),
         },
     );
 }
@@ -828,6 +833,7 @@ pub fn edit_row(world: &mut World, row: CamRow) {
                     op: Box::new(o.clone()),
                     is_new: false,
                     kind: tp.params.pattern.type_of(),
+                    loops: kind.is_cutting(),
                 },
                 OpKind::WorkPlane(_) => Draft::WorkPlane {
                     setup: s.id,
@@ -1018,7 +1024,7 @@ fn is_button_key(k: &str) -> bool {
 }
 
 fn is_pick_key(k: &str) -> bool {
-    matches!(k, "bodies" | "workholdings" | "drive") || takes_one_pick(k)
+    matches!(k, "bodies" | "workholdings" | "drive" | "entries") || takes_one_pick(k)
 }
 
 /// The pick lists that hold one thing: a pick they can use ends the picking.

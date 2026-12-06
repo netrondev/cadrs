@@ -124,13 +124,22 @@ pub fn controller_fields(
         opts,
         current.unwrap_or(0),
     ));
-    f.push(Field::note(tr_with(
-        "cam-machine-kind-controller",
-        &[
-            ("kind", machine.kind.label()),
-            ("controller", machine.dialect.label()),
-        ],
-    )));
+    // What it does and what runs it are chosen apart (a plasma table on GRBL; issue #539);
+    // an assembly's machine is the kind its axes make it.
+    if kinematics {
+        f.push(Field::select(
+            "kind",
+            &tr("cam-machine-type"),
+            labels(&MachineKind::ALL, MachineKind::label),
+            index_of(&MachineKind::ALL, machine.kind),
+        ));
+    }
+    f.push(Field::select(
+        "dialect",
+        &tr("cam-controller"),
+        labels(&Dialect::ALL, Dialect::label),
+        index_of(&Dialect::ALL, machine.dialect),
+    ));
     if kinematics {
         f.push(Field::section(&tr("cam-machine")));
         f.push(Field::text(
@@ -162,15 +171,6 @@ pub fn controller_fields(
             &tr("cam-fastest-feed"),
             machine.max_feed,
             Unit::Feed,
-        ));
-    } else {
-        // An assembly's machine: its travel and rates are its axes'; the controller family is
-        // chosen here rather than by the catalogue machine alone.
-        f.push(Field::select(
-            "dialect",
-            &tr("cam-controller"),
-            labels(&Dialect::ALL, Dialect::label),
-            index_of(&Dialect::ALL, machine.dialect),
         ));
     }
     if machine.kind.is_milling() {
@@ -339,14 +339,79 @@ pub fn controller_fields(
             usize::from(s.laser_mode == LaserMode::Constant),
         ));
     }
+    if machine.kind.is_cutting() {
+        f.push(Field::check("z-moves", &tr("cam-output-z"), s.output_z));
+    }
     f.push(Field::check(
         "comments",
         &tr("cam-comments-in-program"),
         s.comments,
     ));
+    own_lines_fields(f, "start", "cam-own-start", s.preamble.as_deref());
+    own_lines_fields(f, "end", "cam-own-end", s.postamble.as_deref());
     if rotary {
         rotary_post_fields(f, machine);
     }
+}
+
+/// The program's own first or last lines (`key`: `start` or `end`): a field a line, and an
+/// empty one after them for the next; a line emptied goes.
+fn own_lines_fields(f: &mut Vec<Field>, key: &str, label: &str, lines: Option<&[String]>) {
+    f.push(Field::check(
+        &format!("own-{key}"),
+        &tr(label),
+        lines.is_some(),
+    ));
+    let Some(lines) = lines else {
+        return;
+    };
+    for (i, l) in lines.iter().enumerate() {
+        f.push(Field::text(&format!("{key}-{i}"), &(i + 1).to_string(), l));
+    }
+    f.push(Field::text(
+        &format!("{key}-{}", lines.len()),
+        &(lines.len() + 1).to_string(),
+        "",
+    ));
+    f.push(Field::note(tr(&format!("{label}-note"))));
+}
+
+/// A catalogue machine about to be another kind or on another controller is named for the
+/// new pair (its catalogue name says the old one); a machine the person named keeps its name.
+fn rename_changed(
+    machine: &mut Machine,
+    kind: MachineKind,
+    dialect: cadrs_core::cam::cadrs_cam::Dialect,
+) {
+    let listed = cadrs_core::cam::cadrs_cam::machine::catalog()
+        .iter()
+        .any(|m| m.title() == machine.title())
+        || machine.model == format!("{} — {}", machine.kind.label(), machine.dialect.label());
+    if listed && (kind, dialect) != (machine.kind, machine.dialect) {
+        machine.model = format!("{} — {}", kind.label(), dialect.label());
+    }
+}
+
+/// Takes a changed line of [`own_lines_fields`]; whether `key` was one.
+fn set_own_line(lines: &mut Option<Vec<String>>, prefix: &str, key: &str, v: &Value) -> bool {
+    let (Some(lines), Some(i), Value::Text(t)) = (
+        lines.as_mut(),
+        key.strip_prefix(prefix)
+            .and_then(|i| i.parse::<usize>().ok()),
+        v,
+    ) else {
+        return false;
+    };
+    let t = t.trim();
+    match (i < lines.len(), t.is_empty()) {
+        (true, true) => {
+            lines.remove(i);
+        }
+        (true, false) => lines[i] = t.to_string(),
+        (false, false) => lines.push(t.to_string()),
+        (false, true) => {}
+    }
+    true
 }
 
 /// The Machine dialog's group for a machine with rotary axes: how its program is written
@@ -430,11 +495,37 @@ pub fn set_controller(
     v: &Value,
 ) {
     use cadrs_core::cam::cadrs_cam::Dialect;
-    if let ("dialect", Value::Index(i)) = (key, v) {
-        machine.dialect = Dialect::ALL[(*i).min(Dialect::ALL.len() - 1)];
-        return;
+    use cadrs_core::cam::cadrs_cam::post;
+    match (key, v) {
+        ("dialect", Value::Index(i)) => {
+            let d = Dialect::ALL[(*i).min(Dialect::ALL.len() - 1)];
+            rename_changed(machine, machine.kind, d);
+            machine.change(machine.kind, d);
+            return;
+        }
+        ("kind", Value::Index(i)) => {
+            let kind = MachineKind::ALL[(*i).min(MachineKind::ALL.len() - 1)];
+            rename_changed(machine, kind, machine.dialect);
+            machine.change(kind, machine.dialect);
+            return;
+        }
+        // Its own lines start as the controller's, to edit from.
+        ("own-start", Value::Bool(b)) => {
+            machine.post.preamble = b.then(|| post::preamble(machine, &machine.post));
+            return;
+        }
+        ("own-end", Value::Bool(b)) => {
+            machine.post.postamble = b.then(|| post::postamble(machine, &machine.post));
+            return;
+        }
+        _ => {}
     }
     let s = &mut machine.post;
+    if set_own_line(&mut s.preamble, "start-", key, v)
+        || set_own_line(&mut s.postamble, "end-", key, v)
+    {
+        return;
+    }
     match (key, v) {
         ("by-kind", Value::Bool(b)) => *by_kind = *b,
         ("machine", Value::Index(i)) => {
@@ -504,6 +595,7 @@ pub fn set_controller(
             }
         }
         ("comments", Value::Bool(b)) => s.comments = *b,
+        ("z-moves", Value::Bool(b)) => s.output_z = *b,
         ("tcp", Value::Bool(b)) => s.rotary.tcp = *b,
         ("tcp-on", Value::Text(t)) => s.rotary.tcp_on = t.trim().to_string(),
         ("tcp-off", Value::Text(t)) => s.rotary.tcp_off = t.trim().to_string(),

@@ -1137,3 +1137,76 @@ fn between_operations_up_across_down() {
         }
     }
 }
+
+/// Issue #539: a plasma table on GRBL with its own start and end lines and no Z axis.
+#[test]
+fn grbl_plasma_with_its_own_start_and_end() {
+    let mut m = machine(MachineKind::Plasma, Dialect::Grbl);
+    let mut tool = Tool::new(ToolKind::Plasma, 1.5);
+    tool.beam.pierce_delay = 0.5;
+    let mut op = square_op(tool, true);
+    op.toolpath.steps.insert(1, Step::Rapid([0.0, 0.0, 3.8]));
+    op.toolpath.steps.insert(3, Step::Dwell(0.5));
+    let p = NcProgram {
+        name: "Bracket".into(),
+        number: 1,
+        offsets: Vec::new(),
+        operations: vec![op],
+    };
+    // As the controller has it: the defaults are what the program starts and ends with.
+    let nc = post(&p, &m, &m.post).unwrap();
+    let body: Vec<&str> = nc.lines().filter(|l| !l.starts_with('(')).collect();
+    assert_eq!(body[0], preamble(&m, &m.post)[0]);
+    assert_eq!(
+        body.last().copied(),
+        postamble(&m, &m.post).last().map(|l| &**l)
+    );
+    assert!(body.contains(&"M3") && body.contains(&"M5") && body.contains(&"G4 P0.5"));
+    assert!(body.iter().any(|l| l.contains('Z')), "{nc}");
+    // Its own: nothing of the controller's lines, and no Z.
+    m.post.preamble = Some(vec!["G21 G90".into(), "(homed by hand)".into()]);
+    m.post.postamble = Some(vec!["G0 X0 Y0".into(), "M2".into()]);
+    m.post.output_z = false;
+    let nc = post(&p, &m, &m.post).unwrap();
+    let lines: Vec<&str> = nc.lines().collect();
+    assert_eq!(lines[2..4], ["G21 G90", "(homed by hand)"], "{nc}");
+    assert_eq!(lines[lines.len() - 2..], ["G0 X0 Y0", "M2"], "{nc}");
+    assert!(!nc.contains("G94") && !nc.contains("M30"), "{nc}");
+    let body: Vec<&str> = lines.into_iter().filter(|l| !l.starts_with('(')).collect();
+    assert!(body.iter().all(|l| !l.contains('Z')), "{nc}");
+}
+
+/// A mill's default end is what [`postamble`] says (with the coolant it had on).
+#[test]
+fn the_default_lines_are_the_programs() {
+    for d in Dialect::ALL {
+        let mut m = machine(MachineKind::Mill, Dialect::Fanuc);
+        m.change(MachineKind::Mill, d);
+        let mut op = square_op(Tool::new(ToolKind::EndMill, 6.0), false);
+        op.coolant = Coolant::Flood;
+        let p = NcProgram {
+            name: "x".into(),
+            number: 1,
+            offsets: Vec::new(),
+            operations: vec![op],
+        };
+        let nc = post(&p, &m, &m.post).unwrap();
+        let strip = |l: &str| match l.split_once(' ') {
+            Some((n, rest)) if n.starts_with('N') => rest.to_string(),
+            _ => l.to_string(),
+        };
+        let body: Vec<String> = nc
+            .lines()
+            .filter(|l| !l.starts_with('(') && *l != "%" && !l.starts_with('O'))
+            .map(strip)
+            .collect();
+        assert_eq!(body[0], preamble(&m, &m.post)[0], "{d:?}");
+        let end = postamble(&m, &m.post);
+        assert_eq!(body[body.len() - end.len()..], end[..], "{d:?}\n{nc}");
+        // Given as its own, the program is the same.
+        let mut own = m.clone();
+        own.post.preamble = Some(preamble(&m, &m.post));
+        own.post.postamble = Some(end);
+        assert_eq!(post(&p, &own, &own.post).unwrap(), nc, "{d:?}");
+    }
+}

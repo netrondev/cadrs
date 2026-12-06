@@ -4816,3 +4816,20 @@ config-yes = 예
 config-no = 아니요
 node-view-configuration-open = 클릭하여 구성 패널 열기
 node-view-configuration-unchecked = { $name } 없음
+
+## The CAM Studio for a plasma table (issue 539): crates/cadrs_app/src/machine_form.rs, crates/cadrs_app_cam/src/dialogs
+cam-machine-type = 기계 유형
+cam-output-z = 프로그램에 Z 이동 출력
+cam-own-start = 사용자 프로그램 시작
+cam-own-start-note = 모든 프로그램은 컨트롤러의 기본 줄 대신 이 줄들로 시작합니다. 줄을 비우면 삭제됩니다.
+cam-own-end = 사용자 프로그램 끝
+cam-own-end-note = 모든 프로그램은 컨트롤러의 기본 줄(정지와 프로그램 끝 포함) 대신 이 줄들로 끝납니다. 줄을 비우면 삭제됩니다.
+cam-pick-loops = 루프 전체 선택
+cam-kerf-compensation = 커프 보정
+cam-entry-points = 진입점(꼭짓점, 또는 모서리의 중점)
+cam-entry-at = 진입점 ({ $x }, { $y })
+cam-my-machines = 내 기계
+cam-machine-saved-note = 작업은 여기서 설정한 이 기계를 문서에 보관합니다. 다른 문서에서 선택하려면 내 기계에 저장하십시오.
+cam-origin-note = 프로그램의 X0 Y0 Z0: 공작물에서 기계를 영점으로 맞추는 위치입니다.
+cam-orientation-note = 공구는 −Z를 향하고 +Z 방향으로 후퇴합니다. X는 공작물을 따라 놓인 기계 X축의 방향입니다.
+cam-datum-note = 프로그램이 기계에서 선택하는 공작물 오프셋. 자동: G54.

@@ -460,6 +460,10 @@ impl Draft {
 
     /// A changed field of the Toolpath draft.
     fn set_toolpath(&mut self, world: &mut World, key: &str, v: &Value, ctx_cam: &CamStudio) {
+        if let (Draft::Toolpath { loops, .. }, "loops", Value::Bool(b)) = (&mut *self, key, v) {
+            *loops = *b;
+            return;
+        }
         let Draft::Toolpath {
             op, kind, setup, ..
         } = self
@@ -567,6 +571,11 @@ impl Draft {
                 }
             },
             ("reverse", Value::Bool(b)) => p.drive.reverse = *b,
+            ("entries", Value::Remove(i)) => {
+                if *i < p.drive.entries.len() {
+                    p.drive.entries.remove(*i);
+                }
+            }
             ("side", Value::Index(i)) => p.side = Side::ALL[(*i).min(3)],
             ("comp", Value::Index(i)) => p.compensation = Compensation::ALL[(*i).min(1)],
             ("wall", Value::Number(n)) => p.wall_stock = *n,
@@ -834,7 +843,9 @@ impl Draft {
                 OpKind::WorkPlane(w) => face_z(w, ctx, pick),
                 _ => false,
             },
-            Draft::Toolpath { op, kind, .. } => {
+            Draft::Toolpath {
+                op, kind, loops, ..
+            } => {
                 use cadrs_core::cam::cadrs_cam::strategy::{AxisMode, ToolAxis};
                 let OpKind::Toolpath(tp) = &mut op.kind else {
                     return false;
@@ -874,6 +885,28 @@ impl Draft {
                         }
                         return true;
                     }
+                    // Where a cut starts: a vertex, or an edge's middle, in the operation's
+                    // frame.
+                    "entries" => {
+                        let (Some(q), Some(fr)) = (
+                            picked_point(ctx, pick).or_else(|| edge_middle(ctx, pick)),
+                            frame,
+                        ) else {
+                            return false;
+                        };
+                        let q = fr.to_local(q);
+                        let e = &mut tp.params.drive.entries;
+                        match e
+                            .iter()
+                            .position(|h| (h[0] - q[0]).hypot(h[1] - q[1]) < 1e-3)
+                        {
+                            Some(i) => {
+                                e.remove(i);
+                            }
+                            None => e.push([q[0], q[1]]),
+                        }
+                        return true;
+                    }
                     _ => {}
                 }
                 let d = &mut tp.params.drive;
@@ -884,6 +917,23 @@ impl Draft {
                     None => v.push(k),
                 };
                 match (kind, pick) {
+                    // With whole loops: the loop goes as the picked edge does.
+                    (Type::Edges, Pick::Edge(part, name)) if *loops => {
+                        let z = frame.map(|f| f.z);
+                        let all: Vec<String> = edge_loop(ctx, part, &name, z)
+                            .iter()
+                            .map(|n| geometry::edge_key(part, n))
+                            .collect();
+                        if d.edges.contains(&geometry::edge_key(part, &name)) {
+                            d.edges.retain(|k| !all.contains(k));
+                        } else {
+                            for k in all {
+                                if !d.edges.contains(&k) {
+                                    d.edges.push(k);
+                                }
+                            }
+                        }
+                    }
                     (Type::Edges, Pick::Edge(part, name)) => {
                         toggle(&mut d.edges, geometry::edge_key(part, &name))
                     }
@@ -1075,7 +1125,7 @@ impl Draft {
                 ..none
             },
             // A vertex (they are picked with the edges).
-            (_, "axis-point") => cadrs_app::parts::PickFilter {
+            (_, "axis-point" | "entries") => cadrs_app::parts::PickFilter {
                 edges: true,
                 ..none
             },

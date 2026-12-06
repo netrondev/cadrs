@@ -3,7 +3,7 @@
 //!
 //! The catalogue ([`catalog`]) is generic machines grouped by kind and controller (a 3-axis
 //! mill on Fanuc, LinuxCNC or Haas-style controls, a GRBL router, a GRBL diode or CO₂ laser, a
-//! LinuxCNC/QtPlasmaC or Mach3 plasma table, a waterjet). A job copies its machine, so editing
+//! LinuxCNC/QtPlasmaC, Mach3 or GRBL plasma table, a waterjet). A job copies its machine, so editing
 //! the job's travel or post settings never changes the catalogue.
 
 use serde::{Deserialize, Serialize};
@@ -195,6 +195,25 @@ impl Machine {
             Some(c) => c.rotaries().len(),
             None => self.indexing.map_or(0, |_| 2),
         }
+    }
+
+    /// Makes it a machine of another kind or controller: the post settings become that
+    /// pair's, and what only a mill has goes with the mill.
+    pub fn change(&mut self, kind: MachineKind, dialect: Dialect) {
+        if kind != self.kind {
+            self.max_spindle = match kind {
+                k if k.is_milling() => 10_000.0,
+                MachineKind::Laser => 1_000.0,
+                _ => 1.0,
+            };
+        }
+        if !kind.is_milling() {
+            self.tool_changer = false;
+            self.indexing = None;
+        }
+        self.post = self.post.changed_to(dialect, kind);
+        self.kind = kind;
+        self.dialect = dialect;
     }
 
     /// "Generic 3-axis mill — Fanuc".
@@ -400,6 +419,16 @@ pub fn catalog() -> Vec<Machine> {
             [1_220.0, 2_440.0, 100.0],
             15_000.0,
             10_000.0,
+            1.0,
+            false,
+        ),
+        Machine::new(
+            "Plasma table — GRBL",
+            Plasma,
+            Grbl,
+            [1_220.0, 1_220.0, 100.0],
+            10_000.0,
+            8_000.0,
             1.0,
             false,
         ),
