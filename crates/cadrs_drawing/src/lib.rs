@@ -25,6 +25,9 @@
 //! part differs ([`Drawing::out_of_date`]); "Update from this workspace" (Ctrl+Q) replaces the
 //! snapshot and refreshes the views' annotations in one [`DrawingOp::Update`] (see [`update`]).
 
+// A reference carries persistent names, and boxing one would cost the references their `Copy`.
+#![allow(clippy::large_enum_variant)]
+
 pub mod annotation;
 pub mod annotation_more;
 pub mod assembly;

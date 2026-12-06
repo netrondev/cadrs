@@ -234,8 +234,9 @@ their angle. **Radial dimension** also starts with <kbd>Shift</kbd>+<kbd>R</kbd>
 
 With a dimension tool on, the geometry under the pointer shows its snap points in orange: the
 ends and middles of lines, the ends and centres of arcs and the centres of circles. A click near
-one picks that point; a click elsewhere on the edge picks the edge. All the picks of one
-dimension are in one view.
+one picks that point; a click elsewhere on the edge picks the edge. A
+[virtual sharp](#virtual-sharp)'s mark is a snap point too. All the picks of one dimension are
+in one view.
 
 Once the picks make a dimension, it follows the pointer in orange and a click places it. A
 line's length is placed by clicking away from the view's geometry, since a click on a second
@@ -452,6 +453,10 @@ such as the corner a fillet or a chamfer took away.
 - Click the two straight edges, both in the same view.
 - The mark is added with the second click, and the tool stays on for the next pair.
 - Press <kbd>Esc</kbd> to drop a first pick, and again to end the tool.
+
+The mark is a point to measure to: with a dimension tool on, click it as one of the picks, or
+drag a dimension's attachment grip onto it. Centerlines and a note's leader take it as well.
+What is attached there keeps to the two edges, also after the mark itself is deleted.
 
 ## Line
 

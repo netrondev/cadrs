@@ -218,6 +218,11 @@ pointer; click to place it. What it measures depends on the picks:
 - a point and a construction line, placed across the line: a diameter (twice the distance), as a
   revolve about that line will have.
 
+A **Sketch fillet** or **Sketch chamfer** keeps the corner it took away as a small hollow point,
+the virtual sharp, where the two lines would still meet: pick it as a point to dimension to the
+corner. For two lines that never met, place a **Point** and make it **Coincident** with each
+line.
+
 Once placed, the value box opens: type the value and press <kbd>Enter</kbd>, and the geometry
 moves to match. <kbd>Esc</kbd> keeps the measured value. Double-click a dimension's value to edit
 it later, drag the value to move its label, or select it and press <kbd>Delete</kbd>.

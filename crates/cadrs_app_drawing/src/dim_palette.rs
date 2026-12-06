@@ -613,7 +613,7 @@ fn model_faces(d: &cadrs_drawing::annotation::Dimension) -> Vec<cadrs_kernel::na
     use cadrs_drawing::annotation::DimKind;
     let edges: Vec<&cadrs_drawing::annotation::EdgeRef> = match &d.kind {
         DimKind::Diameter(e) | DimKind::Radius(e) => vec![e],
-        DimKind::Distance { a, b, .. } => vec![a.edge(), b.edge()],
+        DimKind::Distance { a, b, .. } => [a.edges(), b.edges()].concat(),
         DimKind::Angle { a, b } => vec![a, b],
     };
     let mut out = Vec::new();

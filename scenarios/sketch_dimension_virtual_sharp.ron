@@ -1,0 +1,36 @@
+// #571: in a sketch the Dimension tool attaches to a virtual sharp, the hollow point a sketch
+// fillet keeps where its two lines would meet. A 90 × 50 rectangle with its top-right corner
+// filleted (R8); Dimension, the hollow point at the old corner and the origin, placed above: the
+// corner's distance from the origin (01), which typing 30 then drives, the right side with it.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Click(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Click(ui("feature-top")),
+        Key("N"),
+        Key("G"),
+        ClickWorld(-45, -25),
+        ClickWorld(45, 25),
+        Key("Escape"),
+        Key("Shift+F"),
+        ClickWorld(45, 25),
+        Type("8"),
+        Key("Enter"),
+        Key("Escape"),
+        ExpectValue("sketch-dimensions", 1),
+        Key("D"),
+        ClickWorld(45, 25),
+        ClickWorld(0, 0),
+        MoveWorld(20, 40),
+        Wait(3),
+        Screenshot("01-dimension-to-the-virtual-sharp"),
+        ClickWorld(20, 40),
+        Type("30"),
+        Key("Enter"),
+        Key("Escape"),
+        ExpectValue("sketch-dimensions", 2),
+        ExpectValue("sketch-max-x", 30),
+    ],
+)

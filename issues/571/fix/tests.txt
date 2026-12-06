@@ -1,0 +1,9 @@
+Before (main): a click on a virtual sharp's mark with the Dimension tool picks nothing, so
+`drawing_dimension_virtual_sharp` ends with no dimension to measure.
+
+After:
+test tests::a_dimension_ends_on_a_virtual_sharp ... ok          (cadrs_drawing)
+test scenario_drawing_dimension_virtual_sharp ... ok            (drawing-dimension 1 = 63.5)
+test scenario_sketch_dimension_virtual_sharp ... ok             (sketch-max-x = 30)
+The other Drawing scenarios (course_drw_*) pass unchanged.
+No screenshots: the session that made this has no GPU.

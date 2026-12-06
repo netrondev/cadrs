@@ -354,7 +354,8 @@ fn drawn_edges(v: &View, g: &ViewGeometry) -> Vec<usize> {
 
 /// The geometry under the sheet point `p` in `v` that `accept` takes: the nearest snap point
 /// within `snap_tol` (sheet mm), else the nearest drawn edge within `tol`. (A hole's circle next
-/// to a nearer line is still found by a tool that only takes circles.)
+/// to a nearer line is still found by a tool that only takes circles.) The view's virtual sharp
+/// marks are snap points too.
 pub(crate) fn hover_in(
     v: &View,
     g: &ViewGeometry,
@@ -403,6 +404,34 @@ pub(crate) fn hover_in(
             ));
         }
     }
+    for a in &v.annotations {
+        let AnnotationKind::VirtualSharp { a, b } = &a.kind else {
+            continue;
+        };
+        if ann::ref_dangles(v, g, a) || ann::ref_dangles(v, g, b) {
+            continue;
+        }
+        let sharp = PointRef {
+            edge: *a,
+            of: PointOf::Sharp(*b),
+            hint: [0.0, 0.0],
+        };
+        let Some((at, _)) = ann::resolve_point(v, g, &sharp) else {
+            continue;
+        };
+        let ds = (at[0] - local[0]).hypot(at[1] - local[1]) * k;
+        if ds <= snap_tol {
+            snaps.push((
+                ds,
+                Hover {
+                    view: v.id,
+                    edge: *a,
+                    shape: Shape::Point(at),
+                    snap: Some((sharp.of, at)),
+                },
+            ));
+        }
+    }
     snaps.sort_by(|a, b| a.0.total_cmp(&b.0));
     edges.sort_by(|a, b| a.0.total_cmp(&b.0));
     snaps
@@ -430,6 +459,17 @@ fn tool_accepts(
             hint: [0.0, 0.0],
         }))
     };
+    // A virtual sharp is a point, whatever its first edge is: only tools that take points take it.
+    if matches!(h.snap, Some((PointOf::Sharp(_), _))) {
+        return match tool {
+            AnnTool::Dimension(DimTool::Baseline | DimTool::Ordinate)
+            | AnnTool::Note
+            | AnnTool::AddLeader(_) => Some(pick),
+            AnnTool::Dimension(t) => ann::accepts(t, v, g, picks, &pick).then_some(pick),
+            AnnTool::Centerline(m) if m != CenterlineMode::LineToLine => Some(pick),
+            _ => None,
+        };
+    }
     match tool {
         AnnTool::None
         | AnnTool::Table
@@ -1959,15 +1999,17 @@ fn rebuild_scene(
         else {
             continue;
         };
-        let shape = ann::resolve(v, &**g, p.edge()).shape;
-        strokes.push((
-            shape
-                .polyline()
-                .iter()
-                .map(|q| v2(&v.to_sheet(*q)))
-                .collect(),
-            orange(),
-        ));
+        for e in p.edges() {
+            strokes.push((
+                ann::resolve(v, &**g, e)
+                    .shape
+                    .polyline()
+                    .iter()
+                    .map(|q| v2(&v.to_sheet(*q)))
+                    .collect(),
+                orange(),
+            ));
+        }
         if let Pick::Point(pr) = p
             && let Some((at, _)) = ann::resolve_point(v, &**g, pr)
         {

@@ -16,7 +16,8 @@
 
 use crate::annotation::{
     Annotation, AnnotationKind, CenterlineKind, CircleCenterline, DimKind, EdgeRef, ModelData,
-    Pick, PointRef, Shape, ViewModel, hole_of, is_dangling, measure, resolve, resolve_point,
+    Pick, PointOf, PointRef, Shape, ViewModel, hole_of, is_dangling, measure, resolve,
+    resolve_point,
 };
 
 type P2 = [f64; 2];
@@ -90,7 +91,7 @@ fn slot_anchor(view: &View, m: &dyn ViewModel, s: &Slot) -> Option<P2> {
             r.found.then(|| anchor_of(&r.shape))
         }
         Slot::Point(p) => {
-            if !resolve(view, m, &p.edge).found {
+            if !p.edges().all(|e| resolve(view, m, e).found) {
                 return None;
             }
             resolve_point(view, m, p).map(|(at, _)| at)
@@ -111,9 +112,15 @@ fn take_from(view: &View, m: &dyn ViewModel, s: &mut Slot) {
             if let Some((at, _)) = resolve_point(view, m, p) {
                 p.hint = at;
             }
-            let r = resolve(view, m, &p.edge);
-            if r.found {
-                p.edge.shape = r.shape;
+            let other = match &mut p.of {
+                PointOf::Sharp(b) => Some(b),
+                _ => None,
+            };
+            for e in std::iter::once(&mut p.edge).chain(other) {
+                let r = resolve(view, m, e);
+                if r.found {
+                    e.shape = r.shape;
+                }
             }
         }
     }

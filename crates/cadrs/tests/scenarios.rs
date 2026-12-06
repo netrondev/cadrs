@@ -1153,6 +1153,18 @@ fn scenario_course_drw_dimension_palette() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_drawing_dimension_virtual_sharp() {
+    run_scenario("drawing_dimension_virtual_sharp");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_dimension_virtual_sharp() {
+    run_scenario("sketch_dimension_virtual_sharp");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_drw_notes() {
     run_scenario("course_drw_notes");
 }

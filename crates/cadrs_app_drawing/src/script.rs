@@ -1,6 +1,6 @@
 //! The Drawing tab's scenario steps and queries (`cadrs_app::areas`): the flat pattern
 //! drawings' `flat-drawing …` steps ([`crate::flat_views::script`]), the section views'
-//! `section-…` and detail views' `detail-…` queries, and `cut-list-rows`.
+//! `section-…` and detail views' `detail-…` queries, `cut-list-rows` and `drawing-dimension`.
 
 use bevy::prelude::*;
 use cadrs_app::ActiveDocument;
@@ -50,6 +50,11 @@ pub fn probe(world: &mut World, what: &str, part: Option<&str>) -> Option<Result
                 .sum()
         }));
     }
+    // `drawing-dimension 2`: what the drawing's second dimension measures (mm or degrees),
+    // counting through its sheets' views in order.
+    if what == "drawing-dimension" {
+        return Some(dimension(world, part));
+    }
     let field = what.strip_prefix("section-")?;
     let query = match part {
         Some(p) => format!("{what} {p}"),
@@ -66,6 +71,32 @@ fn drawing(world: &World) -> Result<&cadrs_drawing::Drawing, String> {
         .active_element()
         .and_then(|e| e.drawing_data())
         .ok_or_else(|| "no Drawing is shown".into())
+}
+
+fn dimension(world: &World, part: Option<&str>) -> Result<f64, String> {
+    use cadrs_drawing::annotation::{AnnotationKind, measure};
+    let n: usize = part
+        .and_then(|p| p.parse().ok())
+        .filter(|n| *n > 0)
+        .ok_or("which dimension? `drawing-dimension 1`")?;
+    let (view, dim) = drawing(world)?
+        .sheets
+        .iter()
+        .flat_map(|s| &s.views)
+        .flat_map(|v| v.annotations.iter().map(move |a| (v, a)))
+        .filter_map(|(v, a)| match &a.kind {
+            AnnotationKind::Dimension(d) => Some((v, d)),
+            _ => None,
+        })
+        .nth(n - 1)
+        .ok_or_else(|| format!("the drawing has no dimension {n}"))?;
+    let g = world
+        .get_resource::<crate::views::ViewCache>()
+        .and_then(|c| c.geometry(view))
+        .ok_or("the dimension's view isn't drawn yet")?;
+    measure(view, &*g, dim)
+        .map(|m| m.value)
+        .ok_or_else(|| "the dimension measures nothing".into())
 }
 
 /// A detail view's circle, by its letter (#489): `detail-cx B`, `detail-cy B` (its centre in

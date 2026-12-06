@@ -180,8 +180,10 @@ impl Plugin for ScriptPlugin {
 ///   points of the sketch being edited (a circle's point is its centre);
 /// - `volume` (mm³), `area` (mm²): of all its parts together, or of one: `volume Part 1`;
 /// - `cx`, `cy`, `cz` (mm): the centre of mass of all its parts, or of one: `cz Part 1`;
-/// - `sketch-curves`, `sketch-circles`, `sketch-patterns`, `sketch-constraints`: how many
-///   curves, circles, sketch patterns (#346) and constraints the sketch being edited has;
+/// - `sketch-curves`, `sketch-circles`, `sketch-patterns`, `sketch-constraints`,
+///   `sketch-dimensions`: how many curves, circles, sketch patterns (#346), constraints and
+///   dimensions the sketch being edited has;
+/// - `drawing-dimension 1`: what the shown Drawing's first dimension measures;
 /// - `section-ax A` and the like: a drawing section's cutting line (the Drawing tab's,
 ///   `cadrs_app_drawing`);
 /// - `sheet-scale`, `views-at-scale 1:3`: a drawing's first sheet's scale as a factor, and how
@@ -393,7 +395,9 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         }
         .ok_or_else(|| "the sketch has no points".into());
     }
-    if let "sketch-curves" | "sketch-circles" | "sketch-patterns" | "sketch-constraints" = what {
+    if let "sketch-curves" | "sketch-circles" | "sketch-patterns" | "sketch-constraints"
+    | "sketch-dimensions" = what
+    {
         let s = crate::sketch_tools::session_sketch(
             world.get_resource::<SketchSession>(),
             world.get_resource::<ActiveDocument>(),
@@ -402,6 +406,7 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         return Ok(match what {
             "sketch-curves" => s.curves.len(),
             "sketch-constraints" => s.constraints.len(),
+            "sketch-dimensions" => s.dimensions.len(),
             "sketch-circles" => s
                 .curves
                 .values()

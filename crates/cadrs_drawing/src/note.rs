@@ -198,11 +198,10 @@ pub type ViewLookup<'a> = dyn Fn(ViewId) -> Option<(&'a View, &'a dyn ViewModel)
 
 /// Whether leader `l`'s end no longer resolves in its view's model `m` (P3C.6).
 pub fn leader_dangles(v: &View, m: &dyn ViewModel, l: &Leader) -> bool {
-    let r = match &l.end {
-        LeaderEnd::Point(p) => &p.edge,
-        LeaderEnd::Edge { edge, .. } => edge,
-    };
-    crate::annotation::ref_dangles(v, m, r)
+    match &l.end {
+        LeaderEnd::Point(p) => p.edges().any(|e| crate::annotation::ref_dangles(v, m, e)),
+        LeaderEnd::Edge { edge, .. } => crate::annotation::ref_dangles(v, m, edge),
+    }
 }
 
 /// Where a leader ends now (sheet mm), or `None` when its view is gone. A dangling leader keeps

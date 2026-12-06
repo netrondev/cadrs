@@ -605,7 +605,7 @@ impl EdgeRef {
 }
 
 /// Which point of an edge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum PointOf {
     /// A circle's or arc's centre.
     Center,
@@ -613,6 +613,8 @@ pub enum PointOf {
     Mid,
     /// The end nearest the hint.
     End,
+    /// The virtual sharp: where the edge and this one, both straight, would meet.
+    Sharp(EdgeRef),
 }
 
 /// A point of an edge.
@@ -622,6 +624,17 @@ pub struct PointRef {
     pub of: PointOf,
     /// Where it was when picked (view 2D): picks the end.
     pub hint: P2,
+}
+
+impl PointRef {
+    /// The edges the point is on: its own, and a virtual sharp's other one.
+    pub fn edges(&self) -> impl Iterator<Item = &EdgeRef> {
+        let other = match &self.of {
+            PointOf::Sharp(b) => Some(b),
+            _ => None,
+        };
+        std::iter::once(&self.edge).chain(other)
+    }
 }
 
 /// What a tool picked: a point, or a whole edge.
@@ -636,6 +649,14 @@ impl Pick {
         match self {
             Pick::Point(p) => &p.edge,
             Pick::Edge(e) => e,
+        }
+    }
+
+    /// Every edge the pick refers to (a virtual sharp has two).
+    pub fn edges(&self) -> Vec<&EdgeRef> {
+        match self {
+            Pick::Point(p) => p.edges().collect(),
+            Pick::Edge(e) => vec![e],
         }
     }
 }
@@ -694,6 +715,17 @@ pub fn resolve(view: &View, m: &dyn ViewModel, r: &EdgeRef) -> Resolved {
 /// A point reference's current position (view 2D).
 pub fn resolve_point(view: &View, m: &dyn ViewModel, p: &PointRef) -> Option<(P2, bool)> {
     let r = resolve(view, m, &p.edge);
+    if let PointOf::Sharp(b) = &p.of {
+        let rb = resolve(view, m, b);
+        // With either edge gone the sharp stays where it last was, whatever the other does.
+        let (sa, sb) = if r.found && rb.found {
+            (r.shape, rb.shape)
+        } else {
+            (p.edge.shape, b.shape)
+        };
+        let at = intersect(sa.line()?, sb.line()?)?;
+        return Some((at, r.from_model && rb.from_model));
+    }
     let at = match (p.of, r.shape) {
         (PointOf::Center, Shape::Circle { center, .. }) => center,
         (PointOf::Mid, Shape::Line { a, b }) => lerp(a, b, 0.5),
@@ -1771,8 +1803,9 @@ pub fn annotation_graphics(
             g.grips.push((e1, GripKind::End(1)));
             match &cl.kind {
                 CenterlineKind::Points { a, b } => {
-                    attach(&mut g, &a.edge);
-                    attach(&mut g, &b.edge);
+                    for e in a.edges().chain(b.edges()) {
+                        attach(&mut g, e);
+                    }
                 }
                 CenterlineKind::Lines { a, b } => {
                     attach(&mut g, a);
@@ -1873,8 +1906,9 @@ pub fn annotation_graphics(
                         seg(l.seg1),
                         seg(l.seg2),
                     );
-                    attach(&mut g, a.edge());
-                    attach(&mut g, b.edge());
+                    for e in [a.edges(), b.edges()].concat() {
+                        attach(&mut g, e);
+                    }
                 }
                 DimKind::Angle { a, b } => {
                     let AngleRays {
@@ -1963,27 +1997,29 @@ pub fn edge_refs(a: &AnnotationKind) -> Vec<&EdgeRef> {
     match a {
         AnnotationKind::Centermark(e) => vec![e],
         AnnotationKind::Centerline(cl) => match &cl.kind {
-            CenterlineKind::Points { a, b } => vec![&a.edge, &b.edge],
+            CenterlineKind::Points { a, b } => a.edges().chain(b.edges()).collect(),
             CenterlineKind::Lines { a, b } => vec![a, b],
         },
         AnnotationKind::CircleCenterline(CircleCenterline::ThreePoints(p)) => {
-            p.iter().map(|p| &p.edge).collect()
+            p.iter().flat_map(|p| p.edges()).collect()
         }
         AnnotationKind::CircleCenterline(CircleCenterline::CenterPoint { center, on }) => {
-            vec![&center.edge, &on.edge]
+            center.edges().chain(on.edges()).collect()
         }
         AnnotationKind::VirtualSharp { a, b } => vec![a, b],
         AnnotationKind::Dimension(d) => match &d.kind {
             DimKind::Diameter(e) | DimKind::Radius(e) => vec![e],
-            DimKind::Distance { a, b, .. } => vec![a.edge(), b.edge()],
+            DimKind::Distance { a, b, .. } => [a.edges(), b.edges()].concat(),
             DimKind::Angle { a, b } => vec![a, b],
         },
         AnnotationKind::HoleCallout(hc) => vec![&hc.edge],
-        AnnotationKind::Baseline(b) => std::iter::once(b.base.edge())
-            .chain(b.targets.iter().map(|t| t.edge()))
+        AnnotationKind::Baseline(b) => std::iter::once(&b.base)
+            .chain(&b.targets)
+            .flat_map(|t| t.edges())
             .collect(),
-        AnnotationKind::Ordinate(o) => std::iter::once(&o.origin.edge)
-            .chain(o.points.iter().map(|p| &p.edge))
+        AnnotationKind::Ordinate(o) => std::iter::once(&o.origin)
+            .chain(&o.points)
+            .flat_map(|p| p.edges())
             .collect(),
         AnnotationKind::ChamferDim(c) => vec![&c.edge],
         AnnotationKind::ArcLength(a) => vec![&a.edge],
@@ -2631,6 +2667,58 @@ mod tests {
 
     fn r(m: &ModelData, i: usize) -> EdgeRef {
         EdgeRef::of(&m.projection.edges[i])
+    }
+
+    /// #571: a dimension's end can be a virtual sharp, the point where two straight edges
+    /// would meet; it follows either edge and dangles when either is gone.
+    #[test]
+    fn a_dimension_ends_on_a_virtual_sharp() {
+        let mut m = model();
+        let v = front(Scale::new(1, 2));
+        // The bottom (z = 0) and the right side (x = 40) meet at (40, 0).
+        let sharp = PointRef {
+            edge: r(&m, 0),
+            of: PointOf::Sharp(r(&m, 1)),
+            hint: [0.0, 0.0],
+        };
+        assert_eq!(resolve_point(&v, &m, &sharp), Some(([40.0, 0.0], true)));
+        let centre = Pick::Point(PointRef {
+            edge: r(&m, 4),
+            of: PointOf::Center,
+            hint: [20.0, 15.0],
+        });
+        let picks = [Pick::Point(sharp), centre];
+        assert!(accepts(DimTool::Smart, &v, &m, &[], &picks[0]));
+        assert!(accepts(DimTool::PointToPoint, &v, &m, &[], &picks[0]));
+        assert!(!accepts(DimTool::LineToLine, &v, &m, &[], &picks[0]));
+        let d = propose(DimTool::Smart, &v, &m, &picks, [30.0, -10.0]).unwrap();
+        assert_eq!(measure(&v, &m, &d).unwrap().value, 20.0);
+        let a = Annotation::new(AnnotationKind::Dimension(d.clone()));
+        assert_eq!(edge_refs(&a.kind).len(), 3);
+        assert!(!is_dangling(&v, &m, &a));
+        // The right side moves out to x = 50: the sharp goes with it.
+        m.edges.insert(
+            edge_name(2),
+            ModelEdge::Line {
+                a: [50.0, -5.0, 0.0],
+                b: [50.0, -5.0, 30.0],
+            },
+        );
+        assert_eq!(measure(&v, &m, &d).unwrap().value, 30.0);
+        // Without the right side there is no sharp.
+        m.edges.remove(&edge_name(2));
+        m.projection.edges.remove(1);
+        assert!(is_dangling(&v, &m, &a));
+        // And the dangling end stays put when the bottom then moves.
+        m.edges.insert(
+            edge_name(1),
+            ModelEdge::Line {
+                a: [0.0, -5.0, 9.0],
+                b: [40.0, -5.0, 9.0],
+            },
+        );
+        let at = resolve_point(&v, &m, &sharp).unwrap().0;
+        assert!(dist(at, [40.01, 0.01]) < 1e-9);
     }
 
     #[test]

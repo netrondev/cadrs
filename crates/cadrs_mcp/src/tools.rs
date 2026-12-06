@@ -614,8 +614,9 @@ pub struct AddAnnotation {
     /// The annotation as the drawing file stores it, e.g. {"Dimension": {"kind": {"Distance":
     /// {"a": <pick>, "b": <pick>, "orient": "Horizontal"}}, "text": [x, y]}} or {"Dimension":
     /// {"kind": {"Diameter": <edge ref>}, "text": [x, y]}}. A pick is {"Edge": <edge ref>} or
-    /// {"Point": {"edge": <edge ref>, "of": "End" | "Mid" | "Center", "hint": [x, y]}} (the end
-    /// nearest the hint); an edge ref is the "ref" that list_edges gives. Positions are view 2D
+    /// {"Point": {"edge": <edge ref>, "of": "End" | "Mid" | "Center" | {"Sharp": <edge
+    /// ref>}, "hint": [x, y]}} (the end nearest the hint; Sharp is where the two straight edges
+    /// would meet); an edge ref is the "ref" that list_edges gives. Positions are view 2D
     /// in model mm (x right, y up from the model origin), before the view's scale. Orient:
     /// "Horizontal", "Vertical" or "Aligned". Also {"Centermark": <edge ref>}, {"HoleCallout":
     /// {"edge": <edge ref>, "text": [x, y], "prefix": "4x"}}, {"CircleCenterline": {"ThreePoints":

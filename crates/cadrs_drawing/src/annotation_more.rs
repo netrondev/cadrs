@@ -758,9 +758,11 @@ pub fn ordinate_graphics(
             g.grips.push((c, GripKind::Text));
         }
     }
-    attach(&mut g, view, m, &o.origin.edge);
-    for p in &o.points {
-        attach(&mut g, view, m, &p.edge);
+    for e in std::iter::once(&o.origin)
+        .chain(&o.points)
+        .flat_map(|p| p.edges())
+    {
+        attach(&mut g, view, m, e);
     }
     Some(g)
 }
