@@ -1341,6 +1341,8 @@ sketch-missing-face = Fehlende Fläche
 sketch-select-plane = Skizzenebene auswählen
 sketch-plane = Skizzenebene
 sketch-implicit-mate-connector = Impliziter Konnektor
+# A toast: the connector clicked for the sketch plane comes after the sketch.
+sketch-connector-below = Wählen Sie einen Konnektor oberhalb der Skizze in der Feature-Liste.
 sketch-disable-imprinting = Aufprägen deaktivieren
 sketch-show-constraints = Abhängigkeiten anzeigen
 sketch-show-expressions = Ausdrücke anzeigen

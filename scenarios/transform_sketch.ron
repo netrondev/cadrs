@@ -1,0 +1,54 @@
+// Issue #616: the Transform feature takes sketches. A 60 × 40 rectangle sketched on Top; the
+// toolbar's Transform, "Sketch 1" clicked in the feature list for Parts to transform, Translate
+// by XYZ with Z 30 mm.
+// 01 the dialog: "Sketch 1" in Parts to transform, the sketch drawn 30 mm up.
+// 02 accepted: "Transform 1" in the list; the sketch where it was drawn is hidden, as a used one.
+// 03 the moved sketch's region extruded 10 mm: a 24000 mm³ block from z 30 to 40.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("sketch top rect 0 0 60 40"),
+        Key("P"),
+        Key("Numpad0"),
+        Key("F"),
+        Click(ui("transform")),
+        WaitFor("transform-dialog"),
+        Click(ui("feature-sketch-1")),
+        Click(ui("transform-type")),
+        Click(ui("transform-type-option-2")),
+        Click(ui("transform-z-field")),
+        Key("Ctrl+A"),
+        Type("30"),
+        Key("Tab"),
+        Wait(10),
+        ExpectText("transform-parts-field", "Sketch 1"),
+        ExpectValue("errors", 0.0),
+        Screenshot("01-transform-dialog-sketch"),
+        // The moved copy clicked in the view is Sketch 1: it leaves the field; its row puts it
+        // back.
+        Click(xyz(30, 0, 30)),
+        Wait(10),
+        ExpectText("transform-parts-field", "Parts to transform"),
+        Click(ui("feature-sketch-1")),
+        Wait(10),
+        ExpectText("transform-parts-field", "Sketch 1"),
+        ExpectValue("errors", 0.0),
+        Click(ui("transform-dialog-accept")),
+        WaitFor("feature-transform-1"),
+        Wait(10),
+        Screenshot("02-accepted-sketch-moved"),
+        Key("Shift+E"),
+        WaitFor("extrude-dialog"),
+        Click(xyz(30, 20, 30)),
+        Click(ui("extrude-depth-field")),
+        Key("Ctrl+A"),
+        Type("10"),
+        Key("Enter"),
+        Wait(20),
+        ExpectValue("parts", 1.0),
+        ExpectNear("volume Part 1", 24000.0, 0.01),
+        ExpectNear("cz Part 1", 35.0, 0.001),
+        Screenshot("03-moved-sketch-extruded"),
+    ],
+)

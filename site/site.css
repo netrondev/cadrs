@@ -105,6 +105,19 @@ h1 { font-size: clamp(2.35rem, 6.2vw, 4.5rem); font-weight: 700; line-height: 1.
 .shot { display: block; overflow: hidden; }
 .shot img { width: 100%; }
 
+/* The advertisement: Unicam's own navy in both themes, as its logo has no other ground */
+.ad { width: min(100% - 2 * var(--gutter), 76rem); margin: clamp(2.5rem, 6vw, 4.5rem) auto 0; }
+.ad a { display: flex; align-items: center; gap: 1.2rem clamp(1.2rem, 3vw, 2.5rem); flex-wrap: wrap;
+  padding: 1.2rem clamp(1.1rem, 3vw, 2rem); border-radius: var(--radius); background: #030968; color: #ffffff; text-decoration: none; }
+.ad img { width: clamp(11rem, 24vw, 17rem); flex: none; }
+.ad div { flex: 1 1 18rem; }
+.ad small { display: block; font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: #b9bde6; }
+.ad strong { display: block; margin-top: 0.15rem; font-size: 1.3rem; font-weight: 600; line-height: 1.25; letter-spacing: -0.015em; }
+.ad p { margin-top: 0.35rem; font-size: 0.95rem; line-height: 1.45; color: #dcdff5; max-width: 38rem; }
+.ad .button { border-color: #ffffff; color: #ffffff; white-space: nowrap; }
+.ad a:hover .button { background: #ffffff; color: #030968; }
+.ad + section { margin-top: clamp(2.5rem, 6vw, 4.5rem); }
+
 /* Sections */
 main > section + section { margin-top: clamp(4rem, 9vw, 7.5rem); }
 h2 { font-size: clamp(1.75rem, 3.4vw, 2.6rem); font-weight: 700; line-height: 1.1; letter-spacing: -0.03em; text-wrap: balance; }

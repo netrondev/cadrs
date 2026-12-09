@@ -138,20 +138,65 @@ export async function openFiles({ bundled = true } = {}) {
   }
   loaded = [...(await shipped), ...loaded];
 
+  // WebKit closes the connection under a page (the tab left in the background, its storage
+  // process ended), and `transaction` then throws: the next write opens another.
+  const watch = (d) => {
+    d.onclose = d.onversionchange = () => {
+      d.close();
+      if (db === d) db = null;
+    };
+    return d;
+  };
+  if (db) watch(db);
+  let kept = db !== null;
+
   // Changes since the last write: path → value (undefined: removed).
   let queued = new Map();
   let scheduled = false;
-  function flush() {
-    scheduled = false;
-    if (!db || !queued.size) return;
+  let retry = 250;
+  // Back in the queue, under whatever was queued since.
+  function requeue(batch, err) {
+    console.warn("cadrs: cannot keep files yet, trying again:", err);
+    queued = new Map([...batch, ...queued]);
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(flush, retry);
+    retry = Math.min(retry * 2, 30_000);
+  }
+  function write(batch) {
     const tx = db.transaction(STORE, "readwrite");
     const store = tx.objectStore(STORE);
-    for (const [path, value] of queued) {
+    for (const [path, value] of batch) {
       if (value === undefined) store.delete(path);
       else store.put(value, path);
     }
-    tx.onerror = () => console.error("cadrs: cannot keep files:", tx.error);
+    tx.oncomplete = () => (retry = 250);
+    tx.onabort = () => requeue(batch, tx.error);
+  }
+  function flush() {
+    scheduled = false;
+    if (!kept || !queued.size) return;
+    const batch = queued;
     queued = new Map();
+    if (db) {
+      try {
+        return write(batch);
+      } catch (e) {
+        db = null;
+      }
+    }
+    openDb().then(
+      (d) => {
+        db = watch(d);
+        try {
+          write(batch);
+        } catch (e) {
+          db = null;
+          requeue(batch, e);
+        }
+      },
+      (e) => requeue(batch, e),
+    );
   }
   function queue(path, value) {
     queued.set(path, value);

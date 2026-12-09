@@ -1138,9 +1138,13 @@ fn regenerate_sketch(
             sk.plane = Some(new);
         }
     }
-    // A Plane feature: where it is now (a failed plane leaves the sketch where it was).
+    // A Plane feature or a Mate connector: where it is now (a failed one leaves the sketch
+    // where it was).
     if let Some(PlaneRef::Feature(fp)) = sk.plane
-        && let Some(frame) = build.planes.get(&FeatureId(fp.feature))
+        && let Some(frame) = build
+            .planes
+            .get(&FeatureId(fp.feature))
+            .or_else(|| build.connectors.get(&FeatureId(fp.feature)))
     {
         let new = PlaneRef::Feature(cadrs_sketch::FeaturePlane::new(fp.feature, *frame));
         if sk.plane != Some(new) {

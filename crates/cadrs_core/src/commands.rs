@@ -361,6 +361,71 @@ impl Command for SetSketchPlane {
     }
 }
 
+/// Puts a sketch on a new Mate connector feature at `origin` (the sketch dialog's mate connector
+/// button, issue #616): the connector goes in the list just above the sketch, which lies in its
+/// XY plane and follows it.
+#[derive(Debug, Clone)]
+pub struct SketchOnConnector {
+    pub element: ElementId,
+    pub sketch: FeatureId,
+    /// The new Mate connector feature's id.
+    pub connector: FeatureId,
+    pub origin: crate::mate::ConnectorOrigin,
+    /// The connector's frame as the caller has it, so applying waits for no rebuild; the
+    /// sketch follows the built one from then on.
+    pub frame: cadrs_sketch::PlaneFrame,
+}
+
+impl Command for SketchOnConnector {
+    fn label(&self) -> String {
+        "Select mate connector".into()
+    }
+    fn scope(&self) -> Scope {
+        Scope::Element(self.element)
+    }
+    fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
+        let el = doc
+            .element(self.element)
+            .ok_or(CommandError::ElementNotFound(self.element))?;
+        if el.feature(self.connector).is_some() {
+            return Err(CommandError::Invalid("feature id already in use".into()));
+        }
+        let at = el
+            .features()
+            .iter()
+            .position(|f| f.id == self.sketch && f.sketch().is_some())
+            .ok_or_else(|| CommandError::Invalid("sketch not found".into()))?;
+        let connector = Feature {
+            id: self.connector,
+            name: el.next_feature_name("Mate connector"),
+            kind: FeatureKind::MateConnector(crate::mate::MateConnectorFeature {
+                origin: Some(self.origin),
+                ..Default::default()
+            }),
+            suppress_by: None,
+        };
+        let plane = PlaneRef::Feature(cadrs_sketch::FeaturePlane::new(
+            self.connector.0,
+            self.frame,
+        ));
+        let el = doc
+            .element_mut(self.element)
+            .ok_or(CommandError::ElementNotFound(self.element))?;
+        if let ElementKind::PartStudio {
+            features, rollback, ..
+        } = &mut el.kind
+        {
+            features.insert(at, connector);
+            if let Some(r) = rollback.as_mut().filter(|r| **r > at) {
+                *r += 1;
+            }
+        }
+        sketch_mut(doc, self.element, self.sketch)?.plane = Some(plane);
+        refresh(doc, self.element);
+        Ok(())
+    }
+}
+
 /// The sketch dialog's "Disable imprinting" option.
 #[derive(Debug, Clone)]
 pub struct SetSketchImprinting {

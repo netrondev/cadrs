@@ -902,6 +902,8 @@ impl Feature {
             FeatureKind::SheetMetalTool(x) => x.sketch_ids(),
             // P3I.6: a flat pattern extrude's sketches.
             FeatureKind::FlatExtrude(x) => x.sketch_ids(),
+            // A moved sketch shows where it went, not where it was drawn (#616).
+            FeatureKind::Transform(x) if !x.copies() => x.sketches.clone(),
             _ => Vec::new(),
         }
     }
@@ -1412,6 +1414,7 @@ impl Feature {
             }
             FeatureKind::Transform(x) => {
                 x.parts.iter().for_each(|p| add(p.feature));
+                x.sketches.iter().copied().for_each(&mut add);
                 for d in [&x.line, &x.direction].into_iter().flatten() {
                     direction_parent(d).into_iter().for_each(&mut add);
                 }

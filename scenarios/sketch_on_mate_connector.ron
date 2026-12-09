@@ -1,0 +1,57 @@
+// Issue #616: the sketch dialog's mate connector button. A 60 × 40 × 20 block; a new sketch, the
+// plane field's mate connector button on, and the block's top face clicked: "Mate connector 1"
+// goes in the list above the sketch, which lies in its XY plane at the face's centre.
+// 01 the button on (selected), the top face hovered: its implicit connector's glyph.
+// 02 the face clicked: the plane field reads "Mate connector 1".
+// 03 a Ø20 circle about the connector, accepted and extruded 10 mm: it stands on the top face
+//    (48000 + 1000π mm³ in one part), so the sketch is 20 mm up, on the connector.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("sketch top rect 0 0 60 40"),
+        Key("P"),
+        Key("Numpad0"),
+        Key("Shift+E"),
+        WaitFor("extrude-dialog"),
+        Click(xyz(30, 20, 0)),
+        Click(ui("extrude-depth-field")),
+        Key("Ctrl+A"),
+        Type("20"),
+        Key("Enter"),
+        Key("F"),
+        Wait(20),
+        ExpectNear("volume Part 1", 48000.0, 0.01),
+        Click(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Click(ui("sketch-mate-connector")),
+        Hover(xyz(30, 20, 20)),
+        Wait(10),
+        Screenshot("01-connector-button-face-hovered"),
+        Click(xyz(30, 20, 20)),
+        Wait(10),
+        ExpectText("sketch-plane-field", "Mate connector 1"),
+        WaitFor("feature-mate-connector-1"),
+        Screenshot("02-sketch-on-mate-connector"),
+        Key("C"),
+        Click(xyz(30, 20, 20)),
+        Click(xyz(40, 20, 20)),
+        Type("20"),
+        Key("Enter"),
+        Key("Escape"),
+        ExpectValue("sketch-circles", 1.0),
+        Click(ui("sketch-dialog-accept")),
+        Wait(10),
+        Key("Shift+E"),
+        WaitFor("extrude-dialog"),
+        Click(xyz(30, 20, 20)),
+        Click(ui("extrude-depth-field")),
+        Key("Ctrl+A"),
+        Type("10"),
+        Key("Enter"),
+        Wait(20),
+        ExpectValue("parts", 1.0),
+        ExpectNear("volume Part 1", 51141.593, 0.01),
+        Screenshot("03-extruded-from-the-connector"),
+    ],
+)

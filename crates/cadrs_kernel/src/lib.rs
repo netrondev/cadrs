@@ -1036,8 +1036,9 @@ pub trait Kernel {
     /// # Ok::<(), cadrs_kernel::KernelError>(())
     /// ```
     fn fillet(&mut self, body: BodyId, edges: &[EdgeId], radius: f64) -> Result<OpResult>;
-    /// Bevels `edges` (and the edges tangent to them) by `spec`'s distances measured along each
-    /// face ([`Kernel::chamfer_with`] with the default options). Errors and history as
+    /// Bevels `edges` by `spec`'s distances measured along each face ([`Kernel::chamfer_with`]
+    /// with the default options): only the edges given, so a caller wanting the edges tangent to
+    /// them adds [`Kernel::tangent_chain`]'s, the picks first. Errors and history as
     /// [`Kernel::fillet`]'s: chamfer faces are generated [`Origin::FromEdge`].
     ///
     /// # Examples

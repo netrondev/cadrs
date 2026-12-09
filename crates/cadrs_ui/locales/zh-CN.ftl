@@ -1341,6 +1341,8 @@ sketch-missing-face = 缺失的面
 sketch-select-plane = 选择草图平面
 sketch-plane = 草图平面
 sketch-implicit-mate-connector = 隐式连接器
+# A toast: the connector clicked for the sketch plane comes after the sketch.
+sketch-connector-below = 请选择特征列表中位于草图上方的连接器。
 sketch-disable-imprinting = 禁用压印
 sketch-show-constraints = 显示约束
 sketch-show-expressions = 显示表达式

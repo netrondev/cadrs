@@ -1341,6 +1341,8 @@ sketch-missing-face = Ontbrekend vlak
 sketch-select-plane = Selecteer een schetsvlak
 sketch-plane = Schetsvlak
 sketch-implicit-mate-connector = Impliciete connector
+# A toast: the connector clicked for the sketch plane comes after the sketch.
+sketch-connector-below = Kies een connector boven de schets in de featurelijst.
 sketch-disable-imprinting = Inprenten uitschakelen
 sketch-show-constraints = Beperkingen weergeven
 sketch-show-expressions = Expressies weergeven

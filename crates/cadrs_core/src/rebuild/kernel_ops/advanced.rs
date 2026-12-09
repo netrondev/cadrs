@@ -17,10 +17,15 @@ use crate::advanced::{
 };
 use crate::plane::{PlaneEntity, PlaneFeature, RefGeom};
 
-/// The frame of a default plane or a Plane feature built so far.
+/// The frame of a default plane, or of a Plane feature or a Mate connector (a sketch's plane,
+/// #616) built so far.
 pub(in crate::rebuild) fn plane_of(state: &State, p: &PlaneRef) -> Option<PlaneFrame> {
     match p {
-        PlaneRef::Feature(f) => state.planes.get(&FeatureId(f.feature)).copied(),
+        PlaneRef::Feature(f) => state
+            .planes
+            .get(&FeatureId(f.feature))
+            .or_else(|| state.connectors.get(&FeatureId(f.feature)))
+            .copied(),
         PlaneRef::Face(f) => Some(f.frame()),
         p => Some(p.frame()),
     }

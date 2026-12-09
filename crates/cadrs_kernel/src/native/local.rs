@@ -3511,14 +3511,15 @@ fn draft_rounded(
     faces: &[usize],
     rounds: &[Round],
 ) -> Result<OpResult> {
-    use std::collections::HashMap;
+    // (Ordered: the maps back are built from these, one face kept where several became one.)
+    use std::collections::BTreeMap;
     let gone: Vec<FaceId> = rounds.iter().map(|r| FaceId(r.0 as u64)).collect();
     let sharp = super::surfacing::delete_faces(k, body, &gone)?;
     let sharp_body = *sharp.bodies.first().ok_or(KernelError::Unsupported(
         "drafting rounds whose faces don't run on to an edge",
     ))?;
     // Where each face of the body went.
-    let to_sharp: HashMap<usize, usize> = sharp
+    let to_sharp: BTreeMap<usize, usize> = sharp
         .history
         .modified
         .iter()
@@ -3541,7 +3542,7 @@ fn draft_rounded(
     k.release(sharp_body);
     let drafted = drafted?;
     let drafted_body = drafted.bodies[0];
-    let to_drafted: HashMap<usize, usize> = drafted
+    let to_drafted: BTreeMap<usize, usize> = drafted
         .history
         .modified
         .iter()
@@ -3564,8 +3565,8 @@ fn draft_rounded(
         }
     }
     // (Back from a face of the drafted body to the body's.)
-    let back_sharp: HashMap<usize, usize> = to_sharp.iter().map(|(a, b)| (*b, *a)).collect();
-    let back_drafted: HashMap<usize, usize> = to_drafted.iter().map(|(a, b)| (*b, *a)).collect();
+    let back_sharp: BTreeMap<usize, usize> = to_sharp.iter().map(|(a, b)| (*b, *a)).collect();
+    let back_drafted: BTreeMap<usize, usize> = to_drafted.iter().map(|(a, b)| (*b, *a)).collect();
     let origin = |f: usize| {
         back_drafted
             .get(&f)

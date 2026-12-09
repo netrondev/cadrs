@@ -870,13 +870,15 @@ fn draw_connector_hover(
 }
 
 /// A connector field outside the applied dialogs (P3.10 judge): the Revolve axis's mate
-/// connector button and Mass properties' reference frame. While the field takes a pick, the
-/// connector under the pointer shows its whole glyph (disc and triad) in the hover orange; once
-/// picked, its glyph stays in the selection orange, and a revolve axis is drawn along its Z.
+/// connector button, the sketch plane's (#616) and Mass properties' reference frame. While the
+/// field takes a pick, the connector under the pointer shows its whole glyph (disc and triad) in
+/// the hover orange; once picked, its glyph stays in the selection orange, and a revolve axis is
+/// drawn along its Z.
 #[allow(clippy::too_many_arguments)]
 fn draw_connector_fields(
     extrude: Option<Res<crate::extrude::ExtrudeSession>>,
     mass: Option<Res<crate::mass_props::MassPanel>>,
+    sketch: Option<Res<crate::sketch::SketchSession>>,
     doc: Option<Res<ActiveDocument>>,
     cache: Res<PartCache>,
     highlight: Res<PlaneHighlight>,
@@ -892,7 +894,8 @@ fn draw_connector_fields(
     let frame_of = |c: &ConnectorRef| {
         cadrs_core::mate::frame(c, features, &cache.parts, &cache.connectors).ok()
     };
-    let mut hover = false;
+    // The sketch dialog's mate connector button (#616).
+    let mut hover = sketch.is_some_and(|s| s.waiting_for_plane && s.connector_pick);
     let mut picked: Vec<(PlaneFrame, bool)> = Vec::new();
     if let Some(s) = extrude.as_ref()
         && let Some(r) = el.feature(s.feature).and_then(|f| f.revolve())

@@ -28,6 +28,7 @@ use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::text::FontWeight;
 use bevy::ui::{InteractionDisabled, UiTransform};
+use cadrs_core::command::Command as _;
 use cadrs_core::commands::{
     AddSketch, DeleteFeature, ReplaceFeature, SetSketchImprinting, SetSketchPlane,
 };
@@ -66,6 +67,7 @@ impl Plugin for SketchPlugin {
                     fit_sketch_plane,
                     follow_sketch,
                     sync_sketch_dialog.after(crate::sketch_constrain::update_analysis),
+                    sync_connector_button,
                     sync_sketch_status,
                     sync_sketch_toolbar,
                     sync_sketch_final,
@@ -87,6 +89,7 @@ impl Plugin for SketchPlugin {
             .add_observer(on_accept)
             .add_observer(on_cancel)
             .add_observer(on_plane_clear)
+            .add_observer(on_connector_button)
             .add_observer(on_checkbox)
             .add_observer(on_tool_button)
             .add_observer(on_tool_button_hover)
@@ -126,6 +129,15 @@ pub struct SketchSession {
     pub prompted: bool,
     /// P3D.1: the dialog's Final is on: the Part Studio isn't rolled back to the sketch.
     pub show_final: bool,
+    /// The dialog's mate connector button is on (#616): the plane field takes a mate connector,
+    /// one in the list or the implicit one of what is clicked.
+    pub connector_pick: bool,
+    /// The Mate connector features this session's implicit picks made (one nothing uses goes
+    /// with a cancel, or with the next pick).
+    pub made_connectors: Vec<FeatureId>,
+    /// The plane the mate connector button took off the sketch: back on it if the button is
+    /// turned off with nothing picked.
+    pub replaced_plane: Option<PlaneRef>,
 }
 
 impl SketchSession {
@@ -382,6 +394,10 @@ struct SketchDialog;
 #[derive(Component)]
 struct PlaneField;
 
+/// The plane field's mate connector button.
+#[derive(Component)]
+struct ConnectorButton;
+
 /// The "Select a sketch plane" toast.
 #[derive(Component)]
 struct PlanePrompt;
@@ -614,6 +630,9 @@ fn start_session(
         plane_center: Vec2::ZERO,
         prompted: false,
         show_final: false,
+        connector_pick: false,
+        made_connectors: Vec::new(),
+        replaced_plane: None,
     });
     *world.resource_mut::<ActiveSketchTool>() = ActiveSketchTool::default();
     world.resource_mut::<SketchViewSettings>().show_expressions = false;
@@ -735,6 +754,15 @@ pub fn cancel_sketch(world: &mut World) {
         (None, _) => {
             doc.squash_element_since(s.mark, s.element, format!("Edit {name}"));
         }
+    }
+    // The mate connectors its picks made go with it (#616), in the cancel's own undo step.
+    let cancelled = doc.history.undo_len();
+    drop_unused_connectors(world);
+    if restorable
+        && let Some(mut doc) = world.get_resource_mut::<ActiveDocument>()
+        && doc.history.undo_len() > cancelled
+    {
+        doc.squash_element_since(cancelled - 1, s.element, format!("Cancel {name}"));
     }
     end_session(world);
     if restorable {
@@ -940,12 +968,15 @@ fn set_plane(world: &mut World, plane: Option<PlaneRef>) {
         return;
     };
     let extent = plane_extent(world);
+    let step = SetSketchPlane {
+        element: s.element,
+        feature: s.feature,
+        plane,
+    };
+    let mut mark = 0;
     if let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() {
-        let _ = doc.execute(&SetSketchPlane {
-            element: s.element,
-            feature: s.feature,
-            plane,
-        });
+        mark = doc.history.undo_len();
+        let _ = doc.execute(&step);
         // Choosing the plane is an undo step of its own (undo is enabled right after it, as in
         // Onshape's `screens/08`); undoing it waits for a plane again.
     }
@@ -953,8 +984,11 @@ fn set_plane(world: &mut World, plane: Option<PlaneRef>) {
     session.waiting_for_plane = plane.is_none();
     session.prompted = false;
     if plane.is_some() {
+        session.connector_pick = false;
+        session.replaced_plane = None;
         session.plane_extent = extent;
         session.plane_center = Vec2::ZERO;
+        drop_replaced_connectors(world, mark, step.label());
         close_prompt(world);
         turn_to_sketch_plane(world);
     }
@@ -1186,40 +1220,67 @@ fn sketch_picks(
 ) {
     let waiting = session.as_ref().is_some_and(|s| s.waiting_for_plane);
     for p in picks.read() {
-        match (waiting, p.0) {
-            (true, Some(Pick::Plane(k))) => {
-                let plane = k.plane_ref();
-                commands.queue(move |world: &mut World| set_plane(world, Some(plane)));
-            }
-            // Sketch on a Plane feature (P3.7, PS12.3), picked in the view or the list.
-            (true, Some(Pick::Feature(f))) => {
-                commands.queue(move |world: &mut World| {
-                    let plane = world
-                        .get_resource::<ActiveDocument>()
-                        .and_then(|d| d.active_element())
-                        .and_then(|el| {
-                            cadrs_core::parts::plane_feature_ref(&el.part_features(), f)
-                        });
-                    if plane.is_some() {
-                        set_plane(world, plane);
-                    }
-                });
-            }
-            // Sketch on a part's planar face.
-            (true, Some(Pick::Face(f, tag))) => {
-                commands.queue(move |world: &mut World| {
-                    let plane = world
-                        .get_resource::<ActiveDocument>()
-                        .and_then(|d| d.active_element())
-                        .and_then(|el| crate::parts::face_plane_of(el, f.feature, tag));
-                    if plane.is_some() {
-                        set_plane(world, plane);
-                    }
-                });
-            }
-            _ => {}
+        if let (true, Some(pick)) = (waiting, p.0) {
+            commands.queue(move |world: &mut World| pick_plane(world, pick));
         }
     }
+}
+
+/// Puts the waiting sketch on what `pick` stands for: with the mate connector button on a
+/// connector (#616), else (or when the pick has none) the plane itself.
+fn pick_plane(world: &mut World, pick: Pick) {
+    let connector = world
+        .get_resource::<SketchSession>()
+        .is_some_and(|s| s.waiting_for_plane && s.connector_pick);
+    if connector && set_connector_plane(world, pick) {
+        return;
+    }
+    if let Some(plane) = plane_of_pick(world, pick) {
+        set_plane(world, Some(plane));
+    }
+}
+
+/// The plane `pick` is: a default plane, a Plane feature (P3.7, PS12.3), a Mate connector
+/// feature's XY plane (#616) or a part's flat face.
+fn plane_of_pick(world: &mut World, pick: Pick) -> Option<PlaneRef> {
+    let el = world.get_resource::<ActiveDocument>()?.active_element()?;
+    match pick {
+        Pick::Plane(k) => Some(k.plane_ref()),
+        Pick::Feature(f) => {
+            let features = el.part_features();
+            if crate::pattern::is_connector(&features, f) {
+                connector_plane(world, f)
+            } else {
+                cadrs_core::parts::plane_feature_ref(&features, f)
+            }
+        }
+        Pick::Face(f, tag) => crate::parts::face_plane_of(el, f.feature, tag),
+        _ => None,
+    }
+}
+
+/// The sketch plane on the Mate connector feature `connector`, with the frame the last rebuild
+/// gave it (no rebuild is waited for); a toast instead for one that isn't above the sketch.
+fn connector_plane(world: &mut World, connector: FeatureId) -> Option<PlaneRef> {
+    let s = world.get_resource::<SketchSession>()?;
+    let features = world
+        .get_resource::<ActiveDocument>()?
+        .doc
+        .element(s.element)?
+        .features();
+    let at = |id: FeatureId| features.iter().position(|f| f.id == id);
+    if at(connector)? > at(s.feature)? {
+        connector_below_toast(world);
+        return None;
+    }
+    let frame = *world
+        .resource::<crate::parts::PartCache>()
+        .connectors
+        .get(&connector)?;
+    Some(PlaneRef::Feature(cadrs_sketch::FeaturePlane::new(
+        connector.0,
+        frame,
+    )))
 }
 
 /// Switching tabs finishes the sketch (accept if it can be, otherwise cancel).
@@ -1271,6 +1332,196 @@ fn on_plane_clear(
     if q.contains(ev.entity) {
         commands.queue(|world: &mut World| set_plane(world, None));
     }
+}
+
+fn on_connector_button(
+    ev: On<bevy::ui_widgets::Activate>,
+    q: Query<(), With<ConnectorButton>>,
+    mut commands: Commands,
+) {
+    if q.contains(ev.entity) {
+        commands.queue(toggle_connector_pick);
+    }
+}
+
+/// Turns the mate connector button on or off. On, a sketch that has a plane lets go of it for the
+/// connector picked next; off with nothing picked, it goes back on that plane.
+pub fn toggle_connector_pick(world: &mut World) {
+    let Some(s) = world.get_resource::<SketchSession>().cloned() else {
+        return;
+    };
+    let on = !s.connector_pick;
+    let mut replaced = None;
+    if on && !s.waiting_for_plane {
+        replaced = session_plane(Some(&s), world.get_resource::<ActiveDocument>()).map(|p| p.1);
+        set_plane(world, None);
+    } else if !on
+        && s.waiting_for_plane
+        && let Some(plane) = s.replaced_plane
+    {
+        set_plane(world, Some(plane));
+    }
+    if let Some(mut s) = world.get_resource_mut::<SketchSession>() {
+        s.connector_pick = on;
+        s.replaced_plane = replaced;
+    }
+}
+
+/// The mate connector button shows pressed while the plane field takes a connector.
+fn sync_connector_button(
+    session: Option<Res<SketchSession>>,
+    q: Query<(Entity, Has<cadrs_ui::Selected>), With<ConnectorButton>>,
+    mut commands: Commands,
+) {
+    let on = session.is_some_and(|s| s.connector_pick && s.waiting_for_plane);
+    for (e, selected) in &q {
+        if on && !selected {
+            commands.entity(e).try_insert(cadrs_ui::Selected);
+        } else if !on && selected {
+            commands.entity(e).try_remove::<cadrs_ui::Selected>();
+        }
+    }
+}
+
+/// Says that a connector for the sketch plane has to come above the sketch.
+fn connector_below_toast(world: &mut World) {
+    let theme = world.resource::<Theme>().clone();
+    cadrs_ui::show_toast_for(
+        &mut world.commands(),
+        &theme,
+        tr("sketch-connector-below"),
+        RESTORE_TOAST_SECONDS,
+    );
+}
+
+/// Puts the sketch on the mate connector `pick` stands for (#616): a Mate connector feature
+/// clicked, else a new one above the sketch at the implicit connector of what was clicked.
+/// False when the pick stands for no connector.
+fn set_connector_plane(world: &mut World, pick: Pick) -> bool {
+    let Some(s) = world.get_resource::<SketchSession>().cloned() else {
+        return false;
+    };
+    let Some(features) = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| d.doc.element(s.element))
+        .map(|el| el.features().to_vec())
+    else {
+        return false;
+    };
+    let cache = world.resource::<crate::parts::PartCache>();
+    let Some(connector) = crate::pattern::connector_of(&features, cache, pick) else {
+        return false;
+    };
+    let extent = plane_extent(world);
+    let mark = world.resource::<ActiveDocument>().history.undo_len();
+    let (made, label) = match connector {
+        cadrs_core::mate::ConnectorRef::Feature(f) => {
+            let Some(plane) = connector_plane(world, f) else {
+                return true;
+            };
+            let step = SetSketchPlane {
+                element: s.element,
+                feature: s.feature,
+                plane: Some(plane),
+            };
+            if world
+                .resource_mut::<ActiveDocument>()
+                .execute(&step)
+                .is_err()
+            {
+                return true;
+            }
+            (None, step.label())
+        }
+        cadrs_core::mate::ConnectorRef::Implicit(origin) => {
+            // (Not the sketch's own points, nor a part made below it.)
+            let at = features.iter().position(|f| f.id == s.feature);
+            if connector
+                .parent()
+                .is_some_and(|f| features.iter().position(|x| x.id == f) >= at)
+            {
+                connector_below_toast(world);
+                return true;
+            }
+            let cache = world.resource::<crate::parts::PartCache>();
+            let Ok(frame) =
+                cadrs_core::mate::origin_frame(&origin, &features, cache.parts.as_slice())
+            else {
+                return true;
+            };
+            let step = cadrs_core::commands::SketchOnConnector {
+                element: s.element,
+                sketch: s.feature,
+                connector: FeatureId::new(),
+                origin,
+                frame,
+            };
+            if world
+                .resource_mut::<ActiveDocument>()
+                .execute(&step)
+                .is_err()
+            {
+                return true;
+            }
+            (Some(step.connector), step.label())
+        }
+    };
+    let mut session = world.resource_mut::<SketchSession>();
+    session.made_connectors.extend(made);
+    session.connector_pick = false;
+    session.replaced_plane = None;
+    session.waiting_for_plane = false;
+    session.prompted = false;
+    session.plane_extent = extent;
+    session.plane_center = Vec2::ZERO;
+    drop_replaced_connectors(world, mark, label);
+    close_prompt(world);
+    turn_to_sketch_plane(world);
+    true
+}
+
+/// [`drop_unused_connectors`] after a change of plane, in that change's undo step (the steps
+/// since `mark`): undoing it brings the connector and the sketch on it back together.
+fn drop_replaced_connectors(world: &mut World, mark: usize, label: String) {
+    let Some(element) = world.get_resource::<SketchSession>().map(|s| s.element) else {
+        return;
+    };
+    if drop_unused_connectors(world)
+        && let Some(mut doc) = world.get_resource_mut::<ActiveDocument>()
+    {
+        doc.squash_element_since(mark, element, label);
+    }
+}
+
+/// Deletes the Mate connector features the session's picks made that nothing uses any more (the
+/// sketch went to another connector or plane, or was cancelled); true if any went. Their ids
+/// are kept: an undo brings one back.
+fn drop_unused_connectors(world: &mut World) -> bool {
+    let Some(s) = world.get_resource::<SketchSession>().cloned() else {
+        return false;
+    };
+    let mut dropped = false;
+    for c in s.made_connectors {
+        let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
+            break;
+        };
+        let Some(features) = doc.doc.element(s.element).map(|el| el.features()) else {
+            break;
+        };
+        if features.iter().all(|f| f.id != c)
+            || !cadrs_core::feature_list::children(features, c).is_empty()
+        {
+            continue;
+        }
+        dropped |= doc
+            .execute(&DeleteFeature {
+                element: s.element,
+                feature: c,
+                label: "Remove mate connector".into(),
+            })
+            .is_ok();
+    }
+    dropped
 }
 
 fn on_checkbox(
@@ -1842,6 +2093,11 @@ fn sync_session(doc: Option<Res<ActiveDocument>>, session: Option<ResMut<SketchS
         s.waiting_for_plane = waiting;
         s.prompted = false;
     }
+    // (An undo gave the plane back: the mate connector button is off again, #616.)
+    if !waiting && (s.connector_pick || s.replaced_plane.is_some()) {
+        s.connector_pick = false;
+        s.replaced_plane = None;
+    }
 }
 
 /// Spawns, updates and removes the sketch dialog and the plane prompt.
@@ -2071,12 +2327,13 @@ fn sketch_card(
                             .active(plane.is_none())
                             .build(t),
                     ));
-                    row.spawn(
+                    row.spawn((
+                        ConnectorButton,
                         IconButton::new("sketch-mate-connector", "mate-connector")
                             .icon_size(20.0)
                             .tooltip(tr("sketch-implicit-mate-connector"))
                             .build(t),
-                    )
+                    ))
                     .entry::<Node>()
                     .and_modify(|mut n| {
                         n.width = Val::Px(20.0);
@@ -2668,7 +2925,7 @@ fn draw_sketch_plane(
     }
     // A Plane feature (P3.7): its own square is the outline (P3.8: a second rectangle 10%
     // larger doubled it, P3.7 judge).
-    if matches!(plane, PlaneRef::Feature(_)) {
+    if has_own_square(doc.as_deref(), s, plane) {
         return;
     }
     let (c, e) = (s.plane_center, s.plane_extent);
@@ -2677,6 +2934,16 @@ fn draw_sketch_plane(
     for i in 0..4 {
         gizmos.line(corners[i], corners[(i + 1) % 4], sketch_plane_color());
     }
+}
+
+/// Whether the sketch plane is a Plane feature's, which draws its own square (a Mate connector's
+/// has none, #616).
+fn has_own_square(doc: Option<&ActiveDocument>, s: &SketchSession, plane: PlaneRef) -> bool {
+    let PlaneRef::Feature(fp) = plane else {
+        return false;
+    };
+    !doc.and_then(|d| d.doc.element(s.element))
+        .is_some_and(|el| crate::pattern::is_connector(el.features(), FeatureId(fp.feature)))
 }
 
 /// The bounds of a part's face in its sketch plane's coordinates (`u`, `v` from `o`).
@@ -2818,11 +3085,12 @@ fn place_sketch_plane_label(
         color.0 = c;
     }
     let f = plane.frame();
+    let own_square = has_own_square(doc.as_deref(), s, plane);
     let (u, w) = crate::viewport::readable_axes(&v, to_vec3(f.u), to_vec3(f.v));
     // `readable_axes` may turn the axes, so pick the matching extent for each.
     let ext = |d: Vec3| {
         // On a Plane feature the rectangle is its square's size (see `draw_sketch_plane`).
-        if matches!(plane, PlaneRef::Feature(_)) {
+        if own_square {
             crate::viewport::PLANE_HALF * 1.1
         } else if d.dot(to_vec3(f.u)).abs() > 0.5 {
             s.plane_extent.x
@@ -2831,7 +3099,7 @@ fn place_sketch_plane_label(
         }
     };
     // About the rectangle's centre (a Plane feature's square is about the plane's origin).
-    let center = if matches!(plane, PlaneRef::Feature(_)) {
+    let center = if own_square {
         Vec3::ZERO
     } else {
         to_vec3(f.u) * s.plane_center.x + to_vec3(f.v) * s.plane_center.y
@@ -3441,6 +3709,9 @@ mod toolbar_tests {
                 plane_center: Vec2::ZERO,
                 prompted: false,
                 show_final: false,
+                connector_pick: false,
+                made_connectors: Vec::new(),
+                replaced_plane: None,
             })
             .add_systems(Update, sync_sketch_toolbar);
         let theme = Theme::default();

@@ -2039,6 +2039,8 @@ sketch-missing-face = Missing face
 sketch-select-plane = Select a sketch plane
 sketch-plane = Sketch plane
 sketch-implicit-mate-connector = Implicit connector
+# A toast: the connector clicked for the sketch plane comes after the sketch.
+sketch-connector-below = Pick a connector above the sketch in the feature list.
 # The sketch dialog's options.
 sketch-disable-imprinting = Disable imprinting
 sketch-show-constraints = Show constraints

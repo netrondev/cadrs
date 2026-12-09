@@ -674,6 +674,11 @@ pub fn scale(s: &mut Sketch, center: Vec2, factor: f64) -> Result<(), String> {
             c.kind.set_scalar(r * factor);
         }
     }
+    // (Lengths per unit parameter: unscaled, an open spline's ends would change shape.)
+    for d in s.splines.values_mut() {
+        d.start_tangent = d.start_tangent.map(|t| t * factor);
+        d.end_tangent = d.end_tangent.map(|t| t * factor);
+    }
     let radial: Vec<bool> = s.dimensions.values().map(|d| d.kind.radial(s)).collect();
     for (d, radial) in s.dimensions.values_mut().zip(radial) {
         match d.kind {

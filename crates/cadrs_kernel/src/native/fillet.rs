@@ -4759,7 +4759,8 @@ fn round_corners(
                 grew = true;
             }
         }
-        let mut count: HashMap<usize, usize> = HashMap::new();
+        // (In the vertices' order: both ways round are tried below, the first that fits kept.)
+        let mut count: std::collections::BTreeMap<usize, usize> = Default::default();
         for &e in &run {
             for v in b.edges[e].v {
                 *count.entry(v).or_default() += 1;

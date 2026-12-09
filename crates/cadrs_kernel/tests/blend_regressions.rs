@@ -4646,3 +4646,109 @@ fn a_round_at_a_boss_s_foot_ends_at_the_rim_the_boss_touches() {
         }
     }
 }
+
+/// The blend tool round the foot of a pie-shaped boss on a plate: its rail on the boss's round
+/// face stays on that face within the merge distance (away from the arc's ends, where the tool
+/// runs on straight), where uneven steps along the arc took it 4·10⁻⁵ off.
+#[test]
+fn chain_tool_rail_stays_on_a_round_face() {
+    use nalgebra::{Point2, Point3};
+    let line = |a, b| Curve2::Line { a, b, source: None };
+    let region = |curves| Region {
+        outer: Loop { curves },
+        holes: vec![],
+        source: None,
+    };
+    let p = Point2::new;
+    for (radius, r, sweep) in [
+        (23.5, 4.0, 90.0_f64),
+        (23.5, 4.0, 60.0),
+        (23.5, 4.0, 180.0),
+        (10.0, 2.0, 90.0),
+    ] {
+        let what = format!("radius {radius}, fillet {r}, {sweep}°");
+        let sweep = sweep.to_radians();
+        let mut k = NativeKernel::new();
+        let plate = k
+            .extrude(
+                &Profile::new(
+                    Plane::top(),
+                    vec![region(vec![
+                        line(p(-50., -50.), p(50., -50.)),
+                        line(p(50., -50.), p(50., 50.)),
+                        line(p(50., 50.), p(-50., 50.)),
+                        line(p(-50., 50.), p(-50., -50.)),
+                    ])],
+                ),
+                Extent::Blind(10.0),
+            )
+            .unwrap()
+            .bodies[0];
+        let boss = k
+            .extrude(
+                &Profile::new(
+                    Plane::top(),
+                    vec![region(vec![
+                        line(p(0., 0.), p(radius, 0.)),
+                        Curve2::Arc {
+                            center: p(0., 0.),
+                            radius,
+                            start_angle: 0.0,
+                            sweep,
+                            source: None,
+                        },
+                        line(p(radius * sweep.cos(), radius * sweep.sin()), p(0., 0.)),
+                    ])],
+                ),
+                Extent::Blind(30.0),
+            )
+            .unwrap()
+            .bodies[0];
+        let out = k.boolean(BoolOp::Union, plate, &[boss]).unwrap().bodies[0];
+        let body = (**k.get(out).unwrap()).clone();
+        // The arc where the boss's round face meets the plate's top (z = 10).
+        let ef = body.edge_faces();
+        let (foot, round) = (0..body.edges.len())
+            .find_map(|e| {
+                let round = ef[e]
+                    .iter()
+                    .copied()
+                    .find(|&f| matches!(body.faces[f].surf, surface::Surface::Cylinder { .. }))?;
+                let ed = &body.edges[e];
+                ed.t.iter()
+                    .all(|&t| (ed.point(t).z - 10.0).abs() < 1e-9)
+                    .then_some((e, round))
+            })
+            .unwrap();
+        let tool = blend::chain_tool(
+            &body,
+            out,
+            &[(foot, true)],
+            &|_| blend::SectionKind::Circle { r },
+            false,
+            (0.0, 1.0),
+            (true, true),
+        )
+        .unwrap();
+        let along = |q: &Point3<f64>| {
+            let a = q.y.atan2(q.x).rem_euclid(std::f64::consts::TAU);
+            a > 0.25 && a < sweep - 0.25
+        };
+        // Each of the tool's edges' greatest distance from the round face along the arc: the
+        // rail's is the least.
+        let off = tool
+            .body
+            .edges
+            .iter()
+            .filter(|e| !e.degenerate)
+            .filter_map(|e| {
+                (0..=2000)
+                    .map(|i| e.point(e.t[0] + (e.t[1] - e.t[0]) * i as f64 / 2000.0))
+                    .filter(along)
+                    .map(|q| body.faces[round].surf.distance(&q))
+                    .reduce(f64::max)
+            })
+            .fold(f64::INFINITY, f64::min);
+        assert!(off < tol::POINT, "{what}: the rail is {off:e} off the face");
+    }
+}

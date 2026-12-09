@@ -42,7 +42,19 @@ pub fn initial(
     }
     let mut x = TransformFeature::default();
     x.set_picked(doc, element, &parts);
-    let field = if x.picked().is_empty() {
+    // Sketches selected in the feature list (#616).
+    for p in picked {
+        if let Pick::Feature(f) = p
+            && !x.sketches.contains(f)
+            && doc
+                .element(element)
+                .and_then(|e| e.feature(*f))
+                .is_some_and(|f| f.sketch().is_some())
+        {
+            x.sketches.push(*f);
+        }
+    }
+    let field = if x.picked().is_empty() && x.sketches.is_empty() {
         AppliedField::TransformParts
     } else {
         first_field(x.transform_type)
@@ -132,7 +144,29 @@ pub fn pick(world: &mut World, kind: &mut FeatureKind, field: AppliedField, pick
                 };
                 x.set_picked(&d.doc, el, &all);
             }
-            None => return false,
+            // A sketch: its row in the feature list, or a curve or region of it in the view.
+            None => {
+                let sketch = match pick {
+                    Pick::Feature(f) => Some(f),
+                    p => p.sketch(),
+                };
+                // (Its own moved copy clicked in the view is the sketch it was made of.)
+                let own = world
+                    .get_resource::<crate::applied::AppliedSession>()
+                    .map(|s| s.feature);
+                let sketch = sketch.map(|s| {
+                    let of = |src: &&cadrs_core::FeatureId| {
+                        own.is_some_and(|t| {
+                            cadrs_core::transform::transformed_sketch(t, **src) == s
+                        })
+                    };
+                    x.sketches.iter().find(of).copied().unwrap_or(s)
+                });
+                match sketch.filter(|s| sketch_name(&features, cache, *s).is_some()) {
+                    Some(s) => toggle(&mut x.sketches, s),
+                    None => return false,
+                }
+            }
         },
         AppliedField::TransformLine => match crate::pattern::direction_of(&features, cache, pick) {
             Some(d @ (DirectionRef::Edge(_) | DirectionRef::SketchLine { .. })) => {
@@ -183,6 +217,19 @@ pub fn pick(world: &mut World, kind: &mut FeatureKind, field: AppliedField, pick
     true
 }
 
+/// The name of the sketch `id`: one in the list, or one a Derived feature or a Transform made.
+fn sketch_name(
+    features: &[Feature],
+    cache: &PartCache,
+    id: cadrs_core::FeatureId,
+) -> Option<String> {
+    features
+        .iter()
+        .chain(cache.derived_sketches.iter())
+        .find(|f| f.id == id && f.sketch().is_some())
+        .map(|f| f.name.clone())
+}
+
 /// What an axis reference is in the view (to show it selected).
 pub(crate) fn axis_pick(cache: &PartCache, a: &AxisRef) -> Option<Pick> {
     match a {
@@ -229,6 +276,7 @@ pub fn references(kind: &FeatureKind, cache: &PartCache) -> Vec<Pick> {
         DirectionRef::Connector(c) => crate::pattern::connector_pick(c),
     };
     let mut out: Vec<Pick> = x.picked().into_iter().map(Pick::Part).collect();
+    out.extend(x.sketches.iter().map(|s| Pick::Feature(*s)));
     match x.transform_type {
         TransformType::TranslateByLine => out.extend(x.line.iter().filter_map(direction)),
         TransformType::TranslateByDistance => out.extend(x.direction.iter().filter_map(direction)),
@@ -345,10 +393,15 @@ pub(crate) fn items(
         return crate::thread_ui::items(features, cache, kind, role);
     };
     Some(match role {
-        Role::TransformParts => crate::applied::part_names(cache, &x.parts)
-            .into_iter()
-            .chain(x.context.iter().map(|c| c.name.clone()))
-            .collect(),
+        Role::TransformParts => {
+            crate::applied::part_names(cache, &x.parts)
+                .into_iter()
+                .chain(x.context.iter().map(|c| c.name.clone()))
+                .chain(x.sketches.iter().map(|s| {
+                    sketch_name(features, cache, *s).unwrap_or_else(|| tr("common-sketch"))
+                }))
+                .collect()
+        }
         Role::TransformLine => x
             .line
             .iter()
@@ -837,6 +890,9 @@ pub(crate) fn remove(k: &mut FeatureKind, role: Role, i: usize) {
         Role::TransformParts if i - x.parts.len() < x.context.len() => {
             x.context.remove(i - x.parts.len());
         }
+        Role::TransformParts if i - x.parts.len() - x.context.len() < x.sketches.len() => {
+            x.sketches.remove(i - x.parts.len() - x.context.len());
+        }
         Role::TransformLine => x.line = None,
         Role::TransformDirection => x.direction = None,
         Role::TransformFrom => x.from = None,
@@ -1023,8 +1079,8 @@ fn axis_color(axis: usize, active: bool) -> Color {
     }
 }
 
-/// Places the arrows at the middle of the parts to transform, where they are moved to (with the
-/// dragged value while dragged).
+/// Places the arrows at the middle of the parts and sketches to transform, where they are moved
+/// to (with the dragged value while dragged).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn place_xyz_arrows(
     session: Option<Res<crate::applied::AppliedSession>>,
@@ -1072,6 +1128,21 @@ pub(crate) fn place_xyz_arrows(
                 };
                 lo = lo.min(Vec3::new(a[0] as f32, a[1] as f32, a[2] as f32));
                 hi = hi.max(Vec3::new(b[0] as f32, b[1] as f32, b[2] as f32));
+            }
+            // And around its sketches' points (#616).
+            let features = doc.as_ref()?.doc.element(s.element)?.features();
+            for f in features.iter().filter(|f| x.sketches.contains(&f.id)) {
+                let Some((sk, plane)) = f.sketch().and_then(|k| Some((k, k.plane?))) else {
+                    continue;
+                };
+                let fr = plane.frame();
+                for p in sk.geometry.points.values() {
+                    let w = Vec3::from_array(std::array::from_fn(|i| {
+                        (fr.origin[i] + fr.u[i] * p.pos.x + fr.v[i] * p.pos.y) as f32
+                    }));
+                    lo = lo.min(w);
+                    hi = hi.max(w);
+                }
             }
             (lo.x <= hi.x)
                 .then(|| (lo + hi) / 2.0 + Vec3::new(x.dx as f32, x.dy as f32, x.dz as f32))

@@ -632,6 +632,34 @@ mod tests {
         assert!(s.point_at(Vec2::new(0.0, 0.0), 1e-9).is_some());
     }
 
+    /// A scaled spline is the same curve, larger: its end tangents scale with its points.
+    #[test]
+    fn scaled_spline_keeps_its_shape() {
+        let mut s = Sketch::new();
+        let id = s
+            .add_spline(
+                &[
+                    Vec2::new(0.0, 0.0),
+                    Vec2::new(10.0, 8.0),
+                    Vec2::new(20.0, 0.0),
+                ],
+                false,
+                Some(Vec2::new(0.0, 30.0)),
+                Some(Vec2::new(5.0, -20.0)),
+                false,
+            )
+            .unwrap();
+        let before = s.spline_spans(id).unwrap();
+        crate::edit::scale(&mut s, Vec2::ZERO, 2.0).unwrap();
+        let after = s.spline_spans(id).unwrap();
+        assert_eq!(before.len(), after.len());
+        for (a, b) in before.iter().zip(&after) {
+            for (p, q) in a.iter().zip(b) {
+                assert!((*p * 2.0).distance(*q) < 1e-9, "{p:?} doubled is not {q:?}");
+            }
+        }
+    }
+
     #[test]
     fn spline_survives_serde_and_dragging() {
         use crate::SketchOp;

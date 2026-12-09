@@ -602,10 +602,12 @@ impl AppliedSession {
                 ..none
             },
             // Whole parts only, no edges or vertices to hover (the Transform keeps their names,
-            // so its own op never shows on them).
+            // so its own op never shows on them); and sketches, by a curve or a region (#616).
             AppliedField::TransformParts => PickFilter {
                 faces: true,
                 whole_parts: true,
+                sketch_curves: true,
+                regions: true,
                 skip_op: None,
                 ..none
             },

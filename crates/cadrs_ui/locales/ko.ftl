@@ -1341,6 +1341,8 @@ sketch-missing-face = 면 없음
 sketch-select-plane = 스케치 평면을 선택하세요
 sketch-plane = 스케치 평면
 sketch-implicit-mate-connector = 암시적 커넥터
+# A toast: the connector clicked for the sketch plane comes after the sketch.
+sketch-connector-below = 피처 목록에서 스케치보다 위에 있는 커넥터를 선택하세요.
 sketch-disable-imprinting = 임프린트 사용 안 함
 sketch-show-constraints = 구속조건 표시
 sketch-show-expressions = 수식 표시

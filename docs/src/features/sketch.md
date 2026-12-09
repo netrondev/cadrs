@@ -15,7 +15,16 @@ Pick the plane to draw on, in the view or in the feature list:
 
 - one of the default planes (**Top**, **Front**, **Right**);
 - a Plane feature;
-- a flat face of a part.
+- a flat face of a part;
+- a Mate connector in the feature list: the sketch lies in the connector's XY plane.
+
+The connector button beside the field takes the next click as a mate connector: one in the list,
+or the implicit one of the origin, face, edge or vertex you click, which becomes a new "Mate
+connector 1" above the sketch. The sketch follows its connector, so to move or turn a whole
+sketch, edit that connector: its **Move** offsets and its rotation about Z. A connector has to be
+above the sketch in the feature list. Click the button again without picking to keep the plane
+the sketch had; a connector the button made goes away once the sketch is on another plane or is
+cancelled.
 
 If a plane was already selected when you started, it becomes the sketch plane straight away.
 Until the sketch has a plane, its row is red and the sketch toolbar is greyed out.

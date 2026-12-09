@@ -1341,6 +1341,8 @@ sketch-missing-face = Face ausente
 sketch-select-plane = Selecione um plano de esboço
 sketch-plane = Plano do esboço
 sketch-implicit-mate-connector = Conector implícito
+# A toast: the connector clicked for the sketch plane comes after the sketch.
+sketch-connector-below = Selecione um conector acima do esboço na lista de recursos.
 sketch-disable-imprinting = Desativar impressão
 sketch-show-constraints = Mostrar restrições
 sketch-show-expressions = Mostrar expressões

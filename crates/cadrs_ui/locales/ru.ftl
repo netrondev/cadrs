@@ -1341,6 +1341,8 @@ sketch-missing-face = Грань отсутствует
 sketch-select-plane = Выберите плоскость эскиза
 sketch-plane = Плоскость эскиза
 sketch-implicit-mate-connector = Неявный соединитель
+# A toast: the connector clicked for the sketch plane comes after the sketch.
+sketch-connector-below = Выберите соединитель, расположенный выше эскиза в списке элементов.
 sketch-disable-imprinting = Отключить отпечатывание
 sketch-show-constraints = Показать зависимости
 sketch-show-expressions = Показать выражения

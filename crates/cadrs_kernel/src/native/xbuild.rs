@@ -2739,8 +2739,8 @@ pub fn orient_shells(b: &mut Body, always: bool) -> usize {
     for si in 0..b.shells.len() {
         let faces = b.shells[si].faces.clone();
         // Edge → uses (face position in the shell, along the edge), seams within a face aside.
-        let mut uses: std::collections::HashMap<usize, Vec<(usize, bool)>> =
-            std::collections::HashMap::new();
+        // (In the edges' order: where the faces can't all agree, the same ones turn every run.)
+        let mut uses: std::collections::BTreeMap<usize, Vec<(usize, bool)>> = Default::default();
         for (k, &fi) in faces.iter().enumerate() {
             let mut own: std::collections::HashMap<usize, Vec<bool>> =
                 std::collections::HashMap::new();

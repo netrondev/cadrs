@@ -504,7 +504,10 @@ fn content_key_texts(
         FeatureKind::Transform(x) => match x.axis {
             Some(crate::document::AxisRef::SketchCurve { sketch, .. }) => vec![sketch],
             _ => Vec::new(),
-        },
+        }
+        .into_iter()
+        .chain(x.sketches.iter().copied())
+        .collect(),
         _ => Vec::new(),
     };
     ids.sort_unstable();
@@ -553,6 +556,7 @@ fn reuse_ok(f: &Feature) -> bool {
             x.problem().is_none()
                 && !x.copies()
                 && x.connectors.is_empty()
+                && x.sketches.is_empty()
                 && x.context.is_empty()
                 && x.sources.is_empty()
                 && match x.transform_type {

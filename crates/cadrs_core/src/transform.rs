@@ -17,6 +17,10 @@
 //! plus `parts` ("Parts to transform", Onshape's `entities`) and `copy` ("Copy part",
 //! `makeCopy`).
 //!
+//! **Sketches** (`sketches`, issue #616) are transformed as copies: the moved or scaled sketch
+//! is the Transform's own ([`transformed_sketch`]), drawn and picked like a Derived feature's,
+//! and the original stays as it was drawn (hidden, unless Copy part is on).
+//!
 //! **Names.** A moved (or scaled) part keeps its [`PartId`], its name, appearance and material,
 //! and every face, edge and vertex keeps its persistent name, so later features that refer to
 //! them (a fillet, a sketch on a face) still find them. A copy ("Copy part" on, or Copy in
@@ -273,8 +277,18 @@ pub struct TransformFeature {
     /// parts, or with Copy part, one copied (the copy is this feature's own connector).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connectors: Vec<ConnectorRef>,
+    /// Sketches to transform: each one's moved (or scaled) copy is this feature's own sketch
+    /// ([`transformed_sketch`]), and without Copy part the original is hidden as a used one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sketches: Vec<FeatureId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<ContextSource>,
+}
+
+/// The id of the Transform `feature`'s copy of the sketch `sketch`: what later features (an
+/// extrude of its regions) refer to.
+pub fn transformed_sketch(feature: FeatureId, sketch: FeatureId) -> FeatureId {
+    crate::derived::derived_entity(feature, sketch, 0)
 }
 
 fn default_distance() -> f64 {
@@ -350,6 +364,7 @@ impl Default for TransformFeature {
             scale_local: false,
             context: Vec::new(),
             connectors: Vec::new(),
+            sketches: Vec::new(),
             sources: Vec::new(),
         }
     }
@@ -399,8 +414,15 @@ impl TransformFeature {
 
     /// Why it can't be built, if it can't.
     pub fn problem(&self) -> Option<&'static str> {
-        if self.parts.is_empty() && self.context.is_empty() && self.connectors.is_empty() {
+        if self.parts.is_empty()
+            && self.context.is_empty()
+            && self.connectors.is_empty()
+            && self.sketches.is_empty()
+        {
             return Some("Select parts to transform");
+        }
+        if !self.sketches.is_empty() && self.transform_type == TransformType::ScaleXyz {
+            return Some("A sketch can't be scaled by XYZ: use Scale uniformly");
         }
         if !self.context.is_empty() && !self.copies() {
             return Some("Parts of the assembly context can only be copied: check Copy part");

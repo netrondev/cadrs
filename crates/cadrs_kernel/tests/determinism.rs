@@ -186,6 +186,28 @@ fn run() -> Run {
         tangent_propagation: true,
     };
     cases.push(("box's sides drafted", k.draft(bx, &draft).unwrap()));
+    // (Through the rounds between the sides: deleted, the sides drafted, rounded again.)
+    let rounded = cases
+        .iter()
+        .find(|c| c.0 == "box's vertical edges filleted")
+        .unwrap()
+        .1
+        .bodies[0];
+    let around: Vec<FaceId> = k
+        .faces(rounded)
+        .unwrap()
+        .into_iter()
+        .filter(|f| f.plane.is_none_or(|pl| pl.normal.z.abs() < 1e-9))
+        .map(|f| f.id)
+        .collect();
+    let draft = DraftSpec {
+        faces: around,
+        ..draft
+    };
+    cases.push((
+        "rounded box's sides drafted",
+        k.draft(rounded, &draft).unwrap(),
+    ));
     let ring = Profile::new(
         front(),
         vec![Region {
@@ -294,11 +316,6 @@ fn run() -> Run {
         .map(|f| k.insert(subset(&whole, &[f], false)))
         .collect();
     cases.push(("box's faces sewn", k.sew_solid(&sheets, 1e-6).unwrap()));
-    let rounded = cases
-        .iter()
-        .find(|c| c.0 == "box's vertical edges filleted")
-        .map(|c| c.1.bodies[0])
-        .unwrap();
     let heal = [
         HealOp::Fix {
             precision: 1e-7,

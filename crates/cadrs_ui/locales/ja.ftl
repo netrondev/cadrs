@@ -1341,6 +1341,8 @@ sketch-missing-face = 面が見つかりません
 sketch-select-plane = スケッチ平面を選択
 sketch-plane = スケッチ平面
 sketch-implicit-mate-connector = 暗黙のコネクタ
+# A toast: the connector clicked for the sketch plane comes after the sketch.
+sketch-connector-below = フィーチャーリストでスケッチより上にあるコネクタを選択してください。
 sketch-disable-imprinting = インプリントを無効化
 sketch-show-constraints = 拘束を表示
 sketch-show-expressions = 式を表示
