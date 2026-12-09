@@ -5,18 +5,23 @@
 //! - *Published name*: the package's (and its part's) name.
 //! - *Surfaces and faces*, *Bodies*, *Curves and edges*, *Sketches*, *Mate connectors*: what
 //!   goes in the package. Whichever list is active, a pick lands in the list for what it is (an
-//!   edge in *Curves and edges*, a sketch or one of its curves in *Sketches*, a mate connector
-//!   in *Mate connectors*); a face goes in *Surfaces and faces*, or its whole part in *Bodies*
-//!   when that list is the active one. Parts picked in the Parts list go in *Bodies*.
+//!   edge, a sketch curve or a curve feature in *Curves and edges*, a sketch picked in the
+//!   feature list in *Sketches*, a mate connector in *Mate connectors*); a face or a sketch
+//!   region goes in *Surfaces and faces*, or the face's whole part in *Bodies* when that list
+//!   is the active one. With *Sketches* active, a sketch's curve or region picks the whole
+//!   sketch. Parts picked in the Parts list go in *Bodies*.
+//! - *Exclude from BOM* (on at first): the package's part is suppressed from every bill of
+//!   materials.
 //!
 //! The toolbar's Publish geometry button inserts "Publish geometry N" with the selection.
 //!
 //! Names: `publish-geometry-dialog`, `publish-name` (its text: `publish-name-field`),
 //! `publish-faces-field`,
 //! `publish-parts-field`, `publish-edges-field`, `publish-sketches-field`,
-//! `publish-connectors-field`.
+//! `publish-connectors-field`, `publish-exclude-bom(-checkbox)`.
 
 use bevy::prelude::*;
+use cadrs_core::advanced::PathRef;
 use cadrs_core::publish::PublishFeature;
 use cadrs_core::{Feature, FeatureId, FeatureKind, PartId};
 use cadrs_ui::NumberField;
@@ -117,12 +122,28 @@ fn route(
                 None => x.edges.push(e),
             }
         }
-        Pick::SketchCurve(s, _) | Pick::SketchPoint(s, _) | Pick::Region(s, _) => {
+        Pick::SketchCurve(s, _) | Pick::Region(s, _) if field == AppliedField::PublishSketches => {
             toggle(&mut x.sketches, s)
+        }
+        Pick::SketchPoint(s, _) => toggle(&mut x.sketches, s),
+        Pick::SketchCurve(sketch, curve) => {
+            toggle(&mut x.curves, PathRef::SketchCurve { sketch, curve })
+        }
+        Pick::Region(s, i) => {
+            let Some(r) = cache
+                .sketch_regions(s)
+                .and_then(|sr| sr.regions.get(i as usize))
+                .map(|r| cadrs_core::RegionRef::new(s, r))
+            else {
+                return false;
+            };
+            toggle(&mut x.regions, r)
         }
         Pick::Feature(f) => match kind_of(features, f) {
             Some(FeatureKind::Sketch(_)) => toggle(&mut x.sketches, f),
             Some(FeatureKind::MateConnector(_)) => toggle(&mut x.connectors, f),
+            // A curve feature (a Helix): its curve.
+            Some(_) if cache.curves.contains_key(&f) => toggle(&mut x.curves, PathRef::Curve(f)),
             _ => return false,
         },
         _ => return false,
@@ -217,6 +238,19 @@ pub fn references(kind: &FeatureKind, cache: &PartCache) -> Vec<Pick> {
     }));
     v.extend(x.sketches.iter().map(|s| Pick::Feature(*s)));
     v.extend(x.connectors.iter().map(|c| Pick::Feature(*c)));
+    v.extend(x.regions.iter().filter_map(|r| {
+        let i = cache
+            .sketch_regions(r.sketch)?
+            .regions
+            .iter()
+            .position(|g| cadrs_core::RegionRef::new(r.sketch, g).curves == r.curves)?;
+        Some(Pick::Region(r.sketch, i as u32))
+    }));
+    v.extend(x.curves.iter().filter_map(|c| match *c {
+        PathRef::SketchCurve { sketch, curve } => Some(Pick::SketchCurve(sketch, curve)),
+        PathRef::Curve(f) | PathRef::Sketch(f) => Some(Pick::Feature(f)),
+        PathRef::Edge(_) => None,
+    }));
     v
 }
 
@@ -258,7 +292,9 @@ pub(crate) fn items(
         Role::PublishFaces => x
             .faces
             .iter()
-            .map(|f| tr_with("common-face-of", &[("name", &op_name(features, f.face.op))]))
+            .map(|f| op_name(features, f.face.op))
+            .chain(x.regions.iter().map(|r| feature_name(features, r.sketch)))
+            .map(|n| tr_with("common-face-of", &[("name", &n)]))
             .collect(),
         Role::PublishParts => crate::applied::part_names(cache, &x.parts),
         Role::PublishEdges => x
@@ -273,6 +309,14 @@ pub(crate) fn items(
                     )],
                 )
             })
+            .chain(x.curves.iter().map(|c| match c {
+                PathRef::SketchCurve { sketch, .. } => tr_with(
+                    "common-edge-of",
+                    &[("name", &feature_name(features, *sketch))],
+                ),
+                PathRef::Curve(f) | PathRef::Sketch(f) => feature_name(features, *f),
+                PathRef::Edge(_) => String::new(),
+            }))
             .collect(),
         Role::PublishSketches => x
             .sketches
@@ -327,6 +371,11 @@ pub(crate) fn body(
                 field == f,
             );
         }
+        b.spawn(
+            cadrs_ui::OptionRow::new("publish-exclude-bom", tr("model-publish-exclude-bom"))
+                .checked(!x.in_bom)
+                .build(t),
+        );
     });
     true
 }
@@ -346,6 +395,13 @@ pub(crate) fn set_name(k: &mut FeatureKind, name: &str) {
     }
 }
 
+/// The *Exclude from BOM* checkbox.
+pub(crate) fn set_exclude_bom(k: &mut FeatureKind, on: bool) {
+    if let FeatureKind::Publish(x) = k {
+        x.in_bom = !on;
+    }
+}
+
 /// An item's ✕. Returns false for another feature.
 pub(crate) fn remove(k: &mut FeatureKind, role: Role, i: usize) -> bool {
     let FeatureKind::Publish(x) = k else {
@@ -356,9 +412,12 @@ pub(crate) fn remove(k: &mut FeatureKind, role: Role, i: usize) -> bool {
             v.remove(i);
         }
     }
+    // (The lists show the regions after the faces, and the curves after the edges.)
     match role {
+        Role::PublishFaces if i >= x.faces.len() => drop(&mut x.regions, i - x.faces.len()),
         Role::PublishFaces => drop(&mut x.faces, i),
         Role::PublishParts => drop::<PartId>(&mut x.parts, i),
+        Role::PublishEdges if i >= x.edges.len() => drop(&mut x.curves, i - x.edges.len()),
         Role::PublishEdges => drop(&mut x.edges, i),
         Role::PublishSketches => drop(&mut x.sketches, i),
         Role::PublishConnectors => drop(&mut x.connectors, i),

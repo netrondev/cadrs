@@ -2,8 +2,10 @@
 // toolbar's Transform, "Sketch 1" clicked in the feature list for Parts to transform, Translate
 // by XYZ with Z 30 mm.
 // 01 the dialog: "Sketch 1" in Parts to transform, the sketch drawn 30 mm up.
-// 02 accepted: "Transform 1" in the list; the sketch where it was drawn is hidden, as a used one.
-// 03 the moved sketch's region extruded 10 mm: a 24000 mm³ block from z 30 to 40.
+// 02 accepted: "Transform 1" in the list; Sketch 1 shows where the Transform put it, not where
+//    it was drawn.
+// 03 Sketch 1 given a Ø10 circle, and its region round the circle extruded 10 mm from where
+//    the Transform put it: 24000 − 250π mm³ from z 30 to 40.
 Scenario(
     start: Some("document"),
     steps: [
@@ -38,16 +40,29 @@ Scenario(
         WaitFor("feature-transform-1"),
         Wait(10),
         Screenshot("02-accepted-sketch-moved"),
+        // Sketch 1 edited (a Ø10 circle, drawn where the sketch was drawn) and closed: it is
+        // 30 mm up again, there to be picked.
+        DoubleClick(ui("feature-sketch-1")),
+        WaitFor("sketch-dialog"),
+        Key("C"),
+        Click(xyz(30, 20, 0)),
+        Click(xyz(35, 20, 0)),
+        Type("10"),
+        Key("Enter"),
+        Key("Escape"),
+        ExpectValue("sketch-circles", 1.0),
+        Click(ui("sketch-dialog-accept")),
+        Wait(10),
         Key("Shift+E"),
         WaitFor("extrude-dialog"),
-        Click(xyz(30, 20, 30)),
+        Click(xyz(55, 35, 30)),
         Click(ui("extrude-depth-field")),
         Key("Ctrl+A"),
         Type("10"),
         Key("Enter"),
         Wait(20),
         ExpectValue("parts", 1.0),
-        ExpectNear("volume Part 1", 24000.0, 0.01),
+        ExpectNear("volume Part 1", 23214.602, 0.01),
         ExpectNear("cz Part 1", 35.0, 0.001),
         Screenshot("03-moved-sketch-extruded"),
     ],

@@ -720,8 +720,8 @@ fn extrude_built(d: &mut Doc, sketch: FeatureId, seed: Vec2) -> FeatureId {
     )
 }
 
-/// Issue #616: a Transform of a sketch makes its moved copy, which an extrude takes; the
-/// 20 × 10 rectangle turned a quarter about Z lies at x −10..0, y 0..20.
+/// Issue #616: a Transform of a sketch moves it for the features after, which an extrude takes;
+/// the 20 × 10 rectangle turned a quarter about Z lies at x −10..0, y 0..20.
 #[test]
 fn sketch_rotated() {
     let mut d = Doc::new();
@@ -733,15 +733,15 @@ fn sketch_rotated() {
     );
     x.sketches = vec![s];
     let t = d.transform(x.clone());
-    let moved = cadrs_core::transform::transformed_sketch(t, s);
-    // Moved, not copied: the drawn sketch counts as used (hidden).
-    let features = d.features();
-    assert_eq!(features.last().unwrap().input_sketches(), vec![s]);
+    let moved = s;
     let ex = extrude_built(&mut d, moved, Vec2::new(10.0, 5.0));
-    // The extrude of the moved sketch is the Transform's child, and the Transform the sketch's.
+    // The extrude of the moved sketch is the sketch's child and the Transform's.
     let features = d.features();
-    assert_eq!(cadrs_core::feature_list::parents(&features, ex), vec![t]);
-    assert_eq!(cadrs_core::feature_list::children(&features, s), vec![t]);
+    assert_eq!(cadrs_core::feature_list::parents(&features, ex), vec![s, t]);
+    assert_eq!(
+        cadrs_core::feature_list::children(&features, s),
+        vec![t, ex]
+    );
     let parts = d.parts();
     assert_eq!(parts.len(), 1);
     close(parts[0].mass.unwrap().volume, 1000.0, 1e-6);
@@ -750,12 +750,134 @@ fn sketch_rotated() {
     x.angle = 180.0;
     d.set(t, FeatureKind::Transform(x.clone()));
     close3(center(&d.parts()[0]), [-10.0, -5.0, 2.5], 1e-9);
-    // Copy part: the drawn sketch stays shown.
+    // The id the first day's documents gave the moved sketch still builds.
+    let alias = cadrs_core::transform::transformed_sketch(t, s);
+    let g = d.build().derived_sketches[0]
+        .sketch()
+        .unwrap()
+        .geometry
+        .clone();
+    let regions = samples::region_refs(alias, &g, &[Vec2::new(10.0, 5.0)]);
+    let old = d.add(
+        "Extrude",
+        FeatureKind::Extrude(ExtrudeFeature {
+            op: BooleanOp::New,
+            ..samples::extrude_of(regions, 8.0)
+        }),
+    );
+    let b = d.build();
+    assert_eq!(b.error(old), None);
+    // Both extrudes stand on the turned rectangle: 5 mm and 8 mm of 200 mm².
+    let mut volumes: Vec<f64> = b.parts.iter().map(|p| p.mass.unwrap().volume).collect();
+    volumes.sort_by(f64::total_cmp);
+    close(volumes[0], 1000.0, 1e-6);
+    close(volumes[1], 1600.0, 1e-6);
+    // The app is given that sketch too while a feature uses it, and not otherwise.
+    assert!(b.derived_sketches.iter().any(|f| f.id == alias));
+    assert_eq!(
+        cadrs_core::feature_list::parents(&d.features(), old),
+        vec![t]
+    );
+    d.h.undo(&mut d.d).unwrap();
+    assert!(d.build().derived_sketches.iter().all(|f| f.id != alias));
+}
+
+/// An extrude made before its sketch was transformed follows the Transform put above it (the
+/// owner's report on #616): it moves with the sketch, and with Copy part it stays.
+#[test]
+fn an_extrude_follows_its_sketch_transformed() {
+    let mut d = Doc::new();
+    let s = d.sketch(PlaneRef::Top, vec![rect(0.0, 0.0, 20.0, 10.0)]);
+    let ex = d.extrude(s, Vec2::new(10.0, 5.0), 5.0);
+    close3(center(&d.parts()[0]), [10.0, 5.0, 2.5], 1e-9);
+    let mut x = TransformFeature::rotate(
+        Vec::new(),
+        AxisRef::Origin(cadrs_core::document::OriginAxis::Z),
+        90.0,
+    );
+    x.sketches = vec![s];
+    let t = d.transform(x.clone());
+    d.h.execute(
+        &mut d.d,
+        &cadrs_core::commands::MoveFeature {
+            element: d.el,
+            feature: t,
+            to: 1,
+            label: "Move".into(),
+        },
+    )
+    .unwrap();
+    let features = d.features();
+    assert_eq!(features[1].id, t);
+    assert_eq!(cadrs_core::feature_list::parents(&features, ex), vec![s, t]);
+    let b = d.build();
+    assert!(b.errors.is_empty(), "{:?}", b.errors);
+    // The app is given the sketch where it went, once.
+    assert_eq!(b.derived_sketches.len(), 1);
+    assert_eq!(b.derived_sketches[0].id, s);
+    close3(center(&d.parts()[0]), [-5.0, 10.0, 2.5], 1e-9);
+    x.angle = 180.0;
+    d.set(t, FeatureKind::Transform(x.clone()));
+    close3(center(&d.parts()[0]), [-10.0, -5.0, 2.5], 1e-9);
+    // Above the Transform (the rollback bar there): the sketch as drawn.
+    let features = d.features();
+    assert!(rebuild::build(&features[..1]).derived_sketches.is_empty());
+    // A second Transform of the sketch above the extrude: 5 mm up as well.
+    let mut up = TransformFeature::translate_xyz(Vec::new(), [0.0, 0.0, 5.0]);
+    up.sketches = vec![s];
+    let t2 = d.add("Transform", FeatureKind::Transform(up));
+    d.h.execute(
+        &mut d.d,
+        &cadrs_core::commands::MoveFeature {
+            element: d.el,
+            feature: t2,
+            to: 2,
+            label: "Move".into(),
+        },
+    )
+    .unwrap();
+    close3(center(&d.parts()[0]), [-10.0, -5.0, 7.5], 1e-9);
+    // The second one suppressed, then deleted: the extrude is back on the first one's.
+    d.h.execute(
+        &mut d.d,
+        &cadrs_core::commands::SetSuppressed {
+            element: d.el,
+            features: vec![t2],
+            suppressed: true,
+            label: "Suppress".into(),
+        },
+    )
+    .unwrap();
+    let active = d.d.element(d.el).unwrap().active_features();
+    close3(
+        center(&rebuild::build(&active).parts[0]),
+        [-10.0, -5.0, 2.5],
+        1e-9,
+    );
+    d.h.execute(
+        &mut d.d,
+        &cadrs_core::commands::DeleteFeature {
+            element: d.el,
+            feature: t2,
+            label: "Delete".into(),
+        },
+    )
+    .unwrap();
+    close3(center(&d.parts()[0]), [-10.0, -5.0, 2.5], 1e-9);
+    // Copy part: the sketch stays, and so does what uses it; the copy is another sketch.
     x.copy = true;
     d.set(t, FeatureKind::Transform(x));
-    let features = d.features();
-    let f = features.iter().find(|f| f.id == t).unwrap();
-    assert!(f.input_sketches().is_empty());
+    close3(center(&d.parts()[0]), [10.0, 5.0, 2.5], 1e-9);
+    let b = d.build();
+    assert_eq!(b.derived_sketches.len(), 1);
+    assert_eq!(
+        b.derived_sketches[0].id,
+        cadrs_core::transform::transformed_sketch(t, s)
+    );
+    assert_eq!(
+        cadrs_core::feature_list::parents(&d.features(), ex),
+        vec![s]
+    );
 }
 
 /// A sketch scaled twice about the origin: its rectangle is 40 × 20, and Scale by XYZ refuses
@@ -769,7 +891,7 @@ fn sketch_scaled() {
     x.scale = 2.0;
     x.scale_expr = "2".into();
     let t = d.transform(x.clone());
-    let moved = cadrs_core::transform::transformed_sketch(t, s);
+    let moved = s;
     extrude_built(&mut d, moved, Vec2::new(30.0, 15.0));
     let parts = d.parts();
     close(parts[0].mass.unwrap().volume, 4000.0, 1e-6);
@@ -794,7 +916,7 @@ fn sketch_scaled_about_its_centre() {
     x.scale_expr = "2".into();
     x.scale_centroid = true;
     let t = d.transform(x);
-    let moved = cadrs_core::transform::transformed_sketch(t, s);
+    let moved = s;
     extrude_built(&mut d, moved, Vec2::new(10.0, 5.0));
     let parts = d.parts();
     close(parts[0].mass.unwrap().volume, 4000.0, 1e-6);
@@ -810,7 +932,7 @@ fn sketch_transformed_twice_and_on_a_face() {
     let mut a = TransformFeature::translate_xyz(Vec::new(), [30.0, 0.0, 0.0]);
     a.sketches = vec![s];
     let ta = d.transform(a);
-    let once = cadrs_core::transform::transformed_sketch(ta, s);
+    let once = s;
     let mut b = TransformFeature::rotate(
         Vec::new(),
         AxisRef::Origin(cadrs_core::document::OriginAxis::Z),
@@ -818,10 +940,10 @@ fn sketch_transformed_twice_and_on_a_face() {
     );
     b.sketches = vec![once];
     let tb = d.add("Transform", FeatureKind::Transform(b));
-    let twice = cadrs_core::transform::transformed_sketch(tb, once);
+    let twice = s;
     assert_eq!(
         cadrs_core::feature_list::parents(&d.features(), tb),
-        vec![ta]
+        vec![s, ta]
     );
     extrude_built(&mut d, twice, Vec2::new(10.0, 5.0));
     close3(center(&d.parts()[0]), [-5.0, 40.0, 2.5], 1e-9);
@@ -835,7 +957,7 @@ fn sketch_transformed_twice_and_on_a_face() {
     let mut x = TransformFeature::translate_xyz(Vec::new(), [0.0, 0.0, 10.0]);
     x.sketches = vec![s];
     let t = d.transform(x);
-    let moved = cadrs_core::transform::transformed_sketch(t, s);
+    let moved = s;
     let b = d.build();
     let frame = b
         .derived_sketches

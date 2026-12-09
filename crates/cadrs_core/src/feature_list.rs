@@ -240,14 +240,16 @@ pub fn parents(features: &[Feature], id: FeatureId) -> Vec<FeatureId> {
     {
         out.push(p);
     }
-    // A sketch a Transform moved (#616) is the Transform's: what uses it depends on that.
-    for t in features {
+    // A sketch a Transform above moved or copied (#616): what uses it depends on the Transform.
+    let at = features.iter().position(|g| g.id == id);
+    for (i, t) in features.iter().enumerate() {
         if let FeatureKind::Transform(x) = &t.kind
-            && t.id != id
+            && Some(i) < at
             && !out.contains(&t.id)
-            && x.sketches
-                .iter()
-                .any(|s| out.contains(&crate::transform::transformed_sketch(t.id, *s)))
+            && x.sketches.iter().any(|s| {
+                out.contains(&crate::transform::transformed_sketch(t.id, *s))
+                    || (!x.copies() && out.contains(s))
+            })
         {
             out.push(t.id);
         }

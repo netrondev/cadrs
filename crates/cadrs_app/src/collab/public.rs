@@ -363,8 +363,7 @@ pub struct OpenLink {
     /// When it was first looked at, and when cadrs was first online for it.
     started: Option<f64>,
     online: Option<f64>,
-    /// Whether the user was told it is being looked for, and offered to connect.
-    told: bool,
+    /// Whether the user was offered to connect.
     offered: bool,
     /// When to ask for the listing next, and the catalogs asked for.
     ask_at: f64,
@@ -377,7 +376,6 @@ impl OpenLink {
             link,
             started: None,
             online: None,
-            told: false,
             offered: false,
             ask_at: 0.0,
             asks: Vec::new(),
@@ -421,7 +419,7 @@ fn follow_link(world: &mut World) {
     let started = *open.started.get_or_insert(now);
     if !world.contains_resource::<Iroh>() {
         if !world.contains_resource::<cadrs_net::CanConnect>() {
-            crate::linked::toast(world, tr("shell-public-net-off"));
+            crate::linked::error_toast(world, tr("shell-public-net-off"));
             return;
         }
         if !open.offered && now - started > LINK_OFFER_AFTER {
@@ -431,10 +429,7 @@ fn follow_link(world: &mut World) {
         world.insert_resource(open);
         return;
     }
-    if !open.told {
-        open.told = true;
-        crate::linked::toast(world, tr("shell-public-link-finding"));
-    }
+    // (The card says it is being looked for.)
     let online = *open.online.get_or_insert(now);
     let clock = world.resource::<AppClock>().now();
     let mut answered = false;
@@ -457,7 +452,8 @@ fn follow_link(world: &mut World) {
     }
     if open.asks.is_empty() && shared.lock().directory.get(&key).is_none() {
         if now - online > LINK_PATIENCE {
-            crate::linked::toast(world, tr("shell-public-link-not-found"));
+            warn!("public link {}: not found", open.link);
+            crate::linked::error_toast(world, tr("shell-public-link-not-found"));
             return;
         }
         if now >= open.ask_at {
@@ -611,7 +607,8 @@ fn poll_unpacking(world: &mut World) {
 
 fn cannot_open(world: &mut World, name: &str, why: &str) {
     warn!("public document \"{name}\": {why}");
-    crate::linked::toast(
+    // (Stays until closed: a toast is gone before a phone's user has read it.)
+    crate::linked::error_toast(
         world,
         tr_with("shell-public-cannot-open", &[("name", name), ("why", why)]),
     );
@@ -620,29 +617,83 @@ fn cannot_open(world: &mut World, name: &str, why: &str) {
 // ---------------------------------------------------------------------------------------------
 // The download card
 
-/// The card at the top of the window while a public revision comes and is unpacked.
+/// The card at the top of the window while a link's document is looked for, and while a public
+/// revision comes and is unpacked. Holds what it is about.
 #[derive(Component)]
 struct DownloadCard(String);
 
-/// What the download card says: a revision's name, what for, and the bytes come and its size
-/// (`None` while it is unpacked).
-type DownloadState = (String, Then, Option<(u64, u64)>);
+/// What the download card says.
+struct CardState {
+    /// What it is about: the card is spawned again when this changes.
+    key: String,
+    title: String,
+    /// The bar, 0…1.
+    value: f32,
+    detail: String,
+}
 
-/// What the card says: the first revision on its way (its name, what for, the bytes come and
-/// its size), or the first being unpacked.
-fn download_state(world: &World) -> Option<DownloadState> {
+/// What the card says: the first revision on its way (the bytes come of its size), else the
+/// first being unpacked, else the link being looked for.
+fn card_state(world: &World) -> Option<CardState> {
     if let Some((f, listing, then)) = world.resource::<Fetches>().0.first() {
-        return Some((
-            listing.name.clone(),
-            *then,
-            Some((f.received().min(listing.size), listing.size)),
-        ));
+        let (got, size) = (f.received().min(listing.size), listing.size);
+        let value = if size > 0 {
+            got as f32 / size as f32
+        } else {
+            0.0
+        };
+        return Some(CardState {
+            key: format!("{}|{then:?}|coming", listing.name),
+            title: tr_with("shell-public-downloading", &[("name", &listing.name)]),
+            value,
+            detail: tr_with(
+                "shell-public-download-amount",
+                &[
+                    ("got", megabytes(got).as_str()),
+                    ("size", megabytes(size).as_str()),
+                    ("percent", &format!("{:.0}", 100.0 * value)),
+                ],
+            ),
+        });
     }
-    world
-        .resource::<Unpacking>()
-        .0
-        .first()
-        .map(|(_, listing, then)| (listing.name.clone(), *then, None))
+    if let Some((_, listing, then)) = world.resource::<Unpacking>().0.first() {
+        let name = [("name", listing.name.as_str())];
+        return Some(CardState {
+            key: format!("{}|{then:?}|unpacking", listing.name),
+            title: match then {
+                Then::View => tr_with("shell-public-opening", &name),
+                Then::Fork => tr_with("shell-public-forking", &name),
+            },
+            value: 1.0,
+            detail: tr("shell-public-unpacking-detail"),
+        });
+    }
+    let open = world.get_resource::<OpenLink>()?;
+    let now = world
+        .resource::<Time<bevy::time::Real>>()
+        .elapsed_secs_f64();
+    let (value, detail) = match open.online {
+        None => (0.0, tr("shell-public-link-connecting")),
+        Some(online) => {
+            let waited = (now - online).max(0.0);
+            let seconds = format!("{waited:.0}");
+            let key = if open.asks.is_empty() {
+                "shell-public-link-waiting"
+            } else {
+                "shell-public-link-asking"
+            };
+            (
+                (waited / LINK_PATIENCE) as f32,
+                tr_with(key, &[("seconds", &seconds)]),
+            )
+        }
+    };
+    Some(CardState {
+        key: "link".into(),
+        title: tr("shell-public-link-finding"),
+        value: value.min(1.0),
+        detail,
+    })
 }
 
 /// "1.2 MB".
@@ -656,38 +707,24 @@ fn megabytes(bytes: u64) -> String {
 }
 
 fn sync_download_card(world: &mut World) {
-    let state = download_state(world);
+    if !world.contains_resource::<Theme>() {
+        return;
+    }
+    let state = card_state(world);
     let mut q = world.query::<(Entity, &DownloadCard)>();
     let have: Option<(Entity, String)> = q.iter(world).next().map(|(e, c)| (e, c.0.clone()));
-    // The card is spawned again when what it is about changes (its name, or downloading to
-    // unpacking); its bar and its text follow the bytes every frame.
-    let key = state
-        .as_ref()
-        .map(|(name, then, bytes)| format!("{name}|{then:?}|{}", bytes.is_some()));
-    if have.as_ref().map(|h| &h.1) != key.as_ref() {
+    // Its bar and its text follow every frame.
+    if have.as_ref().map(|h| &h.1) != state.as_ref().map(|s| &s.key) {
         if let Some((e, _)) = have {
             world.entity_mut(e).despawn();
         }
-        if let (Some((name, then, bytes)), Some(key)) = (&state, &key) {
-            spawn_download_card(world, key.clone(), name, *then, bytes.is_some());
+        if let Some(state) = &state {
+            spawn_download_card(world, state);
         }
     }
-    let Some((_, _, Some((got, size)))) = state else {
+    let Some(CardState { value, detail, .. }) = state else {
         return;
     };
-    let value = if size > 0 {
-        got as f32 / size as f32
-    } else {
-        0.0
-    };
-    let amount = tr_with(
-        "shell-public-download-amount",
-        &[
-            ("got", megabytes(got).as_str()),
-            ("size", megabytes(size).as_str()),
-            ("percent", &format!("{:.0}", 100.0 * value)),
-        ],
-    );
     let mut bars = world.query::<(&Name, &mut cadrs_ui::ProgressBar)>();
     for (n, mut bar) in bars.iter_mut(world) {
         if n.as_str() == "public-download-bar" && (bar.value - value).abs() > 1e-4 {
@@ -696,19 +733,16 @@ fn sync_download_card(world: &mut World) {
     }
     let mut texts = world.query::<(&Name, &mut Text)>();
     for (n, mut text) in texts.iter_mut(world) {
-        if n.as_str() == "public-download-amount" && text.0 != amount {
-            text.0 = amount.clone();
+        if n.as_str() == "public-download-amount" && text.0 != detail {
+            text.0 = detail.clone();
         }
     }
 }
 
-fn spawn_download_card(world: &mut World, key: String, name: &str, then: Then, downloading: bool) {
+fn spawn_download_card(world: &mut World, state: &CardState) {
     let t = world.resource::<Theme>().clone();
-    let title = match (then, downloading) {
-        (_, true) => tr_with("shell-public-downloading", &[("name", name)]),
-        (Then::View, false) => tr_with("shell-public-opening", &[("name", name)]),
-        (Then::Fork, false) => tr_with("shell-public-forking", &[("name", name)]),
-    };
+    let (key, title) = (state.key.clone(), state.title.clone());
+    let (value, detail) = (state.value, state.detail.clone());
     world
         .spawn((
             DownloadCard(key),
@@ -751,24 +785,14 @@ fn spawn_download_card(world: &mut World, key: String, name: &str, then: Then, d
                         t.text(title, t.font_base, FontWeight::MEDIUM, t.foreground),
                     ));
                 });
-                // Downloading: the bytes come of its size; unpacking: a full bar.
                 c.spawn(
                     cadrs_ui::Progress::new("public-download-bar")
-                        .value(if downloading { 0.0 } else { 1.0 })
+                        .value(value)
                         .build(&t),
                 );
                 c.spawn((
                     Name::new("public-download-amount"),
-                    t.text(
-                        if downloading {
-                            String::new()
-                        } else {
-                            tr("shell-public-unpacking-detail")
-                        },
-                        t.font_sm,
-                        FontWeight::NORMAL,
-                        t.muted_foreground,
-                    ),
+                    t.text(detail, t.font_sm, FontWeight::NORMAL, t.muted_foreground),
                 ));
             });
         });

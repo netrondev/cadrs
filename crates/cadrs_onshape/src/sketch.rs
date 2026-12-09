@@ -1898,6 +1898,7 @@ fn model_edges(
             .cloned()
             .collect();
         let ctx = cadrs_core::links::LinkContext {
+            curves: None,
             solids: Vec::new(),
             features: &earlier,
         };

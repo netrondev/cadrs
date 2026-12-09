@@ -163,6 +163,7 @@ fn package(doc: &Document, el: ElementId, a: PartId, b: PartId) -> PublishFeatur
         }],
         sketches: vec![fid(2)],
         connectors: vec![fid(CONNECTOR)],
+        ..Default::default()
     }
 }
 
@@ -332,6 +333,208 @@ fn a_derived_feature_brings_the_whole_package_in_with_one_pick() {
         .collect();
     close("curve bottom", zs[0].min(zs[1]), 100.0);
     close("curve top", zs[0].max(zs[1]), 130.0);
+}
+
+/// Issue #598: a package of only a sketch and a connector has no part, yet the Derived feature
+/// records it (the Parts list shows it), and a later sketch uses the derived sketch's lines and
+/// the derived curve, following them.
+#[test]
+fn a_later_sketch_uses_what_a_derived_package_brought_in() {
+    use cadrs_sketch::projection::Projected;
+    use cadrs_sketch::{CurveKind, Link};
+    let (mut doc, mut h, el, a, b) = source();
+    let mut p = package(&doc, el, a, b);
+    p.parts.clear();
+    p.faces.clear();
+    add(
+        &mut doc,
+        &mut h,
+        el,
+        PUBLISH,
+        "Publish geometry",
+        FeatureKind::Publish(p),
+    );
+    let studio = doc.element(el).unwrap().active_features();
+    let (loc, derived, user) = (fid(70), fid(71), fid(72));
+    let mut d = DerivedFeature::new(None, el);
+    d.studio = studio;
+    d.selection = DerivedSelection {
+        all: false,
+        packages: vec![fid(PUBLISH)],
+        ..Default::default()
+    };
+    d.locations = vec![ConnectorRef::Feature(loc)];
+    let mut host = vec![
+        Feature {
+            id: loc,
+            name: "Mate connector 1".into(),
+            kind: connector([0.0, 0.0, 100.0]),
+            suppress_by: None,
+        },
+        Feature {
+            id: derived,
+            name: "Derived 1".into(),
+            kind: FeatureKind::Derived(Box::new(d)),
+            suppress_by: None,
+        },
+    ];
+    let built = cadrs_core::rebuild::build(&host);
+    assert!(built.errors.is_empty(), "{:?}", built.errors);
+    assert!(
+        built.parts.is_empty(),
+        "a package without bodies has no part"
+    );
+    let out = &built.derived[&derived];
+    assert_eq!(out.packages.len(), 1);
+    assert_eq!(out.packages[0].name, "PUB-front");
+    assert_eq!(out.packages[0].part, None);
+    // A sketch on the Front plane using a line of the derived sketch that runs along x (10 mm,
+    // at z 100) and the derived curve (A's vertical edge, 30 mm), each put in wrong.
+    let source_sketch = &built.derived_sketches[0];
+    let g = &source_sketch.sketch().unwrap().geometry;
+    let along_x = g
+        .curves
+        .iter()
+        .find_map(|(k, c)| match c.kind {
+            CurveKind::Line { a, b } if (g.pos(a).x - g.pos(b).x).abs() > 1.0 => Some(k),
+            _ => None,
+        })
+        .unwrap();
+    let mut sk = cadrs_core::document::SketchFeature {
+        plane: Some(PlaneRef::Front),
+        ..Default::default()
+    };
+    let wrong = Projected::Line(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0));
+    let line = sk
+        .geometry
+        .add_projected(
+            wrong.clone(),
+            Link::SketchCurve {
+                feature: source_sketch.id.0,
+                curve: along_x,
+            },
+        )
+        .unwrap();
+    let edge = sk
+        .geometry
+        .add_projected(
+            wrong,
+            Link::Curve {
+                feature: out.curves[0].0.0,
+                piece: 0,
+            },
+        )
+        .unwrap();
+    host.push(Feature {
+        id: user,
+        name: "Sketch 1".into(),
+        kind: FeatureKind::Sketch(sk),
+        suppress_by: None,
+    });
+    cadrs_core::parts::regenerate(&mut host);
+    let g = &host[2].sketch().unwrap().geometry;
+    assert!(g.broken.is_empty(), "{:?}", g.broken);
+    close("the sketch line", g.line_length(line).unwrap(), 10.0);
+    close("the curve", g.line_length(edge).unwrap(), 30.0);
+    let CurveKind::Line { a, .. } = g.curves[edge].kind else {
+        panic!("not a line");
+    };
+    assert!(
+        g.pos(a).y > 99.0,
+        "the curve is where the copy is: {:?}",
+        g.pos(a)
+    );
+}
+
+/// Issue #598: a sketch region is published as a flat face, a single sketch curve with the
+/// edges' curve, and the package's part is kept out of bills of materials unless asked in.
+#[test]
+fn a_package_takes_sketch_regions_and_sketch_curves() {
+    use cadrs_core::advanced::PathRef;
+    use cadrs_core::document::RegionRef;
+    use cadrs_sketch::CurveKind;
+    let (mut doc, mut h, el, _, _) = source();
+    // A's sketch: its one region (10 × 20) and its line along x.
+    let features = doc.element(el).unwrap().active_features();
+    let g = &features
+        .iter()
+        .find(|f| f.id == fid(2))
+        .unwrap()
+        .sketch()
+        .unwrap()
+        .geometry;
+    let regions = cadrs_sketch::region::regions(g);
+    assert_eq!(regions.len(), 1);
+    let along_x = g
+        .curves
+        .iter()
+        .find_map(|(k, c)| match c.kind {
+            CurveKind::Line { a, b } if (g.pos(a).x - g.pos(b).x).abs() > 1.0 => Some(k),
+            _ => None,
+        })
+        .unwrap();
+    let package = PublishFeature {
+        name: "PUB-sketch".into(),
+        regions: vec![RegionRef::new(fid(2), &regions[0])],
+        curves: vec![PathRef::SketchCurve {
+            sketch: fid(2),
+            curve: along_x,
+        }],
+        ..Default::default()
+    };
+    assert!(package.problem().is_none());
+    assert_eq!(package.parents(), vec![fid(2)]);
+    add(
+        &mut doc,
+        &mut h,
+        el,
+        PUBLISH,
+        "Publish geometry",
+        FeatureKind::Publish(package.clone()),
+    );
+    let built = build(&doc, el);
+    assert!(built.errors.is_empty(), "{:?}", built.errors);
+    assert_eq!(built.parts.len(), 3, "A, B and the package");
+    let q = &built.published[0];
+    let part = built
+        .part(q.part.expect("the region makes a part"))
+        .unwrap();
+    assert_eq!(part.name, "PUB-sketch");
+    assert_eq!(part.kind, cadrs_core::PartKind::Surface);
+    assert_eq!(part.solid.faces.len(), 1);
+    close("the region's area", part.mass.unwrap().surface_area, 200.0);
+    let Some(CurveGeom::Bspline(pieces)) = built.curves.get(&fid(PUBLISH)) else {
+        panic!("no curve");
+    };
+    assert_eq!(pieces.len(), 1);
+    let (a, b) = (pieces[0].poles[0], *pieces[0].poles.last().unwrap());
+    close("the sketch line's length", (a - b).norm(), 10.0);
+    // Out of bills of materials, until the feature says otherwise.
+    assert!(cadrs_core::publish::out_of_bom(&built, part.id));
+    let a_part = built.parts.iter().find(|p| p.name == "Part 1").unwrap();
+    assert!(!cadrs_core::publish::out_of_bom(&built, a_part.id));
+    let mut feature = doc
+        .element(el)
+        .unwrap()
+        .feature(fid(PUBLISH))
+        .unwrap()
+        .clone();
+    feature.kind = FeatureKind::Publish(PublishFeature {
+        in_bom: true,
+        ..package
+    });
+    h.execute(
+        &mut doc,
+        &cadrs_core::commands::ReplaceFeature {
+            element: el,
+            feature,
+            label: "Include in BOM".into(),
+        },
+    )
+    .unwrap();
+    let built = build(&doc, el);
+    let part = built.published[0].part.unwrap();
+    assert!(!cadrs_core::publish::out_of_bom(&built, part));
 }
 
 #[test]

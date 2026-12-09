@@ -285,10 +285,45 @@ pub struct TransformFeature {
     pub sources: Vec<ContextSource>,
 }
 
-/// The id of the Transform `feature`'s copy of the sketch `sketch`: what later features (an
-/// extrude of its regions) refer to.
+/// The id of the Transform `feature`'s copy of the sketch `sketch` (Copy part): what later
+/// features (an extrude of its regions) refer to. A moved sketch keeps its own id.
 pub fn transformed_sketch(feature: FeatureId, sketch: FeatureId) -> FeatureId {
     crate::derived::derived_entity(feature, sketch, 0)
+}
+
+/// The sketches as the features after them see them: `features`, each sketch a Transform moved
+/// (in `derived` under its own id) in its place, then the rest of `derived`.
+pub fn with_derived_refs<'a>(features: &'a [Feature], derived: &'a [Feature]) -> Vec<&'a Feature> {
+    let moved = |f: &Feature| derived.iter().find(|d| d.id == f.id);
+    let mut out: Vec<&Feature> = features.iter().map(|f| moved(f).unwrap_or(f)).collect();
+    out.extend(
+        derived
+            .iter()
+            .filter(|d| features.iter().all(|f| f.id != d.id)),
+    );
+    out
+}
+
+/// [`with_derived_refs`], owned.
+pub fn with_derived(features: &[Feature], derived: &[Feature]) -> Vec<Feature> {
+    with_derived_refs(features, derived)
+        .into_iter()
+        .cloned()
+        .collect()
+}
+
+/// The ids the first day of #616 gave a moved sketch (a copy's) that nothing in `features`
+/// uses: built, so that a document of that day finds its sketch, but not shown.
+pub fn unused_aliases(features: &[Feature]) -> Vec<FeatureId> {
+    features
+        .iter()
+        .filter_map(|f| match &f.kind {
+            crate::document::FeatureKind::Transform(x) if !x.copies() => Some((f.id, x)),
+            _ => None,
+        })
+        .flat_map(|(t, x)| x.sketches.iter().map(move |s| transformed_sketch(t, *s)))
+        .filter(|alias| features.iter().all(|f| !f.parents().contains(alias)))
+        .collect()
 }
 
 fn default_distance() -> f64 {

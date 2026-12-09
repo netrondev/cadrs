@@ -2034,6 +2034,7 @@ fn a_board_outline_offset_from_the_tubes_inner_edges_follows_the_tube() {
         .unwrap()
         .frame();
     let ctx = cadrs_core::links::LinkContext {
+        curves: None,
         solids: vec![(pe::TUBE, &*tube)],
         features: &features,
     };

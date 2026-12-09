@@ -879,6 +879,10 @@ shell-public-offline = Public documents need the network, and cadrs is offline
 shell-public-copy-link = Copy link
 shell-public-link-copied = Link copied: anyone can open it in a browser or in cadrs
 shell-public-link-finding = Looking for the linked document…
+# Under “Looking for the linked document…”, on its card; { $seconds } is how long it has been asked for.
+shell-public-link-connecting = Going online…
+shell-public-link-asking = Asking who has it… ({ $seconds } s)
+shell-public-link-waiting = Nobody has answered with it yet, asking again… ({ $seconds } s)
 shell-public-link-not-found = The linked document was not found: it may be private again, or nobody who has it is online
 
 ## crates/cadrs_app/src/identity.rs
@@ -2953,6 +2957,7 @@ model-publish-parts = Bodies
 model-publish-edges = Curves and edges
 model-publish-sketches = Sketches
 model-publish-connectors = Connectors
+model-publish-exclude-bom = Exclude from BOM
 # The Cut list dialog's checkbox: every frame member is listed, not only the parts picked.
 model-cut-list-all = All frame members
 # The Cut list dialog's list of parts, empty: what to pick.

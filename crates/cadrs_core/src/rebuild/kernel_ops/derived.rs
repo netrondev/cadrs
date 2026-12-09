@@ -342,10 +342,13 @@ impl Rebuilder {
                 }
             };
             // Sketches (the source's own and those its Derived features brought in), placed.
-            for f in d.studio.iter().chain(sb.derived_sketches.iter()) {
+            // (A sketch a Transform there moved, #616, once and where it went.)
+            for f in crate::transform::with_derived_refs(&d.studio, &sb.derived_sketches) {
                 let Some(sk) = f.sketch() else { continue };
                 let Some(plane) = sk.plane else { continue };
-                let nested = d.selection.all && sb.derived_sketches.iter().any(|x| x.id == f.id);
+                let nested = d.selection.all
+                    && d.studio.iter().all(|x| x.id != f.id)
+                    && sb.derived_sketches.iter().any(|x| x.id == f.id);
                 if !(d.includes_sketch(f.id) || nested || package_sketch(f.id)) {
                     continue;
                 }
@@ -414,6 +417,17 @@ impl Rebuilder {
                     ),
                 );
                 out.curves.push((cid, label(&q.name)));
+            }
+            for q in &packages {
+                out.packages.push(crate::derived::DerivedPackage {
+                    id: derived_entity(id, q.feature, k),
+                    name: label(&q.name),
+                    part: q
+                        .part
+                        .filter(|p| selected.iter().any(|s| s.part.id == *p))
+                        .map(|p| d.part_of(id, p, k)),
+                    in_bom: q.in_bom,
+                });
             }
         }
         // A derived board in the source comes across with its parts: each copy's board frame

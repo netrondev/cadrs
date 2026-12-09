@@ -187,7 +187,7 @@ fits gets the constraint, until <kbd>Esc</kbd> or another tool.
 | **Equal** | <kbd>E</kbd> | Two or more lines (equal lengths) or circles and arcs (equal radii). |
 | **Midpoint** | <kbd>Shift</kbd>+<kbd>M</kbd> | A point and a line. |
 | **Normal** | <kbd>Shift</kbd>+<kbd>K</kbd> | A line and a circle, arc or ellipse. Or a line, then a default plane or Plane feature: the line is held normal to that plane. |
-| **Pierce** | <kbd>Shift</kbd>+<kbd>G</kbd> | A point and a part edge (or another sketch's curve) that crosses the sketch plane: the point stays where it crosses. |
+| **Pierce** | <kbd>Shift</kbd>+<kbd>G</kbd> | A point and a part edge (or another sketch's curve, or a curve) that crosses the sketch plane: the point stays where it crosses. |
 | **Symmetric** | <kbd>Shift</kbd>+<kbd>Q</kbd> | The axis line first, then two points or two curves of the same kind. |
 | **Fix** | <kbd>Shift</kbd>+<kbd>J</kbd> | Anything: it stays where it is. |
 | **Curvature** | | Two curves meeting end to end, at least one a Bézier curve: they join smoothly, with the same curvature. |
@@ -270,7 +270,9 @@ Closed regions are shaded grey: those are the profiles other features can use.
 ## Using edges
 
 **Use** (<kbd>U</kbd>) brings outside geometry into the sketch. Hover a part edge, another
-sketch's curve, or a face to preview its projection onto the sketch plane, and click to take it.
+sketch's curve, a curve (a helix, a projected curve, a published edge), or a face to preview its
+projection onto the sketch plane, and click to take it. The sketches and curves a Derived
+feature brought in can be used like the Part Studio's own.
 A flat face gives all its edges; a curved face gives its outline as seen along the sketch
 normal. Used curves are fixed in place and drawn black, with a link glyph you can delete to
 remove the link.

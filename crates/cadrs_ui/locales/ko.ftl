@@ -1989,6 +1989,7 @@ model-publish-parts = 바디
 model-publish-edges = 커브 및 모서리
 model-publish-sketches = 스케치
 model-publish-connectors = 커넥터
+model-publish-exclude-bom = BOM에서 제외
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = 전체
@@ -4693,6 +4694,9 @@ shell-public-offline = 공개 문서에는 네트워크가 필요한데 cadrs가
 shell-public-copy-link = 링크 복사
 shell-public-link-copied = 링크를 복사했습니다: 누구나 브라우저나 cadrs에서 열 수 있습니다
 shell-public-link-finding = 링크된 문서를 찾는 중…
+shell-public-link-connecting = 온라인 연결 중…
+shell-public-link-asking = 가진 사람을 찾는 중… ({ $seconds }초)
+shell-public-link-waiting = 아직 아무도 보내지 않았습니다. 다시 묻는 중… ({ $seconds }초)
 shell-public-link-not-found = 링크된 문서를 찾지 못했습니다: 다시 비공개가 되었거나, 문서를 가진 사람이 아무도 온라인이 아닙니다
 shell-prefs-public = 공개 문서
 shell-prefs-public-switch = 온라인일 때 공개 문서 찾기

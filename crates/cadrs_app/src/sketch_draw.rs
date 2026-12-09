@@ -789,8 +789,8 @@ fn draw_sketches(
         return;
     };
     let editing = session.as_ref().map(|s| s.feature);
-    // P3G.4: derived sketches too.
-    for f in features.iter().chain(parts.derived_sketches.iter()) {
+    // P3G.4: derived sketches too, and a sketch a Transform moved where it went (#616).
+    for f in parts.shown_sketches(features, editing) {
         let Some(sk) = f.sketch() else { continue };
         let Some(plane) = sk.plane else { continue };
         // Its row hovered in the Feature list (a Derived feature's child too): drawn whole in
@@ -3426,7 +3426,7 @@ fn sync_fills(
         .clone();
     let mut live: Vec<FeatureId> = Vec::new();
     if let Some(el) = doc.active_element() {
-        for f in el.features().iter().chain(parts.derived_sketches.iter()) {
+        for f in parts.shown_sketches(el.features(), session.as_deref().map(|s| s.feature)) {
             let Some(sk) = f.sketch() else { continue };
             let Some(plane) = sk.plane else { continue };
             if parts.hidden_sketches.contains(&f.id)

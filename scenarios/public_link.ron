@@ -24,6 +24,7 @@ Scenario(
         WaitFor("public-card"),
         Custom("public open https://cadrs.net/app/?o=a560c0cfdeaac54cde945476f851486bbdf584adc280c4120616b06a6b10ba6f&d=00000000000000000000000000000d0c"),
         Wait(5),
+        ExpectText("toast-message", "Public documents need the network, and the network is off (CADRS_NET=0)"),
         Screenshot("03-not-found"),
     ],
 )

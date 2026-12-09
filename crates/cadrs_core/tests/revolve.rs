@@ -923,6 +923,7 @@ fn reducer_coupling() {
         .expect("the Ø3.125 edge");
     let features = doc.features();
     let ctx = cadrs_core::links::LinkContext {
+        curves: None,
         solids: vec![(parts[0].feature, solid)],
         features: &features,
     };

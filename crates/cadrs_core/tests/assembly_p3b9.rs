@@ -748,6 +748,7 @@ mod documents {
         .unwrap();
         let frame = plane.frame();
         let lc = LinkContext {
+            curves: None,
             solids: vec![(cid, &*s)],
             features: &[],
         };

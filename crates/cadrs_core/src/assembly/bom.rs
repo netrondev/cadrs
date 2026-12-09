@@ -17,7 +17,9 @@
 //!
 //! **Suppress from this BOM** (A20.8): a row whose [`BomRowKey`] is in
 //! [`BomSettings::excluded`] (with its children) gets no item number and counts in no total; it
-//! is listed with "–" as its item only while [`BomSettings::show_excluded`] is on.
+//! is listed with "–" as its item only while [`BomSettings::show_excluded`] is on. A Publish
+//! geometry package's part is suppressed the same way in every BOM unless its feature says
+//! otherwise ([`crate::publish::out_of_bom`]).
 //!
 //! **Top-level assembly row** (A20.9): the assembly itself first, with the total quantity and
 //! mass of the rows ([`Bom::total_quantity`], [`Bom::total_mass`]).
@@ -740,7 +742,14 @@ fn emit(
             path: n.path.clone(),
             owner: n.owner,
         };
-        let excluded = parent_excluded || ctx.settings.excluded.contains(&key);
+        // Issue #598: a package's part is references, not something to make.
+        let package = match n.owner {
+            PropertyOwner::Part { element, part } => {
+                (ctx.build)(element).is_some_and(|b| crate::publish::out_of_bom(&b, part))
+            }
+            _ => false,
+        };
+        let excluded = parent_excluded || package || ctx.settings.excluded.contains(&key);
         let item = (!excluded).then(|| {
             k += 1;
             match prefix {

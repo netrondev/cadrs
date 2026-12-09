@@ -3,8 +3,9 @@
 //!
 //! The picked parts' bodies and copies of the picked faces (one surface body per part they lie
 //! on) are gathered unmerged into one body (`Kernel::compound`), its faces named as instance 1
-//! of a pattern under the feature (so they never clash with the faces they copy); the picked
-//! edges become one curve under the feature's id; the record ([`Published`]) names the sketches
+//! of a pattern under the feature (so they never clash with the faces they copy); a picked
+//! sketch region is the cap of a 1 mm extrude of it, copied the same way; the picked edges,
+//! sketch curves and curve features become one curve under the feature's id; the record ([`Published`]) names the sketches
 //! and mate connectors. The inputs are left as they were.
 
 use super::*;
@@ -59,6 +60,32 @@ impl Rebuilder {
                         .edge_bspline(body, edge)
                         .map_err(|e| format!("An edge can't be published: {e}"))?,
                 );
+            }
+        }
+        // Sketch curves and curve features: the exact curve of a wire of each.
+        for c in &x.curves {
+            if let crate::advanced::PathRef::Curve(f) = c
+                && let Some(crate::surfacing::CurveGeom::Bspline(b)) = state.curves.get(f)
+            {
+                pieces.extend(b.iter().cloned());
+                continue;
+            }
+            let path = self
+                .path_curves(before, state, std::slice::from_ref(c))
+                .map_err(|_| "A curve to publish no longer exists".to_string())?;
+            for pc in &path {
+                let wire = self
+                    .kernel
+                    .create_wire(std::slice::from_ref(pc))
+                    .map_err(|e| format!("A curve can't be published: {e}"))?
+                    .bodies[0];
+                let got = self.kernel.edges(wire).and_then(|es| {
+                    es.iter()
+                        .map(|e| self.kernel.edge_bspline(wire, e.id))
+                        .collect::<Result<Vec<_>, _>>()
+                });
+                self.kernel.release(wire);
+                pieces.extend(got.map_err(|e| format!("A curve can't be published: {e}"))?);
             }
         }
         let curve = !pieces.is_empty();
@@ -134,6 +161,47 @@ impl Rebuilder {
             }
             inputs.push((sheet, names));
         }
+        // The sketch regions, sketch by sketch: each region the cap in the sketch plane of a
+        // 1 mm extrude of it.
+        let (region_groups, lost) =
+            crate::rebuild::sweep_groups(before, &x.regions, &[], BodyType::Solid);
+        if lost > 0 {
+            release(self, &owned);
+            return Err("A sketch region to publish no longer exists".into());
+        }
+        for g in &region_groups {
+            let profile = crate::brep::profile(g);
+            let (o, n) = (profile.plane.origin, profile.plane.normal);
+            let made = self
+                .kernel
+                .extrude(&profile, cadrs_kernel::Extent::Blind(1.0))
+                .and_then(|r| {
+                    let solid = r.bodies[0];
+                    let caps = self.kernel.faces(solid).map(|fs| {
+                        fs.iter()
+                            .filter(|f| {
+                                f.plane.is_some_and(|p| p.normal.dot(&n).abs() > 1.0 - 1e-9)
+                                    && (f.center - o).dot(&n).abs() < 1e-7
+                            })
+                            .map(|f| f.id)
+                            .collect::<Vec<_>>()
+                    });
+                    let sheet = caps.and_then(|c| self.kernel.copy_faces(solid, &c));
+                    self.kernel.release(solid);
+                    sheet
+                });
+            let r = match made {
+                Ok(r) => r,
+                Err(e) => {
+                    release(self, &owned);
+                    return Err(format!("A sketch region can't be published: {e}"));
+                }
+            };
+            let sheet = r.bodies[0];
+            owned.push(sheet);
+            let count = self.kernel.faces(sheet).map_or(0, |f| f.len());
+            inputs.push((sheet, vec![None; count]));
+        }
         let mut part = None;
         let mut out_parts: Vec<(PartId, Piece)> = Vec::new();
         if !inputs.is_empty() {
@@ -202,6 +270,7 @@ impl Rebuilder {
             sketches: x.sketches.clone(),
             connectors: x.connectors.clone(),
             curve,
+            in_bom: x.in_bom,
         });
         if out_parts.is_empty() {
             return Ok(Output {

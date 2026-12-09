@@ -2460,6 +2460,9 @@ fn on_checkbox(ev: On<CheckboxChange>, q: Query<&Name>, mut commands: Commands) 
         return;
     }
     match name.as_str() {
+        "publish-exclude-bom-checkbox" => change(&mut commands, "Exclude from BOM", move |k| {
+            crate::publish_ui::set_exclude_bom(k, on)
+        }),
         "fillet-tangent-propagation-checkbox" => {
             change(&mut commands, "Tangent propagation", move |k| {
                 if let FeatureKind::Fillet(x) = k {

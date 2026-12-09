@@ -351,7 +351,8 @@ impl Rebuilder {
             }
             out.state = Arc::new(next);
         }
-        // Its sketches: each one's copy, moved or scaled, for the features after it.
+        // Its sketches, moved or scaled, for the features after it: a copy under its own id,
+        // and unless it copies the sketch itself, so what already uses the sketch follows.
         if !x.sketches.is_empty() {
             let mut sketches = (*out.state.derived_sketches).clone();
             for s in &x.sketches {
@@ -360,7 +361,13 @@ impl Rebuilder {
                     .find(|f| f.id == *s && f.sketch().is_some_and(|k| k.plane.is_some()))
                     .ok_or("A sketch to transform no longer exists")?;
                 let copy = mapped_sketch(id, f, &map)?;
-                sketches.retain(|g| g.id != copy.id);
+                sketches.retain(|g| g.id != copy.id && (x.copies() || g.id != *s));
+                if !x.copies() {
+                    sketches.push(Feature {
+                        id: *s,
+                        ..copy.clone()
+                    });
+                }
                 sketches.push(copy);
             }
             let mut next = (*out.state).clone();

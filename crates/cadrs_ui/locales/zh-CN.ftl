@@ -1989,6 +1989,7 @@ model-publish-parts = 实体
 model-publish-edges = 曲线和边
 model-publish-sketches = 草图
 model-publish-connectors = 连接器
+model-publish-exclude-bom = 从 BOM 中排除
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = 完整
@@ -4693,6 +4694,9 @@ shell-public-offline = 公开文档需要网络,而 cadrs 处于离线状态
 shell-public-copy-link = 复制链接
 shell-public-link-copied = 链接已复制:任何人都可以在浏览器或 cadrs 中打开
 shell-public-link-finding = 正在查找链接的文档…
+shell-public-link-connecting = 正在联网…
+shell-public-link-asking = 正在询问谁有它…（{ $seconds } 秒）
+shell-public-link-waiting = 还没有人发来，正在再次询问…（{ $seconds } 秒）
 shell-public-link-not-found = 未找到链接的文档:它可能已恢复为私有,或者拥有它的人都不在线
 shell-prefs-public = 公开文档
 shell-prefs-public-switch = 在线时查找公开文档

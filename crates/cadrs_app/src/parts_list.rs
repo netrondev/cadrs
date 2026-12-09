@@ -16,7 +16,9 @@
 //!   a click shows or hides the part.
 //! - **Composite parts (n)**, a group of their own. An open composite part is its members:
 //!   its eye (and Hide / Show) hides or shows them all, and its row is greyed once they all
-//!   are hidden.
+//!   are hidden. A Publish geometry package is listed here, also one a Derived feature brought
+//!   in, and one of only sketches, mate connectors or edges (issue #598), which has no part:
+//!   its row selects the package (its curve lights up).
 //! - A part placed from another studio (an instance) is listed too, with the derived part icon,
 //!   under the part a mate holds it to (a chevron on that part closes them); one no mate holds
 //!   to a part is listed after the parts. Its row ends in the mate's icon, in the green the
@@ -285,6 +287,8 @@ type RowKey = (
     // The placed parts, and the nodes they are folded under.
     Vec<PlacedKey>,
     Vec<TreeNode>,
+    // The packages with no part.
+    Vec<(cadrs_core::FeatureId, String)>,
 );
 
 /// Rebuilds the groups and rows when the parts, their names or visibility change.
@@ -344,6 +348,7 @@ fn rebuild_part_list(
                 ))
             })
             .unwrap_or(false)
+            || cache.is_derived_package(p)
     };
     // While a Sheet metal model's edges are picked, the parts it makes (`t0101.0.png`), bold
     // as its preview.
@@ -402,6 +407,10 @@ fn rebuild_part_list(
             .map(|d| placed_tree(d, &cache, &mate_errors))
             .unwrap_or_default(),
         mated_closed.0.clone(),
+        doc.as_deref()
+            .and_then(|d| d.active_element())
+            .map(|e| cache.bare_packages(e.features()))
+            .unwrap_or_default(),
     );
     if !added && !moved && last.as_ref() == Some(&key) {
         return;
@@ -521,12 +530,16 @@ fn rebuild_part_list(
         }
         // Composite parts: groups of parts, listed apart from them as Onshape does.
         let composites: Vec<&PartRowKey> = key.0.iter().filter(|r| r.5).collect();
-        if !composites.is_empty() {
+        if !composites.is_empty() || !key.10.is_empty() {
             if slots.take(PART_ROW_PITCH) {
                 c.spawn((
                     TreeItem::new(
                         "composite-parts-section-header",
-                        format!("{} ({})", tr("composite-parts"), composites.len()),
+                        format!(
+                            "{} ({})",
+                            tr("composite-parts"),
+                            composites.len() + key.10.len()
+                        ),
                     )
                     .disclosure(Some(open.composites))
                     .left(2.0)
@@ -545,6 +558,11 @@ fn rebuild_part_list(
                 };
                 for m in &composites {
                     rows.spawn(c, &t, &mut slots, &mut shown, &mut index, m, 22.0, None);
+                }
+                for (id, name) in &key.10 {
+                    if slots.take(PART_ROW_PITCH) {
+                        spawn_package_row(c, &t, *id, name);
+                    }
                 }
             }
         }
@@ -794,7 +812,8 @@ pub fn reveal_part(world: &mut World, id: PartId) {
             .iter()
             .find(|p| p.id == id)
             .map(|p| p.kind);
-        let composite = cadrs_core::transform::is_composite_part(&doc.doc, el.id, id);
+        let composite = cadrs_core::transform::is_composite_part(&doc.doc, el.id, id)
+            || world.resource::<PartCache>().is_derived_package(id);
         let folder = el
             .part_folders()
             .iter()
@@ -962,6 +981,37 @@ fn spawn_row(
         row.insert(crate::part_folders::InPartFolder(f));
     }
     row.insert(visuals).entry::<Node>().and_modify(|mut n| {
+        n.height = Val::Px(22.0);
+        n.margin = UiRect::new(Val::Px(2.0), Val::Px(7.0), Val::Px(1.0), Val::Px(1.0));
+    });
+}
+
+/// The row of a package with no part: it selects the package.
+fn spawn_package_row(
+    c: &mut ChildSpawnerCommands,
+    t: &Theme,
+    id: cadrs_core::FeatureId,
+    name: &str,
+) {
+    let row_name = tab_node_name(name).replacen("tab-", "part-row-", 1);
+    c.spawn((
+        TreeItem::new(row_name, name.to_string())
+            .icon("publish-geometry", 16.0)
+            .icon_color(t.muted_foreground)
+            .weight(FontWeight::MEDIUM)
+            .left(22.0)
+            .build(t),
+        PickRow(Pick::Feature(id)),
+    ))
+    .insert(Visuals {
+        background: StateColors::new(Color::NONE, t.list_hover, t.list_active, Color::NONE)
+            .with_selected(t.list_selected),
+        border: StateColors::all(Color::NONE),
+        foreground: StateColors::all(t.foreground),
+        focus_ring: t.focus_ring,
+    })
+    .entry::<Node>()
+    .and_modify(|mut n| {
         n.height = Val::Px(22.0);
         n.margin = UiRect::new(Val::Px(2.0), Val::Px(7.0), Val::Px(1.0), Val::Px(1.0));
     });

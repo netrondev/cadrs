@@ -714,6 +714,8 @@ pub fn plane_trace(p: &PlaneFrame, frame: &PlaneFrame) -> Option<Curve3> {
 pub struct LinkContext<'a> {
     pub solids: Vec<(FeatureId, &'a Solid)>,
     pub features: &'a [Feature],
+    /// The curves built before the sketch (`Build::curves`), for [`Link::Curve`].
+    pub curves: Option<&'a std::collections::HashMap<FeatureId, crate::surfacing::CurveGeom>>,
 }
 
 impl<'a> LinkContext<'a> {
@@ -860,6 +862,15 @@ impl<'a> LinkContext<'a> {
             Link::FlatLine { .. } => None,
             // A vertex or another sketch's point is a point (see [`LinkContext::point`]).
             Link::Vertex { .. } | Link::SketchPoint { .. } => None,
+            Link::Curve { feature, piece } => {
+                let pts = self
+                    .curves?
+                    .get(&FeatureId(feature))?
+                    .polylines()
+                    .into_iter()
+                    .nth(piece as usize)?;
+                curve_of_polyline(&pts).or_else(|| sampled(&pts))
+            }
             Link::SketchCurve { feature, curve } => {
                 let f = self.features.iter().find(|f| f.id.0 == feature)?;
                 let sk = f.sketch()?;
@@ -1005,7 +1016,10 @@ impl<'a> LinkContext<'a> {
             }
             // Another sketch's point: there while that sketch has it.
             Link::SketchPoint { .. } => self.point(link).map(|_| link),
-            Link::SketchCurve { .. } | Link::Plane(_) | Link::FlatLine { .. } => Some(link),
+            Link::SketchCurve { .. }
+            | Link::Curve { .. }
+            | Link::Plane(_)
+            | Link::FlatLine { .. } => Some(link),
         }
     }
 

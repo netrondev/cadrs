@@ -533,6 +533,7 @@ pub fn board_in_context(s: &mut dyn Studio) -> Result<(), CommandError> {
     let ant_top = up_face(&antenna, ANTENNA_Z.1, [15.0, 56.0])
         .ok_or_else(|| CommandError::Invalid("the antenna has no top face".into()))?;
     let lc = LinkContext {
+        curves: None,
         solids: vec![
             (case_id, &*case),
             (battery_id, &*battery),

@@ -1989,6 +1989,7 @@ model-publish-parts = Cuerpos
 model-publish-edges = Curvas y aristas
 model-publish-sketches = Croquis
 model-publish-connectors = Conectores
+model-publish-exclude-bom = Excluir de la LDM
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = Completa
@@ -4693,6 +4694,9 @@ shell-public-offline = Los documentos públicos requieren la red, y cadrs está 
 shell-public-copy-link = Copiar enlace
 shell-public-link-copied = Enlace copiado: cualquiera puede abrirlo en un navegador o en cadrs
 shell-public-link-finding = Buscando el documento enlazado…
+shell-public-link-connecting = Conectando…
+shell-public-link-asking = Preguntando quién lo tiene… ({ $seconds } s)
+shell-public-link-waiting = Nadie lo ha enviado todavía, preguntando de nuevo… ({ $seconds } s)
 shell-public-link-not-found = No se encontró el documento enlazado: puede que vuelva a ser privado o que nadie que lo tenga esté en línea
 shell-prefs-public = Documentos públicos
 shell-prefs-public-switch = Buscar documentos públicos estando en línea

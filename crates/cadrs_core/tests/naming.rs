@@ -239,6 +239,7 @@ fn control_arm_with(op2: BooleanOp) -> Arm {
         let f = doc.features();
         let frame = doc.feature(sketch).sketch().unwrap().plane.unwrap().frame();
         let ctx = LinkContext {
+            curves: None,
             solids: vec![(ex, solid)],
             features: &f,
         };
@@ -284,6 +285,7 @@ fn control_arm_with(op2: BooleanOp) -> Arm {
         .name;
     let f = doc.features();
     let ctx = LinkContext {
+        curves: None,
         solids: vec![(e1, &solid1)],
         features: &f,
     };
@@ -828,6 +830,7 @@ fn a_v3_document_loads_and_resolves() {
                 Link::Silhouette { face, .. } => assert_eq!(face.op, e1.0),
                 Link::SketchCurve { .. }
                 | Link::SketchPoint { .. }
+                | Link::Curve { .. }
                 | Link::Plane(_)
                 | Link::FlatLine { .. } => {}
             }

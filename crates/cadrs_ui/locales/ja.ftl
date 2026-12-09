@@ -1989,6 +1989,7 @@ model-publish-parts = ボディ
 model-publish-edges = カーブとエッジ
 model-publish-sketches = スケッチ
 model-publish-connectors = コネクタ
+model-publish-exclude-bom = 部品表から除外
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = 全周
@@ -4693,6 +4694,9 @@ shell-public-offline = 公開ドキュメントにはネットワークが必要
 shell-public-copy-link = リンクをコピー
 shell-public-link-copied = リンクをコピーしました: 誰でもブラウザーまたは cadrs で開けます
 shell-public-link-finding = リンク先のドキュメントを探しています…
+shell-public-link-connecting = オンラインに接続中…
+shell-public-link-asking = 持っている相手を探しています… ({ $seconds } 秒)
+shell-public-link-waiting = まだ誰からも届いていません。再度問い合わせ中… ({ $seconds } 秒)
 shell-public-link-not-found = リンク先のドキュメントが見つかりません: 非公開に戻されたか、持っている人が誰もオンラインではありません
 shell-prefs-public = 公開ドキュメント
 shell-prefs-public-switch = オンライン中に公開ドキュメントを探す

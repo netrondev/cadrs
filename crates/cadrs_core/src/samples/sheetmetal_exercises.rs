@@ -1023,6 +1023,7 @@ pub fn rework_after_finish(s: &mut dyn Studio, el: ElementId) -> Result<(), Comm
         .and_then(|f| f.sketch())
         .ok_or_else(|| missing("slot sketch"))?;
     let ctx = crate::links::LinkContext {
+        curves: None,
         solids: b.parts.iter().map(|p| (p.id.feature, &*p.solid)).collect(),
         features: &features,
     };

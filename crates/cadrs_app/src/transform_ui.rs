@@ -150,7 +150,7 @@ pub fn pick(world: &mut World, kind: &mut FeatureKind, field: AppliedField, pick
                     Pick::Feature(f) => Some(f),
                     p => p.sketch(),
                 };
-                // (Its own moved copy clicked in the view is the sketch it was made of.)
+                // (Its own copy clicked in the view is the sketch it was made of.)
                 let own = world
                     .get_resource::<crate::applied::AppliedSession>()
                     .map(|s| s.feature);

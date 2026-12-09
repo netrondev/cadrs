@@ -2057,6 +2057,7 @@ pub fn script(world: &mut World, arg: &str) {
                 return;
             };
             let ctx = cadrs_core::links::LinkContext {
+                curves: None,
                 solids: vec![(pe::TUBE, &*tube)],
                 features: &features,
             };

@@ -666,6 +666,10 @@ pub struct DerivedOutput {
     /// `Build::curves`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub curves: Vec<(FeatureId, String)>,
+    /// The packages it brought in (issue #598), a copy each: the Parts list shows one with no
+    /// part too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<DerivedPackage>,
     /// A derived board's copies: each copy's board part and
     /// where its board frame is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -682,6 +686,20 @@ pub struct DerivedOutput {
     /// place on the layout (an export makes their solids there).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moved: Vec<(PartId, cadrs_kernel::Motion)>,
+}
+
+/// One copy of a package a Derived feature brought in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DerivedPackage {
+    /// The copy's id ([`derived_entity`] of the source's Publish geometry feature).
+    pub id: FeatureId,
+    pub name: String,
+    /// Its part here, if the package has bodies or faces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<PartId>,
+    /// [`crate::publish::PublishFeature::in_bom`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_bom: bool,
 }
 
 impl DerivedOutput {

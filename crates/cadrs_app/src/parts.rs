@@ -1002,6 +1002,12 @@ pub struct PartCache {
     /// rebuild.
     pub derived: HashMap<FeatureId, cadrs_core::derived::DerivedOutput>,
     pub derived_sketches: Vec<Feature>,
+    /// The sketch being edited when the sketches were last worked out: it is kept as drawn
+    /// where a Transform moves it (#616).
+    pub edited_sketch: Option<FeatureId>,
+    /// The Publish geometry packages of the last rebuild (issue #598: the Parts list shows one
+    /// with no part too).
+    pub published: Vec<cadrs_core::publish::Published>,
     /// P3I.3: the sheet metal models' contexts from the last rebuild (the table and flat view).
     pub sheet_metal: Vec<cadrs_core::sheetmetal::SheetMetalContext>,
     /// Issue #266: the Frame features' members from the last rebuild (the Cut list panel).
@@ -1201,6 +1207,20 @@ fn sectioned_hit<T>(
 }
 
 impl PartCache {
+    /// The sketches to draw: the list's with the rebuild's derived ones (P3G.4), a sketch a
+    /// Transform moved where it went (#616) unless it is the one being edited.
+    pub fn shown_sketches<'a>(
+        &'a self,
+        features: &'a [Feature],
+        editing: Option<FeatureId>,
+    ) -> Vec<&'a Feature> {
+        let mut out = cadrs_core::transform::with_derived_refs(features, &self.derived_sketches);
+        if let Some(i) = features.iter().position(|f| Some(f.id) == editing) {
+            out[i] = &features[i];
+        }
+        out
+    }
+
     /// The change `part` is, for the body an Add's preview adds or the material a Remove's
     /// takes out: drawn over the parts, through their walls.
     pub fn xray(&self, part: &Part) -> Option<Change> {
@@ -1957,6 +1977,38 @@ impl PartCache {
         (center, half.clamp(15.0, PLANE_HALF))
     }
 
+    /// Whether `part` is a package a Derived feature brought in: listed as a composite part,
+    /// as where it was published.
+    pub fn is_derived_package(&self, part: PartId) -> bool {
+        self.derived
+            .values()
+            .any(|o| o.packages.iter().any(|q| q.part == Some(part)))
+    }
+
+    /// The packages with no part (only sketches, mate connectors or edges), top to bottom of
+    /// the feature list: the studio's own by their feature, a Derived feature's by the copy's
+    /// id, each with its name.
+    pub fn bare_packages(&self, features: &[Feature]) -> Vec<(FeatureId, String)> {
+        features
+            .iter()
+            .flat_map(|f| {
+                let own = self
+                    .published
+                    .iter()
+                    .filter(move |q| q.feature == f.id && q.part.is_none())
+                    .map(|q| (q.feature, q.name.clone()));
+                let derived = self
+                    .derived
+                    .get(&f.id)
+                    .into_iter()
+                    .flat_map(|o| o.packages.iter())
+                    .filter(|q| q.part.is_none())
+                    .map(|q| (q.id, q.name.clone()));
+                own.chain(derived)
+            })
+            .collect()
+    }
+
     /// The regions of a sketch, if it is visible.
     pub fn sketch_regions(&self, sketch: FeatureId) -> Option<&SketchRegions> {
         self.regions.iter().find(|r| r.sketch == sketch)
@@ -2210,6 +2262,9 @@ impl PartCache {
             self.derived = build.derived.clone();
             self.generation += 1;
         }
+        if self.published != build.published {
+            self.published = build.published.clone();
+        }
         if self.sheet_metal != build.sheet_metal {
             self.sheet_metal = build.sheet_metal.clone();
         }
@@ -2383,26 +2438,6 @@ pub fn hidden_sketches(
         })
         .map(|f| f.id)
         .collect()
-}
-
-/// Takes out of `hidden` the sketches of the Transforms in `errors`: one that failed moved
-/// nothing, so its sketches show where they were drawn (#616).
-fn show_unmoved_sketches(
-    hidden: &mut HashSet<FeatureId>,
-    el: &cadrs_core::Element,
-    features: &[Feature],
-    errors: &HashMap<FeatureId, String>,
-) {
-    for f in features {
-        if let cadrs_core::FeatureKind::Transform(x) = &f.kind
-            && errors.contains_key(&f.id)
-        {
-            let used = consumed_sketches(features, Some(f.id));
-            hidden.retain(|s| {
-                !x.sketches.contains(s) || used.contains(s) || el.sketch_visibility(*s).is_some()
-            });
-        }
-    }
 }
 
 /// Rebuild snapshots are kept next to the documents folder (`<data>/cache/session`, see
@@ -2621,7 +2656,9 @@ fn update_part_cache(
     mut cache: ResMut<PartCache>,
     mut asm: ResMut<crate::assembly::AssemblyParts>,
     mut log: ResMut<crate::scale_ui::RebuildLog>,
+    session: Option<Res<crate::sketch::SketchSession>>,
 ) {
+    let editing_sketch = session.map(|s| s.feature);
     let Some(doc) = doc else {
         return;
     };
@@ -2692,6 +2729,7 @@ fn update_part_cache(
         && cache.key.is_some()
         && cache.pending.is_none()
         && cache.superseded.is_none()
+        && cache.edited_sketch == editing_sketch
     {
         return;
     }
@@ -2748,6 +2786,14 @@ fn update_part_cache(
         && cadrs_core::rebuild::builds_the_same(f, &features)
     {
         *f = features.to_vec();
+    }
+    // A sketch a Transform moves, opened or closed: its curves and regions are elsewhere.
+    if cache.edited_sketch != editing_sketch {
+        let cache = cache.bypass_change_detection();
+        cache.edited_sketch = editing_sketch;
+        if !cache.derived_sketches.is_empty() {
+            cache.key = None;
+        }
     }
     if let Some((id, f, o, a)) = &cache.key
         && *id == el.id
@@ -2927,18 +2973,22 @@ fn update_part_cache(
             });
         }
     }
-    // P3G.4: the derived sketches of the last rebuild come after the list's.
+    // P3G.4, #616: the last rebuild's derived sketches come after the list's, and a sketch a
+    // Transform moved is where it went.
     let effective: Vec<Feature> = if cache.derived_sketches.is_empty() {
         effective
     } else {
-        effective
+        let mut moved = cadrs_core::transform::with_derived(&effective, &cache.derived_sketches);
+        // (Not the sketch being edited: it is drawn, and picked, as it is drawn.)
+        if let Some(i) = effective
             .iter()
-            .chain(cache.derived_sketches.iter())
-            .cloned()
-            .collect()
+            .position(|f| Some(f.id) == editing_sketch && f.sketch().is_some())
+        {
+            moved[i] = effective[i].clone();
+        }
+        moved
     };
     let mut hidden = hidden_sketches(el, &effective, over.editing);
-    show_unmoved_sketches(&mut hidden, el, &effective, &cache.errors);
     // Sketches that aren't built (below the rollback bar, suppressed) aren't shown either.
     if active
         .0
@@ -7436,32 +7486,6 @@ mod tests {
                 6.0
             ));
         }
-    }
-
-    /// A sketch a Transform moves is hidden where it was drawn, unless the Transform failed
-    /// (#616).
-    #[test]
-    fn a_failed_transform_leaves_its_sketch_shown() {
-        use cadrs_core::samples::linked_block as lb;
-        let doc = lb::document().unwrap();
-        let el = doc.element(lb::STUDIO).unwrap().clone();
-        let sketch = el.feature(lb::SKETCH).unwrap().clone();
-        let mut x = cadrs_core::transform::TransformFeature::translate_xyz(Vec::new(), [0.0; 3]);
-        x.sketches = vec![sketch.id];
-        let t = Feature {
-            id: FeatureId::new(),
-            name: "Transform 1".into(),
-            kind: cadrs_core::FeatureKind::Transform(x),
-            suppress_by: None,
-        };
-        let features = vec![sketch.clone(), t.clone()];
-        let mut hidden = hidden_sketches(&el, &features, None);
-        assert!(hidden.contains(&sketch.id), "moved: hidden where drawn");
-        show_unmoved_sketches(&mut hidden, &el, &features, &HashMap::new());
-        assert!(hidden.contains(&sketch.id));
-        let errors = HashMap::from([(t.id, "failed".to_string())]);
-        show_unmoved_sketches(&mut hidden, &el, &features, &errors);
-        assert!(!hidden.contains(&sketch.id), "not moved: shown");
     }
 
     /// A Derived feature's sketches show as the tab's own do (#453: they started hidden, and a

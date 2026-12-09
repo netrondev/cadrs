@@ -1,0 +1,38 @@
+// Publish geometry of a sketch's pieces (issue #598): a sketch region goes in as a flat face,
+// a single sketch line with the curves.
+// 01 A 60 × 40 rectangle on the Top plane; the Publish geometry dialog with its region under
+//    Surfaces and faces, one of its lines under Curves and edges, and Exclude from BOM ticked.
+// 02 Accepted as "PUB-sketch": a surface of 60 · 40 = 2400 mm² under Composite parts.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("sketch top rect 0 0 60 40"),
+        Key("F"),
+        Key("Alt+C"),
+        WaitFor("search-tools-palette"),
+        Type("publish"),
+        Click(ui("search-tools-palette-item-publish-geometry")),
+        WaitFor("publish-geometry-dialog"),
+        Click(xyz(30, 20, 0)),
+        Click(xyz(30, 0, 0)),
+        ExpectText("publish-faces-field", "Face of Sketch 1"),
+        ExpectText("publish-edges-field", "Edge of Sketch 1"),
+        ExpectText("publish-exclude-bom", "Exclude from BOM"),
+        Hover(world(-60, -40)),
+        Wait(3),
+        Screenshot("01-publish-sketch-picks"),
+        Click(ui("publish-name-field")),
+        Key("Ctrl+A"),
+        Type("PUB-sketch"),
+        Key("Enter"),
+        ExpectValue("errors", 0),
+        ExpectValue("parts", 1),
+        ExpectNear("area PUB-sketch", 2400, 0.01),
+        ExpectNear("volume PUB-sketch", 0, 0.01),
+        ExpectText("part-row-pub-sketch", "PUB-sketch"),
+        Hover(world(-60, -40)),
+        Wait(3),
+        Screenshot("02-published-sketch-picks"),
+    ],
+)

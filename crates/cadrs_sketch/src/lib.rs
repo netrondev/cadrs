@@ -333,6 +333,9 @@ pub enum Link {
     /// along the sketch normal: a point, held by a [`ConstraintOf::Pierce`] constraint as a
     /// part vertex is (issue #509: constraining to another sketch's point).
     SketchPoint { feature: uuid::Uuid, point: PointId },
+    /// Piece `piece` of the curve `feature` built (a Helix, a Projected curve, a package's
+    /// edges, or the id a Derived feature gives a package's curve; issue #598).
+    Curve { feature: uuid::Uuid, piece: u32 },
 }
 
 impl Link {
@@ -348,6 +351,7 @@ impl Link {
             | Link::Silhouette { feature, .. }
             | Link::SketchCurve { feature, .. }
             | Link::SketchPoint { feature, .. }
+            | Link::Curve { feature, .. }
             | Link::Vertex { feature, .. } => feature,
             Link::FlatLine { model, .. } => model,
             Link::Plane(PlaneRef::Feature(fp)) => fp.feature,

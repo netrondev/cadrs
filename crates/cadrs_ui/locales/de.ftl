@@ -1989,6 +1989,7 @@ model-publish-parts = Körper
 model-publish-edges = Kurven und Kanten
 model-publish-sketches = Skizzen
 model-publish-connectors = Konnektoren
+model-publish-exclude-bom = Aus Stückliste ausschließen
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = Voll
@@ -4693,6 +4694,9 @@ shell-public-offline = Öffentliche Dokumente erfordern das Netzwerk, und cadrs 
 shell-public-copy-link = Link kopieren
 shell-public-link-copied = Link kopiert: Jeder kann ihn im Browser oder in cadrs öffnen
 shell-public-link-finding = Das verlinkte Dokument wird gesucht…
+shell-public-link-connecting = Verbindung wird hergestellt…
+shell-public-link-asking = Es wird gefragt, wer es hat… ({ $seconds } s)
+shell-public-link-waiting = Noch niemand hat es geliefert, es wird erneut gefragt… ({ $seconds } s)
 shell-public-link-not-found = Das verlinkte Dokument wurde nicht gefunden: Es ist vielleicht wieder privat, oder niemand, der es hat, ist online
 shell-prefs-public = Öffentliche Dokumente
 shell-prefs-public-switch = Öffentliche Dokumente finden, solange online

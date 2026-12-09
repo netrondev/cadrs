@@ -2211,7 +2211,7 @@ impl Rebuilder {
                 let above: &[Feature] = if before.derived_sketches.is_empty() {
                     &features[..i]
                 } else {
-                    with = [&features[..i], &before.derived_sketches[..]].concat();
+                    with = crate::transform::with_derived(&features[..i], &before.derived_sketches);
                     &with
                 };
                 let lost = missing_inputs(above, f, &before);
@@ -2326,6 +2326,8 @@ impl Rebuilder {
             .retain(|_, w| w.3 + CONNECTORS_KEPT > generation);
         out.derived = (*state.derived).clone();
         out.derived_sketches = (*state.derived_sketches).clone();
+        let aliases = crate::transform::unused_aliases(features);
+        out.derived_sketches.retain(|f| !aliases.contains(&f.id));
         out.sheet_metal = (*state.sheet_metal).clone();
         out.frames = (*state.frames).clone();
         out.frame_corners = (*state.frame_corners).clone();
@@ -3057,7 +3059,7 @@ impl Rebuilder {
         let before: &[Feature] = if state.derived_sketches.is_empty() {
             before
         } else {
-            with = [before, &state.derived_sketches[..]].concat();
+            with = crate::transform::with_derived(before, &state.derived_sketches);
             &with
         };
         let fail = |why: String| Output {

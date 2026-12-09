@@ -1989,6 +1989,7 @@ model-publish-parts = Тела
 model-publish-edges = Кривые и рёбра
 model-publish-sketches = Эскизы
 model-publish-connectors = Соединители
+model-publish-exclude-bom = Исключить из спецификации
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = Полный
@@ -4693,6 +4694,9 @@ shell-public-offline = Для публичных документов нужна
 shell-public-copy-link = Копировать ссылку
 shell-public-link-copied = Ссылка скопирована: любой может открыть её в браузере или в cadrs
 shell-public-link-finding = Поиск документа по ссылке…
+shell-public-link-connecting = Подключение…
+shell-public-link-asking = Выясняем, у кого он есть… ({ $seconds } с)
+shell-public-link-waiting = Пока никто его не прислал, спрашиваем снова… ({ $seconds } с)
 shell-public-link-not-found = Документ по ссылке не найден: возможно, он снова закрыт или никто из тех, у кого он есть, не в сети
 shell-prefs-public = Публичные документы
 shell-prefs-public-switch = Искать публичные документы, когда в сети

@@ -2,27 +2,31 @@
 //! into one package that another Part Studio derives with a single pick.
 //!
 //! - **What it holds.** A [`PublishFeature`] names its package ([`PublishFeature::name`]) and
-//!   lists what goes in it: faces, whole parts (solids or surfaces), edges, sketches and mate
-//!   connectors of the Part Studio.
+//!   lists what goes in it: faces and sketch regions, whole parts (solids or surfaces), edges,
+//!   single sketch curves and curve features, sketches and mate connectors of the Part Studio.
 //! - **What the rebuild makes** (`rebuild::kernel_ops::publish`). One part named after the
 //!   package, listed with the composite parts and drawn see-through in the package colour
 //!   ([`look`]): the picked parts' bodies and copies of the picked faces (a surface body per
 //!   part they lie on, `Kernel::copy_faces`), gathered without merging (`Kernel::compound`).
 //!   Its faces are named as a pattern instance's under the feature, so they never clash with
-//!   the faces they copy. The edges become one curve (`Build::curves` under the feature's id,
+//!   the faces they copy. A sketch region comes in as a flat face (the cap of a throwaway
+//!   extrude of it, so its holes stay). The edges, sketch curves and curve features become one curve (`Build::curves` under the feature's id,
 //!   each edge's exact B-spline), drawn and picked like a Helix's. The sketches and connectors
 //!   stay where they are: the package names them. A package of only sketches, connectors or
-//!   edges has no part. Nothing upstream changes: the parts and faces it copies stay as they
+//!   edges has no part (the Parts list shows it all the same, issue #598). Nothing upstream changes: the parts and faces it copies stay as they
 //!   were. The rebuild's record of each package is a [`Published`] (`Build::published`).
 //! - **Downstream.** A Derived feature that picks a package
 //!   ([`crate::derived::DerivedSelection::packages`]) brings in all of it: the part, the
-//!   curve, the sketches and the mate connectors, placed like everything else it derives.
+//!   curve, the sketches and the mate connectors, placed like everything else it derives
+//!   (`DerivedOutput::packages` records each copy). A sketch made after it can use the derived
+//!   sketches' curves and the derived curve (`cadrs_sketch::Link::Curve`).
 //!   Editing the package upstream (adding a reference to it) reaches every Part Studio deriving
 //!   it: live at the workspace, at the next update from a version.
 
 use serde::{Deserialize, Serialize};
 
-use crate::document::{EdgeRef, FaceRef};
+use crate::advanced::PathRef;
+use crate::document::{EdgeRef, FaceRef, RegionRef};
 use crate::ids::{FeatureId, PartId};
 
 /// A Publish geometry feature (see the module docs).
@@ -46,6 +50,16 @@ pub struct PublishFeature {
     /// Mate connector features.
     #[serde(default)]
     pub connectors: Vec<FeatureId>,
+    /// Sketch regions, published as flat faces.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<RegionRef>,
+    /// Single sketch curves and curve features (a Helix), published with the edges' curve.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curves: Vec<PathRef>,
+    /// Off (as Onshape's "Exclude from BOM" is on): the package's part is suppressed from
+    /// every bill of materials.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_bom: bool,
 }
 
 impl PublishFeature {
@@ -60,6 +74,8 @@ impl PublishFeature {
             && self.edges.is_empty()
             && self.sketches.is_empty()
             && self.connectors.is_empty()
+            && self.regions.is_empty()
+            && self.curves.is_empty()
     }
 
     /// The features it refers to.
@@ -84,6 +100,17 @@ impl PublishFeature {
         }
         self.sketches.iter().for_each(|s| add(*s));
         self.connectors.iter().for_each(|c| add(*c));
+        self.regions.iter().for_each(|r| add(r.sketch));
+        for c in &self.curves {
+            match c {
+                PathRef::SketchCurve { sketch, .. } | PathRef::Sketch(sketch) => add(*sketch),
+                PathRef::Curve(f) => add(*f),
+                PathRef::Edge(e) => {
+                    add(FeatureId(e.edge.faces[0].op));
+                    add(FeatureId(e.edge.faces[1].op));
+                }
+            }
+        }
         out
     }
 }
@@ -107,6 +134,22 @@ pub struct Published {
     /// Its edges made a curve (in `Build::curves` under [`Published::feature`]).
     #[serde(default)]
     pub curve: bool,
+    /// [`PublishFeature::in_bom`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_bom: bool,
+}
+
+/// Whether `part` is a package's part kept out of bills of materials: one the build published,
+/// or one a Derived feature brought in.
+pub fn out_of_bom(build: &crate::rebuild::Build, part: PartId) -> bool {
+    build
+        .published
+        .iter()
+        .any(|q| q.part == Some(part) && !q.in_bom)
+        || build
+            .derived
+            .values()
+            .any(|o| o.packages.iter().any(|q| q.part == Some(part) && !q.in_bom))
 }
 
 /// The package colour: a see-through magenta, so a package reads as references, not as a part

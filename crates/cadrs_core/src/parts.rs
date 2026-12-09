@@ -1179,9 +1179,19 @@ fn regenerate_sketch(
     if links.is_empty() && sk.geometry.broken.is_empty() {
         return built;
     }
+    // Issue #598: the sketches the Derived features above brought in can be used too, and a
+    // sketch a Transform above moved is where it went (#616).
+    let with: Vec<Feature>;
+    let before: &[Feature] = if build.derived_sketches.is_empty() {
+        before
+    } else {
+        with = crate::transform::with_derived(before, &build.derived_sketches);
+        &with
+    };
     let ctx = crate::links::LinkContext {
         solids: refs,
         features: before,
+        curves: Some(&build.curves),
     };
     let mut g = sk.geometry.clone();
     let mut broken = std::collections::BTreeSet::new();

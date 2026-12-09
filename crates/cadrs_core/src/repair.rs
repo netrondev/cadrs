@@ -373,6 +373,7 @@ pub fn face_loop(
     let solids: Vec<(FeatureId, &crate::solid::Solid)> =
         parts.iter().map(|p| (p.feature, &*p.solid)).collect();
     let ctx = crate::links::LinkContext {
+        curves: None,
         solids: solids.clone(),
         features: before,
     };

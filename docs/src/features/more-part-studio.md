@@ -218,18 +218,26 @@ the chassis rails and the sketches where its links join. Each detailed Part Stud
 its package, so its references all come from one place and it can't refer back up the chain.
 
 - **Published name** names the package and its part.
-- **Surfaces and faces** copies faces (as surfaces).
+- **Surfaces and faces** copies faces (as surfaces). A sketch region goes in as a flat face.
 - **Bodies** copies whole parts. With this list active, clicking a face picks its part.
-- **Curves and edges** copies edges as one curve.
-- **Sketches** and **Connectors** name sketches and connectors of the Part Studio.
+- **Curves and edges** copies edges as one curve. A single sketch line or curve, and a curve
+  such as a helix picked in the feature list, join it.
+- **Sketches** and **Connectors** name sketches and connectors of the Part Studio. Pick a
+  sketch in the feature list, or with **Sketches** active click any of its curves.
+- **Exclude from BOM**, ticked at first, keeps the package's part out of every bill of
+  materials: it is suppressed there as **Suppress from this BOM** does, in this document and
+  wherever it is derived.
 
 Whichever list is active, a pick goes in the list for what it is. The faces and bodies become
 one part, listed under **Composite parts** and drawn see-through in magenta. The edges become a
-curve, drawn like a helix. The faces, parts, sketches and connectors you picked stay as
-they were.
+curve, drawn like a helix. A package of only edges, sketches or connectors has no part, and is
+listed under **Composite parts** all the same: click its row to select it. The faces, parts,
+sketches and connectors you picked stay as they were.
 
 In a Derived feature, each package of the source is a row of its own: tick it to bring in its
-part, curve, sketches and connectors together, placed like everything else it derives. When
+part, curve, sketches and connectors together, placed like everything else it derives. There
+too the package is listed under **Composite parts**, and a later sketch can **Use** the lines
+of its sketches and its curve. When
 the package changes upstream (a reference added to it), every Part Studio deriving it follows:
 at once from a tab of this document, at the next update from a version.
 
