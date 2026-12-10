@@ -122,3 +122,4 @@ In cadrs, **Shift+/** (or the app menu's **Keyboard shortcuts**) opens this list
 | <kbd>Shift</kbd>+<kbd>R</kbd> | Radial dimension |
 | <kbd>Shift</kbd>+<kbd>D</kbd> | Diameter dimension |
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | Update from this workspace |
+| <kbd>Tab</kbd> or <kbd>Shift</kbd>+<kbd>Tab</kbd> | Next / previous table cell |

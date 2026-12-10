@@ -158,7 +158,7 @@ pub const SHORTCUTS: &[(usize, &str, &str, u8)] = &[
     (5, "Shift+D", "view-shortcut-diameter-dimension", 0),
     (5, "N", "view-shortcut-note", OFF),
     (5, "Ctrl+Q", "view-shortcut-update-workspace", 0),
-    (5, "Tab / Shift+Tab", "view-shortcut-next-cell", OFF),
+    (5, "Tab / Shift+Tab", "view-shortcut-next-cell", 0),
     (4, "Shift", "view-shortcut-no-inferencing", LOCKED),
 ];
 
