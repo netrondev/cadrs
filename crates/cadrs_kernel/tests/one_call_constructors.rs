@@ -517,7 +517,8 @@ fn a_thread_cut_by_a_cylinder_meshes_in_milliseconds() {
         )
         .unwrap();
     let took = t.elapsed().as_secs_f64();
-    assert!(took < 2.0, "{took} s");
+    // 2 ms alone, 3 s once on a starved CI runner, minutes before the fix this guards.
+    assert!(took < 30.0, "{took} s");
     let p = |j: u32| m.positions[j as usize].coords;
     let meshed: f64 = m
         .indices
