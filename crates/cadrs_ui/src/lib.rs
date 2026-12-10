@@ -77,6 +77,7 @@ pub mod style;
 pub mod surface;
 pub mod switch;
 pub mod symbols;
+pub mod tab_shortcut;
 pub mod tab_strip;
 pub mod table;
 pub mod tabs;
@@ -221,9 +222,9 @@ pub use toast::{
 };
 pub use toolbar::{
     Kbd, ShortcutHint, TOOL_ROW_GAP, TOOL_ROW_HEIGHT, ToolButton, ToolCaption, ToolFace, ToolKey,
-    ToolMenuPick, ToolSubmenu, ToolbarFlat, ToolbarGrid, ToolbarGroup, ToolbarLabels,
-    ToolbarLastRow, ToolbarRows, ToolbarSection, ToolbarSeparator, ToolbarSpan, ToolbarTabBar,
-    ToolbarTabMoved, ToolbarTabPicked, ToolbarTabRenamed, ToolbarTabs, key_glyphs,
+    ToolMenuPick, ToolSubmenu, ToolbarFlat, ToolbarGrid, ToolbarGroup, ToolbarHidden,
+    ToolbarLabels, ToolbarLastRow, ToolbarRows, ToolbarSection, ToolbarSeparator, ToolbarSpan,
+    ToolbarTabBar, ToolbarTabMoved, ToolbarTabPicked, ToolbarTabRenamed, ToolbarTabs, key_glyphs,
     pick_toolbar_tab, tool_names_shown, toolbar_grid, toolbar_group, toolbar_section,
     toolbar_separator, toolbar_tabs,
 };
@@ -302,6 +303,7 @@ impl Plugin for CadrsUiPlugin {
             .init_resource::<ToolbarRows>()
             .init_resource::<ToolbarLabels>()
             .init_resource::<ToolbarFlat>()
+            .init_resource::<ToolbarHidden>()
             .add_systems(
                 PostUpdate,
                 (
@@ -322,7 +324,7 @@ impl Plugin for CadrsUiPlugin {
             )
             .init_resource::<RenderSurface>()
             .insert_resource(ClearColor(Theme::default().viewport_background))
-            .add_plugins(bevy::input_focus::tab_navigation::TabNavigationPlugin)
+            .add_plugins(tab_shortcut::TabShortcutPlugin)
             .add_plugins((
                 fonts::FontsPlugin,
                 icon::IconPlugin,

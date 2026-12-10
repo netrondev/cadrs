@@ -420,6 +420,11 @@ pub struct ToolbarLabels(pub bool);
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ToolbarFlat(pub bool);
 
+/// Whether the toolbars' tools and tabs are hidden (Preferences › Interface › Toolbar style ›
+/// Hide buttons): the pop-up toolbar on Tab has them.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ToolbarHidden(pub bool);
+
 impl Default for ToolbarLabels {
     fn default() -> Self {
         Self(true)
@@ -874,16 +879,22 @@ fn tab_dropped(
     }
 }
 
-/// A bar of tabs doesn't show with [`ToolbarFlat`], where every tool shows.
+/// A bar of tabs doesn't show with [`ToolbarFlat`], where every tool shows, nor with
+/// [`ToolbarHidden`].
 pub(crate) fn show_tab_bars(
     flat: Res<ToolbarFlat>,
+    hidden: Res<ToolbarHidden>,
     mut bars: Query<&mut Node, With<ToolbarTabBar>>,
     added: Query<(), Added<ToolbarTabBar>>,
 ) {
-    if !flat.is_changed() && added.is_empty() {
+    if !flat.is_changed() && !hidden.is_changed() && added.is_empty() {
         return;
     }
-    let want = if flat.0 { Display::None } else { Display::Flex };
+    let want = if flat.0 || hidden.0 {
+        Display::None
+    } else {
+        Display::Flex
+    };
     for mut node in &mut bars {
         if node.display != want {
             node.display = want;

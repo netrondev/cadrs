@@ -556,11 +556,14 @@ pub enum ToolbarStyle {
     /// Icons with the tools' names under them.
     #[default]
     Labels,
+    /// No toolbar buttons: the tools are on the pop-up toolbar (Tab).
+    Hidden,
 }
 
 coded_choice!(ToolbarStyle {
     Buttons => "buttons",
     Labels => "labels",
+    Hidden => "hidden",
 });
 
 /// What the frame-stats panel at the 3D view's bottom left shows (Preferences › Interface).

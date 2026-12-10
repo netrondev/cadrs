@@ -1575,6 +1575,7 @@ fn toolbar_style_label(s: ToolbarStyle) -> String {
     tr(match s {
         ToolbarStyle::Buttons => "preferences-toolbar-style-buttons",
         ToolbarStyle::Labels => "preferences-toolbar-style-labels",
+        ToolbarStyle::Hidden => "preferences-toolbar-style-hidden",
     })
 }
 

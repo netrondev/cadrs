@@ -1,0 +1,58 @@
+// The pop-up toolbar (Tab), in a Part Studio.
+// 01 Tab with the pointer over the view: the Part Studio's tools beside the pointer.
+// 02 A click on Extrude closes it and opens the Extrude dialog, as the toolbar's button does.
+// 03 Customizing: Extrude dragged into the "not in the pop-up" area under the tools leaves the
+//    pop-up (the toolbar keeps it), and dragged back before Sketch it shows first.
+// 04 Reset brings back every tool in toolbar order; Esc closes the pop-up.
+// 05 In a sketch (Sketch on Top), Tab opens the sketch's tools.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Hover(world(20.0, 20.0)),
+        Key("Tab"),
+        WaitFor("popup-toolbar"),
+        ExpectValue("ui-named popup-tool-sketch", 1.0),
+        ExpectValue("ui-named popup-tool-extrude", 1.0),
+        Screenshot("01-tab-opens-part-tools"),
+        Click(ui("popup-tool-extrude")),
+        WaitFor("extrude-dialog"),
+        ExpectValue("ui-named popup-toolbar", 0.0),
+        Screenshot("02-extrude-launched"),
+        Key("Escape"),
+        Wait(2),
+        Hover(world(20.0, 20.0)),
+        Key("Tab"),
+        WaitFor("popup-toolbar"),
+        Click(ui("popup-toolbar-customize")),
+        WaitFor("popup-toolbar-not-shown"),
+        Drag(ui("popup-tool-extrude"), ui("popup-toolbar-not-shown")),
+        Wait(2),
+        ExpectValue("inside popup-tool-extrude popup-toolbar-not-shown", 1.0),
+        ExpectValue("ui-named extrude", 1.0),
+        Screenshot("03-extrude-taken-out"),
+        Drag(ui("popup-tool-extrude"), ui("popup-tool-sketch")),
+        Wait(2),
+        ExpectValue("inside popup-tool-extrude popup-toolbar-tools", 1.0),
+        Click(ui("popup-toolbar-reset")),
+        Wait(2),
+        ExpectValue("inside popup-tool-extrude popup-toolbar-tools", 1.0),
+        Click(ui("popup-toolbar-done")),
+        Wait(2),
+        ExpectValue("ui-named popup-toolbar-not-shown", 0.0),
+        Screenshot("04-done"),
+        Key("Escape"),
+        Wait(2),
+        ExpectValue("ui-named popup-toolbar", 0.0),
+        Click(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Click(ui("feature-top")),
+        Hover(world(20.0, 20.0)),
+        Wait(2),
+        Key("Tab"),
+        WaitFor("popup-toolbar"),
+        ExpectValue("ui-named popup-tool-sketch-variant-line", 1.0),
+        Screenshot("05-sketch-tools"),
+        Key("Escape"),
+    ],
+)

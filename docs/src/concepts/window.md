@@ -32,6 +32,19 @@ the keyboard first). The keys go to the menu alone, so a letter typed there star
 toolbar menu that opened because the pointer came over its button takes the keys once the
 pointer is on one of its items, and leaves Escape to the tool at hand.
 
+## The pop-up toolbar
+
+**Tab** opens the tools of the mode you are in (a sketch, a Part Studio, an assembly, a
+drawing, …) beside the pointer, outside text fields and dialogs; **Shift+Tab** still moves
+between controls. A click starts a tool as its toolbar button would and closes the pop-up;
+**Tab**, **Escape** or a click elsewhere closes it too. Its ✎ button customizes it: drag tools
+into another order, or into the area under them to take them out of the pop-up (and back). The
+toolbar itself keeps every tool, and **Reset** brings back all of them. Each mode keeps its own
+arrangement, on this computer.
+
+With Preferences › Interface › **Toolbar style** › **Hide buttons**, the toolbar's buttons and
+the tabs over them are hidden, for more room for the document, and the pop-up has the tools.
+
 ## Comments
 
 Comments opens the Comments panel beside the feature list, where the people working on a

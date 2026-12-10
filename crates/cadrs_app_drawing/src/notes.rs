@@ -64,7 +64,7 @@ impl Plugin for NotesPlugin {
             .add_systems(Startup, spawn_editor_focus)
             .add_systems(
                 Update,
-                (notes_pointer, notes_keys, keep_editor_focus)
+                (notes_pointer, notes_keys, keep_editor_focus, take_tab_key)
                     .chain()
                     .in_set(NotesInputSet)
                     .after(super::annotations::AnnotationInputSet)
@@ -1711,6 +1711,20 @@ pub fn with_editor(w: &mut World, f: impl FnOnce(&mut Editor)) {
 
 // ---------------------------------------------------------------------------------------------
 // Keys
+
+/// Tab moves between a table's cells, not to the pop-up toolbar, while a note or cell is edited
+/// or cells are picked.
+fn take_tab_key(
+    ui: Res<NotesUi>,
+    kind: Res<ActiveKind>,
+    taken: Option<ResMut<cadrs_app::popup_toolbar::TabKeyTaken>>,
+) {
+    let Some(mut taken) = taken else {
+        return;
+    };
+    let on = *kind == ActiveKind::Drawing && (ui.edit.is_some() || ui.cells.is_some());
+    taken.set_if_neq(cadrs_app::popup_toolbar::TabKeyTaken(on));
+}
 
 #[allow(clippy::too_many_arguments)]
 fn notes_keys(

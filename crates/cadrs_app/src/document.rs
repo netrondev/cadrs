@@ -113,6 +113,7 @@ impl Plugin for DocumentPlugin {
                     rebuild_tabs,
                     rebuild_element_ui,
                     sync_studio_sections.after(rebuild_element_ui),
+                    hide_toolbar.after(rebuild_element_ui),
                     rebuild_feature_rows
                         .after(crate::sketch_constrain::update_analysis)
                         .in_set(FeatureRowsSet),
@@ -186,6 +187,65 @@ pub(crate) struct DocumentName;
 /// The toolbar row (its content depends on the active tab's kind).
 #[derive(Component)]
 struct ToolbarRow;
+
+/// What the pop-up toolbar (Tab) shows now, as a key for its arrangement: "sketch",
+/// "sketch-3d", "part", "assembly", "drawing", "pcb", "cam", "render" or "variables".
+pub(crate) fn popup_mode(world: &World) -> Option<&'static str> {
+    let (_, kind, set) = world.get_resource::<ShellSnapshot>()?.toolbar?;
+    Some(match (kind, set) {
+        (TabKind::PartStudio | TabKind::Assembly, ToolbarSet::Sketch) => "sketch",
+        (TabKind::PartStudio | TabKind::Assembly, ToolbarSet::Sketch3d) => "sketch-3d",
+        (TabKind::PartStudio, _) => "part",
+        (TabKind::Assembly, _) => "assembly",
+        (TabKind::Drawing, _) => "drawing",
+        (TabKind::PcbStudio, _) => "pcb",
+        (TabKind::CamStudio, _) => "cam",
+        (TabKind::Render, _) => "render",
+        (TabKind::VariableStudio, _) => "variables",
+    })
+}
+
+/// Hides the toolbar's tools, and Sketch before them, with [`cadrs_ui::ToolbarHidden`] (the
+/// tabs over them hide in `cadrs_ui`).
+fn hide_toolbar(
+    hidden: Res<cadrs_ui::ToolbarHidden>,
+    mut snapshot: ResMut<ShellSnapshot>,
+    q_lead: Query<&ChildOf, With<ToolbarLead>>,
+    q_tools: Query<&ChildOf, With<ToolbarRow>>,
+    parents: Query<&ChildOf>,
+    mut nodes: Query<&mut Node>,
+) {
+    if hidden.is_changed() && !hidden.0 {
+        // (Rebuilt, Sketch's panel shows again where it belongs.)
+        snapshot.toolbar = None;
+    }
+    // The node that holds the toolbar and its scrollbar.
+    let tools = q_tools
+        .iter()
+        .filter_map(|c| parents.get(c.parent()).ok())
+        .map(|c| c.parent());
+    let want = if hidden.0 {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    for e in tools {
+        if let Ok(mut n) = nodes.get_mut(e)
+            && n.display != want
+        {
+            n.display = want;
+        }
+    }
+    if hidden.0 {
+        for c in &q_lead {
+            if let Ok(mut n) = nodes.get_mut(c.parent())
+                && n.display != Display::None
+            {
+                n.display = Display::None;
+            }
+        }
+    }
+}
 
 /// The grid of the panel before the toolbar, which holds Sketch.
 #[derive(Component)]

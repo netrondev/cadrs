@@ -112,6 +112,12 @@ preferences-ui-scale = UI scale
 preferences-toolbar-style = Toolbar style
 preferences-toolbar-style-buttons = Buttons only
 preferences-toolbar-style-labels = Buttons with labels
+preferences-toolbar-style-hidden = Hide buttons
+popup-toolbar-customize = Customize this pop-up toolbar
+popup-toolbar-reset = Reset
+popup-toolbar-done = Done
+popup-toolbar-not-shown = Not in the pop-up: drag tools here to take them out
+popup-toolbar-tools = Tools
 # The row's name, beside the switch.
 preferences-shortcuts = Keyboard shortcuts
 preferences-show-shortcuts = Show in tools, tooltips and menus

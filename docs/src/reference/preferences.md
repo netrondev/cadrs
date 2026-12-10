@@ -13,7 +13,7 @@ How cadrs looks, and what the 3D view shows.
 - **Color scheme:** System · Light · Dark. Default: System.
 - **Icons:** Coloured · Mono (one colour). Default: Coloured.
 - **UI scale:** 75% · 90% · 100% (display default) · 110% · 125% · 150% · 175% · 200%. Default: 100% (display default).
-- **Toolbar style:** Buttons only · Buttons with labels. Default: Buttons with labels.
+- **Toolbar style:** Buttons only · Buttons with labels · Hide buttons. Default: Buttons with labels.
 - **Keyboard shortcuts:** Show in tools, tooltips and menus, on by default.
 
   The keys that start a tool, in its corner on the toolbar, in its tooltip and beside it in a menu. Off, they still work; a touch screen has no use for them.

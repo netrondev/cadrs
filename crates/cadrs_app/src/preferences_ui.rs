@@ -154,6 +154,7 @@ fn save_color_scheme(world: &mut World) {
 fn apply_toolbar_style(
     prefs: Res<LocalPreferences>,
     mut labels: ResMut<cadrs_ui::ToolbarLabels>,
+    mut hidden: ResMut<cadrs_ui::ToolbarHidden>,
     mut theme: ResMut<cadrs_ui::Theme>,
 ) {
     if theme.show_shortcuts != prefs.0.show_shortcuts {
@@ -162,6 +163,9 @@ fn apply_toolbar_style(
     use cadrs_core::preferences::ToolbarStyle;
     labels.set_if_neq(cadrs_ui::ToolbarLabels(
         prefs.0.toolbar_style == ToolbarStyle::Labels,
+    ));
+    hidden.set_if_neq(cadrs_ui::ToolbarHidden(
+        prefs.0.toolbar_style == ToolbarStyle::Hidden,
     ));
 }
 
