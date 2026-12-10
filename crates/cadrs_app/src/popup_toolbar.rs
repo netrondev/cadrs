@@ -500,7 +500,12 @@ fn landing(pos: Vec2, tools: &[(usize, Rect)]) -> Option<usize> {
 fn on_drag_end(
     ev: On<PointerDragEnd>,
     q_tools: Query<(&PopupTool, &ChildOf, &ComputedNode, &UiGlobalTransform)>,
-    q_grids: Query<(&PopupGrid, &Children, &ComputedNode, &UiGlobalTransform)>,
+    q_grids: Query<(
+        &PopupGrid,
+        Option<&Children>,
+        &ComputedNode,
+        &UiGlobalTransform,
+    )>,
     state: Res<PopupState>,
     scale: Option<Res<UiScale>>,
     mut commands: Commands,
@@ -521,7 +526,8 @@ fn on_drag_end(
             return None;
         }
         let others: Vec<(usize, Rect)> = children
-            .iter()
+            .into_iter()
+            .flat_map(|c| c.iter())
             .filter(|c| *c != ev.entity)
             .filter_map(|c| q_tools.get(c).ok())
             .map(|(t, _, n, a)| (t.0, rect_of(n, a)))

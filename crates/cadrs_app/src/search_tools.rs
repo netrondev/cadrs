@@ -168,15 +168,26 @@ pub(crate) fn toolbar_tools(world: &mut World, root: &str, out: &mut Vec<ToolEnt
         if let Some(s) = world.get::<cadrs_ui::ToolbarSection>(e) {
             section = Some(s.0);
         }
-        let (Some(name), Some(tip)) = (world.get::<Name>(e), world.get::<Tooltip>(e)) else {
+        let Some(name) = world.get::<Name>(e) else {
+            continue;
+        };
+        // Sketch, before the toolbar, has no tooltip while off: its face names it.
+        let face = (root == "toolbar-lead-tools")
+            .then(|| world.get::<cadrs_ui::ToolFace>(e))
+            .flatten()
+            .filter(|f| !f.label.is_empty())
+            .map(|f| (f.label.clone(), f.shortcut.clone()));
+        let Some((label, shortcut)) = world
+            .get::<Tooltip>(e)
+            .map(|t| (t.text.clone(), t.shortcut.clone()))
+            .or(face)
+        else {
             continue;
         };
         if world.get::<WidgetButton>(e).is_none() {
             continue;
         }
         let id = name.as_str().to_string();
-        let label = tip.text.clone();
-        let shortcut = tip.shortcut.clone();
         let enabled = world.get::<InteractionDisabled>(e).is_none();
         let icon = world
             .get::<Children>(e)

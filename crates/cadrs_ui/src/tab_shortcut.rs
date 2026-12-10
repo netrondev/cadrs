@@ -17,11 +17,22 @@ pub struct TabShortcutPlugin;
 
 impl Plugin for TabShortcutPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<TabShortcut>().add_observer(
-            |ev: On<Add<PrimaryWindow>>, mut commands: Commands| {
-                commands.entity(ev.entity).observe(on_tab);
-            },
-        );
+        app.init_resource::<TabShortcut>()
+            .add_systems(PreUpdate, observe_windows);
+    }
+}
+
+/// A primary window whose Tab presses [`on_tab`] handles.
+#[derive(Component)]
+struct TabObserved;
+
+/// Picks up primary windows by a system: the app's can exist before this plugin's observers do.
+fn observe_windows(
+    windows: Query<Entity, (With<PrimaryWindow>, Without<TabObserved>)>,
+    mut commands: Commands,
+) {
+    for w in &windows {
+        commands.entity(w).insert(TabObserved).observe(on_tab);
     }
 }
 
