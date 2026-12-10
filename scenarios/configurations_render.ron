@@ -29,6 +29,8 @@ Scenario(
         WaitFor("create-render-studio"),
         Click(ui("create-render-studio")),
         WaitFor("render-panel"),
+        // The preview is traced on the CPU, which CI's runners share with other jobs.
+        SetTimeout(180),
         Hover(ui_at("viewport-backdrop", 0.8875, 1)),
         Wait(60),
         Screenshot("01-render-default"),

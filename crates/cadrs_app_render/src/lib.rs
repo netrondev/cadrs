@@ -585,9 +585,14 @@ fn upload(world: &mut World, img: &RgbaImage) {
     let _ = world.resource_mut::<Assets<Image>>().insert(&handle, image);
 }
 
-fn flag_pending_work(state: Res<RenderState>, mut pending: ResMut<cadrs_ui::PendingWork>) {
-    if state.busy() && !pending.0 {
-        pending.0 = true;
+fn flag_pending_work(
+    state: Res<RenderState>,
+    mut pending: ResMut<cadrs_ui::PendingWork>,
+    mut why: ResMut<cadrs_ui::PendingWhy>,
+) {
+    if state.busy() {
+        pending.set_if_neq(cadrs_ui::PendingWork(true));
+        why.add("render");
     }
 }
 
