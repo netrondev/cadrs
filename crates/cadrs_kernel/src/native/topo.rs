@@ -2867,7 +2867,12 @@ fn loop_crossings(rings: &[Ring]) -> Vec<(usize, usize, P2)> {
             })
             .sum()
     };
-    while g > 1 && filled(g) > BINNED_MOST.max(16 * segs.len()) {
+    // Coarser too while the bins' pairs would outnumber all the pairs there are (segments
+    // across many cells each: 4096 of them in 64 × 64 cells took 30 s, and 0.1 s in one).
+    while g > 1 && {
+        let f = filled(g);
+        f > BINNED_MOST.max(16 * segs.len()) || f > g * segs.len()
+    } {
         g /= 2;
     }
     let cell = |x: f64, y: f64| {

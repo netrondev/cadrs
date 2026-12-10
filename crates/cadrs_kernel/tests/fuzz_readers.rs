@@ -540,3 +540,17 @@ fn step_reader_regressions() {
         }
     }
 }
+
+/// One byte of a rounded body's file changed (found by
+/// `body_reader_never_panics_at_a_rolling_balls_surface`): a face's loops become 4096 segments
+/// across it, whose crossings `check` took 30 s to look for, and takes 0.1 s.
+#[test]
+fn a_face_of_long_segments_checks_without_every_pair_in_every_bin() {
+    let mut bytes = rounded_body_file();
+    let n = bytes.len();
+    bytes[16477564952548291053usize % n] = 103;
+    let t = std::time::Instant::now();
+    use_body(bodyio::read(&bytes).unwrap());
+    let took = t.elapsed().as_secs_f64();
+    assert!(took < 10.0, "{took} s");
+}
