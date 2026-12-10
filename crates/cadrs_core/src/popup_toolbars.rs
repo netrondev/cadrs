@@ -32,10 +32,12 @@ pub struct PopupToolbar {
 
 impl PopupToolbar {
     /// `ids` (the mode's tools in toolbar order) split into those shown, in the order they
-    /// show, and those not shown, in toolbar order.
-    pub fn arrange(&self, ids: &[String]) -> (Vec<String>, Vec<String>) {
-        let (hidden, mut shown): (Vec<String>, Vec<String>) =
-            ids.iter().cloned().partition(|id| self.hidden.contains(id));
+    /// show, and those not shown, in toolbar order. Tools in `off` are not shown until the user
+    /// drags them in.
+    pub fn arrange(&self, ids: &[String], off: &[String]) -> (Vec<String>, Vec<String>) {
+        let (hidden, mut shown): (Vec<String>, Vec<String>) = ids.iter().cloned().partition(|id| {
+            self.hidden.contains(id) || (off.contains(id) && !self.order.contains(id))
+        });
         // (A stable sort: unlisted tools keep their toolbar order after the listed ones.)
         shown.sort_by_key(|id| {
             self.order
@@ -48,8 +50,15 @@ impl PopupToolbar {
 
     /// Puts tool `id` among the shown tools before `before` (none: last), or among the hidden
     /// ones when `shown` is false.
-    pub fn place(&mut self, ids: &[String], id: &str, before: Option<&str>, shown: bool) {
-        let (mut list, _) = self.arrange(ids);
+    pub fn place(
+        &mut self,
+        ids: &[String],
+        off: &[String],
+        id: &str,
+        before: Option<&str>,
+        shown: bool,
+    ) {
+        let (mut list, _) = self.arrange(ids, off);
         list.retain(|t| t != id);
         if shown {
             let at = before
@@ -115,23 +124,32 @@ mod tests {
     #[test]
     fn tools_are_moved_hidden_and_shown_again() {
         let mut t = PopupToolbar::default();
-        assert_eq!(t.arrange(&ids()), (ids(), vec![]));
-        t.place(&ids(), "d", Some("a"), true);
-        assert_eq!(t.arrange(&ids()).0, ["d", "a", "b", "c"]);
-        t.place(&ids(), "b", None, false);
+        assert_eq!(t.arrange(&ids(), &[]), (ids(), vec![]));
+        t.place(&ids(), &[], "d", Some("a"), true);
+        assert_eq!(t.arrange(&ids(), &[]).0, ["d", "a", "b", "c"]);
+        t.place(&ids(), &[], "b", None, false);
         assert_eq!(
-            t.arrange(&ids()),
+            t.arrange(&ids(), &[]),
             (vec!["d".into(), "a".into(), "c".into()], vec!["b".into()])
         );
         // Shown again where it was dropped.
-        t.place(&ids(), "b", Some("d"), true);
+        t.place(&ids(), &[], "b", Some("d"), true);
         assert_eq!(
-            t.arrange(&ids()),
+            t.arrange(&ids(), &[]),
             (["b", "d", "a", "c"].map(String::from).to_vec(), vec![])
         );
         // A tool the toolbar gains later shows, last.
         let more = [ids(), vec!["e".into()]].concat();
-        assert_eq!(t.arrange(&more).0, ["b", "d", "a", "c", "e"]);
+        assert_eq!(t.arrange(&more, &[]).0, ["b", "d", "a", "c", "e"]);
+        // A tool off by default shows once dragged in, and stays off otherwise.
+        let mut u = PopupToolbar::default();
+        let off = vec!["c".to_string()];
+        assert_eq!(u.arrange(&ids(), &off).1, ["c"]);
+        u.place(&ids(), &off, "c", Some("a"), true);
+        assert_eq!(
+            u.arrange(&ids(), &off),
+            (["c", "a", "b", "d"].map(String::from).to_vec(), vec![])
+        );
         let mut all = PopupToolbars::default();
         *all.mode_mut("part") = t.clone();
         let text = ron::to_string(&all).unwrap();

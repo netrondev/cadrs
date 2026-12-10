@@ -188,13 +188,23 @@ pub(crate) struct DocumentName;
 #[derive(Component)]
 struct ToolbarRow;
 
-/// What the pop-up toolbar (Tab) shows now, as a key for its arrangement: "sketch",
+/// What the pop-up toolbar (Tab) shows now, as a key for its arrangement (a studio on its
+/// toolbar's Assembly tab, or of instances alone, is "assembly"): "sketch",
 /// "sketch-3d", "part", "assembly", "drawing", "pcb", "cam", "render" or "variables".
 pub(crate) fn popup_mode(world: &World) -> Option<&'static str> {
     let (_, kind, set) = world.get_resource::<ShellSnapshot>()?.toolbar?;
+    let on_assembly = world
+        .get_resource::<ToolbarTab>()
+        .is_some_and(|t| t.active[ToolbarSet::Model as usize] == ASSEMBLY_TAB);
+    // (With the toolbar's buttons hidden its tabs can't be picked, so content decides too.)
+    let instances_only = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| d.active_element())
+        .is_some_and(|el| el.assembly_model().is_some() && !el.has_own_parts());
     Some(match (kind, set) {
         (TabKind::PartStudio | TabKind::Assembly, ToolbarSet::Sketch) => "sketch",
         (TabKind::PartStudio | TabKind::Assembly, ToolbarSet::Sketch3d) => "sketch-3d",
+        (TabKind::PartStudio, _) if on_assembly || instances_only => "assembly",
         (TabKind::PartStudio, _) => "part",
         (TabKind::Assembly, _) => "assembly",
         (TabKind::Drawing, _) => "drawing",

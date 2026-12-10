@@ -160,7 +160,7 @@ fn open(world: &mut World) {
         .resource::<PopupArrangement>()
         .0
         .mode(mode)
-        .arrange(&ids(&tools))
+        .arrange(&ids(&tools), &off_by_default(mode, &tools))
         .0
         .len();
     let at = place(pointer, panel_size(shown.max(1)), size);
@@ -172,6 +172,21 @@ fn open(world: &mut World) {
         s.tools = tools;
     }
     build(world);
+}
+
+/// The tools a mode leaves out until dragged in: an assembly shows its Assembly tab's tools
+/// alone, part modelling all but those.
+fn off_by_default(mode: &str, tools: &[ToolEntry]) -> Vec<String> {
+    let assembly = |t: &ToolEntry| t.section == Some(ASSEMBLY_SECTION);
+    tools
+        .iter()
+        .filter(|t| match mode {
+            "assembly" => !assembly(t),
+            "part" => assembly(t),
+            _ => false,
+        })
+        .map(|t| t.id.clone())
+        .collect()
 }
 
 fn ids(tools: &[ToolEntry]) -> Vec<String> {
@@ -217,7 +232,7 @@ fn build(world: &mut World) {
         .resource::<PopupArrangement>()
         .0
         .mode(mode)
-        .arrange(&ids(&tools));
+        .arrange(&ids(&tools), &off_by_default(mode, &tools));
     let index = |id: &String| tools.iter().position(|t| &t.id == id);
     let shown: Vec<usize> = shown.iter().filter_map(index).collect();
     let hidden: Vec<usize> = hidden.iter().filter_map(index).collect();
@@ -550,8 +565,10 @@ fn on_drag_end(
         let all = ids(&tools);
         let id = tools[dragged].id.clone();
         let before = before.map(|b| tools[b].id.clone());
+        let off = off_by_default(mode, &tools);
         arrange(world, |a| {
-            a.mode_mut(mode).place(&all, &id, before.as_deref(), shown)
+            a.mode_mut(mode)
+                .place(&all, &off, &id, before.as_deref(), shown)
         });
     });
 }

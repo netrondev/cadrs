@@ -1,0 +1,31 @@
+// The pop-up toolbar (Tab) in an assembly: a studio of instances alone shows the Assembly tab's
+// tools (Insert, the mates), not part modelling's, which can still be dragged in.
+// 01 the Slot Plate and the Pin inserted into a new studio; Tab: the assembly tools.
+// 02 customizing: Extrude is among the tools not in the pop-up.
+Scenario(
+    start: Some("document"),
+    steps: [
+        Custom("fixture mates_standin"),
+        Click(ui("insert-tab")),
+        WaitFor("create-cad-studio"),
+        Click(ui("create-cad-studio")),
+        Click(ui("insert")),
+        WaitFor("insert-dialog"),
+        Click(ui("insert-part-slot-plate")),
+        Click(ui("insert-part-pin")),
+        Click(ui("insert-dialog-accept")),
+        Wait(3),
+        Hover(world(40.0, 40.0)),
+        Key("Tab"),
+        WaitFor("popup-toolbar"),
+        ExpectValue("ui-named popup-tool-insert", 1.0),
+        ExpectValue("ui-named popup-tool-mate-fastened", 1.0),
+        ExpectValue("ui-named popup-tool-extrude", 0.0),
+        Screenshot("01-assembly-tools"),
+        Click(ui("popup-toolbar-customize")),
+        WaitFor("popup-toolbar-not-shown"),
+        ExpectValue("inside popup-tool-extrude popup-toolbar-not-shown", 1.0),
+        Screenshot("02-part-tools-not-shown"),
+        Key("Escape"),
+    ],
+)
