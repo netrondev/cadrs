@@ -308,6 +308,35 @@ fn planar(k: &mut NativeKernel, b: &Body, n: V3, motion: Planar) -> Result<OpRes
     if area2 < 0.0 {
         poly.reverse();
     }
+    // Steps: the polygon's sweep in closed form, where that route closes.
+    if let Planar::Steps(steps) = motion {
+        let plane = Plane {
+            origin: P3::from(n * h0),
+            x_dir: nalgebra::Unit::new_normalize(ex),
+            normal: nalgebra::Unit::new_normalize(n),
+        };
+        let curves = (0..poly.len())
+            .map(|i| Curve2::Line {
+                a: poly[i],
+                b: poly[(i + 1) % poly.len()],
+                source: None,
+            })
+            .collect();
+        let region = Region {
+            outer: Loop { curves },
+            holes: vec![],
+            source: None,
+        };
+        let swept = super::sweep_flat::sweep_profile(&Profile::new(plane, vec![region]), steps);
+        if let Ok(mut swept) = swept {
+            for r in &mut swept.regions {
+                r.source = Some(0);
+            }
+            if let Ok(out) = k.extrude_with(&swept, &ExtrudeSpec::blind(plane.normal, h1 - h0)) {
+                return Ok(out);
+            }
+        }
+    }
     // The motion in the plane's coordinates.
     let m = match motion {
         Planar::Steps(steps) => Motion2 {

@@ -661,6 +661,26 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        (6 contacts won't fit, 26 edges open), the cup at 1° (6 open: "the other cell's
        piece without it" 4, "the piece across it dropped" 2), the rounded box at all
        three (4 to 6 contacts "have curves that don't close").
+       *The flat sweep first* (the person, 2026-12-11: the boat seen from the side, tumbled
+       in its plane, before the solid). `sweep_profile` (`native/sweep_flat.rs`) sweeps a
+       profile of lines, arcs and circles by `PlanarStep`s with no sampling of the motion:
+       every candidate in closed form (a corner's path while one side leads and one
+       trails, a side's envelope while it is exposed, the outline at the two ends), the
+       instants they begin and end by a bound on how fast a lead or an exposure changes,
+       cut where they cross or end on one another, and at each point they meet sorted
+       round it: a piece whose outer side faces another's inner side is in the sweep, two
+       facing one another's outer sides are kept or dropped together, and one point's
+       test (the point's way through the profile's frame, walked by its distance from
+       the outline) settles each set so joined. This is the scheme the solid's trim is to
+       XX
+       (20 sides, a window, a porthole) through a whole turn in 35 ms, 42 curves, none
+       wrong of 4084 points; an L, a ring slid past its own hole, a disc, and the
+       bench's three planar cases (`tests/sweep_flat.rs`: the planet carrier's bar
+       155.336677239 mm³ for 155.3366775343, the rack's tooth space 9042.502788620 for
+       9042.502788955, the plus's wheel 17485.524450344 for 17485.5244499). A prism moved
+       in its planes takes it (`sweep_planar`, which falls back to its sampled route). It
+       does not show the solid's other two causes: there a sheet can be missing, and a
+       crossing is a curve to trace, not a point.
        *An edge's sweep touches itself* where the edge runs along its own motion (a
        pinch: both its faces' leads are zero there). The parts of its contact on either
        side have their leads' signs the other way round and are cells of their own that
@@ -990,6 +1010,17 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
   makers change before the regions are the faces.
 
 ## Results that are valid but not exact
+
+### ☐ The flat sweep takes lines, arcs and circles only
+`sweep_profile` refuses a profile with an ellipse, a Bézier or a spline ("sweeping a profile
+of curves other than lines and arcs"), and `Kernel::sweep_solid` takes it only for a prism on
+one polygon: a prism with arcs or holes in its section, and a prism carried along a path
+(`sweep_planar_by`), go the sampled or the general route.
+
+- **Wanted:** any profile curve as a side (its contact with the motion by its normal's
+  direction, as an arc's is), and every prism moved in its planes swept as its section.
+- **Done when:** `tests/sweep_flat.rs` has a profile with a spline side and a cylinder moved in
+  its planes, each with no point wrong.
 
 ### ☐ A corner at a tangent touch on a curve's own start leaves a splinter edge
 A rod whose circle touches a hemisphere's rim inside, its corner 2e-6 along from the touch, unites
