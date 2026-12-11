@@ -727,6 +727,38 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        beside it (`CADRS_SWEEP_DEBUG` prints the edges without two triangles and the
        faces' edges about them). Open: a cut that ends within the vertex tolerance of a
        vertex ends at it.
+       *The sweep by a band of grid cells* (the person, 2026-12-11: Sellán, Aigerman
+       and Jacobson's spacetime continuation as a second answer to check and steer the
+       exact sweep by). `NativeKernel::sweep_band(body, motion, cell)`
+       (`native/sweep_band.rs`) grows the cells the boundary passes through from seed
+       contacts, across every cell edge with an end on either side, and gives each grid
+       corner the body's least signed distance over the motion with its instant
+       (`SweptBand`: the boundary's triangles, closed; their volume; `value(x)`). A
+       corner's instant is sought from its neighbour's, as theirs; its least is then
+       made the whole motion's by a walk over the motion's 2048 samples that passes over
+       those the point's speed keeps above it, where theirs mends a wrong dip when a
+       better one reaches it. Measured: a block turned a quarter, within 2% of its
+       2570.796 mm³ at 1 mm and 1% at 0.5 mm; `side_sharp` through the whole tumble at 1 mm
+       221784.364 for the exact 223082.361, 1.35 s for 1.53; today's whole boat, which
+       the exact route refuses, 333905.474 mm³ at 2 mm (17007 cells, 16.3 M distances,
+       9.0 s) and 335813.716 at 1 mm (69074 cells, 159796 corners, 59.2 M distances,
+       30.7 s; the meshed sweep's 335918.250 is 0.03% over), with four voids inside it
+       (361.7, 178.4, 12.4 and 0.3 mm³ at 2 mm). 18 to 27% of the boat's corners have
+       their least at another dip than their neighbour's instant leads to.
+       `CADRS_BAND=<mm>` sweeps so in the ladder's tests (`CADRS_BAND_OUT=<file>`: STL;
+       `CADRS_BAND_ONLY=1`). `CADRS_SWEEP_BAND=<mm>` holds the exact route's kept faces
+       against it (`SweptBand::against`): the points of them off the boundary, and the
+       cells no kept face lies in or beside, grouped into holes, each with the cells of
+       the contact set that pass through its middle. `side` through the whole tumble at
+       0.5 mm: none of 3067986 points off; 16197 of 226091 cells bare, about 2847 of
+       39735 mm², in two holes, through cells 37 and 80. Both are pieces dropped as
+       behind a crossing with none of their points covered (5.26, 3.81 and 4.78 mm
+       wide). Over both ladders such a piece wider than 0.05 mm is only in rows that do
+       not close (`side` 11.5 mm, the open sharp hull 3.81, the stern's glyph 0.31, the
+       bow support 0.112); in rows that close the widest is 0.0425. Open: what `behind`
+       may say against a piece's own points; the band's distances asked under a bound
+       (6 µs each, whole); the band told to the trim (a cell with no band cell beside
+       it bounds nothing and needs no passings: 452 of the boat's 709 s).
        *The flat sweep first* (the person, 2026-12-11: the boat seen from the side, tumbled
        in its plane, before the solid). `sweep_profile` (`native/sweep_flat.rs`) sweeps a
        profile of lines, arcs and circles by `PlanarStep`s with no sampling of the motion:

@@ -24,7 +24,7 @@ const FINE: usize = 2;
 const TOUCHING: usize = 64;
 
 /// Whether q is inside the polygons (inside an odd number of them).
-fn within(polys: &[Vec<P2>], q: &P2) -> bool {
+pub(super) fn within(polys: &[Vec<P2>], q: &P2) -> bool {
     let mut odd = false;
     for poly in polys {
         for k in 0..poly.len() {

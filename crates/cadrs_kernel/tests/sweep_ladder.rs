@@ -33,10 +33,50 @@ pub fn tumble(until: f64) -> SolidMotion {
     ])
 }
 
+/// `CADRS_BAND=<mm>`: the sweep by a grid of that step first ([`NativeKernel::sweep_band`]),
+/// its counts, volume and time printed; `CADRS_BAND_OUT=<file>` keeps its triangles (STL).
+/// Returns it.
+pub fn banded(k: &NativeKernel, body: BodyId, motion: &SolidMotion) -> Option<SweptBand> {
+    let cell: f64 = std::env::var("CADRS_BAND").ok()?.parse().ok()?;
+    let t0 = std::time::Instant::now();
+    let band = match k.sweep_band(body, motion, cell) {
+        Ok(band) => band,
+        Err(e) => {
+            eprintln!("band: refused in {:?}: {e:?}", t0.elapsed());
+            return None;
+        }
+    };
+    eprintln!(
+        "band: cell {cell}, {} cells, {} corners ({} off their neighbour's dip), {} distances asked, {} triangles, area {:.3}, volume {:.6}, in {:?}",
+        band.cells.len(),
+        band.corners(),
+        band.lowered,
+        band.asked,
+        band.triangles.len(),
+        band.area,
+        band.volume,
+        t0.elapsed()
+    );
+    if let Ok(out) = std::env::var("CADRS_BAND_OUT") {
+        let mut stl = vec![0u8; 80];
+        stl.extend((band.triangles.len() as u32).to_le_bytes());
+        for t in &band.triangles {
+            let n = (t[1] - t[0]).cross(&(t[2] - t[0])).normalize();
+            for x in n.iter().chain(t.iter().flat_map(|p| p.iter())) {
+                stl.extend((*x as f32).to_le_bytes());
+            }
+            stl.extend([0u8; 2]);
+        }
+        std::fs::write(out, stl).unwrap();
+    }
+    Some(band)
+}
+
 /// `CADRS_BODY=<file>` (a body as the bench's runner writes it, `BENCHY_STAGE=<part>
 /// BREP_BODY=<file>`) swept by the first `CADRS_UNTIL` (0 to 1, default 1) of
 /// `swept/tumbling-benchy`'s motion; `CADRS_SOLID_OUT=<file>` keeps the solid,
-/// `CADRS_STEP_OUT=<file>` its STEP; `CADRS_WITNESSES=<n>` checks it at points ([`witnessed`]).
+/// `CADRS_STEP_OUT=<file>` its STEP; `CADRS_WITNESSES=<n>` checks it at points ([`witnessed`]);
+/// `CADRS_BAND=<mm>` sweeps it by a grid first ([`banded`]), `CADRS_BAND_ONLY=1` only so.
 #[test]
 #[ignore = "a debugging aid: tools/sweep_ladder.sh runs it"]
 fn part() {
@@ -51,6 +91,10 @@ fn part() {
         k.mass_properties(b).unwrap().volume
     );
     let motion = tumble(until());
+    banded(&k, b, &motion);
+    if std::env::var("CADRS_BAND_ONLY").is_ok() {
+        return;
+    }
     let t0 = std::time::Instant::now();
     match k.sweep_solid(b, &motion) {
         Ok(r) => {

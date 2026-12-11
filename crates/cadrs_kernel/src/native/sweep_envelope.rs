@@ -18,6 +18,8 @@ use super::tol;
 use super::topo::Body;
 use std::f64::consts::TAU;
 
+#[path = "sweep_band.rs"]
+pub(crate) mod band;
 #[path = "sweep_contact.rs"]
 mod contact;
 #[path = "sweep_trim.rs"]
@@ -2683,6 +2685,76 @@ fn conditioned(b: &Body) -> Body {
     }
 }
 
+impl Env<'_> {
+    /// Prints how `solid`, the faces kept of the contact set `shell`, lies about the sweep's
+    /// boundary by a grid of step `cell` ([`band::SweptBand::against`]).
+    fn held_against_band(&self, cell: f64, shell: &Body, solid: &Body) {
+        let t0 = web_time::Instant::now();
+        let band = match self.band(cell) {
+            Ok(band) => band,
+            Err(e) => {
+                eprintln!("  band: {e}");
+                return;
+            }
+        };
+        let made = t0.elapsed().as_secs_f64();
+        let at = band.against(solid);
+        // (A cell's share of the boundary: the band's area over its cells.)
+        let each = band.area / band.cells.len().max(1) as f64;
+        eprintln!(
+            "  band of {cell} mm: {} cells, area {:.1}, volume {:.3}, in {made:.1} s; of the kept faces' {} points {} lie off it, {} faces mostly: {:?}",
+            band.cells.len(),
+            band.area,
+            band.volume,
+            at.points,
+            at.off,
+            at.faces_off.len(),
+            at.faces_off.iter().take(16).collect::<Vec<_>>()
+        );
+        eprintln!(
+            "  band of {cell} mm: {} of its cells have no kept face, about {:.1} mm² of {:.1}, in {} holes ({:.1} s)",
+            at.bare,
+            at.bare as f64 * each,
+            band.area,
+            at.holes.len(),
+            t0.elapsed().as_secs_f64()
+        );
+        // The cells of the contact set whose sheet passes through a hole's middle.
+        let polys: Vec<Option<Vec<Vec<P2>>>> = vec![None; shell.faces.len()];
+        let polys = std::sync::Mutex::new(polys);
+        for &(size, x, t) in at.holes.iter().take(24) {
+            use rayon::prelude::*;
+            let pass: Vec<(usize, f64)> = (0..shell.faces.len())
+                .into_par_iter()
+                .filter_map(|fi| {
+                    let f = &shell.faces[fi];
+                    let (u, v) = f.surf.project(&x, None);
+                    let off = (f.surf.eval(u, v) - x).norm();
+                    if !(off <= cell) {
+                        return None;
+                    }
+                    let poly = {
+                        let mut all = polys.lock().ok()?;
+                        all[fi]
+                            .get_or_insert_with(|| {
+                                super::classify::face_polygons_coarse(shell, f, 100.0)
+                            })
+                            .clone()
+                    };
+                    trim::within(&poly, &P2::new(u, v)).then_some((fi, off))
+                })
+                .collect();
+            eprintln!(
+                "    a hole of {size} cells (about {:.1} mm²) about {x:.3?}, touched at t {t:.5}: cells passing there {:?}",
+                size as f64 * each,
+                pass.iter()
+                    .map(|(fi, off)| format!("{fi} ({off:.3} off)"))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
 /// The swept solid of `b` by `steps`, exactly: its contact set ([`Env::contact_body`])
 /// trimmed by its own crossings ([`Env::cut_by_crossings`]); an error says what could not
 /// be made, or how what was made is not the sweep ([`Env::is_sweep`]).
@@ -2695,6 +2767,15 @@ pub(crate) fn swept_exact(b: &Body, steps: &[crate::RigidStep]) -> Result<Body, 
     if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
         let (made, kept) = super::sweep_tube::jets_kept();
         eprintln!("  the motion's place asked of the sheets: {made} made, {kept} kept");
+    }
+    // (`CADRS_SWEEP_BAND=<mm>`: the kept faces held against the sweep by a grid of that
+    // step, [`Env::band`]: the faces off its boundary, and the boundary no face lies on with
+    // the cells of the contact set that pass there.)
+    if let Some(cell) = std::env::var("CADRS_SWEEP_BAND")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+    {
+        env.held_against_band(cell, &shell, &solid);
     }
     let fitted = splined(&mut solid);
     // (`CADRS_SWEEP_KEPT=<file>`: the kept faces as an open shell in a STEP file, checked or

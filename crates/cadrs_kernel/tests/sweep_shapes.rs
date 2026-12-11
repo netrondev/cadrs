@@ -1,6 +1,6 @@
 //! Simple bodies tumbled by the bench's motion, each sweep checked against where the body
 //! itself goes, for `tools/sweep_ladder.sh -s`.
-use crate::sweep_ladder::{tumble, until, witnessed, witnesses};
+use crate::sweep_ladder::{banded, tumble, until, witnessed, witnesses};
 use cadrs_kernel::native::NativeKernel;
 use cadrs_kernel::*;
 use nalgebra::{Point3, Vector3};
@@ -114,6 +114,10 @@ fn shape() {
         k.mass_properties(b).unwrap().volume
     );
     let motion = tumble(until());
+    banded(&k, b, &motion);
+    if std::env::var("CADRS_BAND_ONLY").is_ok() {
+        return;
+    }
     let t0 = std::time::Instant::now();
     match k.sweep_solid(b, &motion) {
         Ok(r) => {

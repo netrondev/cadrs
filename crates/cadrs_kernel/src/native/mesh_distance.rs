@@ -255,6 +255,19 @@ impl MeshDistance {
         me as u32
     }
 
+    /// The mesh's corners, each once.
+    pub fn points(&self) -> &[P3] {
+        &self.pts
+    }
+
+    /// The mesh's triangles: each one's corners and its unit normal, outward.
+    pub fn triangles(&self) -> impl Iterator<Item = ([P3; 3], V3)> + '_ {
+        self.tris
+            .iter()
+            .zip(&self.face_n)
+            .map(|(t, n)| (t.map(|i| self.pts[i as usize]), *n))
+    }
+
     /// The signed distance from `p` (negative inside).
     pub fn distance(&self, p: &P3) -> f64 {
         self.nearest(p).0
