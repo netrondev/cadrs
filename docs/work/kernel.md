@@ -513,9 +513,12 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        runs a metre a unit, and the kernel's bands in (u, v) (a face's boundary, 1e-3)
        swallow a face 10 µm wide.
        *The boat by its parts* (the person, 2026-12-10: turn parts off, sweep a degree;
-       scratch test `benchy_sweep`, a part written by the bench's runner with
-       `BENCHY_STAGE=<part> BREP_BODY=<file>`, `CADRS_UNTIL=0.002778` for 1° of the
-       tumble, `0.013889` for 5°). Solids that pass `Env::is_sweep` at both, each within
+       `tools/sweep_ladder.sh` runs 16 parts through 1°, 5° and the whole tumble, a line
+       a run with its sheets, refusals, open edges by why, volume and seconds by stage:
+       a part written by the bench's runner with `BENCHY_STAGE=<part> BREP_BODY=<file>`,
+       swept by the test `sweep_ladder::part`, `CADRS_UNTIL=0.002778` for 1° of the
+       tumble, `0.013889` for 5°; 33 of its 48 rows pass, all but the stern's glyph and
+       the wheelhouse at 1° and 5°). Solids that pass `Env::is_sweep` at both, each within
        0.5% of the meshed sweep and all but a hawse bridge above it (its mesh lies within
        the curved faces): the keel's glyph (12 faces in 0.2 s, 2.361544 mm³ at 1°; meshed
        2.360917 with 55,760 facets in 1.4 s), a wall's glyph, both hawse bridges and the
@@ -734,10 +737,12 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        left a trace of one point at the cell's edge, which passed for the crossing
        traced in from the neighbour, so the neighbour's stretch was never traced;
        open edges: the bow support 14 of
-       781, the well's half 21 of 397, open_sharp 37 of 379, hull_sharp 40 of 234,
+       780, the well's half 21 of 396, open_sharp 37 of 379, hull_sharp 40 of 234,
        the bore 66 of 415, the hull 70 of 282, the wall's glyph 76 of 516, the
-       opened hull 73 of 402, the stern's glyph 117 of 1869, the wheelhouse 422 of
-       2390 (none of their contacts left open since a vertex's end is joined to the
+       opened hull 73 of 400, the stern's glyph 117 of 1869, the wheelhouse 415 of
+       2392; sheets refused: the bore, the well's half and open_sharp 3 each,
+       hull_sharp 6, the hull and the opened hull 10 each, the wheelhouse 13, the
+       others none (none of their contacts left open since a vertex's end is joined to the
        nearest at that vertex within 1e-4 in time, two edges' curves finding its
        instant 1.3e-6 apart, and a contact at the motion's start or end shorter
        than a step, 0.0007 mm by a corner, joins the nearest end within one). These counts move with changes of a feet's place under a millionth of

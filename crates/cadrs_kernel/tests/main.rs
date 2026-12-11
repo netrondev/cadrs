@@ -80,6 +80,7 @@ mod stress_booleans;
 mod subtract_turned;
 mod surfacing;
 mod surfacing_curves;
+mod sweep_ladder;
 mod sweep_sections;
 mod swept_cut_corpus;
 mod swept_exact;
