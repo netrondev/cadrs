@@ -30,3 +30,14 @@ the sketch back and the view stays, so the plane can be edge-on until `N` is pre
 (`scenarios/sketch_connector_undo.ron` presses it).
 
 - **Open:** whether undo should turn the view back; today it never moves the view.
+
+### ☐ A fillet where a line meets an arc comes out a half circle, in conflict (#686)
+The reporter's corner (a line meeting a gentle arc, filleted at 1 mm) gives an arc centred on the
+line and "Over defined: constraints conflict"; not reproduced.
+
+- **Wanted:** the arc tangent to both, inside the corner, as Onshape's.
+- **Done when:** a test fillets the reporter's sketch with no conflict.
+- **Known:** the corner alone is right, free or with either curve fixed, at 1 and 5 mm
+  (`fillet_where_a_line_meets_an_arc_from_inside_its_circle`), so the cause is in what else the
+  sketch holds.
+- **Open:** the reporter's document, or its constraints and dimensions.

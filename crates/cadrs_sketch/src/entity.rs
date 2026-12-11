@@ -1907,64 +1907,58 @@ mod tests {
 }
 
 #[cfg(test)]
-mod issue_686_probe {
+mod fillet_inside_an_arc {
     use super::*;
     use crate::*;
 
+    /// Issue #686's corner: a line dropping from the end of a gentle arc (radius 50 about the
+    /// origin), filleted inside the arc's circle, free and with either or both curves fixed.
     #[test]
-    fn probe() {
-        // A gentle arc of radius 50 about the origin; a line dropping from one of its ends.
-        for (flip_arc, flip_line, left, r) in [
-            (false, false, true, 1.0),
-            (true, false, true, 1.0),
-            (false, true, true, 1.0),
-            (true, true, true, 1.0),
-            (false, false, false, 1.0),
-            (true, true, false, 1.0),
-            (false, false, true, 5.0),
-        ] {
-            let mut s = Sketch::new();
-            let ang = |d: f64| Vec2::new(50.0 * d.to_radians().cos(), 50.0 * d.to_radians().sin());
-            let (e0, e1) = (s.add_point(ang(60.0)), s.add_point(ang(120.0)));
-            let c = s.add_point(Vec2::new(0.0, 0.0));
-            let corner = if left { e1 } else { e0 };
-            let foot = s.add_point(s.pos(corner) + Vec2::new(if left { -5.0 } else { 5.0 }, -30.0));
-            // An arc runs counter-clockwise from start to end.
-            let _ = flip_arc;
-            let arc = s.curves.insert(Curve {
-                kind: CurveKind::Arc {
-                    center: c,
-                    start: e0,
-                    end: e1,
-                },
-                construction: false,
-            });
-            let (a, b) = if flip_line {
-                (foot, corner)
-            } else {
-                (corner, foot)
-            };
-            let line = s.curves.insert(Curve {
-                kind: CurveKind::Line { a, b },
-                construction: false,
-            });
-            let _ = (arc, line);
-            let geo = fillet_geometry(&s, corner, r);
-            eprintln!("left={left} flip_line={flip_line} r={r}: geometry {geo:?}");
-            match fillet(&mut s, corner, r, None) {
-                Ok(f) => {
-                    crate::solve::solve(&mut s);
-                    let g = s.arc_geom(f).unwrap();
-                    eprintln!(
-                        "  fillet center {:?} radius {} sweep {}° conflicts {} dof {}",
-                        g.center,
-                        g.radius,
-                        g.sweep.to_degrees(),
-                        crate::solve::conflicts(&s).len(),
-                        crate::solve::analyze(&s).dof
-                    );
+    fn fillet_where_a_line_meets_an_arc_from_inside_its_circle() {
+        for (fix_arc, fix_line) in [(false, false), (true, false), (false, true), (true, true)] {
+            for r in [1.0, 5.0] {
+                let mut s = Sketch::new();
+                let on =
+                    |d: f64| Vec2::new(50.0 * d.to_radians().cos(), 50.0 * d.to_radians().sin());
+                let (start, corner) = (s.add_point(on(60.0)), s.add_point(on(120.0)));
+                let center = s.add_point(Vec2::new(0.0, 0.0));
+                let foot = s.add_point(on(120.0) + Vec2::new(-5.0, -30.0));
+                let arc = s.curves.insert(Curve {
+                    kind: CurveKind::Arc {
+                        center,
+                        start,
+                        end: corner,
+                    },
+                    construction: false,
+                });
+                let line = s.curves.insert(Curve {
+                    kind: CurveKind::Line { a: foot, b: corner },
+                    construction: false,
+                });
+                if fix_arc {
+                    s.add_constraint(ConstraintOf::FixCurve(CurveRef::Curve(arc)));
                 }
-                Err(e) => eprintln!("  refused: {e}"),
+                if fix_line {
+                    s.add_constraint(ConstraintOf::FixCurve(CurveRef::Curve(line)));
+                }
+                let dof = solve::analyze(&s).dof;
+                let f = fillet(&mut s, corner, r, None).unwrap();
+                solve::solve(&mut s);
+                let what = format!("arc fixed {fix_arc}, line fixed {fix_line}, r {r}");
+                assert!(solve::conflicts(&s).is_empty(), "{what}");
+                assert_eq!(solve::analyze(&s).dof, dof, "{what}");
+                let (g, ga) = (s.arc_geom(f).unwrap(), s.arc_geom(arc).unwrap());
+                let (a, b) = s.curve_ends(line).unwrap();
+                let u = (s.pos(b) - s.pos(a)).normalize();
+                assert!((g.radius - r).abs() < 1e-9 && g.sweep < PI, "{what}: {g:?}");
+                assert!(
+                    (u.cross(g.center - s.pos(a)).abs() - r).abs() < 1e-9,
+                    "{what}"
+                );
+                assert!(
+                    (g.center.distance(ga.center) - (ga.radius - r)).abs() < 1e-9,
+                    "{what}"
+                );
             }
         }
     }
