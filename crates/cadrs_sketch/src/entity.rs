@@ -1905,3 +1905,67 @@ mod tests {
         assert!((total - PI * 25.0 * 8.0).abs() < 1e-3, "{total}");
     }
 }
+
+#[cfg(test)]
+mod issue_686_probe {
+    use super::*;
+    use crate::*;
+
+    #[test]
+    fn probe() {
+        // A gentle arc of radius 50 about the origin; a line dropping from one of its ends.
+        for (flip_arc, flip_line, left, r) in [
+            (false, false, true, 1.0),
+            (true, false, true, 1.0),
+            (false, true, true, 1.0),
+            (true, true, true, 1.0),
+            (false, false, false, 1.0),
+            (true, true, false, 1.0),
+            (false, false, true, 5.0),
+        ] {
+            let mut s = Sketch::new();
+            let ang = |d: f64| Vec2::new(50.0 * d.to_radians().cos(), 50.0 * d.to_radians().sin());
+            let (e0, e1) = (s.add_point(ang(60.0)), s.add_point(ang(120.0)));
+            let c = s.add_point(Vec2::new(0.0, 0.0));
+            let corner = if left { e1 } else { e0 };
+            let foot = s.add_point(s.pos(corner) + Vec2::new(if left { -5.0 } else { 5.0 }, -30.0));
+            // An arc runs counter-clockwise from start to end.
+            let _ = flip_arc;
+            let arc = s.curves.insert(Curve {
+                kind: CurveKind::Arc {
+                    center: c,
+                    start: e0,
+                    end: e1,
+                },
+                construction: false,
+            });
+            let (a, b) = if flip_line {
+                (foot, corner)
+            } else {
+                (corner, foot)
+            };
+            let line = s.curves.insert(Curve {
+                kind: CurveKind::Line { a, b },
+                construction: false,
+            });
+            let _ = (arc, line);
+            let geo = fillet_geometry(&s, corner, r);
+            eprintln!("left={left} flip_line={flip_line} r={r}: geometry {geo:?}");
+            match fillet(&mut s, corner, r, None) {
+                Ok(f) => {
+                    crate::solve::solve(&mut s);
+                    let g = s.arc_geom(f).unwrap();
+                    eprintln!(
+                        "  fillet center {:?} radius {} sweep {}° conflicts {} dof {}",
+                        g.center,
+                        g.radius,
+                        g.sweep.to_degrees(),
+                        crate::solve::conflicts(&s).len(),
+                        crate::solve::analyze(&s).dof
+                    );
+                }
+                Err(e) => eprintln!("  refused: {e}"),
+            }
+        }
+    }
+}
