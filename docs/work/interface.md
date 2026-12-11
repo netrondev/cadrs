@@ -29,12 +29,12 @@ keeps the tab only while the document is open).
 ### ◐ The graphics-trouble messages are untried on Windows' software renderer
 A start on a software renderer opens *No graphics card driver*, and a renderer out of memory
 ends in a message box, not a panic (issue #687, `cadrs_app::gpu_trouble`); neither has run on
-Windows' "Microsoft Basic Render Driver", where the issue's crash was.
+Windows' "Microsoft Basic Render Driver", where the issue's crash was: in Windows Sandbox.
 
 - **Wanted:** on that machine, the dialog at start, and the message box where 0.2.11 panicked
   with `Failed to get mapped range for buffer created with mapped_at_creation`.
-- **Done when:** a person's run on a Windows machine with no graphics driver (a VM will do)
-  shows both, and why it runs out of memory is known.
+- **Done when:** a person's run in Windows Sandbox (its defaults: 4 GB of memory, no graphics
+  card) shows both.
 - **Known:** the issue's first error is wgpu's `Out of Memory` creating a texture in
   `prepare_assets<GpuImage>`, 28 s after the start, 133 of them in one frame; every later
   error is a use of those invalid textures and buffers. Bevy's `DeviceErrorHandler` only
@@ -44,7 +44,9 @@ Windows' "Microsoft Basic Render Driver", where the issue's crash was.
   (2026-12-11): the dialog at start, `CADRS_CRASH=gpu-memory` (a 137 GB texture, then a
   panic) closing with the message box, exit code 1 and no crash report, and
   `CADRS_CRASH=render-panic` still crashing with one.
-- **Open:** which texture WARP on Windows 10 19041 cannot allocate, and its size; whether the
-  person's start was moved to DirectX 12 by `crash.rs` after a Vulkan start that ended early
-  (asked on the issue); whether the dialog should offer "don't show again" (it shows at every
-  such start now).
+  The reporter ran cadrs in Windows Sandbox with its defaults (4 GB of memory, no graphics
+  card: the software renderer's textures come out of those 4 GB); on the computer itself
+  (Windows 10 22H2, GeForce GTX 1650, 32 GB) cadrs runs well.
+- **Open:** whether cadrs should draw less on a software renderer (no MSAA, smaller shadow
+  maps) so that 4 GB is enough; whether the dialog should offer "don't show again" (it shows
+  at every such start now).

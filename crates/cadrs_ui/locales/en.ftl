@@ -507,7 +507,7 @@ gpu-software-title = No graphics card driver
 # { $adapter } is the software renderer's name, such as "Microsoft Basic Render Driver".
 gpu-software-intro = cadrs found no graphics card it can use, so it is drawing with the processor ({ $adapter }). That is slow, and it can run out of memory on larger models.
 gpu-software-fix = Install the current driver for your graphics card from its maker (Intel, AMD or NVIDIA), then start cadrs again.
-gpu-software-remote = In a virtual machine or over Remote Desktop there may be no graphics card to use: turn on the machine's 3D acceleration, or run cadrs on the computer itself.
+gpu-software-remote = In a virtual machine, in Windows Sandbox or over Remote Desktop there may be no graphics card to use: turn on the machine's 3D acceleration, or run cadrs on the computer itself.
 # The title of the system's message box when the renderer fails.
 gpu-failed-title = cadrs has to close
 gpu-out-of-memory = The graphics card ran out of memory, so cadrs can no longer draw. Closing other programs that use the graphics card, or opening a smaller model, may help. If cadrs is drawing without a graphics card driver, install the driver.
