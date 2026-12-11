@@ -1822,9 +1822,9 @@ impl Env<'_> {
                                         lo = mid;
                                     }
                                 }
-                                if (shown == Some(fa) || shown == Some(g)) && n < 3 {
+                                if shown == Some(fa) || shown == Some(g) {
                                     eprintln!(
-                                        "      step {n}: out {out:?} at {:.3e} from the start, step {len:.3e}, dir {dir:.3?}, came {came:.3?}, along {:.3?}",
+                                        "      step {n}: out {out:?} (no step on: {fell:?}) at {:.3e} from the start, step {len:.3e}, dir {dir:.3?}, came {came:.3?}, along {:.3?}",
                                         (np - p0).norm(),
                                         along(sf, sg, &qf, &qg)
                                     );
@@ -2499,6 +2499,129 @@ impl Env<'_> {
                 }
             }
         }
+        // A crossing that comes to a cell's edge goes on in the cell beyond. Where that
+        // cell's crossing with the same face is traced through the point, it left the cell
+        // there by less than its outline tells and came back at another such point (the
+        // plate's porthole: two equal cylinders askew, their crossing's branches 0.16 mm
+        // apart at the edge and joined beyond it on the cell's sheet carried on): it is cut
+        // at both, and its stretch between them along the edge is no crossing (`backs`:
+        // the trace, the node, the edge).
+        let mut backs: Vec<(usize, usize, usize)> = Vec::new();
+        for from in 0..traces.len() {
+            if traces[from].dead || traces[from].p.len() < 2 {
+                continue;
+            }
+            for slot in 0..2 {
+                let tr = &traces[from];
+                let id = tr.ends[slot];
+                let At::Edge(e, _) = nodes[id].1 else {
+                    continue;
+                };
+                let n = nodes[id].0;
+                let last = tr.p.len() - 1;
+                let tip = if slot == 0 { 0 } else { last };
+                if (tr.p[tip] - n).norm() > 0.25 * h {
+                    continue;
+                }
+                let pair = tr.f;
+                for &x in edge_faces[e].iter().filter(|x| !pair.contains(x)) {
+                    for on in 0..traces.len() {
+                        let t = &traces[on];
+                        let Some(sx) = t.f.iter().position(|&f| f == x) else {
+                            continue;
+                        };
+                        if on == from
+                            || t.dead
+                            || !pair.contains(&t.f[1 - sx])
+                            || t.ends.contains(&id)
+                        {
+                            continue;
+                        }
+                        // (Cut there already, as a point of three faces.)
+                        if t.cuts.iter().any(|c| c.2 == id) {
+                            backs.push((on, id, e));
+                            continue;
+                        }
+                        // (Traced on from the node as well: this one is that one's repeat,
+                        // an edge of one cell lying in the other on the stern's glyph.)
+                        if traces.iter().any(|o| {
+                            !o.dead && o.ends.contains(&id) && o.f.iter().all(|f| t.f.contains(f))
+                        }) {
+                            continue;
+                        }
+                        // The trace's chord nearest the node, and the node in both faces.
+                        let Some((k, at, off)) =
+                            t.p.windows(2)
+                                .enumerate()
+                                .map(|(k, w)| {
+                                    let d = w[1] - w[0];
+                                    let at = ((n - w[0]).dot(&d) / d.norm_squared().max(tol::TINY))
+                                        .clamp(0.0, 1.0);
+                                    (k, at, (w[0] + d * at - n).norm())
+                                })
+                                .min_by(|a, z| a.2.total_cmp(&z.2))
+                        else {
+                            continue;
+                        };
+                        if off > 0.5 * h {
+                            continue;
+                        }
+                        // The crossing itself through the node, not a branch of it beside
+                        // (0.12 mm off on the sharp plate's whole tumble): slid along from
+                        // the chord's foot to where it is nearest.
+                        let (sf, sg) = (&shell.faces[t.f[0]].surf, &shell.faces[t.f[1]].surf);
+                        let lerp =
+                            |slot: usize| t.q[slot][k] + (t.q[slot][k + 1] - t.q[slot][k]) * at;
+                        let (mut q0, mut q1) = (lerp(0), lerp(1));
+                        let mut left = f64::INFINITY;
+                        for _ in 0..8 {
+                            let Some(p) = onto(sf, sg, &mut q0, &mut q1, close) else {
+                                break;
+                            };
+                            left = (n - p).norm();
+                            if left <= vtol {
+                                break;
+                            }
+                            let Some(dir) = along(sf, sg, &q0, &q1) else {
+                                break;
+                            };
+                            let (Some(d0), Some(d1)) =
+                                (step_of(sf, &q0, &dir), step_of(sg, &q1, &dir))
+                            else {
+                                break;
+                            };
+                            let by = (n - p).dot(&dir);
+                            q0 += d0 * by;
+                            q1 += d1 * by;
+                        }
+                        // (A node a quarter step from the crossing's end is that end.)
+                        let ended =
+                            (t.p[0] - n).norm().min((t.p[t.p.len() - 1] - n).norm()) <= 0.25 * h;
+                        if debug {
+                            eprintln!(
+                                "    crossing of cells {:?} passes node {id} on edge {e} where that of {pair:?} ends: {:.3e} and {:.3e} from its ends, {off:.3e} off its chord, {left:.3e} off it (h {h:.3e}, vtol {vtol:.3e})",
+                                t.f,
+                                (t.p[0] - n).norm(),
+                                (t.p[t.p.len() - 1] - n).norm()
+                            );
+                        }
+                        if left > vtol || ended {
+                            continue;
+                        }
+                        // The node in each face, from the crossing's point beside it.
+                        let foot = |s: &Surface, q: P2| {
+                            let (u, v) = s.project(&n, Some((q.x, q.y)));
+                            ((s.eval(u, v) - n).norm() <= vtol).then_some(P2::new(u, v))
+                        };
+                        let (Some(q0), Some(q1)) = (foot(sf, q0), foot(sg, q1)) else {
+                            continue;
+                        };
+                        traces[on].cuts.push((k, at, id, [q0, q1]));
+                        backs.push((on, id, e));
+                    }
+                }
+            }
+        }
         // The crossings' pieces between their nodes: an edge each.
         let mut out = Body::default();
         // Two edges of the contact set that cross (a body's edge at the motion's start and
@@ -2552,7 +2675,7 @@ impl Env<'_> {
         // An edge of the contact set that is a cut of a cell it lies in: its own cell, its
         // curve there and whether that cell runs it forward.
         let mut laid_on: HashMap<usize, (usize, Curve, bool)> = HashMap::new();
-        for tr in traces.iter_mut().filter(|t| !t.dead) {
+        for (ti, tr) in traces.iter_mut().enumerate().filter(|(_, t)| !t.dead) {
             tr.cuts
                 .sort_by(|a, z| (a.0 as f64 + a.1).total_cmp(&(z.0 as f64 + z.1)));
             let mut runs: Vec<(Vec<(P2, P2, P3)>, [usize; 2])> = Vec::new();
@@ -2587,6 +2710,29 @@ impl Env<'_> {
                 }
                 if run.len() < 2 || (run.len() == 2 && (run[0].2 - run[1].2).norm() <= vtol) {
                     continue;
+                }
+                // (Between two of its rim nodes along their edge: outside the cell.)
+                let rim = |node: usize| {
+                    backs
+                        .iter()
+                        .find(|b| b.0 == ti && merged[b.1] == node)
+                        .map(|b| b.2)
+                };
+                if let (Some(e), Some(z)) = (rim(ends[0]), rim(ends[1]))
+                    && e == z
+                {
+                    let ed = &shell.edges[e];
+                    let beside = |p: &P3| {
+                        (ed.curve.point(ed.curve.closest(p, ed.t[0], ed.t[1])) - p).norm()
+                            <= 0.02 * h
+                    };
+                    if run.iter().all(|r| beside(&r.2))
+                        && run
+                            .windows(2)
+                            .all(|w| beside(&nalgebra::center(&w[0].2, &w[1].2)))
+                    {
+                        continue;
+                    }
                 }
                 // A crossing along an edge of one of its faces is that edge, a cut of the
                 // other face only.
