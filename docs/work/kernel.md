@@ -764,7 +764,10 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        a cell's edge and 954 a crossing with the piece across dropped. Seeding a
        second trim where the cover changes between a kept piece's edge and the
        dropped piece across it finds crossings already traced (40 asks in the
-       wall's glyph, 17 covered at the edge itself).
+       wall's glyph, 17 covered at the edge itself). Above `BY_PAIRS` a cell is
+       also trimmed where a point of its rim is bare, not only a node of its grid:
+       the boat 2999 open edges to 2595 (3425 faces on 9998 edges, 22360 pieces
+       for 11720, 252 problems for 211), the run 280 s to 510 s on a loaded machine.
        A crossing stepped out of a cell it was never in, with no way out found, is
        dropped (from a start 0.4 mm outside a cell one was stepped on 3 mm beside it
        as if it had come to a fold; dropping every crossing that steps out with no

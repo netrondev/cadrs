@@ -673,6 +673,12 @@ impl Env<'_> {
                             let q = node(fi, i, j);
                             last = self.deep_at(&s.eval(q.x, q.y), shallow, last);
                             last.is_some() || covered(fi, &q)
+                        })
+                        // (Nor any point of its rim the sweep's boundary passes: a kept
+                        // piece beside it would have an edge with no other face.)
+                        && cloud.iter().all(|p| {
+                            last = self.deep_at(p, shallow, last);
+                            last.is_some()
                         });
                 }
                 (
