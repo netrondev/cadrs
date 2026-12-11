@@ -353,11 +353,80 @@ fn split_in(b: &mut Body, fi: usize, dir: Dir, values: &[f64]) -> Option<Vec<usi
             }
         }
     }
-    // 2. Edges split where they cross (the highest parameter first, so the earlier pieces keep
-    // the edge's index).
-    let mut splits: Vec<(usize, f64)> = hits
+    // 2. The stretches of each iso-line inside the face, by the hits at their ends.
+    let along_of = |h: &Hit| {
+        let mut s = h.along;
+        if per_s {
+            while s < s0 - tol::ROUNDOFF {
+                s += TAU;
+            }
+            while s > s1 + tol::ROUNDOFF {
+                s -= TAU;
+            }
+        }
+        s
+    };
+    // Whether the iso-line from sa to sb lies along the face's boundary, within an edge's
+    // own tolerance of it at each of three points. Such a stretch is no cut and splits no
+    // edge: a curvature break's line wove along a boat's edge of tolerance 2.7e-4 mm, cut
+    // that edge twice 1.7e-5 mm apart, and the body's mesh did not close there.
+    let hugs = |b: &Body, val: f64, sa: f64, sb: f64| {
+        [0.25, 0.5, 0.75].iter().all(|&part| {
+            let s = sa + (sb - sa) * part;
+            let p = match dir {
+                Dir::U => surf.eval(val, s),
+                Dir::V => surf.eval(s, val),
+            };
+            b.faces[fi].loops.iter().flatten().any(|c| {
+                let e = &b.edges[c.edge];
+                !e.degenerate && {
+                    let t = e.curve.closest(&p, e.t[0].min(e.t[1]), e.t[0].max(e.t[1]));
+                    (e.curve.point(t) - p).norm() <= e.tol
+                }
+            })
+        })
+    };
+    let mut stretches: Vec<Vec<(usize, usize, f64, f64)>> = Vec::new();
+    for (k, &val) in values.iter().enumerate() {
+        let mut order: Vec<(f64, usize)> = hits[k]
+            .iter()
+            .enumerate()
+            .map(|(i, h)| (along_of(h), i))
+            .collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // (Two edges' hits at the vertex they share are one: the one that has the vertex.)
+        order.dedup_by(|x, y| {
+            let same = (x.0 - y.0).abs() <= tol::REL * (1.0 + (s1 - s0));
+            if same && hits[k][y.1].vertex.is_none() {
+                y.1 = x.1;
+            }
+            same
+        });
+        let kept = order
+            .windows(2)
+            .filter_map(|w| {
+                let ((sa, ia), (sb, ib)) = (w[0], w[1]);
+                let mid = 0.5 * (sa + sb);
+                let uv = match dir {
+                    Dir::U => P2::new(val, mid),
+                    Dir::V => P2::new(mid, val),
+                };
+                let within = periodic_candidates(&surf, uv.x, uv.y, &polys)
+                    .into_iter()
+                    // (Strictly inside: a line along the face's boundary is no cut.)
+                    .any(|q| in_face(&polys, &surf, q, 1e-18) == InFace::Inside);
+                (within && !hugs(b, val, sa, sb)).then_some((ia, ib, sa, sb))
+            })
+            .collect();
+        stretches.push(kept);
+    }
+    // 3. Edges split where a stretch ends on them (the highest parameter first, so the
+    // earlier pieces keep the edge's index).
+    let mut splits: Vec<(usize, f64)> = stretches
         .iter()
-        .flatten()
+        .enumerate()
+        .flat_map(|(k, kept)| kept.iter().flat_map(move |s| [(k, s.0), (k, s.1)]))
+        .map(|(k, i)| &hits[k][i])
         .filter(|h| h.vertex.is_none())
         .map(|h| (h.edge, h.t))
         .collect();
@@ -378,45 +447,14 @@ fn split_in(b: &mut Body, fi: usize, dir: Dir, values: &[f64]) -> Option<Vec<usi
                 .map(|x| x.1);
         }
     }
-    // 3. The stretches of each iso-line inside the face: new edges.
-    let face_polys = face_polygons(b, &b.faces[fi]);
+    // 4. The stretches: new edges.
     let mut cuts: Vec<SArc> = Vec::new();
     for (k, &val) in values.iter().enumerate() {
-        let mut pts: Vec<(f64, usize)> = hits[k]
-            .iter()
-            .filter_map(|h| {
-                let mut s = h.along;
-                if per_s {
-                    while s < s0 - tol::ROUNDOFF {
-                        s += TAU;
-                    }
-                    while s > s1 + tol::ROUNDOFF {
-                        s -= TAU;
-                    }
-                }
-                Some((s, h.vertex?))
-            })
-            .collect();
-        pts.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        pts.dedup_by(|x, y| x.1 == y.1 && (x.0 - y.0).abs() <= tol::REL * (1.0 + (s1 - s0)));
         let curve = iso_curve(&surf, dir, val)?;
-        for w in pts.windows(2) {
-            let ((sa, va), (sb, vb)) = (w[0], w[1]);
-            if sb - sa <= tol::REL * (1.0 + (s1 - s0)) {
+        for &(ia, ib, sa, sb) in &stretches[k] {
+            let (Some(va), Some(vb)) = (hits[k][ia].vertex, hits[k][ib].vertex) else {
                 continue;
-            }
-            let mid = 0.5 * (sa + sb);
-            let uv = match dir {
-                Dir::U => P2::new(val, mid),
-                Dir::V => P2::new(mid, val),
             };
-            if !periodic_candidates(&surf, uv.x, uv.y, &face_polys)
-                .into_iter()
-                // (Strictly inside: a line along the face's boundary is no cut.)
-                .any(|q| in_face(&face_polys, &surf, q, 1e-18) == InFace::Inside)
-            {
-                continue;
-            }
             let pc = match dir {
                 Dir::U => Curve::Line {
                     o: P3::new(val, 0.0, 0.0),

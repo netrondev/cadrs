@@ -719,13 +719,18 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        the kept faces refused ("face 127's sheet has no B-spline").
        `CADRS_SWEEP_KEPT=<file>` writes the kept faces as an open shell (STEP), less
        those a reader refuses for size (2 of 3560, an edge fitted through such a point).
-       Today's boat (1388 faces) is refused at once, "the body's mesh doesn't close":
-       the conditioning's cuts leave an edge 1.7e-5 mm long on face 71 (edge 4409, at
-       [10.12868, 15.32038, 19.33937], between the cut edges 4411 and 4412), shorter than
-       the mesh's weld step of 8.3e-5, and the face's own mesh has a triangle twice
-       beside it (`CADRS_SWEEP_DEBUG` prints the edges without two triangles and the
-       faces' edges about them). Open: a cut that ends within the vertex tolerance of a
-       vertex ends at it.
+       Today's boat (1388 faces) was refused at once, "the body's mesh doesn't close":
+       a curvature break's line wove along an edge of face 71 (tolerance 2.7e-4 mm),
+       met it twice 1.7e-5 mm apart at [10.12868, 15.32038, 19.33937] and cut it at
+       both, an edge shorter than the mesh's weld step of 8.3e-5. A stretch of a line
+       that lies along the face's boundary within an edge's own tolerance (at a
+       quarter, a half and three quarters of it) is now no cut and splits no edge
+       (`heal_split::split_in`: stretches are decided before edges are split): the
+       conditioned boat has 2383 faces on 6658 edges for 2385 on 6663, its mesh closes,
+       and through 1° it runs to the final fit (2615 sheets, 4013 cells, 3064 kept on
+       8569 edges, 917 open; refused, "face 1054's sheet has no B-spline"; 163 s on a
+       loaded machine, the cover 76 s of it). Every ladder volume, the kernel's tests
+       (949) and its gate (1313 pass, 23 known, no regression) are as they were.
        *The sweep by a band of grid cells* (the person, 2026-12-11: Sellán, Aigerman
        and Jacobson's spacetime continuation as a second answer to check and steer the
        exact sweep by). `NativeKernel::sweep_band(body, motion, cell)`
