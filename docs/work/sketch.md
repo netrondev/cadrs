@@ -41,3 +41,13 @@ line and "Over defined: constraints conflict"; not reproduced.
   (`fillet_where_a_line_meets_an_arc_from_inside_its_circle`), so the cause is in what else the
   sketch holds.
 - **Open:** the reporter's document, or its constraints and dimensions.
+
+### ☐ Dragging a fillet's center in the app has no scenario
+The solver resizes a tool-made fillet dragged by its center and the drop records the new radius
+(`drag_commit`); only the solver's side is tested
+(`dragging_a_tool_fillets_center_changes_its_radius_and_leaves_the_lines`).
+
+- **Done when:** a scenario fillets a rectangle's corner, drags the fillet's center and expects
+  the new radius, before and after an undo.
+- **Known:** fillets where an arc meets the corner, and hand-drawn tangent arcs, keep their
+  radius under a drag as before (`dragging_a_fillet_center_keeps_its_radius`).

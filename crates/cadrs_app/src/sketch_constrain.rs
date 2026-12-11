@@ -786,7 +786,17 @@ pub fn drag_commit(world: &mut World, base: Sketch, inferred: Vec<cadrs_sketch::
         .iter()
         .filter_map(|(k, c)| c.kind.scalar().map(|r| (k, r)))
         .collect();
-    let op = drag_op(&base, points, radii, inferred);
+    // A fillet dragged by its center came out with a new radius (`solve::drag`).
+    let resized: Vec<SketchOp> = sketch
+        .dimensions
+        .iter()
+        .filter(|(k, d)| base.dimensions.get(*k).is_some_and(|b| b.value != d.value))
+        .map(|(id, d)| SketchOp::SetDimensionValue { id, value: d.value })
+        .collect();
+    let mut op = drag_op(&base, points, radii, inferred);
+    if !resized.is_empty() {
+        op = SketchOp::Batch(std::iter::once(op).chain(resized).collect());
+    }
     *sketch = base;
     let Some(s) = world.get_resource::<SketchSession>().cloned() else {
         return;

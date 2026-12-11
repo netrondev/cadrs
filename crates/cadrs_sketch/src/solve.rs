@@ -2725,9 +2725,95 @@ pub fn drag(s: &mut Sketch, drag: &Drag, skip: &HashSet<Source>) -> bool {
     drag_with(s, drag, skip, Reach::Exact) || drag_with(s, drag, skip, Reach::Nearest)
 }
 
-/// [`drag`] reaching the target only as `reach` says (the projection after the nearest).
+/// A fillet the tool made on a corner of two lines, dragged by its center: its arc, its radius
+/// dimension, and the points that say where its lines are (their far ends and the virtual
+/// sharp).
+struct DraggedFillet {
+    arc: CurveId,
+    dimension: DimensionId,
+    lines: [PointId; 3],
+}
+
+/// The fillets whose centers `drag` holds (see [`DraggedFillet`]): those with a virtual sharp
+/// and a driving radius dimension no variable sets.
+fn dragged_fillets(s: &Sketch, drag: &Drag) -> Vec<DraggedFillet> {
+    let Drag::Points(pins) = drag else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (id, c) in &s.curves {
+        let CurveKind::Arc { center, start, end } = c.kind else {
+            continue;
+        };
+        if !pins.iter().any(|(p, _)| *p == center) {
+            continue;
+        }
+        let Some(sharp) = s.fillet_sharp(id) else {
+            continue;
+        };
+        let Some(dimension) = s
+            .dimensions
+            .iter()
+            .find(|(_, d)| !d.driven && d.kind == (DimensionKind::Radius { curve: id }))
+            .map(|(k, _)| k)
+            // A formula naming variables sets the radius whatever a drag would.
+            .filter(|k| s.variable_expression(*k).is_none())
+        else {
+            continue;
+        };
+        let far = |p: PointId| {
+            s.curves_at(p).find_map(|k| match s.curves[k].kind {
+                CurveKind::Line { a, b } if a == p => Some(b),
+                CurveKind::Line { a, b } if b == p => Some(a),
+                _ => None,
+            })
+        };
+        if let (Some(a), Some(b)) = (far(start), far(end)) {
+            out.push(DraggedFillet {
+                arc: id,
+                dimension,
+                lines: [sharp, a, b],
+            });
+        }
+    }
+    out
+}
+
+/// [`drag`] reaching the target only as `reach` says (the projection after the nearest). A
+/// tool-made fillet dragged by its center changes its radius, and its dimension with it, while
+/// its lines stay ([`DraggedFillet`]).
 fn drag_with(s: &mut Sketch, drag: &Drag, skip: &HashSet<Source>, reach: Reach) -> bool {
+    let fillets = dragged_fillets(s, drag);
+    let mut skip = skip.clone();
+    skip.extend(fillets.iter().map(|f| Source::Dimension(f.dimension)));
+    if !drag_solve(s, drag, &skip, reach, &fillets) {
+        return false;
+    }
+    for f in &fillets {
+        if let (Some(g), Some(d)) = (s.arc_geom(f.arc), s.dimensions.get_mut(f.dimension)) {
+            d.value = g.radius;
+            s.drop_constant_formula(f.dimension);
+        }
+    }
+    true
+}
+
+fn drag_solve(
+    s: &mut Sketch,
+    drag: &Drag,
+    skip: &HashSet<Source>,
+    reach: Reach,
+    fillets: &[DraggedFillet],
+) -> bool {
     let mut sys = System::new(s, skip);
+    for p in fillets.iter().flat_map(|f| f.lines) {
+        let (pp, at) = (sys.point(s, PointRef::Point(p)), s.pos(p));
+        for (i, c) in [(pp[0], at.x), (pp[1], at.y)] {
+            if matches!(i, In::Var(_)) {
+                sys.push(Kind::Diff, vec![i, In::Const(c)], Source::Pin);
+            }
+        }
+    }
     let base = sys.eqs.len();
     let mut heavy: HashSet<usize> = HashSet::new();
     match drag {
@@ -2771,7 +2857,7 @@ fn drag_with(s: &mut Sketch, drag: &Drag, skip: &HashSet<Source>, reach: Reach) 
             }
             _ => continue,
         };
-        if matches!(drag, Drag::Rim(r, _) if *r == id) {
+        if matches!(drag, Drag::Rim(r, _) if *r == id) || fillets.iter().any(|f| f.arc == id) {
             continue;
         }
         if let Some((_, rad, r)) = sys.round(s, CurveRef::Curve(id))

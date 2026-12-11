@@ -1892,6 +1892,87 @@ fn dragging_a_fillet_center_keeps_its_radius() {
     }
 }
 
+/// A fillet the tool put on a corner of two lines: dragging its center changes its radius
+/// (and the radius dimension with it), the center staying on the corner's bisector; the lines
+/// stay where they are.
+#[test]
+fn dragging_a_tool_fillets_center_changes_its_radius_and_leaves_the_lines() {
+    let mut s = Sketch::new();
+    // A right angle at (50, 30): the bisector runs from it toward (0, -20).
+    let (l1, far1, corner) = line(&mut s, v(0.0, 30.0), v(50.0, 30.0));
+    let (l2, _, far2) = line(&mut s, v(50.0, 30.0), v(50.0, 0.0));
+    let arc = crate::entity::fillet(&mut s, corner, 5.0, None).unwrap();
+    solve(&mut s);
+    let dim = s.dimensions.keys().next().unwrap();
+    let CurveKind::Arc { center, .. } = s.curves[arc].kind else {
+        panic!()
+    };
+    assert!(s.pos(center).distance(v(45.0, 25.0)) < 1e-9);
+    let base = s.clone();
+    let check = |live: &Sketch, r: f64, what: &str| {
+        let g = live.arc_geom(arc).unwrap();
+        assert!((g.radius - r).abs() < 1e-6, "{what}: radius {}", g.radius);
+        assert!(
+            g.center.distance(v(50.0 - r, 30.0 - r)) < 1e-6,
+            "{what}: center {:?}",
+            g.center
+        );
+        assert!((live.dimensions[dim].value - r).abs() < 1e-6, "{what}");
+        // The lines: their far ends and the sharp where they were, each ending where the
+        // fillet touches it.
+        for (p, at) in [
+            (far1, v(0.0, 30.0)),
+            (far2, v(50.0, 0.0)),
+            (corner, v(50.0, 30.0)),
+        ] {
+            assert!(live.pos(p).distance(at) < 1e-6, "{what}: {:?}", live.pos(p));
+        }
+        let (_, e1) = live.curve_ends(l1).unwrap();
+        let (e2, _) = live.curve_ends(l2).unwrap();
+        assert!(live.pos(e1).distance(v(50.0 - r, 30.0)) < 1e-6, "{what}");
+        assert!(live.pos(e2).distance(v(50.0, 30.0 - r)) < 1e-6, "{what}");
+        assert!(analyze(live).conflicting.is_empty(), "{what}");
+    };
+    let mut live = base.clone();
+    // Along the bisector: away from the corner (bigger), then toward it (smaller).
+    for r in [8.0, 12.0, 2.0] {
+        let to = v(50.0 - r, 30.0 - r);
+        assert!(drag_from(
+            &base,
+            &mut live,
+            &Drag::Points(vec![(center, to)]),
+            &HashSet::new()
+        ));
+        check(&live, r, &format!("to radius {r}"));
+    }
+    // Off the bisector: as near the cursor as the bisector goes (radius 9 for (43, 19)).
+    assert!(drag_from(
+        &base,
+        &mut live,
+        &Drag::Points(vec![(center, v(43.0, 19.0))]),
+        &HashSet::new()
+    ));
+    check(&live, 9.0, "off the bisector");
+    // The dimension drives the dropped fillet: a solve keeps it.
+    solve(&mut live);
+    check(&live, 9.0, "solved again");
+    // The drop as the app records it, on the sketch from before the drag.
+    let mut dropped = base.clone();
+    SketchOp::Batch(vec![
+        SketchOp::SetGeometry {
+            points: live.points.iter().map(|(k, p)| (k, p.pos)).collect(),
+            radii: vec![],
+        },
+        SketchOp::SetDimensionValue {
+            id: dim,
+            value: live.dimensions[dim].value,
+        },
+    ])
+    .apply(&mut dropped)
+    .unwrap();
+    check(&dropped, 9.0, "dropped");
+}
+
 /// #205: a formula of constants is kept as typed until a new value replaces it; one naming a
 /// variable stays, for the document to evaluate again.
 #[test]
