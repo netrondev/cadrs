@@ -30,7 +30,7 @@ impl Weight {
 }
 
 /// How text sits on its anchor point.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Align {
     TopLeft,
     #[default]
@@ -127,6 +127,16 @@ impl Graphics {
 /// The border, zones and title block of sheet `index` of `drawing`, with the title block
 /// filled from `reference` (the sheet's referenced part or assembly).
 pub fn sheet_graphics(drawing: &Drawing, index: usize, reference: &ReferenceProps) -> Graphics {
+    sheet_graphics_with(drawing, index, reference, false)
+}
+
+/// [`sheet_graphics`]; `raw` shows the title block's texts as written (Edit sheet).
+pub fn sheet_graphics_with(
+    drawing: &Drawing,
+    index: usize,
+    reference: &ReferenceProps,
+    raw: bool,
+) -> Graphics {
     let mut g = Graphics::default();
     let Some(sheet) = drawing.sheets.get(index) else {
         return g;
@@ -145,7 +155,7 @@ pub fn sheet_graphics(drawing: &Drawing, index: usize, reference: &ReferenceProp
             sheet_index: index,
             sheet_count: drawing.sheets.len(),
         };
-        title_block::draw(&mut g, rect, &ctx, drawing.units);
+        title_block::draw_with(&mut g, rect, &ctx, drawing.units, raw);
         // An empty field's "--" under an inserted logo or image is not drawn (the item fills
         // the field, P3C.7).
         let covers: Vec<([f64; 2], [f64; 2])> = sheet

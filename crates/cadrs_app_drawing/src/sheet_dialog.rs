@@ -1,17 +1,19 @@
 //! Sheet properties (D2.8, X5): opened from a right-click on empty sheet space ("Sheet
-//! properties…") or from a sheet's context menu in the Sheets flyout ("Properties…"). It edits
+//! properties…"; the same menu has Edit sheet, [`super::title_edit`]) or from a sheet's context menu in the Sheets flyout ("Properties…"). It edits
 //! only that sheet: its name, scale, size and orientation, border, zones and title block, and
 //! the referenced part or assembly the title block reads, and what the title block says (the
 //! drawing's, shown on every sheet, #267): each cell's text, which reads properties in braces,
-//! its captions and its tolerance note (#555). OK applies it as one undoable step; **Save as
-//! template** keeps the title block in My templates.
+//! its captions and its tolerance note (#555), and the drawing's own properties (the document's
+//! custom properties listed by name, the referenced part's value greyed until one is typed, and
+//! **Add property** for one of the drawing's alone). OK applies it as one undoable step; **Save
+//! as template** keeps the title block in My templates.
 
 use bevy::prelude::*;
 use bevy::text::FontWeight;
 use bevy::ui_widgets::{Activate, observe};
 use cadrs_core::ElementKind;
 use cadrs_core::commands::EditDrawing;
-use cadrs_drawing::title_block::Caption;
+use cadrs_drawing::title_block::{Caption, CustomProperty};
 use cadrs_drawing::{
     DrawingOp, ObjectRef, Orientation, Scale, SheetFormat, SheetId, SheetProps, SheetSize,
     Template, TitleProps,
@@ -160,7 +162,88 @@ fn typed_title(world: &mut World, old: &TitleProps) -> TitleProps {
             title.set_caption(c, v);
         }
     }
+    // The custom property rows, in order; one without a name or a value is left out.
+    let mut custom = Vec::new();
+    for i in 0.. {
+        let (Some(name), Some(value)) = (
+            typed.get(&format!("{}-field", custom_input(i, "name"))),
+            typed.get(&format!("{}-field", custom_input(i, "value"))),
+        ) else {
+            break;
+        };
+        let (name, value) = (name.trim(), value.trim());
+        if !name.is_empty()
+            && !value.is_empty()
+            && !custom.iter().any(|c: &CustomProperty| c.name == name)
+        {
+            custom.push(CustomProperty {
+                name: name.to_string(),
+                value: value.to_string(),
+            });
+        }
+    }
+    if typed.contains_key(&format!("{}-field", custom_input(0, "name"))) {
+        title.custom = custom;
+    }
     title
+}
+
+/// The name of custom property row `i`'s name or value input.
+fn custom_input(i: usize, part: &str) -> String {
+    format!("sheet-props-title-custom-{i}-{part}")
+}
+
+/// The custom properties' list (rows are added to it).
+#[derive(Component)]
+struct CustomRows;
+
+/// One custom property row: its name and value, what an empty value reads, the name fixed (a
+/// property of the document's).
+fn custom_row(
+    t: &Theme,
+    i: usize,
+    (name, value, reads, fixed): (&str, &str, &str, bool),
+    locked: bool,
+) -> impl Bundle {
+    (
+        Name::new(format!("sheet-props-title-custom-{i}-row")),
+        Node {
+            column_gap: Val::Px(12.0),
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        children![
+            TextInput::new(custom_input(i, "name"))
+                .value(name.to_string())
+                .placeholder(tr("drawing-title-custom-name"))
+                .width(Val::Px(138.0))
+                .disabled(locked || fixed)
+                .build(t),
+            TextInput::new(custom_input(i, "value"))
+                .value(value.to_string())
+                .placeholder(reads.to_string())
+                .width(Val::Px(220.0))
+                .disabled(locked)
+                .build(t),
+        ],
+    )
+}
+
+/// **Add property**: an empty row at the end of the list.
+fn add_custom_row(world: &mut World) {
+    let mut q = world.query_filtered::<(Entity, Option<&Children>), With<CustomRows>>();
+    let Some((list, n)) = q
+        .iter(world)
+        .next()
+        .map(|(e, c)| (e, c.map_or(0, |c| c.len())))
+    else {
+        return;
+    };
+    let t = world.resource::<Theme>().clone();
+    world.commands().entity(list).with_children(|p| {
+        p.spawn(custom_row(&t, n, ("", "", "", false), false));
+    });
+    world.flush();
 }
 
 /// **Save as template**: the title block as typed, with the sheet's size and the drawing's
@@ -231,6 +314,7 @@ struct SheetSpaceMenu;
 
 /// A right-click on the sheet: its menu.
 pub fn open_sheet_menu(world: &mut World, pos: Vec2) {
+    let editing = world.resource::<DrawingUi>().editing_sheet;
     let theme = world.resource::<Theme>().clone();
     let mut commands = world.commands();
     let menu = Menu::new("sheet-space-menu")
@@ -249,6 +333,11 @@ pub fn open_sheet_menu(world: &mut World, pos: Vec2) {
             )
             .icon("tool"),
         )
+        .item(if editing {
+            MenuItem::new("sheet-space-edit-sheet", tr("drawing-edit-sheet-finish")).icon("check")
+        } else {
+            MenuItem::new("sheet-space-edit-sheet", tr("drawing-edit-sheet")).icon("sheet-edit")
+        })
         .separator()
         .item(
             MenuItem::new(
@@ -289,6 +378,13 @@ fn on_sheet_menu_action(
             }
         }),
         "sheet-space-insert-view" => commands.queue(super::view_tools::open_insert_view),
+        "sheet-space-edit-sheet" => commands.queue(|w: &mut World| {
+            if w.resource::<DrawingUi>().editing_sheet {
+                super::title_edit::finish(w);
+            } else {
+                super::title_edit::start(w);
+            }
+        }),
         "sheet-space-drawing-properties" => commands.queue(|w: &mut World| {
             w.resource_mut::<DrawingUi>().props_open = true;
         }),
@@ -334,6 +430,39 @@ pub fn open_sheet_properties(world: &mut World, sheet: SheetId) {
         .collect();
     let note = title.note.clone().unwrap_or_default();
     let captions = title.captions.clone();
+    // The drawing's own properties, then the document's custom ones it gives no value, each
+    // showing the referenced part's value until one is typed.
+    let part = super::reference_props(&doc.doc, s.reference);
+    let part_value = |name: &str| {
+        part.more
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
+    let defined: Vec<String> = doc
+        .doc
+        .properties
+        .definitions
+        .iter()
+        .map(|d| d.name.clone())
+        .collect();
+    let mut custom_rows: Vec<(String, String, String, bool)> = title
+        .custom
+        .iter()
+        .map(|c| {
+            let fixed = defined.iter().any(|d| d.eq_ignore_ascii_case(&c.name));
+            (c.name.clone(), c.value.clone(), part_value(&c.name), fixed)
+        })
+        .collect();
+    for d in &defined {
+        if !custom_rows.iter().any(|r| r.0.eq_ignore_ascii_case(d)) {
+            custom_rows.push((d.clone(), String::new(), part_value(d), true));
+        }
+    }
+    if custom_rows.is_empty() {
+        custom_rows.push(Default::default());
+    }
     let template_name = active_drawing(doc)
         .and_then(|(id, _)| doc.doc.element(id))
         .map(|e| e.name.clone())
@@ -621,6 +750,61 @@ pub fn open_sheet_properties(world: &mut World, sheet: SheetId) {
                         lw,
                     ))
                     .with_child(caption(c));
+                }
+                b.spawn((
+                    t.text(
+                        tr("drawing-title-custom"),
+                        t.font_base,
+                        FontWeight::SEMIBOLD,
+                        t.foreground,
+                    ),
+                    Translated("drawing-title-custom"),
+                    Node {
+                        margin: UiRect::top(Val::Px(6.0)),
+                        ..default()
+                    },
+                ));
+                b.spawn((
+                    t.text(
+                        tr("drawing-title-custom-help"),
+                        t.font_sm,
+                        FontWeight::NORMAL,
+                        t.muted_foreground,
+                    ),
+                    Translated("drawing-title-custom-help"),
+                    Node {
+                        max_width: Val::Px(500.0),
+                        ..default()
+                    },
+                ))
+                .insert(TextLayout::new(
+                    bevy::text::Justify::Left,
+                    bevy::text::LineBreak::WordBoundary,
+                ));
+                b.spawn((
+                    Name::new("sheet-props-title-custom-list"),
+                    CustomRows,
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(6.0),
+                        ..default()
+                    },
+                ))
+                .with_children(|l| {
+                    for (i, (name, value, reads, fixed)) in custom_rows.iter().enumerate() {
+                        l.spawn(custom_row(t, i, (name, value, reads, *fixed), title_locked));
+                    }
+                });
+                if !title_locked {
+                    b.spawn((
+                        Button::new("sheet-props-add-custom")
+                            .label(tr("drawing-title-add-custom"))
+                            .icon("plus")
+                            .build(t),
+                        observe(|_: On<Activate>, mut commands: Commands| {
+                            commands.queue(add_custom_row);
+                        }),
+                    ));
                 }
                 b.spawn(form_row(
                     t,

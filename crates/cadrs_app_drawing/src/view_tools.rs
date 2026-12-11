@@ -1424,6 +1424,10 @@ fn view_pointer(
     mut ui: ResMut<DrawingUi>,
     mut commands: Commands,
 ) {
+    if ui.editing_sheet {
+        inputs.clear();
+        return;
+    }
     if *kind != ActiveKind::Drawing {
         inputs.clear();
         return;

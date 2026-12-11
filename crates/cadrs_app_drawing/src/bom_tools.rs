@@ -417,7 +417,7 @@ pub fn preview_table(
     // The frame's corner, or the title block (TD10.5: its left edge, P3E.5).
     let block = sheet
         .title_block
-        .then(|| cadrs_drawing::title_block::placement(f, sheet.format.size))
+        .then(|| cadrs_drawing::title_block::block_rect(&d.title, f, sheet.format.size))
         .map(|r| (r.min, r.max));
     let at = snap_table_corner(p, b.fixed, (f.min, f.max), block, SNAP).unwrap_or(p);
     // Kept within the frame across, its cells wrapping (P3E.5 judge).

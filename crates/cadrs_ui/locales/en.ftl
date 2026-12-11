@@ -193,6 +193,25 @@ preferences-solidworks-importer-note = Automatic: cadrs's own reader, with the p
 preferences-solidworks-auto = Automatic
 preferences-solidworks-builtin = cadrs only
 preferences-solidworks-cadmpeg = cadmpeg
+preferences-exports = Exports
+preferences-exports-about = What is exported, and where, each time a document gets a new version.
+preferences-group-drawing-exports = Drawings
+preferences-export-drawings = Auto export drawings
+preferences-export-drawings-switch = Export at each new version
+preferences-export-drawings-note = Each drawing of a document is exported when the document gets a new version.
+preferences-export-folder = Export folder
+preferences-export-folder-placeholder = Folder the files go to
+preferences-export-pdf-sheet = PDF sheet
+preferences-export-dxf-sheet = DXF sheet
+preferences-export-sheet-placeholder = Sheet name
+preferences-export-sheets-note = The name of the drawing sheet exported in each format. Leave one empty to skip that format.
+preferences-export-folder-browse = Choose the export folder
+preferences-export-name = File name
+preferences-export-name-placeholder = Drawing name
+preferences-export-name-add = Add a property to the file name
+preferences-export-name-note = Pick properties to name the files, such as {Part number} {Revision}; type separators between them. The version is added at the end. Empty: the drawing's name.
+auto-export-done = Exported { $count } drawing files to { $folder }
+auto-export-failed = Automatic drawing export failed: { $error }
 preferences-collab-about = Sharing documents, peer to peer.
 preferences-assistants-about = Letting AI assistants on this computer work in cadrs.
 # Feature flags: experimental work, built and shipped, off unless the user turns them on.
@@ -4526,6 +4545,37 @@ drawing-title-template-saved = Saved to My templates as { $name }
 # The part or assembly whose properties the sheet's title block shows.
 drawing-sheet-referenced-object = Referenced object
 drawing-sheet-reference-help = The title block and parametric notes read this part's or assembly's properties.
+drawing-title-custom = Custom properties
+drawing-title-custom-help = The document's custom properties, and the drawing's own. A value typed here is the drawing's; an empty one reads the referenced part's (in grey). A title block text shows one by its name in braces: {"{"}Project{"}"}.
+# The placeholder of a custom property's name.
+drawing-title-custom-name = Property name
+drawing-title-add-custom = Add property
+
+## crates/cadrs_app_drawing/src/title_edit.rs
+# The sheet's menu: edit the title block's lines and texts.
+drawing-edit-sheet = Edit sheet
+drawing-edit-sheet-finish = Finish editing sheet
+drawing-edit-sheet-locked = The drawing properties are locked: unlock them to edit the sheet.
+# What a new title block text says until it is edited.
+drawing-edit-sheet-new-text = Text
+drawing-edit-sheet-select = Select
+drawing-edit-sheet-line = Line
+drawing-edit-sheet-circle = Circle
+# A dashed helper line that is shown only while editing the sheet, never printed.
+drawing-edit-sheet-construction = Construction line
+drawing-edit-sheet-text = Text
+# Puts the built-in title block back.
+drawing-edit-sheet-reset = Reset
+drawing-edit-sheet-done = Done
+drawing-edit-sheet-text-title = Title block text
+drawing-edit-sheet-insert-property = Insert property…
+drawing-edit-sheet-height = Height (mm)
+drawing-edit-sheet-align = Alignment
+drawing-edit-sheet-align-left = Left
+drawing-edit-sheet-align-center = Center
+drawing-edit-sheet-align-top-left = Top left
+drawing-edit-sheet-align-bottom-right = Bottom right
+drawing-edit-sheet-bold = Bold
 
 ## crates/cadrs_app/src/drawing/sheet_items.rs
 # An error: the picked file isn't an image cadrs can read.

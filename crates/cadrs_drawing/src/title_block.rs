@@ -11,6 +11,10 @@
 //! The layout is fixed; what it says is the drawing's (#555): each cell's text, each
 //! [`Caption`] and the tolerance note can be given their own text, and a text reads properties
 //! in braces ([`expand`]): `{Part number}-{Revision}`, or a custom property by its name.
+//!
+//! A drawing can also have properties of its own ([`TitleProps::custom`]) and a block of its own
+//! ([`TitleProps::layout`], see [`crate::title_layout`]): the built-in block is then only where
+//! editing starts ([`builtin_layout`]).
 
 use std::collections::BTreeMap;
 
@@ -18,8 +22,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::graphics::{Align, GText, Graphics, Weight};
 use crate::rich::{RefProp, ReferenceProperties};
+use crate::sheet_sketch::ItemId;
 use crate::standard::{Projection, Rect, Scale, SheetSize};
 use crate::template::DrawingUnits;
+use crate::title_layout::{BlockItem, BlockKind, BlockText, LineWeight, fitted_height};
 
 /// What an empty field shows.
 pub const DASHES: &str = "--";
@@ -43,6 +49,49 @@ pub enum TitleField {
     Scale,
     Sheet,
     Projection,
+}
+
+impl TitleField {
+    pub const ALL: [TitleField; 16] = [
+        TitleField::Title,
+        TitleField::Description,
+        TitleField::Material,
+        TitleField::DrawnBy,
+        TitleField::DrawnDate,
+        TitleField::CheckedBy,
+        TitleField::CheckedDate,
+        TitleField::ApprovedBy,
+        TitleField::ApprovedDate,
+        TitleField::Company,
+        TitleField::Size,
+        TitleField::Number,
+        TitleField::Revision,
+        TitleField::Scale,
+        TitleField::Sheet,
+        TitleField::Projection,
+    ];
+
+    /// The name a block text reads the cell's value by: `{Drawing number}`.
+    pub fn key(self) -> &'static str {
+        match self {
+            TitleField::Title => "Title",
+            TitleField::Description => "Description",
+            TitleField::Material => "Material",
+            TitleField::DrawnBy => "Drawn by",
+            TitleField::DrawnDate => "Drawn on",
+            TitleField::CheckedBy => "Checked by",
+            TitleField::CheckedDate => "Checked on",
+            TitleField::ApprovedBy => "Approved by",
+            TitleField::ApprovedDate => "Approved on",
+            TitleField::Company => "Company",
+            TitleField::Size => "Sheet size",
+            TitleField::Number => "Drawing number",
+            TitleField::Revision => "Revision",
+            TitleField::Scale => "Sheet scale",
+            TitleField::Sheet => "Sheet",
+            TitleField::Projection => "Projection",
+        }
+    }
 }
 
 /// A caption or fixed line of the block.
@@ -163,9 +212,32 @@ pub struct TitleProps {
     /// The captions given their own text.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub captions: BTreeMap<Caption, String>,
+    /// The drawing's own properties; one named like a part's property wins over the part's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom: Vec<CustomProperty>,
+    /// The block's lines and texts when the drawing has its own; `None`: the built-in block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<Vec<BlockItem>>,
+}
+
+/// A property of the drawing's own (Sheet properties ▸ Custom properties).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CustomProperty {
+    pub name: String,
+    pub value: String,
 }
 
 impl TitleProps {
+    /// The drawing's own value of property `name` (any case), if it gives one.
+    pub fn custom_value(&self, name: &str) -> Option<&str> {
+        let name = name.trim();
+        self.custom
+            .iter()
+            .find(|c| c.name.trim().eq_ignore_ascii_case(name))
+            .map(|c| c.value.trim())
+            .filter(|v| !v.is_empty())
+    }
+
     pub fn caption(&self, c: Caption) -> &str {
         self.captions
             .get(&c)
@@ -221,6 +293,9 @@ fn filled(v: Option<&str>) -> Option<&str> {
 /// properties, then any other by its name), of the sheet, or one of the block's own. The inner
 /// `None`: it has no value.
 fn property(name: &str, ctx: &TitleContext) -> Option<Option<String>> {
+    if let Some(v) = ctx.props.custom_value(name) {
+        return Some(Some(v.to_string()));
+    }
     let name = name.trim().to_lowercase();
     let is = |label: &str| label.to_lowercase() == name;
     let (r, p) = (ctx.reference, ctx.props);
@@ -254,11 +329,48 @@ fn property(name: &str, ctx: &TitleContext) -> Option<Option<String>> {
         .iter()
         .find(|(label, _)| is(label))
         .map(|(_, v)| Some(v.clone()))
+        .or_else(|| p.custom.iter().any(|c| is(c.name.trim())).then_some(None))
+}
+
+/// The names every title block can read, besides the part's custom properties and the
+/// drawing's own: what "Insert property" offers.
+pub fn property_names() -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = TitleField::ALL.iter().map(|f| f.key()).collect();
+    for p in RefProp::ALL {
+        let l = p.label();
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(l)) {
+            out.push(l);
+        }
+    }
+    for l in [
+        "Sheet name",
+        "Sheet number",
+        "Number of sheets",
+        "Sheet n of m",
+    ] {
+        out.push(l);
+    }
+    out
 }
 
 /// `text` with every `{property}` replaced by the property's value ([`DASHES`] when it has
 /// none); braces that name no property stay as typed.
 pub fn expand(text: &str, ctx: &TitleContext) -> String {
+    expand_with(text, &|name| property(name, ctx))
+}
+
+/// [`expand`] with `lookup` naming the properties.
+fn expand_with(text: &str, lookup: &dyn Fn(&str) -> Option<Option<String>>) -> String {
+    expand_names(text, lookup, DASHES)
+}
+
+/// `text` with every `{name}` that `lookup` knows replaced by its value, or by `missing` when
+/// it has none; braces that name nothing it knows stay as typed.
+pub fn expand_names(
+    text: &str,
+    lookup: &dyn Fn(&str) -> Option<Option<String>>,
+    missing: &str,
+) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(close) = rest.find('}') {
@@ -268,8 +380,8 @@ pub fn expand(text: &str, ctx: &TitleContext) -> String {
             continue;
         };
         out.push_str(&rest[..open]);
-        match property(&rest[open + 1..close], ctx) {
-            Some(v) => out.push_str(filled(v.as_deref()).unwrap_or(DASHES)),
+        match lookup(&rest[open + 1..close]) {
+            Some(v) => out.push_str(filled(v.as_deref()).unwrap_or(missing)),
             None => out.push_str(&rest[open..=close]),
         }
         rest = &rest[close + 1..];
@@ -280,8 +392,16 @@ pub fn expand(text: &str, ctx: &TitleContext) -> String {
 
 /// The tolerance note's lines: the drawing's own, else the units'.
 pub fn note_lines(ctx: &TitleContext, units: DrawingUnits) -> Vec<String> {
-    if let Some(note) = filled(ctx.props.note.as_deref()) {
-        return note.lines().map(|l| expand(l.trim(), ctx)).collect();
+    raw_note_lines(ctx.props, units)
+        .iter()
+        .map(|l| expand(l, ctx))
+        .collect()
+}
+
+/// The tolerance note's lines as written, properties in braces.
+pub fn raw_note_lines(props: &TitleProps, units: DrawingUnits) -> Vec<String> {
+    if let Some(note) = filled(props.note.as_deref()) {
+        return note.lines().map(|l| l.trim().to_string()).collect();
     }
     let (unit_line, tol) = match units {
         DrawingUnits::Inch => (
@@ -374,90 +494,261 @@ pub fn placement(inner: Rect, sheet: SheetSize) -> Rect {
     )
 }
 
-/// Draws the title block into `rect`.
+/// Draws the title block into `rect`: the drawing's own layout if it has one (from the frame's
+/// corner, `rect`'s bottom right), else the built-in block.
 pub fn draw(g: &mut Graphics, rect: Rect, ctx: &TitleContext, units: DrawingUnits) {
-    let v = resolve(ctx);
-    let (x0, y0) = (rect.min[0], rect.min[1]);
-    let w = rect.width();
-    let h = rect.height();
+    draw_with(g, rect, ctx, units, false);
+}
+
+/// [`draw`]; `raw` shows each text as written, its properties in braces (editing the block).
+pub fn draw_with(g: &mut Graphics, rect: Rect, ctx: &TitleContext, units: DrawingUnits, raw: bool) {
+    let origin = [rect.max[0], rect.min[1]];
+    match &ctx.props.layout {
+        Some(items) => draw_layout(g, items, origin, ctx, raw),
+        None => {
+            let items = builtin_layout(rect.width(), rect.height(), ctx.props, units);
+            draw_layout(g, &items, origin, ctx, raw);
+        }
+    }
+}
+
+/// The block's layout on a sheet: the drawing's own, else the built-in one sized for `sheet`.
+pub fn layout(
+    props: &TitleProps,
+    inner: Rect,
+    sheet: SheetSize,
+    units: DrawingUnits,
+) -> Vec<BlockItem> {
+    match &props.layout {
+        Some(items) => items.clone(),
+        None => {
+            let r = placement(inner, sheet);
+            builtin_layout(r.width(), r.height(), props, units)
+        }
+    }
+}
+
+/// Where the title block is on a sheet: its layout's box (the built-in block's cells).
+pub fn block_rect(props: &TitleProps, inner: Rect, sheet: SheetSize) -> Rect {
+    match props
+        .layout
+        .as_deref()
+        .and_then(crate::title_layout::layout_bounds)
+    {
+        Some((lo, hi)) => {
+            let o = [inner.max[0], inner.min[1]];
+            Rect::new(o[0] + lo[0], o[1] + lo[1], o[0] + hi[0], o[1] + hi[1])
+        }
+        None if props.layout.is_some() => {
+            Rect::new(inner.max[0], inner.min[1], inner.max[0], inner.min[1])
+        }
+        None => placement(inner, sheet),
+    }
+}
+
+/// What `{name}` reads in a block text: a cell's value (`fields`, from [`resolve`]) or a
+/// property ([`property`]).
+fn field_or_property(
+    name: &str,
+    fields: &BTreeMap<TitleField, String>,
+    ctx: &TitleContext,
+) -> Option<Option<String>> {
+    let n = name.trim();
+    match TitleField::ALL
+        .iter()
+        .find(|f| f.key().eq_ignore_ascii_case(n))
+    {
+        Some(f) => Some(Some(fields[f].clone()).filter(|v| v != DASHES)),
+        None => property(n, ctx),
+    }
+}
+
+/// A lookup of every name a block text can read in `ctx`, for [`expand_names`].
+pub fn lookup<'a>(ctx: &'a TitleContext<'a>) -> impl Fn(&str) -> Option<Option<String>> + 'a {
+    let fields = resolve(ctx);
+    move |name| field_or_property(name, &fields, ctx)
+}
+
+/// Draws `items` with their origin at `origin` (sheet mm).
+pub fn draw_layout(
+    g: &mut Graphics,
+    items: &[BlockItem],
+    origin: [f64; 2],
+    ctx: &TitleContext,
+    raw: bool,
+) {
+    let fields = resolve(ctx);
+    let lookup = |name: &str| field_or_property(name, &fields, ctx);
+    let at = |p: [f64; 2]| [origin[0] + p[0], origin[1] + p[1]];
+    for it in items {
+        match &it.kind {
+            BlockKind::Line {
+                a,
+                b,
+                construction: true,
+                ..
+            } => {
+                for d in crate::view::dashes(&[at(*a), at(*b)], &crate::annotation::CHAIN) {
+                    for w in d.windows(2) {
+                        g.line(w[0], w[1], Weight::Center);
+                    }
+                }
+            }
+            BlockKind::Line { a, b, weight, .. } => g.line(at(*a), at(*b), weight.weight()),
+            BlockKind::Circle {
+                center,
+                radius,
+                weight,
+            } => g.circle(at(*center), *radius, weight.weight()),
+            BlockKind::Text(t) => {
+                let s = if raw {
+                    t.text.clone()
+                } else {
+                    expand_with(&t.text, &lookup)
+                };
+                let h = fitted_height(&s, t.height, t.bold, t.fit);
+                let mut gt = GText::new(at(t.at), h, s).align(t.align);
+                gt.bold = t.bold;
+                g.text(gt);
+            }
+            BlockKind::Projection { at: p, size } => {
+                projection_symbol(g, at(*p), *size, ctx.projection)
+            }
+        }
+    }
+}
+
+/// The built-in block, `w` × `h` mm, as a layout (from its bottom-right corner): its captions
+/// and tolerance note as the drawing gives them, its cells reading their fields
+/// ([`TitleField::key`]).
+pub fn builtin_layout(w: f64, h: f64, p: &TitleProps, units: DrawingUnits) -> Vec<BlockItem> {
+    let mut out = Vec::new();
     let r = h / 5.0;
-    let x = |f: f64| x0 + w * f;
-    let y = |k: f64| y0 + r * k;
+    let x = |f: f64| -w + w * f;
+    let y = |k: f64| r * k;
+    let line = |out: &mut Vec<BlockItem>, a: [f64; 2], b: [f64; 2], wt: LineWeight| {
+        out.push(BlockItem::line(a, b, wt))
+    };
+    let (thin, medium) = (LineWeight::Thin, LineWeight::Medium);
     // Column splits.
     let (c1, c2) = (0.33, 0.60);
     let cn = 0.475; // name | date
     // Outline and main columns.
-    g.rect(rect, Weight::Medium);
-    g.line([x(c1), y(0.0)], [x(c1), y(5.0)], Weight::Medium);
-    g.line([x(c2), y(0.0)], [x(c2), y(5.0)], Weight::Medium);
+    let (x0, y0, x1, y1) = (x(0.0), y(0.0), 0.0, h);
+    line(&mut out, [x0, y0], [x1, y0], medium);
+    line(&mut out, [x1, y0], [x1, y1], medium);
+    line(&mut out, [x1, y1], [x0, y1], medium);
+    line(&mut out, [x0, y1], [x0, y0], medium);
+    line(&mut out, [x(c1), y(0.0)], [x(c1), y(5.0)], medium);
+    line(&mut out, [x(c2), y(0.0)], [x(c2), y(5.0)], medium);
     // Left column rows: note (3..5), material (2..3), do not scale (1..2), projection (0..1).
     for k in [1.0, 2.0, 3.0] {
-        g.line([x(0.0), y(k)], [x(c1), y(k)], Weight::Thin);
+        line(&mut out, [x(0.0), y(k)], [x(c1), y(k)], thin);
     }
     // Middle column: header (4..5), drawn (3..4), checked (2..3), approved (1..2),
     // company (0..1).
     for k in [1.0, 2.0, 3.0, 4.0] {
-        g.line([x(c1), y(k)], [x(c2), y(k)], Weight::Thin);
+        line(&mut out, [x(c1), y(k)], [x(c2), y(k)], thin);
     }
-    g.line([x(cn), y(1.0)], [x(cn), y(5.0)], Weight::Thin);
+    line(&mut out, [x(cn), y(1.0)], [x(cn), y(5.0)], thin);
     // Right column: title (2..5), size | number | rev (1..2), scale | sheet (0..1).
-    g.line([x(c2), y(2.0)], [x(1.0), y(2.0)], Weight::Medium);
-    g.line([x(c2), y(1.0)], [x(1.0), y(1.0)], Weight::Thin);
+    line(&mut out, [x(c2), y(2.0)], [x(1.0), y(2.0)], medium);
+    line(&mut out, [x(c2), y(1.0)], [x(1.0), y(1.0)], thin);
     let (cs, cr) = (0.67, 0.90);
-    g.line([x(cs), y(1.0)], [x(cs), y(2.0)], Weight::Thin);
-    g.line([x(cr), y(1.0)], [x(cr), y(2.0)], Weight::Thin);
+    line(&mut out, [x(cs), y(1.0)], [x(cs), y(2.0)], thin);
+    line(&mut out, [x(cr), y(1.0)], [x(cr), y(2.0)], thin);
     let csh = 0.76;
-    g.line([x(csh), y(0.0)], [x(csh), y(1.0)], Weight::Thin);
+    line(&mut out, [x(csh), y(0.0)], [x(csh), y(1.0)], thin);
 
     let cap = 1.4; // caption height
     let pad = 0.8;
-    let p = ctx.props;
-    let caption = |g: &mut Graphics, fx: f64, k: f64, c: Caption| {
-        g.text(GText::new([x(fx) + pad, y(k) - pad], cap, p.caption(c)).align(Align::TopLeft));
+    let text = |out: &mut Vec<BlockItem>,
+                at: [f64; 2],
+                h: f64,
+                s: &str,
+                align: Align,
+                fit: Option<f64>| {
+        let mut t = BlockText::new(at, h, s);
+        t.align = align;
+        t.fit = fit;
+        out.push(BlockItem::text(t));
     };
-    // The height at which `s` is no wider than `room`, `h` at most.
-    let fit = |s: &str, h: f64, bold: bool, room: f64| {
-        let mut style = cadrs_sketch::text::TextStyle::new(s);
-        style.bold = bold;
-        let w = cadrs_sketch::text::layout(&style).width;
-        if w * h > room && w > 0.0 { room / w } else { h }
+    let caption = |out: &mut Vec<BlockItem>, fx: f64, k: f64, c: Caption| {
+        text(
+            out,
+            [x(fx) + pad, y(k) - pad],
+            cap,
+            p.caption(c),
+            Align::TopLeft,
+            None,
+        );
     };
-    let value = |g: &mut Graphics, fx0: f64, fx1: f64, k0: f64, k1: f64, h: f64, s: &str| {
-        let cx = (x(fx0) + x(fx1)) / 2.0;
-        let cy = (y(k0) + y(k1)) / 2.0 - cap * 0.3;
-        let h = fit(s, h, false, x(fx1) - x(fx0) - 2.0 * pad);
-        g.text(GText::new([cx, cy], h, s).align(Align::Center));
-    };
-    let val = |f: TitleField| v[&f].clone();
+    let value =
+        |out: &mut Vec<BlockItem>, fx0: f64, fx1: f64, k0: f64, k1: f64, h: f64, s: &str| {
+            let cx = (x(fx0) + x(fx1)) / 2.0;
+            let cy = (y(k0) + y(k1)) / 2.0 - cap * 0.3;
+            let room = x(fx1) - x(fx0) - 2.0 * pad;
+            text(out, [cx, cy], h, s, Align::Center, Some(room));
+        };
+    let field = |f: TitleField| format!("{{{}}}", f.key());
 
     // Left column.
-    let lines = note_lines(ctx, units);
+    let lines = raw_note_lines(p, units);
     let lh = (2.0 * r - 2.0 * pad) / lines.len().max(1) as f64;
     for (i, s) in lines.iter().enumerate() {
-        let h = fit(s, cap.min(lh * 0.8), false, x(c1) - x(0.0) - 2.0 * pad);
-        g.text(
-            GText::new([x(0.0) + pad, y(5.0) - pad - lh * i as f64], h, s.as_str())
-                .align(Align::TopLeft),
+        text(
+            &mut out,
+            [x(0.0) + pad, y(5.0) - pad - lh * i as f64],
+            cap.min(lh * 0.8),
+            s,
+            Align::TopLeft,
+            Some(x(c1) - x(0.0) - 2.0 * pad),
         );
     }
-    caption(g, 0.0, 3.0, Caption::Material);
-    value(g, 0.0, c1, 2.0, 3.0, 2.2, &val(TitleField::Material));
-    value(g, 0.0, c1, 1.0, 2.0, 2.2, p.caption(Caption::DoNotScale));
-    caption(g, 0.0, 1.0, Caption::Projection);
-    projection_symbol(g, [x(c1 * 0.5), y(0.42)], r * 0.55, ctx.projection);
-    g.text(
-        GText::new(
-            [x(c1) - pad, y(0.0) + pad],
-            cap,
-            val(TitleField::Projection),
-        )
-        .align(Align::BottomRight),
+    caption(&mut out, 0.0, 3.0, Caption::Material);
+    value(
+        &mut out,
+        0.0,
+        c1,
+        2.0,
+        3.0,
+        2.2,
+        &field(TitleField::Material),
+    );
+    value(
+        &mut out,
+        0.0,
+        c1,
+        1.0,
+        2.0,
+        2.2,
+        p.caption(Caption::DoNotScale),
+    );
+    caption(&mut out, 0.0, 1.0, Caption::Projection);
+    out.push(BlockItem::new(BlockKind::Projection {
+        at: [x(c1 * 0.5), y(0.42)],
+        size: r * 0.55,
+    }));
+    text(
+        &mut out,
+        [x(c1) - pad, y(0.0) + pad],
+        cap,
+        &field(TitleField::Projection),
+        Align::BottomRight,
+        None,
     );
 
     // Middle column.
     let mid = |f0: f64, f1: f64| (f0 + f1) / 2.0;
     for (f0, f1, c) in [(c1, cn, Caption::Name), (cn, c2, Caption::Date)] {
-        g.text(GText::new([x(mid(f0, f1)), y(4.5)], cap, p.caption(c)).align(Align::Center));
+        text(
+            &mut out,
+            [x(mid(f0, f1)), y(4.5)],
+            cap,
+            p.caption(c),
+            Align::Center,
+            None,
+        );
     }
     for (k, label, name, date) in [
         (
@@ -479,46 +770,55 @@ pub fn draw(g: &mut Graphics, rect: Rect, ctx: &TitleContext, units: DrawingUnit
             TitleField::ApprovedDate,
         ),
     ] {
-        caption(g, c1, k + 1.0, label);
-        value(g, c1, cn, k, k + 1.0, 1.9, &val(name));
-        value(g, cn, c2, k, k + 1.0, 1.9, &val(date));
+        caption(&mut out, c1, k + 1.0, label);
+        value(&mut out, c1, cn, k, k + 1.0, 1.9, &field(name));
+        value(&mut out, cn, c2, k, k + 1.0, 1.9, &field(date));
     }
-    caption(g, c1, 1.0, Caption::Company);
-    value(g, c1, c2, 0.0, 1.0, 2.2, &val(TitleField::Company));
+    caption(&mut out, c1, 1.0, Caption::Company);
+    value(&mut out, c1, c2, 0.0, 1.0, 2.2, &field(TitleField::Company));
 
     // Right column.
-    caption(g, c2, 5.0, Caption::Title);
+    caption(&mut out, c2, 5.0, Caption::Title);
     let room = x(1.0) - x(c2) - 4.0 * pad;
-    let title = val(TitleField::Title);
-    let description = val(TitleField::Description);
-    g.text(
-        GText::new(
-            [x(mid(c2, 1.0)), y(3.75)],
-            fit(&title, 3.6, true, room),
-            title,
-        )
-        .align(Align::Center)
-        .bold(),
+    let mut title = BlockText::new([x(mid(c2, 1.0)), y(3.75)], 3.6, field(TitleField::Title));
+    title.bold = true;
+    title.fit = Some(room);
+    out.push(BlockItem::text(title));
+    text(
+        &mut out,
+        [x(mid(c2, 1.0)), y(2.7)],
+        2.5,
+        &field(TitleField::Description),
+        Align::Center,
+        Some(room),
     );
-    g.text(
-        GText::new(
-            [x(mid(c2, 1.0)), y(2.7)],
-            fit(&description, 2.5, false, room),
-            description,
-        )
-        .align(Align::Center),
+    caption(&mut out, c2, 2.0, Caption::Size);
+    value(&mut out, c2, cs, 1.0, 2.0, 4.0, &field(TitleField::Size));
+    caption(&mut out, cs, 2.0, Caption::Number);
+    value(&mut out, cs, cr, 1.0, 2.0, 2.5, &field(TitleField::Number));
+    caption(&mut out, cr, 2.0, Caption::Revision);
+    value(
+        &mut out,
+        cr,
+        1.0,
+        1.0,
+        2.0,
+        2.5,
+        &field(TitleField::Revision),
     );
-    caption(g, c2, 2.0, Caption::Size);
-    value(g, c2, cs, 1.0, 2.0, 4.0, &val(TitleField::Size));
-    caption(g, cs, 2.0, Caption::Number);
-    value(g, cs, cr, 1.0, 2.0, 2.5, &val(TitleField::Number));
-    caption(g, cr, 2.0, Caption::Revision);
-    value(g, cr, 1.0, 1.0, 2.0, 2.5, &val(TitleField::Revision));
-    caption(g, c2, 1.0, Caption::Scale);
-    value(g, c2, csh, 0.0, 1.0, 2.5, &val(TitleField::Scale));
-    caption(g, csh, 1.0, Caption::Sheet);
-    value(g, csh, 1.0, 0.0, 1.0, 2.5, &val(TitleField::Sheet));
+    caption(&mut out, c2, 1.0, Caption::Scale);
+    value(&mut out, c2, csh, 0.0, 1.0, 2.5, &field(TitleField::Scale));
+    caption(&mut out, csh, 1.0, Caption::Sheet);
+    value(&mut out, csh, 1.0, 0.0, 1.0, 2.5, &field(TitleField::Sheet));
+    // Fixed ids, so Edit sheet can select and drag an item before the block is the drawing's own.
+    for (k, it) in out.iter_mut().enumerate() {
+        it.id = ItemId::from_u128(BUILTIN_IDS + k as u128);
+    }
+    out
 }
+
+/// The built-in block's first item id.
+const BUILTIN_IDS: u128 = 0x7469_746c_6500_0000_0000_0000_0000_0000;
 
 /// The projection symbol (ISO 5456-2 / ASME Y14.3): a truncated cone's side view (a
 /// trapezoid, large end left) and its end view (two concentric circles). Third angle puts the
@@ -728,6 +1028,104 @@ mod tests {
             ..crate::template::builtin("ISO_A3_MM.dwt").unwrap()
         };
         assert_eq!(crate::Drawing::from_template(&template, None).title, t);
+    }
+
+    #[test]
+    fn a_drawing_has_properties_and_a_block_of_its_own() {
+        let r = ReferenceProps {
+            name: Some("Flange".into()),
+            more: vec![
+                ("Finish".into(), "Anodised".into()),
+                ("Project".into(), String::new()),
+            ],
+            ..Default::default()
+        };
+        let mut p = TitleProps {
+            custom: vec![
+                CustomProperty {
+                    name: "Customer".into(),
+                    value: "ACME".into(),
+                },
+                CustomProperty {
+                    name: "Finish".into(),
+                    value: "Painted".into(),
+                },
+                CustomProperty {
+                    name: "Project".into(),
+                    value: " ".into(),
+                },
+            ],
+            ..Default::default()
+        };
+        let c = ctx(&r, &p);
+        // The drawing's own wins over the part's; an empty one is known but shows dashes.
+        assert_eq!(
+            expand("{customer} {Finish} {Project}", &c),
+            "ACME Painted --"
+        );
+        for n in property_names() {
+            let known = property(n, &c).is_some() || TitleField::ALL.iter().any(|f| f.key() == n);
+            assert!(known, "{n}");
+        }
+        // A block of its own from the frame's corner: a line, a circle, a text, the symbol and
+        // a construction line, drawn dash-dot.
+        let mut t = BlockText::new([-40.0, 10.0], 3.0, "{Customer}: {Drawing number}");
+        t.align = Align::CenterLeft;
+        p.layout = Some(vec![
+            BlockItem::line([-60.0, 0.0], [-60.0, 20.0], LineWeight::Medium),
+            BlockItem::text(t),
+            BlockItem::new(BlockKind::Projection {
+                at: [-50.0, 5.0],
+                size: 4.0,
+            }),
+            BlockItem::circle([-20.0, 10.0], 3.0, LineWeight::Thin),
+            BlockItem::construction_line([-150.0, 0.0], [-150.0, 30.0]),
+        ]);
+        let inner = Rect::new(10.0, 10.0, 200.0, 140.0);
+        let rect = placement(inner, SheetSize::IsoA4);
+        let mut g = Graphics::default();
+        draw(&mut g, rect, &ctx(&r, &p), DrawingUnits::Millimeter);
+        assert_eq!(g.lines[0].a, [140.0, 10.0]);
+        let dashes: Vec<_> = g.lines.iter().filter(|l| l.a[0] == 50.0).collect();
+        assert!(dashes.len() > 3 && dashes.iter().all(|l| l.weight == Weight::Center));
+        assert_eq!(g.texts.len(), 1);
+        assert_eq!(g.texts[0].text, "ACME: --");
+        assert_eq!(g.texts[0].pos, [160.0, 20.0]);
+        assert_eq!(g.circles.len(), 3);
+        assert_eq!(g.circles[2].center, [180.0, 20.0]);
+        let mut raw = Graphics::default();
+        draw_with(&mut raw, rect, &ctx(&r, &p), DrawingUnits::Millimeter, true);
+        assert_eq!(raw.texts[0].text, "{Customer}: {Drawing number}");
+        // Its box is where views and tables keep clear of.
+        let b = block_rect(&p, inner, SheetSize::IsoA4);
+        assert_eq!((b.min[0], b.max[1] > 20.0), (50.0, true));
+        assert_eq!(
+            block_rect(&TitleProps::default(), inner, SheetSize::IsoA4),
+            rect
+        );
+        // Editing starts from the built-in block, its cells reading their fields.
+        let start = layout(
+            &TitleProps::default(),
+            inner,
+            SheetSize::IsoA4,
+            DrawingUnits::Millimeter,
+        );
+        let texts: Vec<&str> = start
+            .iter()
+            .filter_map(|i| match &i.kind {
+                BlockKind::Text(t) => Some(t.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.contains(&"{Drawing number}") && texts.contains(&"DWG. NO."));
+        // The same ids every time, so an item picked in one frame is found in the next.
+        let again = layout(
+            &TitleProps::default(),
+            inner,
+            SheetSize::IsoA4,
+            DrawingUnits::Millimeter,
+        );
+        assert!(start.iter().zip(&again).all(|(a, b)| a.id == b.id));
     }
 
     #[test]

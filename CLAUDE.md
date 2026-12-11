@@ -9,7 +9,7 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
   (`.cargo/config.toml`), for quick rebuilds; tagged releases set
   `CARGO_PROFILE_RELEASE_LTO=thin` (fat LTO's link of the app outgrew the runners' memory) and
   `tools/kernel_perf.py` sets it to `fat` for the fastest code (in `target/bench`).
-- Format before committing: `cargo fmt --all`; CI's "Format" job checks it.
+- Format before committing: `cargo fmt --all`; CI's first step (`cargo fmt --all --check`) checks it.
 - Tests:
   - `cargo test -r`: the fast tests of the crates without Bevy (about a minute).
   - `cargo test -r -- --ignored`: the slow core tests (each over 5 s).
@@ -22,6 +22,15 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
     scenario does with `Expect…` steps rather than a screenshot. Steps name what they act on
     (`ui("name")`, `ui_at(..)`, `world(..)`, `xyz(..)`, `flat(..)`), never pixel positions
     (a test checks; `tools/name_targets.py` converts a recorded run's).
+  - One test: `cadrs_core` and `cadrs_kernel` each build their tests into one binary
+    (`tests/main.rs`: `--test core`, `--test kernel`), so filter by module path, e.g.
+    `cargo test -r -p cadrs_core --test core reference_parts:: -- --nocapture`. One scenario:
+    `cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored <name>` (`scenarios/<name>.ron`).
+  - Kernel work: `cargo test --profile kernel -p cadrs_kernel --test kernel <filter>` (incremental,
+    64 codegen units: an edit recompiles in seconds). `tools/kernel_gate.sh --tree .` runs CI's
+    kernel gate (known failures, regressions, hangs; `--only conformance,validity`).
+- User docs (`docs/src`, mdBook; `mdbook serve docs`): the shortcuts and preferences pages are
+  generated, `CADRS_BLESS=1 cargo test -r -p cadrs_app --lib docs_reference` rewrites them.
 - `CADRS_MCP_PORT=<port>` runs the app's MCP server on that port for one run (the repo's
   `.mcp.json` client uses 7680; a person's preference may say another).
 - Headless scenario: `cargo run -r -- --headless --scenario <name>` → `target/scenarios/<name>/`
@@ -79,11 +88,14 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
   `CADRS_TOOL_DEMO_AT=<0…1>` holds the tooltips' tool examples (`cadrs_app::tool_demo`) still at
   that point of their motion, to look at one or take its picture.
 - Cold builds take 4+ minutes. Never run two cargo builds at once.
-- Cloud sessions (4 cores, 15 GB): before the first build, `apt-get update && apt-get install -y
+- Cloud sessions (4 cores, 15 GB; a cold release build takes about 45 minutes, so start it early):
+  before the first build, `apt-get update && apt-get install -y
   mold libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev libx11-dev pkg-config` (the
   linker `.cargo/config.toml` asks for, and Bevy's system libraries), and always build with
   fewer parallel jobs, or rustc is killed for memory: `-j2` on every cargo command and
   `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold -Zshare-generics=y -Zthreads=2"`.
+  Where apt has no `mold` package, drop it from the install and link with lld (installed):
+  `-C link-arg=-fuse-ld=lld` in those flags.
 - Project site: https://cadrs.net is `site/` (see its README): a page about cadrs in the app's
   twelve languages (`python3 site/build.py target/site`), with the browser build at `/app/` and
   the documentation at `/docs/`, and the owner's page of issues, agents and CI at `/dashboard/`

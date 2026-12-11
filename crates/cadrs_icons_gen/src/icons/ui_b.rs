@@ -94,6 +94,7 @@ pub fn icons() -> Vec<Def> {
         def("map-pin", Line, "Find on a map", map_pin),
         def("qr-code", Line, "QR code", qr_code),
         def("note", Line, "Note", note),
+        def("sheet-edit", Line, "Edit sheet", sheet_edit),
         def("bold", Line, "Bold", bold),
         def("italic", Line, "Italic", italic),
         def(
@@ -884,6 +885,18 @@ fn location() -> Vec<String> {
             ""
         ),
         acc(circle(12.0, 9.75, 2.5, "", ""))
+    ]
+}
+
+fn sheet_edit() -> Vec<String> {
+    // A landscape sheet whose title block, bottom right, is the part being edited.
+    els![
+        rect(2.5, 4.5, 19.0, 15.0, 2.0, "", ""),
+        acc(path(
+            "M11 19.5 V13.5 H21.5 M11 16.5 H21.5 M16 13.5 V19.5",
+            "",
+            ""
+        ))
     ]
 }
 

@@ -1,7 +1,7 @@
 //! The Drawing tab's scenario steps and queries (`cadrs_app::areas`): the flat pattern
 //! drawings' `flat-drawing …` steps ([`crate::flat_views::script`]), the section views'
-//! `section-…` and detail views' `detail-…` queries, `cut-list-rows`, `drawing-dimension` and
-//! `title-block-shows`.
+//! `section-…` and detail views' `detail-…` queries, `cut-list-rows`, `drawing-dimension`,
+//! `title-block-shows` and Edit sheet's `title-block-…`.
 
 use bevy::prelude::*;
 use cadrs_app::ActiveDocument;
@@ -56,6 +56,12 @@ pub fn probe(world: &mut World, what: &str, part: Option<&str>) -> Option<Result
     if what == "title-block-shows" {
         return Some(title_block_shows(world, part.unwrap_or_default()));
     }
+    // Edit sheet: `title-block-own` (1 when the drawing has a block of its own),
+    // `title-block-lines`, `title-block-texts`, and `title-block-text-y Project: {Project}`,
+    // where that text is on the sheet (mm).
+    if let Some(field) = what.strip_prefix("title-block-") {
+        return title_block_layout(world, field, part);
+    }
     // `drawing-dimension 2`: what the drawing's second dimension measures (mm or degrees),
     // counting through its sheets' views in order.
     if what == "drawing-dimension" {
@@ -89,8 +95,61 @@ fn title_block_shows(world: &World, text: &str) -> Result<f64, String> {
         .map_or(0, |ui| ui.sheet_index(id, d));
     let sheet = d.sheets.get(index).ok_or("the drawing has no sheet")?;
     let reference = crate::reference_props(&doc.doc, sheet.reference);
-    let g = cadrs_drawing::graphics::sheet_graphics(d, index, &reference);
+    let editing = world
+        .get_resource::<crate::DrawingUi>()
+        .is_some_and(|ui| ui.editing_sheet);
+    let g = cadrs_drawing::graphics::sheet_graphics_with(d, index, &reference, editing);
     Ok(f64::from(g.strings().contains(&text)))
+}
+
+fn title_block_layout(
+    world: &World,
+    field: &str,
+    part: Option<&str>,
+) -> Option<Result<f64, String>> {
+    use cadrs_drawing::title_layout::BlockKind;
+    let doc = world.get_resource::<ActiveDocument>()?;
+    let Some((id, d)) = crate::active_drawing(doc) else {
+        return Some(Err("no Drawing is shown".into()));
+    };
+    let index = world
+        .get_resource::<crate::DrawingUi>()
+        .map_or(0, |ui| ui.sheet_index(id, d));
+    let sheet = d.sheets.get(index)?;
+    let inner = cadrs_drawing::standard::frame(sheet.format).inner;
+    let items = cadrs_drawing::title_block::layout(&d.title, inner, sheet.format.size, d.units);
+    let count = |f: fn(&BlockKind) -> bool| items.iter().filter(|i| f(&i.kind)).count() as f64;
+    Some(match field {
+        "own" => Ok(f64::from(d.title.layout.is_some())),
+        "lines" => Ok(count(|k| {
+            matches!(
+                k,
+                BlockKind::Line {
+                    construction: false,
+                    ..
+                }
+            )
+        })),
+        "construction-lines" => Ok(count(|k| {
+            matches!(
+                k,
+                BlockKind::Line {
+                    construction: true,
+                    ..
+                }
+            )
+        })),
+        "circles" => Ok(count(|k| matches!(k, BlockKind::Circle { .. }))),
+        "texts" => Ok(count(|k| matches!(k, BlockKind::Text(_)))),
+        "text-y" => items
+            .iter()
+            .find_map(|i| match &i.kind {
+                BlockKind::Text(t) if Some(t.text.as_str()) == part => Some(inner.min[1] + t.at[1]),
+                _ => None,
+            })
+            .ok_or_else(|| format!("the title block has no text {part:?}")),
+        _ => return None,
+    })
 }
 
 fn dimension(world: &World, part: Option<&str>) -> Result<f64, String> {

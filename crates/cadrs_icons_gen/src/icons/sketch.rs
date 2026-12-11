@@ -58,6 +58,12 @@ pub fn icons() -> Vec<Def> {
         def("slot", Sketch, "Slot", slot),
         def("text", Sketch, "Text", text),
         def("construction", Sketch, "Construction", construction),
+        def(
+            "construction-line",
+            Sketch,
+            "Construction line",
+            construction_line,
+        ),
         def("image", Sketch, "Image", image),
         def("use", Sketch, "Use", use_),
         def("intersection", Sketch, "Intersection", intersection),
@@ -387,6 +393,11 @@ fn construction() -> Vec<String> {
         circle(12.0, 12.0, 8.5, "", &dash(1.5)),
         line(5.5, 18.5, 18.5, 5.5, &format!("{ACC} {}", dash(1.5)))
     ]
+}
+
+fn construction_line() -> Vec<String> {
+    let (a, b) = ((5.0, 19.0), (19.0, 5.0));
+    els![seg(a, b, &dash(1.5)), dots(&[a, b])]
 }
 
 fn image() -> Vec<String> {

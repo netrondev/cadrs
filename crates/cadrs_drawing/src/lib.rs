@@ -47,6 +47,7 @@ pub mod style;
 pub mod table;
 pub mod template;
 pub mod title_block;
+pub mod title_layout;
 pub mod update;
 pub mod view;
 pub mod view_edit;
@@ -55,7 +56,7 @@ pub mod view_kinds;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub use graphics::{Graphics, sheet_graphics};
+pub use graphics::{Graphics, sheet_graphics, sheet_graphics_with};
 pub use note::{Note, NoteId};
 pub use standard::{Orientation, Projection, Scale, SheetFormat, SheetSize, Standard};
 pub use style::DrawingStyle;
@@ -774,6 +775,12 @@ impl Drawing {
                 }
                 self.title = t.clone();
             }
+            DrawingOp::SetTitleLayout { layout, .. } => {
+                if self.locked {
+                    return Err("drawing properties are locked".into());
+                }
+                self.title.layout = layout.clone();
+            }
             DrawingOp::SetSource(src) => {
                 match self.sources.iter_mut().find(|s| s.element == src.element) {
                     // A new state of the same source keeps its pin (P3G.2).
@@ -845,6 +852,14 @@ impl Drawing {
                             *to = own;
                         }
                     }
+                    // The drawing's own property values fill the template's empty ones.
+                    for c in own.custom {
+                        match to.custom.iter_mut().find(|t| t.name == c.name) {
+                            Some(t) if t.value.trim().is_empty() => t.value = c.value,
+                            Some(_) => {}
+                            None => to.custom.push(c),
+                        }
+                    }
                 }
                 self.template = TemplateInfo {
                     name: t.name.clone(),
@@ -880,6 +895,12 @@ pub enum DrawingOp {
     /// The title block's own fields: who drew, checked and approved the drawing, when, and the
     /// company (#267).
     SetTitle(TitleProps),
+    /// Edit sheet: the title block's own lines and texts (`None`: the built-in block again);
+    /// `label` is the undo label.
+    SetTitleLayout {
+        layout: Option<Vec<title_layout::BlockItem>>,
+        label: String,
+    },
     /// "Update properties from a template…": the template's drawing properties, units and
     /// projection.
     UpdateFromTemplate(Template),
@@ -995,6 +1016,7 @@ impl DrawingOp {
             DrawingOp::SetLocked(true) => "Lock drawing properties".into(),
             DrawingOp::SetLocked(false) => "Unlock drawing properties".into(),
             DrawingOp::SetTitle(_) => "Edit title block".into(),
+            DrawingOp::SetTitleLayout { label, .. } => label.clone(),
             DrawingOp::UpdateFromTemplate(_) => "Update properties from template".into(),
             DrawingOp::InsertView { view, .. } => {
                 format!("Insert {} view", view.name.trim_end_matches(" view"))
@@ -1194,6 +1216,65 @@ mod tests {
         let s = g.strings();
         assert!(s.contains(&"R. Checker"), "{s:?}");
         assert!(s.contains(&"Acme Tooling"), "{s:?}");
+    }
+
+    #[test]
+    fn a_drawing_edits_its_own_title_block_and_templates_keep_it() {
+        use title_block::CustomProperty;
+        use title_layout::{BlockItem, BlockText, LineWeight};
+        let mut d = ansi_a();
+        let items = vec![
+            BlockItem::line([-80.0, 0.0], [-80.0, 30.0], LineWeight::Medium),
+            BlockItem::text(BlockText::new([-40.0, 15.0], 3.0, "{Project}")),
+        ];
+        let op = DrawingOp::SetTitleLayout {
+            layout: Some(items.clone()),
+            label: "Draw title block line".into(),
+        };
+        assert_eq!(op.label(), "Draw title block line");
+        d.apply(&op).unwrap();
+        d.title.custom.push(CustomProperty {
+            name: "Project".into(),
+            value: "Gearbox".into(),
+        });
+        let g = sheet_graphics(&d, 0, &ReferenceProps::default());
+        assert!(g.strings().contains(&"Gearbox"));
+        assert!(!g.strings().contains(&"DO NOT SCALE DRAWING"));
+        let raw = sheet_graphics_with(&d, 0, &ReferenceProps::default(), true);
+        assert!(raw.strings().contains(&"{Project}"));
+        // A template keeps the block; a drawing from it starts with it.
+        let t = Template {
+            title: d.title.for_template(),
+            ..template::builtin("ISO_A3_MM.dwt").unwrap()
+        };
+        let from = Drawing::from_template(&t, None);
+        assert_eq!(from.title.layout.as_ref(), Some(&items));
+        // Updating from a template brings its block and keeps the drawing's own values.
+        let mut other = ansi_a();
+        other.title.custom.push(CustomProperty {
+            name: "Customer".into(),
+            value: "ACME".into(),
+        });
+        let mut t2 = t.clone();
+        t2.title.custom[0].value.clear();
+        other.title.custom.push(CustomProperty {
+            name: "Project".into(),
+            value: "Pump".into(),
+        });
+        other.apply(&DrawingOp::UpdateFromTemplate(t2)).unwrap();
+        assert_eq!(other.title.layout.as_ref(), Some(&items));
+        assert_eq!(other.title.custom_value("Project"), Some("Pump"));
+        assert_eq!(other.title.custom_value("Customer"), Some("ACME"));
+        // Back to the built-in block; locked properties refuse it.
+        other
+            .apply(&DrawingOp::SetTitleLayout {
+                layout: None,
+                label: "Reset title block".into(),
+            })
+            .unwrap();
+        assert!(other.title.layout.is_none());
+        other.locked = true;
+        assert!(other.apply(&op).is_err());
     }
 
     #[test]

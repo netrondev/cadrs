@@ -1,5 +1,5 @@
 //! The Preferences dialog (the app menu's **Preferences…**): the sections in a column on the left
-//! (Interface; Input › Navigation; Design › Assembly; Connect › Collaboration, AI assistants), the
+//! (Interface; Input › Navigation; Design › Assembly, Import, Exports; Connect › Collaboration, AI assistants), the
 //! chosen section's settings on the right under folding headings, a search in the title bar
 //! that lists the settings matching it from every section, and a footer with **Restore
 //! Defaults** (the section's) on the left and **Cancel**, **Apply** and **OK** on the right.
@@ -17,6 +17,7 @@ use bevy::prelude::*;
 use bevy::text::{EditableText, FontWeight};
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, observe};
+use cadrs_core::auto_export::AutoExport;
 use cadrs_core::import::SolidWorksImporter;
 use cadrs_core::part_numbering::{MAX_DIGITS, NumberKind, NumberingScheme};
 use cadrs_core::preferences::{
@@ -49,6 +50,7 @@ use crate::{AppState, DocumentStore};
 
 pub(crate) fn plugin(app: &mut App) {
     app.add_observer(on_select)
+        .add_observer(on_export_name_property)
         .add_observer(on_segment)
         .add_observer(on_switch)
         .add_observer(on_group_toggled)
@@ -58,6 +60,7 @@ pub(crate) fn plugin(app: &mut App) {
             Update,
             (
                 follow_texts,
+                on_export_folder_picked,
                 follow_compute_status.run_if(any_with_component::<PrefsDialog>),
             ),
         );
@@ -77,17 +80,19 @@ pub enum Section {
     Navigation,
     Assembly,
     Import,
+    Exports,
     Collaboration,
     Assistants,
     FeatureFlags,
 }
 
 impl Section {
-    const ALL: [Section; 7] = [
+    const ALL: [Section; 8] = [
         Section::Interface,
         Section::Navigation,
         Section::Assembly,
         Section::Import,
+        Section::Exports,
         Section::Collaboration,
         Section::Assistants,
         Section::FeatureFlags,
@@ -100,6 +105,7 @@ impl Section {
             Section::Navigation => "navigation",
             Section::Assembly => "assembly",
             Section::Import => "import",
+            Section::Exports => "exports",
             Section::Collaboration => "collaboration",
             Section::Assistants => "assistants",
             Section::FeatureFlags => "feature-flags",
@@ -112,6 +118,7 @@ impl Section {
             Section::Navigation => "preferences-navigation",
             Section::Assembly => "preferences-assembly",
             Section::Import => "preferences-import",
+            Section::Exports => "preferences-exports",
             Section::Collaboration => "shell-prefs-collab-heading",
             Section::Assistants => "shell-prefs-mcp-heading",
             Section::FeatureFlags => "preferences-feature-flags",
@@ -124,6 +131,7 @@ impl Section {
             Section::Navigation => "preferences-navigation-about",
             Section::Assembly => "preferences-assembly-about",
             Section::Import => "preferences-import-about",
+            Section::Exports => "preferences-exports-about",
             Section::Collaboration => "preferences-collab-about",
             Section::Assistants => "preferences-assistants-about",
             Section::FeatureFlags => "preferences-feature-flags-about",
@@ -136,6 +144,7 @@ impl Section {
             Section::Navigation => "mouse",
             Section::Assembly => "assembly",
             Section::Import => "file-import",
+            Section::Exports => "file-export",
             Section::Collaboration => "network",
             Section::Assistants => "assistant",
             Section::FeatureFlags => "feature-flags",
@@ -184,6 +193,10 @@ pub struct PrefsDialog {
     kept_numbering: NumberingScheme,
     digits: String,
     next: String,
+    /// The automatic exports (kept in a file of their own, not the preferences), and as they
+    /// were when opened or last applied.
+    exports: AutoExport,
+    kept_exports: AutoExport,
     /// What the search field holds.
     query: String,
     /// The headings folded (by their catalog key).
@@ -191,7 +204,7 @@ pub struct PrefsDialog {
 }
 
 impl PrefsDialog {
-    fn new(p: Preferences, seeds: String, numbering: NumberingScheme) -> Self {
+    fn new(p: Preferences, seeds: String, numbering: NumberingScheme, exports: AutoExport) -> Self {
         Self {
             section: Section::Interface,
             draft: p,
@@ -208,6 +221,8 @@ impl PrefsDialog {
             next: numbering.next.to_string(),
             kept_numbering: numbering.clone(),
             numbering,
+            kept_exports: exports.clone(),
+            exports,
             query: String::new(),
             folded: HashSet::new(),
         }
@@ -226,6 +241,7 @@ impl PrefsDialog {
             || parse_rotation_snap(&self.tolerance)
                 != Some(self.kept.rotation_snap_tolerance_degrees())
             || self.numbering_typed().as_ref() != Some(&self.kept_numbering)
+            || self.exports != self.kept_exports
     }
 
     /// The numbering scheme as typed; `None` while a field can't be kept.
@@ -296,6 +312,7 @@ impl PrefsDialog {
                 self.digits = n.digits.to_string();
             }
             Section::Import => p.solidworks_importer = d.solidworks_importer,
+            Section::Exports => self.exports = AutoExport::default(),
             Section::Collaboration => {
                 p.autoconnect_p2p = d.autoconnect_p2p;
                 p.public_documents = d.public_documents;
@@ -388,6 +405,10 @@ pub fn open_preferences_at(world: &mut World, section: Section) {
         .get_resource::<crate::part_numbering::PartNumbering>()
         .map(|n| n.0.clone())
         .unwrap_or_default();
+    let exports = world
+        .get_resource::<crate::auto_export::AutoExports>()
+        .map(|e| e.0.clone())
+        .unwrap_or_default();
     let state = *world.resource::<State<AppState>>().get();
     let theme = world.resource::<Theme>().clone();
     let (ts, tb, tf) = (theme.clone(), theme.clone(), theme.clone());
@@ -437,7 +458,7 @@ pub fn open_preferences_at(world: &mut World, section: Section) {
             .build(&tb),
         PrefsDialog {
             section,
-            ..PrefsDialog::new(prefs, seeds, numbering)
+            ..PrefsDialog::new(prefs, seeds, numbering, exports)
         },
         DespawnOnExit(state),
     ));
@@ -560,6 +581,8 @@ struct Facts {
     cadrs_id: Option<String>,
     /// P2P compute's status ([`crate::compute::status`]).
     compute_status: String,
+    /// What an export's file name can read ([`cadrs_core::auto_export::file_name_properties`]).
+    export_properties: Vec<String>,
 }
 
 fn options<T: Copy + PartialEq>(all: &[T], label: impl Fn(T) -> String, now: T) -> Control {
@@ -990,6 +1013,66 @@ fn groups(section: Section, s: &PrefsDialog, facts: &Facts) -> Vec<Group> {
                 .note("preferences-solidworks-importer-note"),
             ],
         }],
+        Section::Exports => {
+            let e = &s.exports;
+            let field = |name: &'static str, value: String, placeholder: &'static str| {
+                Control::Custom(Box::new(move |r: &mut ChildSpawner, t: &Theme| {
+                    r.spawn(
+                        TextInput::new(name)
+                            .placeholder(tr(placeholder))
+                            .value(value)
+                            .width(Val::Px(300.0))
+                            .build(t),
+                    );
+                }))
+            };
+            vec![Group {
+                key: "preferences-group-drawing-exports",
+                rows: vec![
+                    Row::new(
+                        "pref-export-drawings",
+                        tr("preferences-export-drawings"),
+                        "auto automatic export drawings version",
+                        Control::Switch(tr("preferences-export-drawings-switch"), e.drawings),
+                    )
+                    .note("preferences-export-drawings-note"),
+                    Row::new(
+                        "pref-export-folder",
+                        tr("preferences-export-folder"),
+                        "export folder directory path browse",
+                        export_folder(e.folder.clone()),
+                    ),
+                    Row::new(
+                        "pref-export-pdf-sheet",
+                        tr("preferences-export-pdf-sheet"),
+                        "export pdf sheet name",
+                        field(
+                            "pref-export-pdf-sheet",
+                            e.pdf_sheet.clone(),
+                            "preferences-export-sheet-placeholder",
+                        ),
+                    ),
+                    Row::new(
+                        "pref-export-dxf-sheet",
+                        tr("preferences-export-dxf-sheet"),
+                        "export dxf sheet name",
+                        field(
+                            "pref-export-dxf-sheet",
+                            e.dxf_sheet.clone(),
+                            "preferences-export-sheet-placeholder",
+                        ),
+                    )
+                    .note("preferences-export-sheets-note"),
+                    Row::new(
+                        "pref-export-name",
+                        tr("preferences-export-name"),
+                        "export file name properties pattern",
+                        export_name(e.name.clone(), facts.export_properties.clone()),
+                    )
+                    .note("preferences-export-name-note"),
+                ],
+            }]
+        }
         Section::Collaboration => {
             let id = facts.cadrs_id.clone();
             let seeds = s.seeds.clone();
@@ -1292,6 +1375,138 @@ fn mcp_port(r: &mut ChildSpawner, t: &Theme, port: String) {
     ));
 }
 
+/// The export folder's field, with … (Browse) beside it.
+fn export_folder(folder: String) -> Control {
+    Control::Custom(Box::new(move |r: &mut ChildSpawner, t: &Theme| {
+        r.spawn(
+            TextInput::new("pref-export-folder")
+                .placeholder(tr("preferences-export-folder-placeholder"))
+                .value(folder)
+                .width(Val::Px(300.0))
+                .build(t),
+        );
+        r.spawn((
+            Button::new("pref-export-folder-browse")
+                .label("…")
+                .outline()
+                .tooltip(tr("preferences-export-folder-browse"))
+                .build(t),
+            observe(|_: On<Activate>, mut commands: Commands| {
+                commands.queue(browse_export_folder);
+            }),
+        ));
+    }))
+}
+
+/// The exports' file name and the list that adds a property to it.
+fn export_name(name: String, properties: Vec<String>) -> Control {
+    Control::Custom(Box::new(move |r: &mut ChildSpawner, t: &Theme| {
+        r.spawn(
+            TextInput::new("pref-export-name")
+                .placeholder(tr("preferences-export-name-placeholder"))
+                .value(name)
+                .width(Val::Px(300.0))
+                .build(t),
+        );
+        let mut s = Select::new("pref-export-name-property").option("+", true);
+        for p in &properties {
+            s = s.option(p.clone(), true);
+        }
+        // (A select grows to fill its row: the box keeps it to a button's width.)
+        r.spawn(Node {
+            width: Val::Px(44.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_child((
+            s.selected(0).build(t),
+            cadrs_ui::Tooltip::new(tr("preferences-export-name-add")),
+        ));
+    }))
+}
+
+/// A property picked for the file name goes at its end, after a space.
+fn on_export_name_property(
+    ev: On<SelectChange>,
+    mut q: Query<(&Name, &mut SelectState)>,
+    mut commands: Commands,
+) {
+    let Ok((name, mut state)) = q.get_mut(ev.entity) else {
+        return;
+    };
+    if ev.index == 0 || name.as_str() != "pref-export-name-property" {
+        return;
+    }
+    let Some(property) = state.options.get(ev.index).map(|o| o.0.clone()) else {
+        return;
+    };
+    state.selected = 0;
+    commands.queue(move |w: &mut World| {
+        let Some(name) = w
+            .query::<&PrefsDialog>()
+            .iter(w)
+            .next()
+            .map(|s| append_property(&s.exports.name, &property))
+        else {
+            return;
+        };
+        cadrs_ui::input::set_field_text(w, "pref-export-name-field", &name);
+        edit(w, |s| s.exports.name = name);
+    });
+}
+
+/// `name` with `{property}` at its end, a space between unless it ends in a separator.
+fn append_property(name: &str, property: &str) -> String {
+    if name.is_empty() || name.ends_with(|c: char| c.is_whitespace() || "-_.,;+(".contains(c)) {
+        format!("{name}{{{property}}}")
+    } else {
+        format!("{name} {{{property}}}")
+    }
+}
+
+/// Browse… for the export folder: the folder picker, starting at the folder typed.
+fn browse_export_folder(world: &mut World) {
+    let typed = world
+        .query::<&PrefsDialog>()
+        .iter(world)
+        .next()
+        .map(|s| s.exports.folder.trim().to_string())
+        .unwrap_or_default();
+    let dir = std::path::PathBuf::from(&typed);
+    let dir = if !typed.is_empty() && cadrs_fs::is_dir(&dir) {
+        dir
+    } else {
+        crate::export_dir(world)
+            .or_else(cadrs_ui::file_picker::home_dir)
+            .unwrap_or_default()
+    };
+    let theme = world.resource::<Theme>().clone();
+    let mut commands = world.commands();
+    cadrs_ui::file_picker::open_folder_picker(
+        &mut commands,
+        &theme,
+        "folder-picker",
+        &tr("common-choose-folder"),
+        "pref-export-folder",
+        dir,
+    );
+    world.flush();
+}
+
+/// A folder chosen with Browse… goes into the export folder's field (which the draft follows).
+fn on_export_folder_picked(mut msgs: MessageReader<cadrs_ui::FilePicked>, mut commands: Commands) {
+    for m in msgs.read() {
+        if m.tag != "pref-export-folder" {
+            continue;
+        }
+        let path = m.path.display().to_string();
+        commands.queue(move |w: &mut World| {
+            cadrs_ui::input::set_field_text(w, "pref-export-folder-field", &path);
+            edit(w, |s| s.exports.folder = path);
+        });
+    }
+}
+
 fn scheme_label(c: ColorScheme) -> String {
     tr(match c {
         ColorScheme::System => "preferences-scheme-system",
@@ -1399,6 +1614,11 @@ fn rebuild(world: &mut World) {
     let facts = Facts {
         cadrs_id: cadrs_net::cadrs_id(world.get_resource::<cadrs_net::bevy_iroh::Iroh>()),
         compute_status: crate::compute::status(world, s.draft.feature_flags),
+        export_properties: cadrs_core::auto_export::file_name_properties(
+            world
+                .get_resource::<crate::ActiveDocument>()
+                .map(|d| &d.doc),
+        ),
     };
     let sidebar = world
         .query_filtered::<Entity, With<PrefsSidebar>>()
@@ -1813,6 +2033,7 @@ fn on_switch(ev: On<SwitchChange>, q: Query<&Name>, mut commands: Commands) {
             |s, on| s.draft.feature_flags.p2p_compute_provide = on
         }
         "pref-compute-here-too" => |s, on| s.draft.compute.here_too = on,
+        "pref-export-drawings" => |s, on| s.exports.drawings = on,
         _ => return,
     };
     // (The compute flags show what they ask for under them.)
@@ -1923,6 +2144,18 @@ fn follow_texts(
             "pref-compute-allowed-field" if value != s.compute_allowed => {
                 commands.queue(move |w: &mut World| edit(w, |s| s.compute_allowed = value));
             }
+            "pref-export-folder-field" if value != s.exports.folder => {
+                commands.queue(move |w: &mut World| edit(w, |s| s.exports.folder = value));
+            }
+            "pref-export-pdf-sheet-field" if value != s.exports.pdf_sheet => {
+                commands.queue(move |w: &mut World| edit(w, |s| s.exports.pdf_sheet = value));
+            }
+            "pref-export-dxf-sheet-field" if value != s.exports.dxf_sheet => {
+                commands.queue(move |w: &mut World| edit(w, |s| s.exports.dxf_sheet = value));
+            }
+            "pref-export-name-field" if value != s.exports.name => {
+                commands.queue(move |w: &mut World| edit(w, |s| s.exports.name = value));
+            }
             "pref-number-part-prefix-field" if value != s.numbering.parts.prefix => {
                 commands.queue(move |w: &mut World| {
                     numbering_edit(w, |s| s.numbering.parts.prefix = value)
@@ -2017,6 +2250,7 @@ pub fn apply(world: &mut World) -> bool {
         ..s.numbering.clone()
     };
     crate::part_numbering::set(world, numbering.clone());
+    crate::auto_export::set(world, s.exports.clone());
     let port = if cfg!(target_arch = "wasm32") {
         s.draft.mcp.port
     } else {
@@ -2122,6 +2356,7 @@ pub fn apply(world: &mut World) -> bool {
         s.next = numbering.next.to_string();
         s.kept_numbering = numbering.clone();
         s.numbering = numbering;
+        s.kept_exports = s.exports.clone();
     }
     sync_apply(world, dialog);
     true
@@ -2232,10 +2467,12 @@ pub(crate) fn reference_markdown() -> String {
         Preferences::default(),
         String::new(),
         NumberingScheme::default(),
+        AutoExport::default(),
     );
     let facts = Facts {
         cadrs_id: None,
         compute_status: String::new(),
+        export_properties: Vec::new(),
     };
     let gesture_rows: Vec<&str> = ACTIONS.iter().map(|(_, name, _)| *name).collect();
     let mut out = String::from(GENERATED);
@@ -2703,6 +2940,56 @@ mod tests {
         edit(&mut world, |s| s.restore_section());
         assert!(apply(&mut world));
         assert!(!crate::feature_flags::social(&world));
+    }
+
+    /// Exports: the switch and the three fields, kept (in a file of their own) at Apply.
+    #[test]
+    fn the_export_settings_are_kept_at_apply() {
+        let mut world = world();
+        world.init_resource::<crate::auto_export::AutoExports>();
+        open_preferences(&mut world);
+        show(&mut world, Section::Exports);
+        let e = named::<SwitchState>(&mut world, "pref-export-drawings").unwrap();
+        assert!(!world.get::<SwitchState>(e).unwrap().on);
+        for name in [
+            "pref-export-folder",
+            "pref-export-pdf-sheet",
+            "pref-export-dxf-sheet",
+            "pref-export-folder-browse",
+            "pref-export-name",
+            "pref-export-name-property",
+        ] {
+            assert!(named::<Node>(&mut world, name).is_some(), "{name}");
+        }
+        let want = AutoExport {
+            drawings: true,
+            folder: "/tmp/exports".into(),
+            pdf_sheet: "Sheet 1".into(),
+            dxf_sheet: "Flat".into(),
+            name: "{Part number} {Revision}".into(),
+        };
+        let w = want.clone();
+        edit(&mut world, |s| s.exports = w);
+        assert!(dialog(&mut world).dirty());
+        assert_eq!(
+            world.resource::<crate::auto_export::AutoExports>().0,
+            AutoExport::default(),
+            "not until Apply"
+        );
+        assert!(apply(&mut world));
+        assert_eq!(world.resource::<crate::auto_export::AutoExports>().0, want);
+        assert!(!dialog(&mut world).dirty());
+        edit(&mut world, |s| s.restore_section());
+        assert_eq!(dialog(&mut world).exports, AutoExport::default());
+    }
+
+    /// A property picked from the list goes at the end of the file name.
+    #[test]
+    fn a_picked_property_is_added_to_the_file_name() {
+        assert_eq!(append_property("", "Part number"), "{Part number}");
+        assert_eq!(append_property("{Name}", "Revision"), "{Name} {Revision}");
+        assert_eq!(append_property("{Name}_", "Revision"), "{Name}_{Revision}");
+        assert_eq!(append_property("{Name} ", "Revision"), "{Name} {Revision}");
     }
 
     /// Vertical sync: the switch shows it, and a change is previewed.

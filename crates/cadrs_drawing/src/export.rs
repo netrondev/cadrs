@@ -1080,7 +1080,9 @@ impl Default for ExportOptions {
     }
 }
 
-/// A name for a file: characters files can't have become `_`.
+/// A name for a file on every system: characters Windows, macOS or Linux forbid become `_`, it
+/// starts and ends with neither a space nor a dot, Windows' device names (`CON`, `COM1`) get a
+/// `_`, and it is cut to 200 bytes.
 pub fn file_safe(name: &str) -> String {
     let s: String = name
         .chars()
@@ -1092,8 +1094,28 @@ pub fn file_safe(name: &str) -> String {
             }
         })
         .collect();
-    let s = s.trim().trim_matches('.').to_string();
-    if s.is_empty() { "Drawing".into() } else { s }
+    let mut s = s.trim_matches(|c: char| c.is_whitespace() || c == '.');
+    while s.len() > 200 {
+        let mut end = 200;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s = s[..end].trim_end_matches(|c: char| c.is_whitespace() || c == '.');
+    }
+    if s.is_empty() {
+        return "Drawing".into();
+    }
+    let first = s.split('.').next().unwrap_or(s);
+    let stem = first.trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit());
+    if device {
+        format!("{first}_{}", &s[first.len()..])
+    } else {
+        s.to_string()
+    }
 }
 
 /// Writes `pages` into `dir` as `base.<ext>`: PDF in one file (a page per sheet); DXF, DWG and
@@ -1327,6 +1349,12 @@ mod tests {
         );
         assert_eq!(file_safe("A/B: c?"), "A_B_ c_");
         assert_eq!(file_safe("  .. "), "Drawing");
+        assert_eq!(file_safe(" .Part 1. "), "Part 1");
+        assert_eq!(file_safe("con"), "con_");
+        assert_eq!(file_safe("LPT1.pdf"), "LPT1_.pdf");
+        assert_eq!(file_safe("COM V2"), "COM V2");
+        let long = file_safe(&"ä".repeat(150));
+        assert!(long.len() <= 200 && long.chars().all(|c| c == 'ä'));
         assert_eq!(
             Format::ALL.map(|f| f.extension()),
             ["pdf", "dxf", "dwg", "dwt", "png", "jpg"]

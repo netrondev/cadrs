@@ -58,6 +58,11 @@ fn find_view(world: &World, id: ViewId) -> Option<(usize, View)> {
 /// Right-click on the sheet: an annotation's menu over an annotation, the view menu over a view,
 /// else the sheet's menu.
 pub fn open_space_menu(world: &mut World, pos: Vec2) {
+    // Editing the title block, only the sheet's own menu.
+    if world.resource::<DrawingUi>().editing_sheet {
+        super::sheet_dialog::open_sheet_menu(world, pos);
+        return;
+    }
     // An annotation's menu first (P3C.3).
     if super::annotations::open_annotation_menu(world, pos) {
         return;

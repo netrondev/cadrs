@@ -684,6 +684,10 @@ fn note_pointer(
     mut dui: ResMut<DrawingUi>,
     mut commands: Commands,
 ) {
+    if dui.editing_sheet {
+        inputs.clear();
+        return;
+    }
     if *kind != ActiveKind::Drawing {
         inputs.clear();
         return;

@@ -15,6 +15,7 @@ pub mod applied;
 pub mod applied_dialog;
 pub mod areas;
 pub mod assembly;
+pub mod auto_export;
 pub mod awake;
 pub mod bench;
 pub mod boolean;

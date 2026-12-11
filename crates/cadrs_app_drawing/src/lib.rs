@@ -7,7 +7,8 @@
 //!   the zoomed size so it stays sharp.
 //! - Navigation (D2.2, D2.3): the wheel zooms about the cursor, right- or middle-drag pans,
 //!   there is no rotation, and **F** fits the sheet. Each sheet keeps its own view.
-//! - A right-click on the sheet opens its menu (Sheet properties…, D2.8).
+//! - A right-click on the sheet opens its menu (Sheet properties…, D2.8; Edit sheet, which
+//!   edits the title block's lines and texts, [`title_edit`]).
 //! - **Ctrl+S** opens the Sheets flyout (D2.7); the wrench on the right edge the Drawing
 //!   properties panel (D2.5). See [`panels`].
 //! - The toolbar ([`toolbar`]), the Create Drawing dialog ([`create_dialog`]) and the Sheet
@@ -32,6 +33,7 @@
 
 mod annotations;
 mod area;
+mod auto_export;
 mod bom_tools;
 mod create_dialog;
 mod dim_palette;
@@ -47,6 +49,7 @@ mod script;
 mod sheet_dialog;
 mod sheet_items;
 mod symbol_cards;
+mod title_edit;
 mod toolbar;
 mod update;
 mod view_config;
@@ -164,6 +167,8 @@ impl Plugin for DrawingPlugin {
                 export_dialog::DrawingExportPlugin,
                 symbol_cards::SymbolCardsPlugin,
                 flat_views::FlatViewsPlugin,
+                title_edit::TitleEditPlugin,
+                auto_export::AutoExportPlugin,
             ));
     }
 }
@@ -241,6 +246,8 @@ pub struct DrawingUi {
     pub props_open: bool,
     /// The Drawing properties panel's icon tab.
     pub props_section: usize,
+    /// Edit sheet is open ([`title_edit`]): only the title block takes the pointer.
+    pub editing_sheet: bool,
     drag: DragState,
     /// The active view tool (P3C.2).
     pub tool: view_tools::ViewTool,
@@ -812,7 +819,7 @@ pub(crate) fn drawing_keys(
 /// What the sheet was last built from, and its lines and circles (drawn every frame).
 #[derive(Resource, Default)]
 struct SheetScene {
-    key: Option<(ElementId, SheetId, Drawing, ReferenceProps)>,
+    key: Option<(ElementId, SheetId, Drawing, ReferenceProps, bool)>,
     graphics: Graphics,
     /// The sheet's size, for the paper and its shadow.
     size: Vec2,
@@ -835,7 +842,7 @@ fn rebuild_sheet_scene(
             let i = ui.sheet_index(id, d);
             let sheet = d.sheets.get(i)?;
             let props = reference_props(&doc.doc, sheet.reference);
-            Some((id, sheet.id, d.clone(), props))
+            Some((id, sheet.id, d.clone(), props, ui.editing_sheet))
         });
     if key == scene.key {
         return;
@@ -845,14 +852,14 @@ fn rebuild_sheet_scene(
     }
     scene.key = key.clone();
     scene.graphics = Graphics::default();
-    let Some((_, sheet_id, d, props)) = key else {
+    let Some((_, sheet_id, d, props, editing)) = key else {
         return;
     };
     let i = d.sheet_index(sheet_id).unwrap_or(0);
     let (w, h) = d.sheets[i].size_mm();
     let size = Vec2::new(w as f32, h as f32);
     scene.size = size;
-    scene.graphics = cadrs_drawing::sheet_graphics(&d, i, &props);
+    scene.graphics = cadrs_drawing::sheet_graphics_with(&d, i, &props, editing);
     let layer = RenderLayers::layer(DRAWING_LAYER);
     // The grey ground. (A camera's clear colour only applies when it is the first to draw
     // into the frame, and the 3D camera draws first, so the ground is a large sprite.)
