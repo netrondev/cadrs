@@ -156,6 +156,8 @@ impl W {
                     }
                 }
             }
+            // (Kept as its B-spline: a file has the sheet without its body and motion.)
+            Surface::Swept(_) => self.surface(&s.as_spline(None)),
             Surface::RollingBall(b) => {
                 self.u8(8);
                 self.curve(b.spine());

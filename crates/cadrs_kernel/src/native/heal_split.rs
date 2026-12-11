@@ -180,6 +180,7 @@ pub fn iso_curve(s: &Surface, dir: Dir, c: f64) -> Option<Curve> {
         }
         // Its edges on the faces in closed form; a section and any line between, fitted by
         // the other parameter.
+        (Surface::Swept(_), _) => return iso_curve(&s.as_spline(None), dir, c),
         (Surface::RollingBall(_), Dir::V) if c == 0.0 || c == 1.0 => s.iso_v(c)?,
         (Surface::RollingBall(b), Dir::U) => Curve::Nurbs(std::sync::Arc::new(
             super::sweep_pipe::fit_curve(&|v| b.point(c, v), (0.0, 1.0), 16, tol::REL * b.r())?,

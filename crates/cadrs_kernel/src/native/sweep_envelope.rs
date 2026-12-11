@@ -1641,6 +1641,31 @@ impl Env<'_> {
         self.sheet_over(makers, by_u, lo, hi, fit)
     }
 
+    /// The chart of a face's contact through `makers` over a box of (w, t), w its u or v.
+    pub(crate) fn chart(
+        &self,
+        face: usize,
+        makers: &[Maker],
+        by_u: bool,
+        lo: P2,
+        hi: P2,
+    ) -> super::sweep_sheet::Chart {
+        let f = &self.b.faces[face];
+        super::sweep_sheet::Chart::new(
+            &f.surf,
+            f.sense,
+            by_u,
+            (lo, hi),
+            makers
+                .iter()
+                .filter_map(|m| match (*m, Self::sheet_uv(m, by_u)) {
+                    (Maker::Face { uv, .. }, Some(q)) => Some((q, if by_u { uv.y } else { uv.x })),
+                    _ => None,
+                }),
+            self.motion,
+        )
+    }
+
     /// [`Env::sheet`] over a given box of the sheet's parameters.
     pub(crate) fn sheet_over(
         &self,
@@ -1685,94 +1710,8 @@ impl Env<'_> {
                 super::sweep_pipe::fit_patch(&point, ((lo.x, hi.x), (lo.y, hi.y)), (8, 8), fit)
             }
             Maker::Face { face, .. } => {
-                let surf = &self.b.faces[face].surf;
-                // The other parameter at the nodes of a grid over the box: the nearest maker's.
-                const GRID: usize = 24;
-                let span = hi - lo;
-                let cell = |q: &P2| {
-                    let i = (((q.x - lo.x) / span.x * GRID as f64) as usize).min(GRID - 1);
-                    let j = (((q.y - lo.y) / span.y * GRID as f64) as usize).min(GRID - 1);
-                    (i, j)
-                };
-                let mut seeds: Vec<Option<f64>> = vec![None; GRID * GRID];
-                let mut have: Vec<(P2, f64)> = Vec::new();
-                for m in makers {
-                    if let (Maker::Face { uv, .. }, Some(q)) = (*m, Self::sheet_uv(m, by_u)) {
-                        let other = if by_u { uv.y } else { uv.x };
-                        let (i, j) = cell(&q);
-                        if seeds[j * GRID + i].is_none() {
-                            seeds[j * GRID + i] = Some(other);
-                            have.push((q, other));
-                        }
-                    }
-                }
-                let uv_of = |w: f64, o: f64| if by_u { P2::new(w, o) } else { P2::new(o, w) };
-                // The other parameter where the lead is zero at (w, t), from `other`.
-                let solve = |w: f64, t: f64, mut other: f64| -> Option<f64> {
-                    for _ in 0..40 {
-                        let uv = uv_of(w, other);
-                        let p = surf.eval(uv.x, uv.y);
-                        let g = self.lead(face, uv, t);
-                        if g.abs() <= tol::REL * self.speed(t, &p).norm().max(tol::TINY) {
-                            return Some(other);
-                        }
-                        let (_, su, sv) = surf.d1(uv.x, uv.y);
-                        let h = tol::DIFF_STEP * self.size
-                            / if by_u { sv.norm() } else { su.norm() }.max(tol::TINY);
-                        let dg = (self.lead(face, uv_of(w, other + h), t) - g) / h;
-                        let step = -g / dg;
-                        if !step.is_finite() {
-                            return None;
-                        }
-                        other += step;
-                    }
-                    None
-                };
-                // The grid's other cells from their neighbours inward, each at its middle:
-                // the nearest maker's may be on the far side of a turn of the contact (a
-                // cylinder's has another zero half a turn on, and from 1.17 rad off the
-                // solve lands on it).
-                let mut reached: std::collections::VecDeque<(usize, usize)> = (0..GRID * GRID)
-                    .filter(|&k| seeds[k].is_some())
-                    .map(|k| (k % GRID, k / GRID))
-                    .collect();
-                while let Some((i, j)) = reached.pop_front() {
-                    let Some(from) = seeds[j * GRID + i] else {
-                        continue;
-                    };
-                    let beside = [
-                        (i > 0).then(|| (i - 1, j)),
-                        (i + 1 < GRID).then(|| (i + 1, j)),
-                        (j > 0).then(|| (i, j - 1)),
-                        (j + 1 < GRID).then(|| (i, j + 1)),
-                    ];
-                    for (a, z) in beside.into_iter().flatten() {
-                        if seeds[z * GRID + a].is_some() {
-                            continue;
-                        }
-                        let w = lo.x + span.x * (a as f64 + 0.5) / GRID as f64;
-                        let t = lo.y + span.y * (z as f64 + 0.5) / GRID as f64;
-                        if let Some(other) = solve(w, t, from) {
-                            seeds[z * GRID + a] = Some(other);
-                            reached.push_back((a, z));
-                        }
-                    }
-                }
-                let near = |q: &P2, p: &P2| ((q.x - p.x) / span.x).hypot((q.y - p.y) / span.y);
-                let seed = |q: &P2| {
-                    let (i, j) = cell(q);
-                    seeds[j * GRID + i].or_else(|| {
-                        have.iter()
-                            .min_by(|a, z| near(&a.0, q).total_cmp(&near(&z.0, q)))
-                            .map(|s| s.1)
-                    })
-                };
-                let found = |w: f64, t: f64| {
-                    let from = seed(&P2::new(w, t)).unwrap_or(0.0);
-                    let uv = uv_of(w, solve(w, t, from)?);
-                    let pl = self.motion.place(t);
-                    Some(P3::from(pl.0 * surf.eval(uv.x, uv.y).coords + pl.1))
-                };
+                let chart = self.chart(face, makers, by_u, lo, hi);
+                let found = |w: f64, t: f64| chart.point(self.motion, w, t);
                 let point = |w: f64, t: f64| {
                     found(w, t).unwrap_or_else(|| {
                         failed.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -2752,9 +2691,69 @@ pub(crate) fn swept_exact(b: &Body, steps: &[crate::RigidStep]) -> Result<Body, 
     let cut = conditioned(b);
     let env = Env::new(&cut, &motion).ok_or("the body's mesh doesn't close")?;
     let (shell, own) = env.contact_body()?;
-    let solid = env.cut_by_crossings(&shell, &own)?;
+    let mut solid = env.cut_by_crossings(&shell, &own)?;
+    if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+        let (made, kept) = super::sweep_tube::jets_kept();
+        eprintln!("  the motion's place asked of the sheets: {made} made, {kept} kept");
+    }
+    splined(&mut solid)?;
     env.is_sweep(&solid)?;
     Ok(solid)
+}
+
+/// Every face on a sweep's sheet ([`Surface::Swept`]) given the sheet's B-spline over the
+/// face's own extent, on the same parameters: what a file can keep.
+fn splined(solid: &mut Body) -> Result<(), String> {
+    use super::surface::Surface;
+    use rayon::prelude::*;
+    let began = web_time::Instant::now();
+    let fits: Vec<(usize, Option<Surface>)> = solid
+        .faces
+        .par_iter()
+        .enumerate()
+        .filter_map(|(i, f)| {
+            let Surface::Swept(sheet) = &f.surf else {
+                return None;
+            };
+            let mut uvs = f.loops.iter().flatten().flat_map(|c| {
+                let e = &solid.edges[c.edge];
+                (0..=16).map(move |k| c.pc.point(e.t[0] + (e.t[1] - e.t[0]) * k as f64 / 16.0))
+            });
+            let first = uvs.next()?;
+            let (lo, hi) = uvs.fold((first, first), |(lo, hi), q| (lo.inf(&q), hi.sup(&q)));
+            // (Past the face by a fiftieth of its extent, within the sheet's own box: a
+            // curve in (u, v) bulges between the points it is looked at.)
+            let ((u0, u1), (v0, v1)) = sheet.param_box();
+            let pad = (hi - lo) * 0.02;
+            let u = ((lo.x - pad.x).max(u0), (hi.x + pad.x).min(u1));
+            let v = ((lo.y - pad.y).max(v0), (hi.y + pad.y).min(v1));
+            Some((
+                i,
+                sheet
+                    .fitted(u, v, sheet.fit())
+                    .map(|s| Surface::Nurbs(std::sync::Arc::new(s))),
+            ))
+        })
+        .collect();
+    let n = fits.len();
+    for (i, fit) in fits {
+        solid.faces[i].surf = fit.ok_or_else(|| format!("face {i}'s sheet has no B-spline"))?;
+        // An edge's tolerance covers its faces' curves along it, on the B-spline too.
+        for c in solid.faces[i].loops.iter().flatten() {
+            let e = &solid.edges[c.edge];
+            if !e.degenerate {
+                let stray = super::topo::pcurve_gap(e, &c.pc, &solid.faces[i].surf);
+                solid.edges[c.edge].tol = e.tol.max(stray);
+            }
+        }
+    }
+    if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+        eprintln!(
+            "  the solid's {n} faces on sheets fitted in {:.1} s",
+            began.elapsed().as_secs_f64()
+        );
+    }
+    Ok(())
 }
 
 impl Env<'_> {

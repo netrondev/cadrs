@@ -2683,6 +2683,12 @@ impl Env<'_> {
         // (`CADRS_SWEEP_DEBUG`: what each try at a sheet cost.)
         let tries: std::sync::Mutex<Vec<(String, bool, f64)>> = Default::default();
         let keep_hollow = crate::native::env_flag!("CADRS_SWEEP_HOLLOW");
+        // (`CADRS_SWEEP_FITTED=1`: an edge's sweep as a B-spline fitted before the trim, as a
+        // motion without derivatives has it, to compare.)
+        let fitted = crate::native::env_flag!("CADRS_SWEEP_FITTED");
+        // The motion's steps, one copy for all the sheets of them.
+        let kept_steps: std::sync::OnceLock<Rc<[crate::RigidStep]>> = Default::default();
+        let shared = |steps: &[crate::RigidStep]| kept_steps.get_or_init(|| steps.into()).clone();
         let mut left_out = 0;
         // Each cell's sheet, all at once: the fitting is most of the work.
         // (None: a sheet left out, being within the sweep wherever it is.)
@@ -2710,20 +2716,39 @@ impl Env<'_> {
                         for p in l.arcs.iter().flat_map(|a| &a.pts) {
                             (lo, hi) = (lo.inf(p), hi.sup(p));
                         }
+                        // (A cell of no extent, where the edge's region comes to a point of
+                        // its (s, t), is no sheet.)
+                        if hi.x <= lo.x || hi.y <= lo.y {
+                            return Ok(None);
+                        }
                         let pad = (hi - lo) * 0.01;
                         let seed = Maker::Edge {
                             edge: l.edge,
                             s: lo.x,
                             t: lo.y,
                         };
-                        let Some(sheet) = self.sheet_over(&[seed], true, lo - pad, hi + pad, fit)
-                        else {
-                            return Err(format!(
-                                "the sweep of edge {} over {lo:?}..{hi:?} won't fit",
-                                l.edge
-                            ));
+                        let surf = match self.motion {
+                            Motion::Steps(steps) if !fitted => {
+                                let (lo, hi) = (lo - pad, hi + pad);
+                                Surface::Swept(Rc::new(super::super::sweep_sheet::Swept::edge(
+                                    &shared(steps),
+                                    e.curve.clone(),
+                                    ((lo.x, hi.x), (lo.y, hi.y)),
+                                    fit,
+                                )))
+                            }
+                            _ => {
+                                let Some(sheet) =
+                                    self.sheet_over(&[seed], true, lo - pad, hi + pad, fit)
+                                else {
+                                    return Err(format!(
+                                        "the sweep of edge {} over {lo:?}..{hi:?} won't fit",
+                                        l.edge
+                                    ));
+                                };
+                                Surface::Nurbs(Rc::new(sheet))
+                            }
                         };
-                        let surf = Surface::Nurbs(Rc::new(sheet));
                         // (`CADRS_SWEEP_BODY_EDGE=<n>`: the signs of that edge's two leads
                         // over each of its cells: a and b where they differ, the contact.)
                         if std::env::var("CADRS_SWEEP_BODY_EDGE")
@@ -2977,7 +3002,21 @@ impl Env<'_> {
                             let Some(sheet) = sheet else {
                                 continue;
                             };
-                            let surf = Surface::Nurbs(Rc::new(sheet));
+                            // (Over all its box by the face's u or v, the contact itself
+                            // where the motion has its derivatives: the fit says it is there.)
+                            let surf = match (over, self.motion) {
+                                (Over::U(by_u), Motion::Steps(steps)) if !alone && !fitted => {
+                                    let chart =
+                                        self.chart(face, &makers, by_u, lo - pad, hi + pad);
+                                    Surface::Swept(Rc::new(super::super::sweep_sheet::Swept::face(
+                                        &shared(steps),
+                                        chart,
+                                        fit,
+                                        Some(sheet),
+                                    )))
+                                }
+                                _ => Surface::Nurbs(Rc::new(sheet)),
+                            };
                             // A contact the instants beside it cover, at every point of
                             // its boundary and at the nodes of a grid within it, is within
                             // the sweep: left out.

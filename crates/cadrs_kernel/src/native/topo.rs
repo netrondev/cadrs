@@ -1736,6 +1736,8 @@ impl Body {
             Surface::Extrusion { c, .. } => curve(c),
             Surface::Nurbs(n) => n.cps.iter().flatten().any(|h| pt(&super::nurbs::dehom(h))),
             Surface::RollingBall(b) => curve(b.spine()) || out(b.r()),
+            // (Made here from a body within the box, never read.)
+            Surface::Swept(_) => false,
         };
         let i = self.faces.iter().position(|f| surf(&f.surf))?;
         Some(format!(
@@ -1893,6 +1895,7 @@ fn surface_issue(s: &Surface) -> Option<String> {
         Surface::Nurbs(n) => return n.validate().err().map(|e| e.message()),
         // (Its own checks are its constructor's.)
         Surface::RollingBall(b) => return curve_issue(b.spine()),
+        Surface::Swept(_) => return None,
     };
     (!ok).then(|| "a surface isn't finite".to_string())
 }

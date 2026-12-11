@@ -82,6 +82,7 @@ mod surfacing;
 mod surfacing_curves;
 mod sweep_ladder;
 mod sweep_sections;
+mod sweep_shapes;
 mod swept_cut_corpus;
 mod swept_exact;
 mod tess_quality;

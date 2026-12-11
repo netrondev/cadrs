@@ -625,6 +625,42 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        its points covered, is kept or dropped with the pieces beside it across the contact
        set's own edges (a sliver 6.4e-3 mm wide lies within the cover's error of the body
        that made its crossing).
+       *Sheets exact, fitted last* (2026-12-11; 1305.7351 App. E): under a rigid motion in
+       steps a cell's surface through the trim is `Surface::Swept` (`sweep_sheet`): an
+       edge's sweep `R(t)·e(s) + d(t)` in closed form; a face's contact over (u or v, t) by
+       Newton onto the lead from a chart of 24 by 24 seeds with their slopes, its rates by
+       the implicit function. The fit at full tolerance stays as the check that there is a
+       sheet and as the projection's first guess (`Swept::foot`: the fit's foot, then six
+       Gauss–Newton steps by first rates, a step that ends farther off halved); each kept
+       face is fitted over its own extent once the trim is done (`splined`).
+       `CADRS_SWEEP_FITTED=1` trims on the fits as before. The ladder: the same 33 of 48
+       rows, every closing volume within 5.6e-9 of the fitted route's, 134 s for 120; the
+       thread 241 faces, 4167.160985 (4167.161037 fitted), 241.7 G instructions for 237.1;
+       the wheelhouse through the whole tumble 2127 G for 1817 (5091 before the chart kept
+       slopes and the projection began from the fit). What it needed: the motion's place
+       and rates kept by instant, a thread's last few (`sweep_tube::jet_kept`), and its
+       3 by 3 products written out; a crossing sent to a cell's corner only where that
+       corner is on the crossing's own layer of the sheet (`corner_on` in `leave`: a
+       contact a few 1e-4 wide whose rulings slide along themselves passes its corner
+       again on another layer, and the second hawse bridge lost 9 edges to it); a foot
+       that keeps the nearest point it had (by a fold the step ran to the sheet's rim, a
+       cut curve through that foot left its face, and the thread's volume came out 874);
+       an edge's cell of no extent left out (the L block at 1° panicked in its fit).
+       Open: the fits before the trim cost what they did (to be loosened to what a first
+       guess needs); `Over::Face` and `Over::Chord` cells and other motions are fitted
+       sheets still. `Env::exposure` is the papers' θ in closed form already.
+       *Simple shapes first* (the person, 2026-12-11: prove the sweep on shapes whose
+       answer can be checked before the boat): `tools/sweep_ladder.sh -s` sweeps a box, a
+       cylinder, an L block, a torus, a washer, an open cup and a box with every edge
+       rounded (`sweep_shapes::shape`) through the same tumble, and `-w <n>` checks a
+       solid at n points of its box and n of the body's against where the body goes
+       (`sweep_ladder::witnessed`: a point is in the sweep when the body holds it at some
+       instant, walked a tenth of a millimetre of the point's way at a time; the meshed
+       box fails it at 147 of 10000 points, the exact one at none). 16 of 21 rows close
+       with no point wrong of 4000 each. Not closing: the torus through the whole tumble
+       (6 contacts won't fit, 26 edges open), the cup at 1° (6 open: "the other cell's
+       piece without it" 4, "the piece across it dropped" 2), the rounded box at all
+       three (4 to 6 contacts "have curves that don't close").
        *An edge's sweep touches itself* where the edge runs along its own motion (a
        pinch: both its faces' leads are zero there). The parts of its contact on either
        side have their leads' signs the other way round and are cells of their own that

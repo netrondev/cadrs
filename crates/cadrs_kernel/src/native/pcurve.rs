@@ -495,7 +495,7 @@ fn exact(s: &Surface, c: &Curve, t0: f64, t1: f64) -> Option<Curve> {
             }
             _ => None,
         },
-        Surface::Nurbs(_) | Surface::RollingBall(_) => None,
+        Surface::Nurbs(_) | Surface::RollingBall(_) | Surface::Swept(_) => None,
     }
 }
 

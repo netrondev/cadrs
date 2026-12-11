@@ -232,6 +232,14 @@ impl Key128 {
                 self.write_u8(7);
                 self.nurbs_surface(n);
             }
+            Surface::Swept(w) => {
+                self.write_u8(9);
+                match w.made() {
+                    super::sweep_sheet::Made::Edge(c) => self.curve(c),
+                    super::sweep_sheet::Made::Face(s) => self.surface(s),
+                }
+                self.f64s(&w.numbers());
+            }
             Surface::RollingBall(b) => {
                 self.write_u8(8);
                 self.curve(b.spine());

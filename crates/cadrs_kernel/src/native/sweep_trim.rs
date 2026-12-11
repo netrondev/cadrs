@@ -881,6 +881,15 @@ impl Env<'_> {
                 Some((on.x, on.y))
             })
         };
+        // Cell y's corner at a vertex, for a crossing at q of y whose own layer of the sheet
+        // passes through the vertex: a sheet that slides along itself passes its corner
+        // again on another layer, and a crossing on that one ends at no corner of y.
+        let corner_on = |y: usize, v: usize, q: &P2| -> Option<(f64, f64)> {
+            let corner = corner_of(y, v)?;
+            let (sy, p) = (&shell.faces[y].surf, shell.verts[v].p);
+            let (u, w) = sy.project(&p, Some((q.x, q.y)));
+            ((sy.eval(u, w) - p).norm() <= vtol).then_some(corner)
+        };
         // A crossing's end where it leaves face x (y the other): on x's boundary.
         let leave = |x: usize, y: usize, p: &P3, qy: P2, dir: &V3| -> Option<(P3, At, P2, P2)> {
             let sy = &shell.faces[y].surf;
@@ -963,7 +972,7 @@ impl Env<'_> {
                         let at = shell.verts[e.v[k]].p;
                         let far = (at - p).norm();
                         (far <= 0.25 * h).then_some(())?;
-                        let (u, v) = corner_of(y, e.v[k])?;
+                        let (u, v) = corner_on(y, e.v[k], &qy)?;
                         let on = c.pc.point(e.t[k]);
                         Some((far, at, e.v[k], P2::new(on.x, on.y), P2::new(u, v)))
                     })
@@ -988,11 +997,7 @@ impl Env<'_> {
                 let past = if k == 0 { s <= e.t[0] } else { s >= e.t[1] };
                 // (A corner of the other cell too is a point of both surfaces: the
                 // crossing that leaves beside it runs through it.)
-                let both = shell.faces[y]
-                    .loops
-                    .iter()
-                    .flatten()
-                    .any(|o| shell.edges[o.edge].v.contains(&e.v[k]));
+                let both = corner_on(y, e.v[k], &q).is_some();
                 let reach = if both { 0.25 * h } else { reach };
                 // (From as far as a step where the crossing is headed for it.)
                 let to = shell.verts[e.v[k]].p - at;
@@ -1002,8 +1007,8 @@ impl Env<'_> {
                     let p = shell.verts[e.v[k]].p;
                     // (The other cell's own corner there, where it has one: beside a fold
                     // of its sheet the nearest point of it may be on the other layer.)
-                    let (u, v) =
-                        corner_of(y, e.v[k]).unwrap_or_else(|| sy.project(&p, Some((q.x, q.y))));
+                    let (u, v) = corner_on(y, e.v[k], &q)
+                        .unwrap_or_else(|| sy.project(&p, Some((q.x, q.y))));
                     return Some((p, At::Vertex(e.v[k]), P2::new(on.x, on.y), P2::new(u, v)));
                 }
             }
