@@ -661,13 +661,12 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        (`sweep_flat::boat`: 20 sides, three arcs, a window and a porthole) as a plate
        10 mm thick, and `side_sharp`, its outer loop with corners for its arcs; neither
        has a sheet refused, and a run takes 0.3 to 2.3 s, so what they leave open is
-       pieces kept or dropped. 20 of 27 rows close with no point wrong of 8000 each. Not
+       pieces kept or dropped. 21 of 27 rows close with no point wrong of 8000 each. Not
        closing: the torus through the whole tumble (6 contacts won't fit, 26 edges
        open), the cup at 1° (6 open: "the other cell's piece without it" 4, "the piece
        across it dropped" 2), the rounded box at all three (4 to 6 contacts "have curves
-       that don't close"), `side_sharp` through the whole tumble (8 open) and `side`
-       through the whole tumble (73 open: "a cell's edge, the piece across it dropped"
-       31, "a crossing, the piece across it dropped" 42).
+       that don't close") and `side` through the whole tumble (73 open: "a cell's edge,
+       the piece across it dropped" 31, "a crossing, the piece across it dropped" 42).
        *A crossing turns where it comes in across a crease* (`side` at 1°, 3 edges open
        round one sliver 6e-4 mm wide): the end position's big face and its window's wall
        meet square, and the crossing they make with the start's window sill turns a right
@@ -693,6 +692,41 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        between two such points along their edge is no crossing: 85 faces,
        16734.261067 mm³, no point wrong of 8000; no other row of either ladder changes,
        the thread 241 faces and 4167.160985 as before.
+       *A crossing ends where its two sheets touch* (`side_sharp` through the whole
+       tumble, 8 edges open): two edges' sweeps both hold the path of the vertex the
+       edges share, and touch where one of them ends on it, a corner of both cells. A
+       crossing headed for that corner took a step of 1.016 mm past it, came down on the
+       path 2.7 mm along, and was sent back to its own start as the nearest edge the
+       other sheet meets; its cut of 7.565 mm ended loose. A crossing now ends at a
+       corner of both cells where their sheets touch (no way along their crossing there)
+       that lies straight ahead within a step and a half, and its steps towards one
+       farther ahead stop a step short, then go by halves: 154 faces, 223082.360510 mm³,
+       no point wrong of 8000. Not at any corner the cells share: the band's crossing
+       left a rim 6° off its line to a corner 0.34 mm along that rim, and the cell was
+       dropped as behind it (9, 6 and 6 edges open on the second hawse bridge, the band
+       and the raw rail). Of the rows that do not close the open sharp hull went 33 to
+       29 and the roof 13, 33, 403 to 14, 25, 373; every closing volume is as it was, the
+       thread 241 faces and 4167.160982.
+       *The whole boat again* (2026-12-11, no limit on its time). The boat as built on
+       9 December (1454 faces) panicked in the trim (`Reach::new`: four cells' grids hold
+       points that are no number, 154 to 481 of 4150 each; such a cell is now taken for
+       near everywhere) and then ran through in 709 s: 15595 sheets, 10 refused, 7667
+       left out; of 10676 cells 4461 not covered whole by 130 s; the passings by 582 s
+       (3.32 M candidates: 2.29 M past the other face, 520 k not brought together, 201 k
+       far); 17314 crossings traced, 23714 pieces, 3564 kept on 10525 edges, 2606 open
+       ("a cell's edge, the piece across it dropped" 1048, "a crossing, the piece across
+       it dropped" 1012, a refusal 418, "the other cell's piece without it" 112, "a
+       crossing no other piece has" 10, "the other cell not trimmed" 5), and the fit of
+       the kept faces refused ("face 127's sheet has no B-spline").
+       `CADRS_SWEEP_KEPT=<file>` writes the kept faces as an open shell (STEP), less
+       those a reader refuses for size (2 of 3560, an edge fitted through such a point).
+       Today's boat (1388 faces) is refused at once, "the body's mesh doesn't close":
+       the conditioning's cuts leave an edge 1.7e-5 mm long on face 71 (edge 4409, at
+       [10.12868, 15.32038, 19.33937], between the cut edges 4411 and 4412), shorter than
+       the mesh's weld step of 8.3e-5, and the face's own mesh has a triangle twice
+       beside it (`CADRS_SWEEP_DEBUG` prints the edges without two triangles and the
+       faces' edges about them). Open: a cut that ends within the vertex tolerance of a
+       vertex ends at it.
        *The flat sweep first* (the person, 2026-12-11: the boat seen from the side, tumbled
        in its plane, before the solid). `sweep_profile` (`native/sweep_flat.rs`) sweeps a
        profile of lines, arcs and circles by `PlanarStep`s with no sampling of the motion:

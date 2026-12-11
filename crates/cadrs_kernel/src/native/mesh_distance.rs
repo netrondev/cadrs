@@ -108,6 +108,71 @@ impl MeshDistance {
             }
         }
         if uses.values().any(|&u| u != 2) {
+            if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                let open: Vec<_> = uses.iter().filter(|u| *u.1 != 2).collect();
+                let of = |e: &(u32, u32)| -> Vec<u32> {
+                    let mut fs: Vec<u32> = tris
+                        .iter()
+                        .zip(&face)
+                        .filter(|(t, _)| t.contains(&e.0) && t.contains(&e.1))
+                        .map(|(_, &f)| f)
+                        .collect();
+                    fs.sort_unstable();
+                    fs
+                };
+                eprintln!(
+                    "  the body's mesh within {defl:.3e}: {} of its {} edges without two triangles",
+                    open.len(),
+                    uses.len()
+                );
+                for (e, n) in open.iter().take(24) {
+                    eprintln!(
+                        "    {n} triangles on the edge from {:.5?} to {:.5?}, of faces {:?}",
+                        pts[e.0 as usize],
+                        pts[e.1 as usize],
+                        of(e)
+                    );
+                    for (t, f) in tris
+                        .iter()
+                        .zip(&face)
+                        .filter(|(t, _)| t.contains(&e.0) && t.contains(&e.1))
+                    {
+                        let third = t.iter().find(|&&i| i != e.0 && i != e.1).unwrap_or(&e.0);
+                        eprintln!("      face {f}: across it {:.6?}", pts[*third as usize]);
+                    }
+                }
+                let mut seen: Vec<u32> = open.iter().flat_map(|(e, _)| of(e)).collect();
+                seen.sort_unstable();
+                seen.dedup();
+                let near = pts[open[0].0.0 as usize];
+                for f in seen.into_iter().take(4) {
+                    let fc = &b.faces[f as usize];
+                    eprintln!(
+                        "    face {f}: {} loops of {:?} edges, {} corners of its mesh; its edges within 0.5 of the first:",
+                        fc.loops.len(),
+                        fc.loops.iter().map(Vec::len).collect::<Vec<_>>(),
+                        meshes[f as usize].positions.len(),
+                    );
+                    for (li, l) in fc.loops.iter().enumerate() {
+                        for ce in l {
+                            let e = &b.edges[ce.edge];
+                            let ends = e.v.map(|v| b.verts[v].p);
+                            if ends.iter().any(|p| (p - near).norm() < 0.5) {
+                                eprintln!(
+                                    "      loop {li} edge {} fwd {}: {:.6?} to {:.6?}, {:.3e} long in t, tol {:.1e}, degenerate {}",
+                                    ce.edge,
+                                    ce.fwd,
+                                    ends[0],
+                                    ends[1],
+                                    e.t[1] - e.t[0],
+                                    e.tol,
+                                    e.degenerate
+                                );
+                            }
+                        }
+                    }
+                }
+            }
             return None;
         }
         let mut first: Vec<u32> = vec![u32::MAX; pts.len()];

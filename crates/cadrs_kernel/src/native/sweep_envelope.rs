@@ -2696,7 +2696,48 @@ pub(crate) fn swept_exact(b: &Body, steps: &[crate::RigidStep]) -> Result<Body, 
         let (made, kept) = super::sweep_tube::jets_kept();
         eprintln!("  the motion's place asked of the sheets: {made} made, {kept} kept");
     }
-    splined(&mut solid)?;
+    let fitted = splined(&mut solid);
+    // (`CADRS_SWEEP_KEPT=<file>`: the kept faces as an open shell in a STEP file, checked or
+    // not, to look at what does not close; less those a reader refuses for their size, as
+    // two of the boat's with an edge fitted through a point that is no number.)
+    if let Ok(file) = std::env::var("CADRS_SWEEP_KEPT") {
+        let mut kept = solid.clone();
+        kept.solids.clear();
+        let far = |p: P3| !p.iter().all(|x| x.abs() <= tol::SIZE);
+        let far_edge = |e: &super::topo::Edge| match &e.curve {
+            super::curve::Curve::Nurbs(n) => n.cps.iter().any(|h| far(super::nurbs::dehom(h))),
+            c => far(c.point(e.t[0])) || far(c.point(e.t[1])),
+        };
+        let faces: Vec<usize> = (0..kept.faces.len())
+            .filter(|&f| {
+                let f = &kept.faces[f];
+                let far_surf = matches!(
+                    &f.surf,
+                    super::surface::Surface::Nurbs(n)
+                        if n.cps.iter().flatten().any(|h| far(super::nurbs::dehom(h)))
+                );
+                !far_surf
+                    && !f
+                        .loops
+                        .iter()
+                        .flatten()
+                        .any(|c| far_edge(&kept.edges[c.edge]))
+            })
+            .collect();
+        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+            eprintln!(
+                "  kept faces written to {file}: {} of {}",
+                faces.len(),
+                kept.faces.len()
+            );
+        }
+        kept.shells = vec![super::topo::Shell {
+            faces,
+            closed: false,
+        }];
+        let _ = std::fs::write(&file, super::step::write("swept", &[(&kept, "swept")], &[]));
+    }
+    fitted?;
     env.is_sweep(&solid)?;
     Ok(solid)
 }

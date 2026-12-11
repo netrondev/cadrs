@@ -82,7 +82,17 @@ impl Reach {
         let count = dims[0] * dims[1] * dims[2];
         let mut cells = vec![false; count];
         for p in cloud {
-            let i = [0, 1, 2].map(|k| ((p[k] - lo[k]) / step) as usize);
+            let at = [0, 1, 2].map(|k| (p[k] - lo[k]) / step);
+            // (A point that is no number has no cell: the boat's whole sweep panicked here.)
+            if !(0..3).all(|k| at[k] >= 0.0 && at[k] < dims[k] as f64) {
+                return Reach {
+                    lo,
+                    step,
+                    dims: [0; 3],
+                    bits: None,
+                };
+            }
+            let i = at.map(|x| x as usize);
             cells[(i[2] * dims[1] + i[1]) * dims[0] + i[0]] = true;
         }
         // Spread along each axis in turn.
@@ -680,6 +690,16 @@ impl Env<'_> {
                             last = self.deep_at(p, shallow, last);
                             last.is_some()
                         });
+                }
+                let lost = cloud
+                    .iter()
+                    .filter(|p| !p.iter().all(|x| x.is_finite()))
+                    .count();
+                if debug && lost > 0 {
+                    eprintln!(
+                        "    cell {fi}: {lost} of the {} points of its grid and outline are no number",
+                        cloud.len()
+                    );
                 }
                 (
                     flags,
@@ -1651,14 +1671,17 @@ impl Env<'_> {
                         (&own[fa], &own[g]),
                         (contact::Own::Edge(a), contact::Own::Edge(z)) if a == z
                     );
-                    let mut touch: Vec<(usize, P2, P2)> = if one_edge {
-                        vert_faces
-                            .iter()
-                            .filter_map(|(&v, at)| Some((v, corner_in(at, fa)?, corner_in(at, g)?)))
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
+                    // (And the corners at which any two cells' sheets touch: two edges'
+                    // sweeps both hold the path of the vertex the edges share and touch
+                    // where one of them ends on it, and their crossing ends there; a step
+                    // of 1 mm past that corner came down on the path 2.7 mm along, and
+                    // the crossing was sent back to its start as the nearest edge the
+                    // other sheet meets.)
+                    let mut touch: Vec<(usize, P2, P2)> = vert_faces
+                        .iter()
+                        .filter_map(|(&v, at)| Some((v, corner_in(at, fa)?, corner_in(at, g)?)))
+                        .filter(|t| one_edge || along(sf, sg, &t.1, &t.2).is_none())
+                        .collect();
                     touch.sort_by_key(|t| t.0);
                     // Each way along it to where it leaves a face.
                     let mut ways: Vec<(Vec<(P2, P2, P3)>, usize)> = Vec::new();
@@ -1705,15 +1728,36 @@ impl Env<'_> {
                             .clamp(h, 64.0 * h);
                         let mut stride = h;
                         for n in 0..4000 {
+                            // (Of two edges' sweeps only a corner straight ahead, as nearly
+                            // as a step counts for straight: the band's crossing left a
+                            // rim 6° off its line to the corner 0.34 mm along that rim.)
                             pinch = touch.iter().copied().find(|t| {
                                 let to = shell.verts[t.0].p - p;
-                                to.norm() <= 1.5 * h && to.dot(&dir) > 0.0
+                                to.norm() <= 1.5 * h
+                                    && to.dot(&dir) > 0.0
+                                    && (one_edge || to.cross(&dir).norm() <= 0.02 * to.norm())
                             });
                             if pinch.is_some() {
                                 break;
                             }
                             let mut tried = None;
-                            let mut len = if touch.is_empty() { stride } else { h };
+                            let mut len = if one_edge && !touch.is_empty() {
+                                h
+                            } else {
+                                // (Towards a corner ahead by a step short of it, then by
+                                // halves: a crossing through it aims at it ever nearer.)
+                                touch
+                                    .iter()
+                                    .map(|t| shell.verts[t.0].p - p)
+                                    .filter(|to| {
+                                        to.norm() > 0.1 * h
+                                            && to.dot(&dir) > 0.0
+                                            && to.cross(&dir).norm() <= 0.25 * to.norm()
+                                    })
+                                    .fold(stride, |len, to| {
+                                        len.min((to.norm() - h).max(0.5 * to.norm()))
+                                    })
+                            };
                             for _ in 0..12 {
                                 if len < 0.03 * h {
                                     break;
@@ -1824,8 +1868,12 @@ impl Env<'_> {
                                 }
                                 if shown == Some(fa) || shown == Some(g) {
                                     eprintln!(
-                                        "      step {n}: out {out:?} (no step on: {fell:?}) at {:.3e} from the start, step {len:.3e}, dir {dir:.3?}, came {came:.3?}, along {:.3?}",
+                                        "      step {n}: out {out:?} (no step on: {fell:?}) at {:.3e} from the start, in the cells at ({:.5} {:.5}) and ({:.5} {:.5}), step {len:.3e}, dir {dir:.3?}, came {came:.3?}, along {:.3?}",
                                         (np - p0).norm(),
+                                        nq.x,
+                                        nq.y,
+                                        ng.x,
+                                        ng.y,
                                         along(sf, sg, &qf, &qg)
                                     );
                                 }
