@@ -661,12 +661,11 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        (`sweep_flat::boat`: 20 sides, three arcs, a window and a porthole) as a plate
        10 mm thick, and `side_sharp`, its outer loop with corners for its arcs; neither
        has a sheet refused, and a run takes 0.3 to 2.3 s, so what they leave open is
-       pieces kept or dropped. 21 of 27 rows close with no point wrong of 8000 each. Not
+       pieces kept or dropped. 22 of 27 rows close with no point wrong of 8000 each. Not
        closing: the torus through the whole tumble (6 contacts won't fit, 26 edges
        open), the cup at 1° (6 open: "the other cell's piece without it" 4, "the piece
-       across it dropped" 2), the rounded box at all three (4 to 6 contacts "have curves
-       that don't close") and `side` through the whole tumble (73 open: "a cell's edge,
-       the piece across it dropped" 31, "a crossing, the piece across it dropped" 42).
+       across it dropped" 2) and the rounded box at all three (4 to 6 contacts "have
+       curves that don't close").
        *A crossing turns where it comes in across a crease* (`side` at 1°, 3 edges open
        round one sliver 6e-4 mm wide): the end position's big face and its window's wall
        meet square, and the crossing they make with the start's window sill turns a right
@@ -750,15 +749,34 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        against it (`SweptBand::against`): the points of them off the boundary, and the
        cells no kept face lies in or beside, grouped into holes, each with the cells of
        the contact set that pass through its middle. `side` through the whole tumble at
-       0.5 mm: none of 3067986 points off; 16197 of 226091 cells bare, about 2847 of
-       39735 mm², in two holes, through cells 37 and 80. Both are pieces dropped as
-       behind a crossing with none of their points covered (5.26, 3.81 and 4.78 mm
-       wide). Over both ladders such a piece wider than 0.05 mm is only in rows that do
-       not close (`side` 11.5 mm, the open sharp hull 3.81, the stern's glyph 0.31, the
-       bow support 0.112); in rows that close the widest is 0.0425. Open: what `behind`
-       may say against a piece's own points; the band's distances asked under a bound
-       (6 µs each, whole); the band told to the trim (a cell with no band cell beside
-       it bounds nothing and needs no passings: 452 of the boat's 709 s).
+       0.5 mm, 73 edges open: none of 3067986 points off; 16197 of 226091 cells bare,
+       about 2847 of 39735 mm², in two holes, through cells 37 and 80, both pieces
+       dropped as behind a crossing with none of their points covered (5.26 and 4.78 mm
+       wide); their cause is the next paragraph's, and with it no cell is bare. Over
+       both ladders such a piece wider than 0.05 mm is only in rows that do not close
+       (the open sharp hull 3.81 mm, the stern's glyph 0.31, the bow support 0.112); in
+       rows that close the widest is 0.0425. Open: those three rows read the same way;
+       the band's distances asked under a bound (6 µs each, whole); the band told to
+       the trim (see the passings below).
+       *A hole in a contact that passes its face twice* (`side` through the whole
+       tumble, 73 edges open). The plate's big faces' contact, a line, passes over the
+       window twice: from the start, where the window's edges join the outline's in one
+       boundary, and again from t 0.377 to 0.777, a boundary of its own. That one was
+       not taken for a hole: a boundary is a hole in another where its points lie
+       within the other's in the face's own (u, v) at the instants the other's contact
+       reaches there, and over the window the other's outline lies twice (within, by
+       odd and even, said no) and the instant found is the first pass's. So the window
+       was a cell of its own, the face's cell lay over it as well, and each cell they
+       cross was cut twice along one curve (20 cuts of the edge sweep's 39), its
+       piece on both sides of that curve dropped as behind it. A boundary is now a hole
+       also where it lies within the other over the face's u or v and t
+       (`Env::within_over`: an outline that does not lap over itself there, and the
+       contact followed at the point's instant from the outline's nearest point of that
+       instant comes to the point): 4 holes for 2, 188 cells for 189, 195 faces on 530
+       edges, 231687.982785 mm³, no point wrong of 8000 and no cell of the 0.5 mm band
+       bare (the band's volume 230904.590, 0.34% under). No other row of either ladder
+       changes but the bored bridge's sheets through the whole tumble, 210 for 211, its
+       71 open edges as they were; the thread 241 faces and 4167.160982.
        *The flat sweep first* (the person, 2026-12-11: the boat seen from the side, tumbled
        in its plane, before the solid). `sweep_profile` (`native/sweep_flat.rs`) sweeps a
        profile of lines, arcs and circles by `PlanarStep`s with no sampling of the motion:

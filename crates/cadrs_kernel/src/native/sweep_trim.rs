@@ -3372,10 +3372,26 @@ impl Env<'_> {
                             })
                             .sum();
                         if shown == Some(*fi) {
+                            let kind = |c: usize| match &own[c] {
+                                contact::Own::Edge(e) => format!("edge {e}'s sweep"),
+                                contact::Own::Face(face) => format!("face {face}'s contact"),
+                                contact::Own::Chord { face, .. } => {
+                                    format!("face {face}'s contact by its chord")
+                                }
+                                contact::Own::At(t) => format!("the body at {t}"),
+                                contact::Own::Solved { face, .. } => {
+                                    format!("face {face}'s contact, solved")
+                                }
+                            };
+                            let mid = a.uv_at(0.5);
+                            let world = f.surf.eval(mid.x, mid.y);
                             eprintln!(
-                                "    piece's crossing {} with cell {g}, {:.3e} long: leans {lean:.3e} out of it",
+                                "    piece's crossing {} with cell {g} ({}; this cell {}), {:.3e} long, at {:.4?}: leans {lean:.3e} out of it",
                                 a.edge,
-                                a.t[1] - a.t[0]
+                                kind(g),
+                                kind(*fi),
+                                a.t[1] - a.t[0],
+                                world
                             );
                         }
                         lean < -5.0 * tol::ANGULAR_POINT

@@ -1712,9 +1712,85 @@ impl Env<'_> {
         self.instant_from(face, uv, t)
     }
 
-    /// Which of a face's boundaries each one is a hole in: one that lies within another in
-    /// the face's parameters, at the instants that one's contact reaches there, with an odd
-    /// number of such about it.
+    /// Whether a face's points (each with its instant) lie in the contact another of the
+    /// face's boundaries, `ring`, goes about, seen over the face's u (or v) and t: within the
+    /// ring there, and on the contact followed at the point's instant from where the ring
+    /// has that instant.
+    fn within_over(
+        &self,
+        face: usize,
+        by_u: bool,
+        ring: &[(P2, f64)],
+        asked: &[(P2, f64)],
+    ) -> bool {
+        const STEPS: usize = 32;
+        let split = |q: &P2| if by_u { (q.x, q.y) } else { (q.y, q.x) };
+        let uv = |w: f64, o: f64| if by_u { P2::new(w, o) } else { P2::new(o, w) };
+        let chart: Vec<P2> = ring.iter().map(|(q, t)| P2::new(split(q).0, *t)).collect();
+        let (mut lo, mut hi) = (chart[0], chart[0]);
+        for p in &chart {
+            (lo, hi) = (lo.inf(p), hi.sup(p));
+        }
+        let others = || ring.iter().chain(asked).map(|(q, _)| split(q).1);
+        let span =
+            others().fold(f64::NEG_INFINITY, f64::max) - others().fold(f64::INFINITY, f64::min);
+        // (An outline that laps over itself: the contact is no graph over these two.)
+        if (hi - lo).amin() <= 0.0 || span <= 0.0 || Outline::of(&chart, lo, hi).is_none() {
+            return false;
+        }
+        let surf = &self.b.faces[face].surf;
+        let h = tol::DIFF_STEP * span;
+        asked.iter().all(|(q, t)| {
+            let (w, other) = split(q);
+            if !inside(&chart, P2::new(w, *t)) {
+                return false;
+            }
+            // The ring's point of this instant nearest in the chart: an end of the contact
+            // the point would lie on.
+            let from = (0..ring.len())
+                .filter_map(|k| {
+                    let (a, z) = (ring[k], ring[(k + 1) % ring.len()]);
+                    ((a.1 > *t) != (z.1 > *t)).then(|| {
+                        let s = (t - a.1) / (z.1 - a.1);
+                        let (a, z) = (split(&a.0), split(&z.0));
+                        (a.0 + (z.0 - a.0) * s, a.1 + (z.1 - a.1) * s)
+                    })
+                })
+                .min_by(|a, z| (a.0 - w).abs().total_cmp(&(z.0 - w).abs()));
+            let Some((start, mut o)) = from else {
+                return false;
+            };
+            for k in 1..=STEPS {
+                let at = start + (w - start) * k as f64 / STEPS as f64;
+                let mut found = false;
+                for _ in 0..20 {
+                    let g = self.lead(face, uv(at, o), *t);
+                    let p = surf.eval(uv(at, o).x, uv(at, o).y);
+                    if g.abs() <= tol::REL * self.speed(*t, &p).norm().max(tol::TINY) {
+                        found = true;
+                        break;
+                    }
+                    let dg = (self.lead(face, uv(at, o + h), *t)
+                        - self.lead(face, uv(at, o - h), *t))
+                        / (2.0 * h);
+                    let step = -g / dg;
+                    if !step.is_finite() {
+                        break;
+                    }
+                    o += step;
+                }
+                if !found {
+                    return false;
+                }
+            }
+            (o - other).abs() <= tol::DIFF_STEP * span
+        })
+    }
+
+    /// Which of a face's boundaries each one is a hole in: one that lies within another's
+    /// contact, with an odd number of such about it. Within: in the face's parameters, at
+    /// the instants that one's contact reaches there; or, of a contact that passes a place
+    /// of the face twice, over one of the face's parameters and t ([`Env::within_over`]).
     fn holes_among(&self, face: usize, runs: &[Vec<FaceRun>]) -> Vec<Option<usize>> {
         let rings: Vec<Vec<(P2, f64)>> = runs
             .iter()
@@ -1740,13 +1816,16 @@ impl Env<'_> {
                 (lo, hi) = (lo.inf(p), hi.sup(p));
             }
             let every = (rings[h].len() / 8).max(1);
+            let asked: Vec<(P2, f64)> = rings[h].iter().step_by(every).copied().collect();
             h != o
-                && rings[h].iter().step_by(every).all(|&(q, t)| {
+                && (asked.iter().all(|&(q, t)| {
                     inside(&flat[o], q)
                         && self
                             .instant_over(face, &rings[o], hi - lo, q)
                             .is_some_and(|at| (at - t).abs() <= tol::DIFF_STEP)
-                })
+                }) || [true, false]
+                    .iter()
+                    .any(|&by_u| self.within_over(face, by_u, &rings[o], &asked)))
         };
         let about: Vec<Vec<usize>> = (0..runs.len())
             .map(|h| (0..runs.len()).filter(|&o| within(h, o)).collect())
