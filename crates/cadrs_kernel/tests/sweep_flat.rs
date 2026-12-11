@@ -55,7 +55,7 @@ fn profile(outer: Loop, holes: Vec<Loop>) -> Profile {
 
 /// The bench's boat from the side: hull with a round bow, deck, wheelhouse with an arched
 /// window and an overhanging roof, chimney, a porthole.
-fn boat() -> Profile {
+pub fn boat() -> Profile {
     let (sin, cos) = (-24f64).to_radians().sin_cos();
     let bow = (36.0 + 26.0 * cos, 26.0 + 26.0 * sin);
     let outer = Loop {

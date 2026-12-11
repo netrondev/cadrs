@@ -656,11 +656,27 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        solid at n points of its box and n of the body's against where the body goes
        (`sweep_ladder::witnessed`: a point is in the sweep when the body holds it at some
        instant, walked a tenth of a millimetre of the point's way at a time; the meshed
-       box fails it at 147 of 10000 points, the exact one at none). 16 of 21 rows close
-       with no point wrong of 4000 each. Not closing: the torus through the whole tumble
-       (6 contacts won't fit, 26 edges open), the cup at 1° (6 open: "the other cell's
-       piece without it" 4, "the piece across it dropped" 2), the rounded box at all
-       three (4 to 6 contacts "have curves that don't close").
+       box fails it at 147 of 10000 points, the exact one at none). Two more stand
+       between them and the boat: `side`, the boat's outline seen from the side
+       (`sweep_flat::boat`: 20 sides, three arcs, a window and a porthole) as a plate
+       10 mm thick, and `side_sharp`, its outer loop with corners for its arcs; neither
+       has a sheet refused, and a run takes 0.3 to 2.3 s, so what they leave open is
+       pieces kept or dropped. 19 of 27 rows close with no point wrong of 8000 each. Not
+       closing: the torus through the whole tumble (6 contacts won't fit, 26 edges
+       open), the cup at 1° (6 open: "the other cell's piece without it" 4, "the piece
+       across it dropped" 2), the rounded box at all three (4 to 6 contacts "have curves
+       that don't close"), `side_sharp` through the whole tumble (8 open), `side` at 5°
+       (5 open) and through the whole tumble (73 open: "a cell's edge, the piece across
+       it dropped" 31, "a crossing, the piece across it dropped" 42).
+       *A crossing turns where it comes in across a crease* (`side` at 1°, 3 edges open
+       round one sliver 6e-4 mm wide): the end position's big face and its window's wall
+       meet square, and the crossing they make with the start's window sill turns a right
+       angle at their edge. The way on was taken by the way it came (their dot product
+       there is nothing, so by chance); it ran out of the wall's cell, the allowance
+       beside the edge a crossing comes in by passed the 1.9e-3 mm to the sill's own edge
+       for a crossing, and the triangle it cut from the sill was dropped as behind the
+       wall. The way on is now the one into the cell entered (`onward`): 86 faces,
+       13324.626372 mm³, no point wrong of 8000; no other row of either ladder changes.
        *The flat sweep first* (the person, 2026-12-11: the boat seen from the side, tumbled
        in its plane, before the solid). `sweep_profile` (`native/sweep_flat.rs`) sweeps a
        profile of lines, arcs and circles by `PlanarStep`s with no sampling of the motion:

@@ -6,11 +6,21 @@ use cadrs_kernel::*;
 use nalgebra::{Point3, Vector3};
 
 /// The shapes [`shape`] knows, simplest first.
-pub const SHAPES: [&str; 7] = [
-    "box", "cylinder", "ell", "torus", "washer", "cup", "rounded",
+pub const SHAPES: [&str; 9] = [
+    "box",
+    "cylinder",
+    "ell",
+    "torus",
+    "washer",
+    "cup",
+    "rounded",
+    "side_sharp",
+    "side",
 ];
 
-/// A shape by its name, about 20 mm long, near the origin.
+/// A shape by its name: about 20 mm long, near the origin; `side` the boat's outline seen from
+/// the side ([`crate::sweep_flat::boat`]) as a plate 10 mm thick, `side_sharp` its outer loop
+/// with corners for its arcs.
 fn body(k: &mut NativeKernel, name: &str) -> BodyId {
     let on = |z: f64, outline: Loop| Profile::of(Plane::xy(z), vec![outline]);
     let block = |k: &mut NativeKernel, z: f64, outline: Loop, depth: f64| {
@@ -69,6 +79,21 @@ fn body(k: &mut NativeKernel, name: &str) -> BodyId {
             let sharp = block(k, 0.0, slab, 8.0);
             let edges: Vec<EdgeId> = k.edges(sharp).unwrap().iter().map(|e| e.id).collect();
             k.fillet(sharp, &edges, 2.0).unwrap().first().unwrap()
+        }
+        "side" | "side_sharp" => {
+            let mut outline = crate::sweep_flat::boat();
+            outline.plane.origin.y = 5.0;
+            if name == "side_sharp" {
+                let region = &mut outline.regions[0];
+                region.holes.clear();
+                // (A line across each arc's ends, the fillet's a corner.)
+                let ends: Vec<_> = region.outer.curves.iter().map(Curve2::start).collect();
+                region.outer = Loop::polygon(&ends.iter().map(|q| [q.x, q.y]).collect::<Vec<_>>());
+            }
+            k.extrude(&outline, Extent::Blind(10.0))
+                .unwrap()
+                .first()
+                .unwrap()
         }
         other => panic!("no shape {other}: one of {SHAPES:?}"),
     }

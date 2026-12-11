@@ -16,7 +16,7 @@ set -u
 cd "$(dirname "$0")/.."
 
 PARTS="keel_glyph wall_glyph stern_glyph bridge0 bridge1 bridge_bore well_half stern_limit hull_sharp hull open_sharp open bow_support band rail_raw roof"
-SHAPES="box cylinder ell torus washer cup rounded"
+SHAPES="box cylinder ell torus washer cup rounded side_sharp side"
 untils="0.002778,0.013889,1.0"
 limit=120
 binary=""

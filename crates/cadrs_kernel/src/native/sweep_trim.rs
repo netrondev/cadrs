@@ -1671,21 +1671,25 @@ impl Env<'_> {
                         let (mut qf, mut qg, mut p) = (qf0, qg0, p0);
                         // (Where the faces touch at the start, a crossing that came
                         // here across an edge goes on the way it came.)
+                        // Across a crease the crossing turns, by a right angle at a square
+                        // one, and the way on is the one into this cell: by the way it came
+                        // the side was chance, and beside the edge it came in by the 2e-3 mm
+                        // it ran out of the cell passed for a crossing (the plate's sliver).
+                        let onward = |t: &V3, d: &V3| {
+                            let into = |sign: f64| {
+                                step_of(sf, &qf0, t).is_some_and(|df| {
+                                    within(&polys[fa], &(qf0 + df * (sign * 0.1 * h)))
+                                })
+                            };
+                            match (into(1.0), into(-1.0)) {
+                                (true, false) if t.dot(d).abs() < 0.5 => 1.0,
+                                (false, true) if t.dot(d).abs() < 0.5 => -1.0,
+                                _ if t.dot(d) < 0.0 => -1.0,
+                                _ => 1.0,
+                            }
+                        };
                         let mut dir = match (along(sf, sg, &qf, &qg), came) {
-                            (Some(t), Some(d)) if way > 0.0 => {
-                                if t.dot(&d) < 0.0 {
-                                    -t
-                                } else {
-                                    t
-                                }
-                            }
-                            (Some(t), Some(d)) => {
-                                if t.dot(&d) < 0.0 {
-                                    t
-                                } else {
-                                    -t
-                                }
-                            }
+                            (Some(t), Some(d)) => t * (onward(&t, &d) * way),
                             (Some(t), None) => t * way,
                             (None, Some(d)) if way > 0.0 && !crossing => d,
                             _ => continue,
@@ -3343,11 +3347,25 @@ impl Env<'_> {
                             keep[k]
                         )
                     };
+                    let ends = {
+                        let c = &out.edges[*e];
+                        c.t.map(|t| c.curve.point(t))
+                    };
                     eprintln!(
-                        "    open edge {e} ({}, of the shell's {:?} with cells {:?}): {}",
+                        "    open edge {e} ({}, of the shell's {:?} with cells {:?}; cuts cells {:?}, laid on {:?}; from [{:.4}, {:.4}, {:.4}] to [{:.4}, {:.4}, {:.4}]): {}",
                         if cut { "a crossing" } else { "a cell's edge" },
                         of_shell.get(e),
                         of_shell.get(e).and_then(|se| shell_faces.get(se)),
+                        (0..nf)
+                            .filter(|&g| cuts_on[g].iter().any(|c| c.0 == *e))
+                            .collect::<Vec<_>>(),
+                        laid_on.get(e).map(|l| l.0),
+                        ends[0].x,
+                        ends[0].y,
+                        ends[0].z,
+                        ends[1].x,
+                        ends[1].y,
+                        ends[1].z,
                         ks.iter().map(|&k| say(k)).collect::<Vec<_>>().join("; ")
                     );
                 }
