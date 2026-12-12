@@ -236,11 +236,14 @@ impl Env<'_> {
         self.bent_over(edge, tol::ANGULAR_POINT) && !self.shut(edge)
     }
 
-    /// Whether the body is hollow along the edge by so little that the fold of the sweep about
-    /// it is nowhere deeper than the slack. The edge's own sweep is then the fold's middle
-    /// layer, back over both faces' contacts, and the three are one sheet as near as the body
-    /// is told: the edge is taken as smooth, the two contacts with one curve between them
-    /// (`lean/Sweep/Fold.lean`, `closed_merge`, `hausdorffDist_fold_le`).
+    /// Whether the body is bent along the edge by so little that the sheets about it are
+    /// nowhere farther apart than the slack. Bent in, the edge's own sweep is a fold's middle
+    /// layer, back over both faces' contacts; bent out, a strip between them that either
+    /// contact carried on past its edge lies over (a boat's was 7e-6 mm across and 150 long:
+    /// no crossing with it could be told, and it was kept or dropped whole). The edge is
+    /// taken as smooth, the two contacts with one curve between them
+    /// (`lean/Sweep/Fold.lean`, `closed_merge`, `hausdorffDist_fold_le`,
+    /// `hausdorffDist_strip_le`).
     pub(super) fn shut(&self, edge: usize) -> bool {
         // (Not in parallel: asked first within a parallel loop, this thread would take up
         // another of that loop's tasks while it waits, which asks this and waits on itself.)
@@ -249,14 +252,13 @@ impl Env<'_> {
                 .map(|e| {
                     self.bent_over(e, tol::ANGULAR_POINT)
                         && !self.bent_over(e, tol::TANGENT)
-                        && self.hollow(e)
                         && self.fold_depth(e) <= self.slack
                 })
                 .collect()
         })[edge]
     }
 
-    /// How deep the sweep folds about a hollow edge, at most. At the edge's point at s a
+    /// How far apart the sheets about an edge lie, at most. At the edge's point at s a
     /// face's height over it goes from the instant that face touches it as half its lead's
     /// slope by the square of the time; the edge's sweep is between the two faces' instants,
     /// so no deeper under either than that time's (`lean/Sweep/Fold.lean`, `height_le`).
