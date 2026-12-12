@@ -3167,7 +3167,7 @@ impl NurbsSurface {
         use std::sync::atomic::{AtomicBool, Ordering};
         /// The weight of the smoothness that carries the surface past its face, against a
         /// sample's.
-        const CARRY: f64 = 1e-12;
+        const CARRY: f64 = tol::REL_FINE;
         /// How often a part of a patch on the outline is halved to tell what of it is the face's.
         const FINE: usize = 3;
         let (du, dv) = (self.du, self.dv);
@@ -3269,268 +3269,293 @@ impl NurbsSurface {
             k.extend(std::iter::repeat_n(b[b.len() - 1], p + 1));
             k
         };
-        let (mut cu, mut cv) = (vec![bu[0], bu[bu.len() - 1]], vec![bv[0], bv[bv.len() - 1]]);
-        loop {
-            let (k, l) = (clamped(du, &bu, &cu), clamped(dv, &bv, &cv));
-            let (a, b) = (k.len() - du - 1, l.len() - dv - 1);
-            if a * b >= most {
-                return None;
-            }
-            let new = {
-                // Sampled over the face at twice as many Chebyshev points of each new span as
-                // its polynomials have coefficients, and along the outline.
-                let grid = |p: usize, cut: &[f64]| -> Vec<f64> {
-                    let at = chebyshev(2 * (p + 1));
-                    cut.windows(2)
-                        .flat_map(|w| {
-                            let (s, e) = (w[0], w[1]);
-                            at.iter().map(|x| s + (e - s) * x).collect::<Vec<_>>()
-                        })
-                        .collect()
-                };
-                let sited = |p: usize, from: &[f64], to: &[f64], u: f64| {
-                    (basis(p, from, u), basis(p, to, u))
-                };
-                let us = grid(du, &cu);
-                let vs = grid(dv, &cv);
-                let gu: Vec<_> = us.iter().map(|&u| sited(du, ku, &k, u)).collect();
-                let gv: Vec<_> = vs.iter().map(|&v| sited(dv, kv, &l, v)).collect();
-                // The normal equations, lower half, banded: the direction of fewer points runs
-                // within a row, for the narrowest band. Row r's columns r - band to r.
-                let (band, size) = if a >= b {
-                    (du.max(3) * b + dv.max(3), a * b)
-                } else {
-                    (dv.max(3) * a + du.max(3), a * b)
-                };
-                let nth = |i: usize, j: usize| if a >= b { i * b + j } else { j * a + i };
-                let wide = band + 1;
-                let mut g = vec![0.0; size * wide];
-                let mut rhs = vec![V3::zeros(); size];
-                type At = ((usize, Vec<f64>), (usize, Vec<f64>));
-                let mut add = |fu: &At, fv: &At| {
-                    let want = value(&net, m, &fu.0, &fv.0);
-                    let (fu, fv) = (&fu.1, &fv.1);
-                    for (x, p) in fu.1.iter().enumerate() {
-                        for (y, q) in fv.1.iter().enumerate() {
-                            let (r, w) = (nth(fu.0 + x, fv.0 + y), p * q);
-                            rhs[r] += want * w;
-                            let row = &mut g[r * wide..(r + 1) * wide];
-                            for (x2, p2) in fu.1.iter().enumerate() {
-                                for (y2, q2) in fv.1.iter().enumerate() {
-                                    let c = nth(fu.0 + x2, fv.0 + y2);
-                                    if c <= r {
-                                        row[c + band - r] += w * p2 * q2;
+        // Each degree no higher than its own, the fewest points first: a flat or gently bent
+        // face is a patch of a low one.
+        let of = |d: usize| (1..=3).chain([d]).filter(move |p| *p <= d);
+        let mut degrees: Vec<(usize, usize)> =
+            of(du).flat_map(|p| of(dv).map(move |q| (p, q))).collect();
+        degrees.sort_by_key(|(p, q)| ((p + 1) * (q + 1), *p));
+        degrees.dedup();
+        let (mut most, mut best) = (most, None);
+        'degrees: for (pu, pv) in degrees {
+            let (mut cu, mut cv) = (vec![bu[0], bu[bu.len() - 1]], vec![bv[0], bv[bv.len() - 1]]);
+            loop {
+                let (k, l) = (clamped(pu, &bu, &cu), clamped(pv, &bv, &cv));
+                let (a, b) = (k.len() - pu - 1, l.len() - pv - 1);
+                if a * b >= most {
+                    continue 'degrees;
+                }
+                let new = {
+                    // Sampled over the face at twice as many Chebyshev points of each new span as
+                    // its polynomials have coefficients, and along the outline.
+                    let grid = |p: usize, cut: &[f64]| -> Vec<f64> {
+                        let at = chebyshev(2 * (p + 1));
+                        cut.windows(2)
+                            .flat_map(|w| {
+                                let (s, e) = (w[0], w[1]);
+                                at.iter().map(|x| s + (e - s) * x).collect::<Vec<_>>()
+                            })
+                            .collect()
+                    };
+                    let sited = |p: (usize, usize), from: &[f64], to: &[f64], u: f64| {
+                        (basis(p.0, from, u), basis(p.1, to, u))
+                    };
+                    let us = grid(du, &cu);
+                    let vs = grid(dv, &cv);
+                    let gu: Vec<_> = us.iter().map(|&u| sited((du, pu), ku, &k, u)).collect();
+                    let gv: Vec<_> = vs.iter().map(|&v| sited((dv, pv), kv, &l, v)).collect();
+                    // The normal equations, lower half, banded: the direction of fewer points runs
+                    // within a row, for the narrowest band. Row r's columns r - band to r.
+                    let (band, size) = if a >= b {
+                        (pu.max(3) * b + pv.max(3), a * b)
+                    } else {
+                        (pv.max(3) * a + pu.max(3), a * b)
+                    };
+                    let nth = |i: usize, j: usize| if a >= b { i * b + j } else { j * a + i };
+                    let wide = band + 1;
+                    let mut g = vec![0.0; size * wide];
+                    let mut rhs = vec![V3::zeros(); size];
+                    type At = ((usize, Vec<f64>), (usize, Vec<f64>));
+                    let mut add = |fu: &At, fv: &At| {
+                        let want = value(&net, m, &fu.0, &fv.0);
+                        let (fu, fv) = (&fu.1, &fv.1);
+                        for (x, p) in fu.1.iter().enumerate() {
+                            for (y, q) in fv.1.iter().enumerate() {
+                                let (r, w) = (nth(fu.0 + x, fv.0 + y), p * q);
+                                rhs[r] += want * w;
+                                let row = &mut g[r * wide..(r + 1) * wide];
+                                for (x2, p2) in fu.1.iter().enumerate() {
+                                    for (y2, q2) in fv.1.iter().enumerate() {
+                                        let c = nth(fu.0 + x2, fv.0 + y2);
+                                        if c <= r {
+                                            row[c + band - r] += w * p2 * q2;
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                };
-                for (v, fv) in vs.iter().zip(&gv) {
-                    let on = face.along(*v);
-                    for (u, fu) in us.iter().zip(&gu) {
-                        if on.iter().any(|(s, e)| (s..=e).contains(&u)) {
-                            add(fu, fv);
-                        }
-                    }
-                }
-                for q in loops.iter().flatten() {
-                    let (u, v) = (
-                        q.x.clamp(bu[0], bu[bu.len() - 1]),
-                        q.y.clamp(bv[0], bv[bv.len() - 1]),
-                    );
-                    add(&sited(du, ku, &k, u), &sited(dv, kv, &l, v));
-                }
-                // Each row's and column's third differences, next to nothing on the face and
-                // all there is past it.
-                let third = [-1.0, 3.0, -3.0, 1.0];
-                let mut smooth = |at: [usize; 4]| {
-                    for x in 0..4 {
-                        for y in 0..=x {
-                            let (r, c) = (at[x], at[y]);
-                            g[r * wide + c + band - r] += CARRY * third[x] * third[y];
-                        }
-                    }
-                };
-                for i in 0..a {
-                    for j in 0..b {
-                        if i + 3 < a {
-                            smooth(std::array::from_fn(|k| nth(i + k, j)));
-                        }
-                        if j + 3 < b {
-                            smooth(std::array::from_fn(|k| nth(i, j + k)));
-                        }
-                    }
-                }
-                // Cholesky.
-                for r in 0..size {
-                    let from = r.saturating_sub(band);
-                    let (done, row) = g.split_at_mut(r * wide);
-                    let row = &mut row[..wide];
-                    for c in from..r {
-                        let first = from.max(c.saturating_sub(band));
-                        let other = &done[c * wide..(c + 1) * wide];
-                        let x = dot(
-                            &row[first + band - r..c + band - r],
-                            &other[first + band - c..band],
-                        );
-                        row[c + band - r] = (row[c + band - r] - x) / other[band];
-                    }
-                    let left = row[band] - dot(&row[..band], &row[..band]);
-                    if !(left > 0.0) {
-                        return None;
-                    }
-                    row[band] = left.sqrt();
-                }
-                for r in 0..size {
-                    let row = &g[r * wide..(r + 1) * wide];
-                    let mut q = rhs[r];
-                    for c in r.saturating_sub(band)..r {
-                        q -= rhs[c] * row[c + band - r];
-                    }
-                    rhs[r] = q / row[band];
-                }
-                for r in (0..size).rev() {
-                    let row = &g[r * wide..(r + 1) * wide];
-                    let q = rhs[r] / row[band];
-                    rhs[r] = q;
-                    for c in r.saturating_sub(band)..r {
-                        rhs[c] -= q * row[c + band - r];
-                    }
-                }
-                (0..a)
-                    .flat_map(|i| (0..b).map(move |j| (i, j)))
-                    .map(|(i, j)| rhs[nth(i, j)])
-                    .collect::<Vec<V3>>()
-            };
-            // Where it is too far off, and which way that changes there.
-            let (nu, nv) = (nodes(du, &bu), nodes(dv, &bv));
-            let gu: Vec<_> = nu.iter().map(|&u| basis(du, &k, u)).collect();
-            let gv: Vec<_> = nv.iter().map(|&v| basis(dv, &l, v)).collect();
-            let flags =
-                |n: usize| -> Vec<AtomicBool> { (1..n).map(|_| AtomicBool::new(false)).collect() };
-            let (split_u, split_v) = (flags(cu.len()), flags(cv.len()));
-            let set = |f: &AtomicBool| f.load(Ordering::Relaxed);
-            patches.par_iter().for_each(|(i, j, was)| {
-                let off: Vec<V3> = (0..=du)
-                    .flat_map(|x| (0..=dv).map(move |y| (x, y)))
-                    .zip(was)
-                    .map(|((x, y), p)| {
-                        value(&new, b, &gu[i * (du + 1) + x], &gv[j * (dv + 1) + y]) - p
-                    })
-                    .collect();
-                let coefficients = |p: usize, q: usize| -> Vec<V3> {
-                    let mut half = vec![V3::zeros(); (du + 1) * (dv + 1)];
-                    for (x, row) in rows_u[p].iter().enumerate() {
-                        for (s, w) in row.iter().enumerate() {
-                            for y in 0..=dv {
-                                half[x * (dv + 1) + y] += off[s * (dv + 1) + y] * *w;
-                            }
-                        }
-                    }
-                    let mut out = Vec::with_capacity(half.len());
-                    for x in 0..=du {
-                        for row in &rows_v[q] {
-                            out.push((0..=dv).map(|s| half[x * (dv + 1) + s] * row[s]).sum());
-                        }
-                    }
-                    out
-                };
-                let within = |c: &[V3]| c.iter().all(|c| c.norm() <= tol);
-                if within(&coefficients(0, 0)) {
-                    return;
-                }
-                // (Off at a point of it on the face: far, as it lies.)
-                let s = cu.partition_point(|x| *x <= bu[*i]) - 1;
-                let t = cv.partition_point(|x| *x <= bv[*j]) - 1;
-                if set(&split_u[s]) && set(&split_v[t]) {
-                    return;
-                }
-                // Its parts that the face meets, halved both ways until each is near enough or
-                // is clear of the face.
-                let mut parts = Vec::new();
-                for p in 0..4 {
-                    for q in 0..4 {
-                        let at = |p: usize, q: usize| {
-                            P2::new(
-                                bu[*i] + 0.25 * (bu[i + 1] - bu[*i]) * p as f64,
-                                bv[*j] + 0.25 * (bv[j + 1] - bv[*j]) * q as f64,
-                            )
-                        };
-                        parts.push((at(p, q), at(p + 1, q + 1), coefficients(p + 1, q + 1), 0));
-                    }
-                }
-                while let Some((lo, hi, c, deep)) = parts.pop() {
-                    if within(&c) || !face.meets(lo, hi) {
-                        continue;
-                    }
-                    // (A corner's coefficient is the surface's own point: one on the face that is
-                    // off settles it, and no halving would help.)
-                    let corner = |x: usize, y: usize| {
-                        let q = P2::new(
-                            if x == 0 { lo.x } else { hi.x },
-                            if y == 0 { lo.y } else { hi.y },
-                        );
-                        c[x * du * (dv + 1) + y * dv].norm() > tol && face.holds(q)
                     };
-                    let off = corner(0, 0) || corner(0, 1) || corner(1, 0) || corner(1, 1);
-                    if deep < FINE && !off {
-                        let mid = lo + (hi - lo) * 0.5;
-                        let [below, above] = halves_of(&c, du, dv, true);
-                        for (c, u0, u1) in [(below, lo.x, mid.x), (above, mid.x, hi.x)] {
-                            let [left, right] = halves_of(&c, du, dv, false);
-                            parts.push((P2::new(u0, lo.y), P2::new(u1, mid.y), left, deep + 1));
-                            parts.push((P2::new(u0, mid.y), P2::new(u1, hi.y), right, deep + 1));
-                        }
-                        continue;
-                    }
-                    let (mut along_u, mut along_v) = (0.0, 0.0);
-                    for x in 0..=du {
-                        for y in 0..=dv {
-                            let here = c[x * (dv + 1) + y];
-                            if x > 0 {
-                                along_u += (here - c[(x - 1) * (dv + 1) + y]).norm_squared();
-                            }
-                            if y > 0 {
-                                along_v += (here - c[x * (dv + 1) + y - 1]).norm_squared();
+                    for (v, fv) in vs.iter().zip(&gv) {
+                        let on = face.along(*v);
+                        for (u, fu) in us.iter().zip(&gu) {
+                            if on.iter().any(|(s, e)| (s..=e).contains(&u)) {
+                                add(fu, fv);
                             }
                         }
                     }
-                    // (Over a part of a patch, so by how long the new spans are.)
-                    let s = cu.partition_point(|x| *x <= lo.x).min(cu.len() - 1) - 1;
-                    let t = cv.partition_point(|x| *x <= lo.y).min(cv.len() - 1) - 1;
-                    along_u *= ((cu[s + 1] - cu[s]) / (hi.x - lo.x)).powi(2);
-                    along_v *= ((cv[t + 1] - cv[t]) / (hi.y - lo.y)).powi(2);
-                    if along_u >= 0.25 * along_v {
-                        split_u[s].store(true, Ordering::Relaxed);
+                    for q in loops.iter().flatten() {
+                        let (u, v) = (
+                            q.x.clamp(bu[0], bu[bu.len() - 1]),
+                            q.y.clamp(bv[0], bv[bv.len() - 1]),
+                        );
+                        add(&sited((du, pu), ku, &k, u), &sited((dv, pv), kv, &l, v));
                     }
-                    if along_v >= 0.25 * along_u {
-                        split_v[t].store(true, Ordering::Relaxed);
+                    // Each row's and column's third differences, next to nothing on the face and
+                    // all there is past it.
+                    let third = [-1.0, 3.0, -3.0, 1.0];
+                    let mut smooth = |at: [usize; 4]| {
+                        for x in 0..4 {
+                            for y in 0..=x {
+                                let (r, c) = (at[x], at[y]);
+                                g[r * wide + c + band - r] += CARRY * third[x] * third[y];
+                            }
+                        }
+                    };
+                    for i in 0..a {
+                        for j in 0..b {
+                            if i + 3 < a {
+                                smooth(std::array::from_fn(|k| nth(i + k, j)));
+                            }
+                            if j + 3 < b {
+                                smooth(std::array::from_fn(|k| nth(i, j + k)));
+                            }
+                        }
                     }
-                }
-            });
-            let split_u: Vec<bool> = split_u.iter().map(set).collect();
-            let split_v: Vec<bool> = split_v.iter().map(set).collect();
-            if !split_u.iter().chain(&split_v).any(|s| *s) {
-                return Some(NurbsSurface {
-                    du,
-                    dv,
-                    ku: k,
-                    kv: l,
-                    cps: new
-                        .chunks(b)
-                        .map(|r| r.iter().map(|q| hom(&P3::from(*q), 1.0)).collect())
-                        .collect(),
-                    screw: None,
+                    // Cholesky.
+                    for r in 0..size {
+                        let from = r.saturating_sub(band);
+                        let (done, row) = g.split_at_mut(r * wide);
+                        let row = &mut row[..wide];
+                        for c in from..r {
+                            let first = from.max(c.saturating_sub(band));
+                            let other = &done[c * wide..(c + 1) * wide];
+                            let x = dot(
+                                &row[first + band - r..c + band - r],
+                                &other[first + band - c..band],
+                            );
+                            row[c + band - r] = (row[c + band - r] - x) / other[band];
+                        }
+                        let left = row[band] - dot(&row[..band], &row[..band]);
+                        if !(left > 0.0) {
+                            continue 'degrees;
+                        }
+                        row[band] = left.sqrt();
+                    }
+                    for r in 0..size {
+                        let row = &g[r * wide..(r + 1) * wide];
+                        let mut q = rhs[r];
+                        for c in r.saturating_sub(band)..r {
+                            q -= rhs[c] * row[c + band - r];
+                        }
+                        rhs[r] = q / row[band];
+                    }
+                    for r in (0..size).rev() {
+                        let row = &g[r * wide..(r + 1) * wide];
+                        let q = rhs[r] / row[band];
+                        rhs[r] = q;
+                        for c in r.saturating_sub(band)..r {
+                            rhs[c] -= q * row[c + band - r];
+                        }
+                    }
+                    (0..a)
+                        .flat_map(|i| (0..b).map(move |j| (i, j)))
+                        .map(|(i, j)| rhs[nth(i, j)])
+                        .collect::<Vec<V3>>()
+                };
+                // Where it is too far off, and which way that changes there.
+                let (nu, nv) = (nodes(du, &bu), nodes(dv, &bv));
+                let gu: Vec<_> = nu.iter().map(|&u| basis(pu, &k, u)).collect();
+                let gv: Vec<_> = nv.iter().map(|&v| basis(pv, &l, v)).collect();
+                let flags = |n: usize| -> Vec<AtomicBool> {
+                    (1..n).map(|_| AtomicBool::new(false)).collect()
+                };
+                let (split_u, split_v) = (flags(cu.len()), flags(cv.len()));
+                let set = |f: &AtomicBool| f.load(Ordering::Relaxed);
+                patches.par_iter().for_each(|(i, j, was)| {
+                    let off: Vec<V3> = (0..=du)
+                        .flat_map(|x| (0..=dv).map(move |y| (x, y)))
+                        .zip(was)
+                        .map(|((x, y), p)| {
+                            value(&new, b, &gu[i * (du + 1) + x], &gv[j * (dv + 1) + y]) - p
+                        })
+                        .collect();
+                    let coefficients = |p: usize, q: usize| -> Vec<V3> {
+                        let mut half = vec![V3::zeros(); (du + 1) * (dv + 1)];
+                        for (x, row) in rows_u[p].iter().enumerate() {
+                            for (s, w) in row.iter().enumerate() {
+                                for y in 0..=dv {
+                                    half[x * (dv + 1) + y] += off[s * (dv + 1) + y] * *w;
+                                }
+                            }
+                        }
+                        let mut out = Vec::with_capacity(half.len());
+                        for x in 0..=du {
+                            for row in &rows_v[q] {
+                                out.push((0..=dv).map(|s| half[x * (dv + 1) + s] * row[s]).sum());
+                            }
+                        }
+                        out
+                    };
+                    let within = |c: &[V3]| c.iter().all(|c| c.norm() <= tol);
+                    if within(&coefficients(0, 0)) {
+                        return;
+                    }
+                    // (Off at a point of it on the face: far, as it lies.)
+                    let s = cu.partition_point(|x| *x <= bu[*i]) - 1;
+                    let t = cv.partition_point(|x| *x <= bv[*j]) - 1;
+                    if set(&split_u[s]) && set(&split_v[t]) {
+                        return;
+                    }
+                    // Its parts that the face meets, halved both ways until each is near enough or
+                    // is clear of the face.
+                    let mut parts = Vec::new();
+                    for p in 0..4 {
+                        for q in 0..4 {
+                            let at = |p: usize, q: usize| {
+                                P2::new(
+                                    bu[*i] + 0.25 * (bu[i + 1] - bu[*i]) * p as f64,
+                                    bv[*j] + 0.25 * (bv[j + 1] - bv[*j]) * q as f64,
+                                )
+                            };
+                            parts.push((at(p, q), at(p + 1, q + 1), coefficients(p + 1, q + 1), 0));
+                        }
+                    }
+                    while let Some((lo, hi, c, deep)) = parts.pop() {
+                        if within(&c) || !face.meets(lo, hi) {
+                            continue;
+                        }
+                        // (A corner's coefficient is the surface's own point: one on the face that is
+                        // off settles it, and no halving would help.)
+                        let corner = |x: usize, y: usize| {
+                            let q = P2::new(
+                                if x == 0 { lo.x } else { hi.x },
+                                if y == 0 { lo.y } else { hi.y },
+                            );
+                            c[x * du * (dv + 1) + y * dv].norm() > tol && face.holds(q)
+                        };
+                        let off = corner(0, 0) || corner(0, 1) || corner(1, 0) || corner(1, 1);
+                        if deep < FINE && !off {
+                            let mid = lo + (hi - lo) * 0.5;
+                            let [below, above] = halves_of(&c, du, dv, true);
+                            for (c, u0, u1) in [(below, lo.x, mid.x), (above, mid.x, hi.x)] {
+                                let [left, right] = halves_of(&c, du, dv, false);
+                                parts.push((P2::new(u0, lo.y), P2::new(u1, mid.y), left, deep + 1));
+                                parts.push((
+                                    P2::new(u0, mid.y),
+                                    P2::new(u1, hi.y),
+                                    right,
+                                    deep + 1,
+                                ));
+                            }
+                            continue;
+                        }
+                        let (mut along_u, mut along_v) = (0.0, 0.0);
+                        for x in 0..=du {
+                            for y in 0..=dv {
+                                let here = c[x * (dv + 1) + y];
+                                if x > 0 {
+                                    along_u += (here - c[(x - 1) * (dv + 1) + y]).norm_squared();
+                                }
+                                if y > 0 {
+                                    along_v += (here - c[x * (dv + 1) + y - 1]).norm_squared();
+                                }
+                            }
+                        }
+                        // (Over a part of a patch, so by how long the new spans are.)
+                        let s = cu.partition_point(|x| *x <= lo.x).min(cu.len() - 1) - 1;
+                        let t = cv.partition_point(|x| *x <= lo.y).min(cv.len() - 1) - 1;
+                        along_u *= ((cu[s + 1] - cu[s]) / (hi.x - lo.x)).powi(2);
+                        along_v *= ((cv[t + 1] - cv[t]) / (hi.y - lo.y)).powi(2);
+                        if along_u >= 0.25 * along_v {
+                            split_u[s].store(true, Ordering::Relaxed);
+                        }
+                        if along_v >= 0.25 * along_u {
+                            split_v[t].store(true, Ordering::Relaxed);
+                        }
+                    }
                 });
-            }
-            let was = (bu.len(), bv.len());
-            cu = halved(&mut bu, &cu, &split_u);
-            cv = halved(&mut bv, &cv, &split_v);
-            if was != (bu.len(), bv.len()) {
-                patches = patches_of(&bu, &bv);
+                let split_u: Vec<bool> = split_u.iter().map(set).collect();
+                let split_v: Vec<bool> = split_v.iter().map(set).collect();
+                if !split_u.iter().chain(&split_v).any(|s| *s) {
+                    (most, best) = (
+                        a * b,
+                        Some(NurbsSurface {
+                            du: pu,
+                            dv: pv,
+                            ku: k,
+                            kv: l,
+                            cps: new
+                                .chunks(b)
+                                .map(|r| r.iter().map(|q| hom(&P3::from(*q), 1.0)).collect())
+                                .collect(),
+                            screw: None,
+                        }),
+                    );
+                    continue 'degrees;
+                }
+                // (Of a degree under three, a knot would show: a crease, or a bend that jumps.)
+                if pu < 3 && split_u.contains(&true) || pv < 3 && split_v.contains(&true) {
+                    continue 'degrees;
+                }
+                let was = (bu.len(), bv.len());
+                cu = halved(&mut bu, &cu, &split_u);
+                cv = halved(&mut bv, &cv, &split_v);
+                if was != (bu.len(), bv.len()) {
+                    patches = patches_of(&bu, &bv);
+                }
             }
         }
+        best
     }
 }
 
@@ -3601,6 +3626,7 @@ mod tests {
     /// and its corners stay.
     #[test]
     fn a_refitted_surface_stays_near() {
+        let near = 0.1 * tol::TANGENT;
         let n = 41;
         let sites: Vec<f64> = (0..n).map(|i| i as f64 / (n - 1) as f64).collect();
         let k = NurbsCurve::interpolate(
@@ -3630,7 +3656,7 @@ mod tests {
                 .collect(),
             screw: None,
         };
-        let f = s.refitted(1e-4);
+        let f = s.refitted(near);
         assert!(
             f.cps.len() * f.cps[0].len() * 2 < n * n,
             "{} by {}",
@@ -3640,16 +3666,17 @@ mod tests {
         for i in 0..=200 {
             for j in 0..=200 {
                 let (u, v) = (i as f64 / 200.0, j as f64 / 200.0);
-                assert!((f.point(u, v) - s.point(u, v)).norm() <= 1e-4);
+                assert!((f.point(u, v) - s.point(u, v)).norm() <= near);
             }
         }
-        assert!((f.point(0.0, 1.0) - s.point(0.0, 1.0)).norm() < 1e-12);
+        assert!((f.point(0.0, 1.0) - s.point(0.0, 1.0)).norm() < tol::REL_FINE);
     }
 
     /// A surface that is smooth over its face, a triangle, and bends hard past it takes few
     /// control points for the face alone, and stays near it all over it; its whole takes many.
     #[test]
     fn a_surface_refitted_over_its_face_stays_near_there() {
+        let near = 0.1 * tol::TANGENT;
         let n = 61;
         let sites: Vec<f64> = (0..n).map(|i| i as f64 / (n - 1) as f64).collect();
         let line: Vec<P3> = sites.iter().map(|&x| P3::new(x, 0.0, 0.0)).collect();
@@ -3683,14 +3710,14 @@ mod tests {
         ]];
         let size = |s: &NurbsSurface| s.cps.len() * s.cps[0].len();
         let f = s
-            .refitted_over(&face, V2::zeros(), 1e-4, n * n)
+            .refitted_over(&face, V2::zeros(), near, n * n)
             .expect("fewer points over the face");
-        assert!(4 * size(&f) < size(&s.refitted(1e-4)), "{}", size(&f));
+        assert!(4 * size(&f) < size(&s.refitted(near)), "{}", size(&f));
         for i in 0..=200 {
             for j in 0..=200 - i {
                 let at = |i: i32| 0.05 + 0.85 * f64::from(i) / 200.0;
                 let (u, v) = (at(i), at(j));
-                assert!((f.point(u, v) - s.point(u, v)).norm() <= 1e-4);
+                assert!((f.point(u, v) - s.point(u, v)).norm() <= near);
             }
         }
     }

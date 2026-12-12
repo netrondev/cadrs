@@ -3384,6 +3384,11 @@ struct Writer {
     /// The B-spline surfaces written so far, by where they are held: faces that lie on one
     /// surface (a sheet cut into pieces) share its record, and its control points with it.
     splines: std::collections::HashMap<usize, (u64, Surface)>,
+    /// How many steps to a millimetre the body's free-form points are written in ([`Self::spot`]).
+    scale: f64,
+    /// The points written so far by [`Self::spot`], by their coordinates: a curve's ends are
+    /// its edge's vertices, and each is one record.
+    spots: std::collections::HashMap<[u64; 3], u64>,
 }
 
 impl Writer {
@@ -3400,6 +3405,19 @@ impl Writer {
             real(p.y),
             real(p.z)
         ))
+    }
+    /// A vertex's point or a B-spline's control point, to a whole number of the body's steps:
+    /// a hundredth of [`LIGHT_WITHIN`] of its extent or less, which moves what it is of no
+    /// farther. The same point is the same record.
+    fn spot(&mut self, p: &P3) -> u64 {
+        let p = p.map(|x| (x * self.scale).round() / self.scale + 0.0);
+        let key = [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+        if let Some(&id) = self.spots.get(&key) {
+            return id;
+        }
+        let id = self.point(&p);
+        self.spots.insert(key, id);
+        id
     }
     fn dir(&mut self, d: &V3) -> u64 {
         let d = d.normalize();
@@ -3444,17 +3462,42 @@ impl Writer {
             .join(",")
     }
 
-    fn bspline_curve(&mut self, n: &NurbsCurve) -> u64 {
+    /// A B-spline's distinct knots on 0 to 1, where a span halved and halved again ends on a
+    /// short number, to twelve places. (For an edge's curve or a face's surface: no record
+    /// says where on those anything lies. A wire's curve is trimmed by its own parameters.)
+    fn knots(k: &[f64]) -> String {
+        let (a, z) = (k[0], k[k.len() - 1]);
+        let steps = (1.0 / tol::REL_FINE).round();
+        let on: Vec<f64> = k
+            .iter()
+            .map(|x| ((x - a) / (z - a) * steps).round() / steps)
+            .collect();
+        // (Knots nearer than that stay as they are.)
+        if on.windows(2).all(|w| w[0] < w[1]) {
+            Self::reals(&on)
+        } else {
+            Self::reals(k)
+        }
+    }
+
+    fn bspline_curve(&mut self, n: &NurbsCurve, own: bool) -> u64 {
         let lighter = lighter_curve(n);
         let n = lighter.as_ref().unwrap_or(n);
         let pts: Vec<u64> = n
             .cps
             .iter()
-            .map(|h| self.point(&super::nurbs::dehom(h)))
+            .map(|h| self.spot(&super::nurbs::dehom(h)))
             .collect();
         let (k, m) = knot_mults(&n.knots);
         let (deg, cp) = (n.degree, Self::refs(&pts));
-        let (ms, ks) = (Self::ints(&m), Self::reals(&k));
+        let (ms, ks) = (
+            Self::ints(&m),
+            if own {
+                Self::reals(&k)
+            } else {
+                Self::knots(&k)
+            },
+        );
         if n.is_rational() {
             let w: Vec<f64> = n.cps.iter().map(|h| h.w).collect();
             self.add(format_args!(
@@ -3487,8 +3530,9 @@ impl Writer {
             };
             let (lo, hi) = (at_knot(lo), at_knot(hi));
             if lo >= a && hi <= z && hi - lo > hair && (lo - a > hair || z - hi > hair) {
-                return self.bspline_curve(&n.restricted(lo, hi));
+                return self.bspline_curve(&n.restricted(lo, hi), false);
             }
+            return self.bspline_curve(n, false);
         }
         self.curve(c, t[0])
     }
@@ -3515,7 +3559,7 @@ impl Writer {
                 let ax = self.axis2(c, &x2.cross(&y2), &x2);
                 self.add(format_args!("ELLIPSE('',#{ax},{},{})", real(a2), real(b2)))
             }
-            Curve::Nurbs(n) => self.bspline_curve(n),
+            Curve::Nurbs(n) => self.bspline_curve(n, true),
         }
     }
 
@@ -3597,7 +3641,7 @@ impl Writer {
                     "({})",
                     Self::refs(
                         &row.iter()
-                            .map(|h| self.point(&super::nurbs::dehom(h)))
+                            .map(|h| self.spot(&super::nurbs::dehom(h)))
                             .collect::<Vec<_>>()
                     )
                 )
@@ -3617,8 +3661,8 @@ impl Writer {
             "({}),({}),({}),({})",
             Self::ints(&mu),
             Self::ints(&mv),
-            Self::reals(&ku),
-            Self::reals(&kv)
+            Self::knots(&ku),
+            Self::knots(&kv)
         );
         if rational {
             let w: Vec<String> = n
@@ -3678,6 +3722,10 @@ impl Writer {
 
     /// Writes a body's shape items: solids, and free shells as one surface model.
     fn body(&mut self, b: &Body) -> (Vec<u64>, Vec<u64>) {
+        let extent = b.bbox().diagonal();
+        if extent > 0.0 && extent.is_finite() {
+            self.scale = 10f64.powf(-(0.01 * LIGHT_WITHIN * extent).log10().floor());
+        }
         let mut vid = vec![0u64; b.verts.len()];
         let mut used = vec![false; b.verts.len()];
         let wire_edge: HashSet<usize> = b
@@ -3696,7 +3744,7 @@ impl Writer {
         }
         for (i, v) in b.verts.iter().enumerate() {
             if used[i] {
-                let p = self.point(&v.p);
+                let p = self.spot(&v.p);
                 vid[i] = self.add(format_args!("VERTEX_POINT('',#{p})"));
             }
         }
@@ -3879,6 +3927,8 @@ pub fn write_colored(
         next: 1,
         faces: Vec::new(),
         splines: Default::default(),
+        scale: 1.0 / (0.01 * LIGHT_WITHIN),
+        spots: Default::default(),
     };
     let mut s = String::new();
     s.push_str("ISO-10303-21;\nHEADER;\n");
