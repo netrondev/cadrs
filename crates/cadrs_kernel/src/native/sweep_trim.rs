@@ -1755,7 +1755,11 @@ impl Env<'_> {
             let angle = dir
                 .cross(&edge_dir.try_normalize(tol::TINY).unwrap_or(*dir))
                 .norm();
-            let mut reach = (4.0 * vtol / angle.max(tol::TINY)).min(0.25 * h);
+            // (That error and no more: at 8e-4 of a turn a crossing was ended at a vertex it
+            // passed 6e-5 mm off, 0.07 mm before the edge the next cell's takes it up at.)
+            let mut reach = (2.0 * (fit + close) / angle.max(tol::TINY))
+                .max(4.0 * vtol)
+                .min(0.25 * h);
             // (Where the two surfaces touch the crossing has no place of its own: it ends
             // at the vertex they touch at.)
             let on = c.pc.point(s);
@@ -4622,6 +4626,57 @@ impl Env<'_> {
                     })
                     .collect();
                 eprintln!("    piece {v:8.4} |{line}|");
+            }
+            // (And how deep the body holds it there: a dot where it is bare, else the depth's
+            // first place after the point.)
+            use rayon::prelude::*;
+            let deep: Vec<String> = (0..=24)
+                .into_par_iter()
+                .map(|j| {
+                    let v = v0 + (v1 - v0) * j as f64 / 24.0;
+                    (0..=64)
+                        .map(|i| {
+                            let q = P2::new(u0 + (u1 - u0) * i as f64 / 64.0, v);
+                            if !of.iter().any(|polys| within(polys, &q)) {
+                                return ' ';
+                            }
+                            let p = shell.faces[fi].surf.eval(q.x, q.y);
+                            let own = instant(fi, &q).map_or(0.5, |t| t.clamp(0.0, 1.0));
+                            let sunk = self.sunk(&p, &[own]);
+                            if sunk > 0.0 {
+                                (b'0' + (-sunk.log10()).ceil().clamp(0.0, 9.0) as u8) as char
+                            } else {
+                                '.'
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            for (j, line) in deep.iter().enumerate() {
+                let v = v0 + (v1 - v0) * j as f64 / 24.0;
+                eprintln!("    depth {v:8.5} |{line}|");
+            }
+            // (At the middle of every other row: when it is held deepest, and by which face
+            // it is nearest to then.)
+            for j in (1..24).step_by(2) {
+                let v = v0 + (v1 - v0) * j as f64 / 24.0;
+                let at = |i: usize| P2::new(u0 + (u1 - u0) * i as f64 / 64.0, v);
+                let on: Vec<usize> = (0..=64)
+                    .filter(|&i| of.iter().any(|polys| within(polys, &at(i))))
+                    .collect();
+                let Some(&i) = on.get(on.len() / 2) else {
+                    continue;
+                };
+                let q = at(i);
+                let p = shell.faces[fi].surf.eval(q.x, q.y);
+                let own = instant(fi, &q).map_or(0.5, |t| t.clamp(0.0, 1.0));
+                let (deep, when) = self.sunk_when(&p, &[own]);
+                let by = when.map(|t| self.md.nearest(&Self::seat(&self.motion.place(t), &p)));
+                eprintln!(
+                    "    held ({:.5}, {v:.5}) at {:.4?}, its own t {own:.5}: {deep:.2e} deep at {when:.5?}, nearest {by:?}",
+                    q.x,
+                    p.coords.as_slice()
+                );
             }
         }
         if debug {

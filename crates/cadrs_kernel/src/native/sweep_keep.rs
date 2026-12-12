@@ -204,11 +204,17 @@ impl Env<'_> {
         let within: Vec<bool> = (0..made.len())
             .into_par_iter()
             .map(|k| {
-                let surf = &shell.faces[made[k].0].surf;
-                spots[k].0.iter().any(|q| {
-                    let p = surf.eval(q.x, q.y);
-                    self.held_deeper(&p, deep, None, true).0.is_some()
-                })
+                let fi = made[k].0;
+                let surf = &shell.faces[fi].surf;
+                let at = |q: &P2| surf.eval(q.x, q.y);
+                let by_mesh = |q: &P2| self.held_deeper(&at(q), deep, None, true).0.is_some();
+                // (Less deep than the mesh's error the faces themselves tell. A count carried
+                // here over an edge is no answer to it: a crossing nearer that edge than the
+                // sheets' fit is not found, and the count beyond it is another.)
+                let by_faces = |q: &P2| {
+                    instant(fi, q).is_some_and(|t| self.sunk(&at(q), &[t.clamp(0.0, 1.0)]) > deep)
+                };
+                spots[k].0.iter().any(by_mesh) || spots[k].0.iter().any(by_faces)
             })
             .collect();
         for k in (0..made.len()).filter(|&k| within[k]) {

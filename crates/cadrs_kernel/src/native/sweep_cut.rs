@@ -106,9 +106,32 @@ fn joints(cycles: &[Vec<FaceRun>], at: (P2, f64)) -> Vec<(usize, usize)> {
     out
 }
 
+/// Whether a boundary lies within the doubt about when its corners are: no side of it lasts as
+/// long as the time between the instants two of its sides come to one corner at. (Along an
+/// edge two faces meet at all but smoothly the one curve is the next face's, and comes to a
+/// vertex when that one touches there. The sheet of such a part has its boundary to no
+/// tolerance: seven of a boat's letters had one, 2e-5 mm wide, its sides 3e-5 of the motion
+/// long and 1e-4 apart.)
+fn in_doubt(part: &[FaceRun]) -> bool {
+    let next = part.iter().cycle().skip(1);
+    let apart = part
+        .iter()
+        .zip(next)
+        .map(|(a, z)| (run_ends(a).1.1 - run_ends(z).0.1).abs())
+        .fold(0.0, f64::max);
+    let lasts = part.iter().map(|r| {
+        let ts = || r.2.iter().map(|q| q.1);
+        ts().fold(f64::NEG_INFINITY, f64::max) - ts().fold(f64::INFINITY, f64::min)
+    });
+    lasts.fold(0.0, f64::max) < apart
+}
+
 /// The cycles with one cut along `legs` (each its curve and its points, end to end from one
 /// end of the cut to the other): a cycle with both ends is two, two cycles with an end each
-/// are one. False where an end is no joint of the cycles' runs.
+/// are one. False where an end is no joint of the cycles' runs, and where a part it would
+/// split off lies within the doubt about its own corners ([`in_doubt`]). A cut only makes
+/// the sheets' fit easier: the parts have together the boundary the one had
+/// (`lean/Sweep/Fold.lean`, `boundary_merge`), and one may always be left out.
 ///
 /// `holes`: the curves of the boundaries that are holes. A cut joins a hole to what it is
 /// in, never two parts of an outline: where two contacts come to one vertex at two instants
@@ -155,6 +178,9 @@ pub(super) fn cut_cycles(
         a.extend(back);
         let mut b: Vec<FaceRun> = whole[reach..].to_vec();
         b.extend(there);
+        if in_doubt(&a) || in_doubt(&b) {
+            return false;
+        }
         cycles[c] = a;
         cycles.push(b);
         return true;
@@ -1349,5 +1375,37 @@ mod tests {
         let mut one = two;
         assert!(cut_cycles(&mut one, &cut, &[3, 4, 5].into()));
         assert_eq!((one.len(), one[0].len()), (1, 8));
+    }
+
+    /// A boundary whose corner two sides come to at two instants is not cut into a part that
+    /// is shorter than those are apart; one of sides that last longer is.
+    #[test]
+    fn no_cut_is_made_within_the_doubt_about_a_corner() {
+        let on = |c: usize, a: (P2, f64), z: (P2, f64)| -> FaceRun {
+            (c, true, vec![a, z], Some((c, vec![a.0, z.0])))
+        };
+        let (a, b, c, d) = (
+            P2::new(0.0, 0.0),
+            P2::new(1.0, 0.0),
+            P2::new(1.0, 1.0),
+            P2::new(0.0, 1.0),
+        );
+        // (The side from b to c is the next face's curve, `early` before this one's.)
+        let cut = |early: f64| {
+            let mut cycles = vec![vec![
+                on(0, (a, 0.2), (b, 0.5)),
+                on(1, (b, 0.5 - early), (c, 0.51 - early)),
+                on(2, (c, 0.51), (d, 0.5)),
+                on(3, (d, 0.5), (a, 0.2)),
+            ]];
+            let legs = [(9, vec![(b, 0.5), (d, 0.5)])];
+            (
+                cut_cycles(&mut cycles, &legs, &Default::default()),
+                cycles.len(),
+            )
+        };
+        assert_eq!(cut(0.0), (true, 2));
+        assert_eq!(cut(0.005), (true, 2));
+        assert_eq!(cut(0.1), (false, 1));
     }
 }

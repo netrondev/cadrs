@@ -1480,7 +1480,7 @@ impl<'a> Env<'a> {
     }
 
     /// [`Env::sunk`] and the instant it is deepest at.
-    fn sunk_when(&self, w: &P3, owns: &[f64]) -> (f64, Option<f64>) {
+    pub(super) fn sunk_when(&self, w: &P3, owns: &[f64]) -> (f64, Option<f64>) {
         let dt = 1.0 / SAMPLES as f64;
         let reach = 4.0 * self.defl;
         let dips = self.dips_in(w, reach, &self.scan(w, reach, None));
