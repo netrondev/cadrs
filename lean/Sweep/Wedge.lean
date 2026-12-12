@@ -3,6 +3,7 @@ module
 public import Mathlib.Tactic.Linarith
 public import Mathlib.Tactic.Positivity
 public import Mathlib.Basic.Real.Basic
+public import Mathlib.Analysis.InnerProductSpace.Basic
 
 /-!
 # How far a point is from a wedge's faces
@@ -54,6 +55,27 @@ theorem convex_over_one (hq : q < 0) (hx : 0 ≤ x) (hn : x * p + y * q < 0) :
     linarith
   have := mul_nonneg hx (neg_nonneg.2 hq.le)
   have := mul_nonneg (neg_nonneg.2 hy) (neg_nonneg.2 hp)
+  linarith
+
+/-- A point `a + h` over a face's plane with its foot at `a`, and a point `f` of the plane. Any
+point strictly between the two is nearer the point than `f` is: so where `f` is the nearest
+point of all the edges, none runs between it and the foot, and the foot is in the face that
+`f`'s edge has on that side. -/
+theorem nearer_across {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E] {a f h : E}
+    {r : ℝ} (hf : inner ℝ h (f - a) = 0) (hne : f ≠ a) (h0 : 0 ≤ r) (h1 : r < 1) :
+    ‖(a + h) - (a + r • (f - a))‖ < ‖(a + h) - f‖ := by
+  have hd : 0 < ‖f - a‖ := norm_pos_iff.2 (sub_ne_zero.2 hne)
+  have key : ∀ c : ℝ, ‖h - c • (f - a)‖ ^ 2 = ‖h‖ ^ 2 + c ^ 2 * ‖f - a‖ ^ 2 := by
+    intro c
+    rw [norm_sub_sq_real, inner_smul_right, hf, norm_smul, mul_pow, Real.norm_eq_abs, sq_abs]
+    ring
+  have e1 : (a + h) - (a + r • (f - a)) = h - r • (f - a) := by abel
+  have e2 : (a + h) - f = h - (1 : ℝ) • (f - a) := by rw [one_smul]; abel
+  rw [e1, e2]
+  refine lt_of_pow_lt_pow_left₀ 2 (norm_nonneg _) ?_
+  rw [key, key]
+  have hr : r ^ 2 < 1 ^ 2 := pow_lt_pow_left₀ h1 h0 two_ne_zero
+  have := mul_lt_mul_of_pos_right hr (pow_pos hd 2)
   linarith
 
 end Sweep

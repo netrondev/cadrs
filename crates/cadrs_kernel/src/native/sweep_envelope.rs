@@ -1159,9 +1159,12 @@ impl<'a> Env<'a> {
         })
     }
 
-    /// How far p is out of the body by the faces about vertex `v`: by the nearest of those
-    /// faces, of their edges' lines and of the vertex itself, which of them it is from the
-    /// tangent planes there.
+    /// How far p is out of the body by the faces about vertex `v`. Where a point of one of
+    /// their edges is nearer p than the vertex is, the nearest such point's edge alone says:
+    /// the face p is over there holds p's foot, or an edge between the two would be nearer
+    /// (`lean/Sweep/Wedge.lean`, `nearer_across`). Else the face whose corner p is over, or
+    /// the vertex itself. (Do not take an edge for its tangent there: an arc of a hundredth
+    /// of a millimetre is off it by more than the slack within a thousandth.)
     fn about_vertex(&self, v: usize, p: &P3) -> Option<f64> {
         let off = &(p - self.b.verts[v].p);
         let fan = &self.fans[v];
@@ -1169,6 +1172,26 @@ impl<'a> Env<'a> {
             return None;
         }
         let far = off.norm();
+        let mut ridge: Option<(f64, usize, f64, V3)> = None;
+        for (way, edge, s) in &fan.rays {
+            if off.dot(way) <= 0.0 {
+                continue;
+            }
+            let e = &self.b.edges[*edge];
+            let speed = e.curve.d1(*s).1.norm().max(tol::TINY);
+            let step = (off.dot(way) / speed).copysign(0.5 * (e.t[0] + e.t[1]) - s);
+            let from = (s + step).clamp(e.t[0], e.t[1]);
+            let s = e.curve.closest_polished(p, e.t[0], e.t[1], from);
+            let off = p - e.curve.point(s);
+            if off.norm() < ridge.map_or(far, |r| r.0) {
+                ridge = Some((off.norm(), *edge, s, off));
+            }
+        }
+        if let Some((_, edge, s, off)) = ridge
+            && let Some(out) = self.wedge(edge, s, &off, p)
+        {
+            return Some(out);
+        }
         let mut best = (far, far.copysign(off.dot(&fan.apex)));
         for (n, out, angle, (face, uv)) in &fan.sectors {
             let height = off.dot(n);
@@ -1180,16 +1203,6 @@ impl<'a> Env<'a> {
                 if height.abs() < best.0 {
                     best = (height.abs(), height);
                 }
-            }
-        }
-        for (way, edge, s) in &fan.rays {
-            let along = off.dot(way);
-            let apart = (off - way * along).norm();
-            if along > 0.0
-                && apart < best.0
-                && let Some(out) = self.wedge(*edge, *s, off, p)
-            {
-                best = (apart, out);
             }
         }
         Some(best.1)
