@@ -1942,6 +1942,7 @@ impl Env<'_> {
                                 // of a sheet with itself, to where its two layers come
                                 // together: halved steps bring its end within the vertex
                                 // tolerance of that.
+                                let before = (qf, qg, p);
                                 let mut len = 0.03 * h;
                                 for _ in 0..200 {
                                     if len < 0.125 * vtol {
@@ -1969,13 +1970,91 @@ impl Env<'_> {
                                         None => len *= 0.5,
                                     }
                                 }
+                                // A sheet's crossing with itself that has stopped short of
+                                // its tip (the two layers lie along each other there, and
+                                // no step holds): the tip from the points it came by. The
+                                // square of how far apart its two points are in the sheet
+                                // falls as the distance left, and the point between them
+                                // goes straight on; where the first comes to nothing is
+                                // the tip, taken if the sheet is there.
+                                let mut tip: Option<(P2, P3)> = None;
+                                if fa == g && !one(sf, &qf, &qg, &p, 4.0 * vtol) {
+                                    let (_, su, sv) = sf.d1(qf.x, qf.y);
+                                    let gap = |a: &P2, z: &P2| {
+                                        ((a.x - z.x) * su.norm()).powi(2)
+                                            + ((a.y - z.y) * sv.norm()).powi(2)
+                                    };
+                                    // (Its last points, each a vertex tolerance on.)
+                                    let mut by: Vec<(f64, f64, P2)> =
+                                        vec![(0.0, gap(&qf, &qg), nalgebra::center(&qf, &qg))];
+                                    for l in run.iter().rev().take(4).chain([&before]) {
+                                        let at = (l.2 - p).dot(&dir);
+                                        if by.iter().all(|b| (b.0 - at).abs() > vtol) {
+                                            by.push((at, gap(&l.0, &l.1), nalgebra::center(&l.0, &l.1)));
+                                        }
+                                    }
+                                    by.sort_by(|a, z| z.0.total_cmp(&a.0));
+                                    if by.len() >= 2 {
+                                        // (The lines through them by least squares.)
+                                        let n = by.len() as f64;
+                                        let mean = |f: &dyn Fn(&(f64, f64, P2)) -> f64| {
+                                            by.iter().map(f).sum::<f64>() / n
+                                        };
+                                        let at = mean(&|b| b.0);
+                                        let spread: f64 =
+                                            by.iter().map(|b| (b.0 - at).powi(2)).sum();
+                                        let line = |f: &dyn Fn(&(f64, f64, P2)) -> f64| {
+                                            let m = mean(f);
+                                            let slope = by
+                                                .iter()
+                                                .map(|b| (b.0 - at) * (f(b) - m))
+                                                .sum::<f64>()
+                                                / spread;
+                                            (m - slope * at, slope)
+                                        };
+                                        let (g0, slope) = line(&|b| b.1);
+                                        let on = -g0 / slope;
+                                        let reach = by[0].0 - by[by.len() - 1].0;
+                                        if debug {
+                                            eprintln!(
+                                                "      cell {fa}'s crossing with itself: its tip {on:.3e} on by {:.4?} (slope {slope:.3e}, reach {reach:.3e})",
+                                                by.iter().map(|b| (b.0, b.1)).collect::<Vec<_>>()
+                                            );
+                                        }
+                                        // (Within a step of the trace: one farther on it
+                                        // would have stepped to.)
+                                        if slope < 0.0 && on > 0.0 && on <= h {
+                                            let (u, v) = (line(&|b| b.2.x), line(&|b| b.2.y));
+                                            let mid = P2::new(u.0 + u.1 * on, v.0 + v.1 * on);
+                                            let at = sf.eval(mid.x, mid.y);
+                                            if debug {
+                                                eprintln!(
+                                                    "      its tip at ({:.5} {:.5}), the sheet there {:.3e} from where it is looked for, within {}",
+                                                    mid.x,
+                                                    mid.y,
+                                                    (at - (p + dir * on)).norm(),
+                                                    within(&polys[fa], &mid)
+                                                );
+                                            }
+                                            if (at - (p + dir * on)).norm()
+                                                <= (4.0 * vtol).max(0.25 * on)
+                                                && within(&polys[fa], &mid)
+                                            {
+                                                tip = Some((mid, at));
+                                            }
+                                        }
+                                    }
+                                }
                                 while run.last().is_some_and(|l| (l.2 - p).norm() < 0.1 * h) {
                                     run.pop();
                                 }
                                 // (Both sides of a sheet's crossing with itself end at the
                                 // point between its two.)
-                                let joined = fa == g && one(sf, &qf, &qg, &p, 4.0 * vtol);
-                                if joined {
+                                let joined =
+                                    fa == g && (tip.is_some() || one(sf, &qf, &qg, &p, 4.0 * vtol));
+                                if let Some((mid, at)) = tip {
+                                    (qf, qg, p) = (mid, mid, at);
+                                } else if joined {
                                     let mid = nalgebra::center(&qf, &qg);
                                     (qf, qg, p) = (mid, mid, sf.eval(mid.x, mid.y));
                                 }

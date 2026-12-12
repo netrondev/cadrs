@@ -28,9 +28,23 @@ pub(crate) struct TimeCut {
 
 /// A cut before the curves are split: the curve each of its ends on the boundary is on, and
 /// its point of the edge's (s, t) there.
-struct Found {
+#[derive(Clone)]
+pub(in super::super) struct Found {
     cut: TimeCut,
     ends: Vec<(usize, P2)>,
+}
+
+/// A face's cuts at the motion's slices, by the face and the instants of its corners.
+type Slices = std::sync::Mutex<
+    std::collections::HashMap<(usize, Vec<u64>), (Vec<Found>, [usize; 2])>,
+>;
+
+/// The cuts an envelope has found: where the boundaries of the faces cut smaller turn
+/// back (with those faces), and each face's at the motion's slices.
+#[derive(Default)]
+pub(in super::super) struct CutsMade {
+    turns: std::sync::OnceLock<(Vec<usize>, Vec<(Vec<Found>, [usize; 5])>)>,
+    slices: Slices,
 }
 
 /// How many steps along a contact a cut has to come strictly within its face.
@@ -171,10 +185,28 @@ impl Env<'_> {
         if sliced.is_empty() {
             return (arcs, links, Vec::new());
         }
-        let by_face: Vec<(Vec<Found>, [usize; 5])> = sliced
-            .par_iter()
-            .map(|&face| self.face_cuts(face, &arcs, &links))
-            .collect();
+        // (The same faces of the same curves cut again, as when one more face is cut at
+        // its corners: what was found the first time.)
+        let again = self.cuts_made.turns.get().filter(|kept| kept.0 == sliced);
+        let by_face: Vec<(Vec<Found>, [usize; 5])> = match again {
+            Some(kept) => kept.1.clone(),
+            None => {
+                let made: Vec<(Vec<Found>, [usize; 5])> = sliced
+                    .par_iter()
+                    .map(|&face| self.face_cuts(face, &arcs, &links))
+                    .collect();
+                self.cuts_made
+                    .turns
+                    .get_or_init(|| (sliced.to_vec(), made.clone()));
+                made
+            }
+        };
+        // (And so a face's cuts at the slices, where its corners are the same.)
+        let again = self
+            .cuts_made
+            .turns
+            .get()
+            .is_some_and(|kept| kept.0 == sliced);
         let mut found: Vec<Found> = Vec::new();
         let mut n = [0usize; 5];
         for (cuts, counted) in by_face {
@@ -195,6 +227,7 @@ impl Env<'_> {
             );
         }
         let (arcs, links, mut cuts) = Self::split_at(arcs, links, found);
+        let arcs = self.pieces_refined(arcs);
         let by_face: Vec<(Vec<Found>, [usize; 2])> = sliced
             .par_iter()
             .map(|&face| {
@@ -220,8 +253,20 @@ impl Env<'_> {
                     );
                 }
                 corners.sort_by(f64::total_cmp);
-                corners.dedup_by(|a, z| (*a - *z).abs() <= tol::DIFF_STEP);
-                self.slice_cuts(face, &arcs, &links, &cuts, &corners)
+                // (One corner where two edges' curves find a vertex's instant a little
+                // apart, by the measure the faces' cycles join such ends by: cut at both,
+                // the boat's face 1444 had a sliver a millionth of the motion thick.)
+                corners.dedup_by(|a, z| (*a - *z).abs() <= 100.0 * tol::DIFF_STEP);
+                let key = (face, corners.iter().map(|t| t.to_bits()).collect::<Vec<u64>>());
+                let kept = |slices: &Slices| slices.lock().ok()?.get(&key).cloned();
+                if again && let Some(made) = kept(&self.cuts_made.slices) {
+                    return made;
+                }
+                let made = self.slice_cuts(face, &arcs, &links, &cuts, &corners);
+                if again && let Ok(mut slices) = self.cuts_made.slices.lock() {
+                    slices.insert(key, made.clone());
+                }
+                made
             })
             .collect();
         let mut found: Vec<Found> = Vec::new();
@@ -240,8 +285,21 @@ impl Env<'_> {
             );
         }
         let (arcs, links, more) = Self::split_at(arcs, links, found);
+        let arcs = self.pieces_refined(arcs);
         cuts.extend(more);
         (arcs, links, cuts)
+    }
+
+    /// The curves with each piece one was split into followed as closely as the whole was
+    /// ([`Env::lead_refined`]).
+    fn pieces_refined(&self, mut arcs: Vec<LeadArc>) -> Vec<LeadArc> {
+        use rayon::prelude::*;
+        arcs.par_iter_mut()
+            .filter(|a| a.ends.iter().any(|end| matches!(end, ArcEnd::Split(_))))
+            .for_each(|a| {
+                a.pts = self.lead_refined(a.edge, a.faces[0], std::mem::take(&mut a.pts));
+            });
+        arcs
     }
 
     /// The curves split at the ends of the cuts `found` (each piece its own curve, in the
@@ -980,14 +1038,12 @@ impl Env<'_> {
         const SEEDS: (usize, usize) = (6, 12);
         type M3 = nalgebra::Matrix3<f64>;
         let polys = &self.polys[face];
-        let surf = &self.b.faces[face].surf;
         let mut all = polys.iter().flatten();
         let Some(&first) = all.next() else {
             return Vec::new();
         };
         let (lo, hi) = all.fold((first, first), |(lo, hi), p| (lo.inf(p), hi.sup(p)));
         let size = (hi - lo).map(|x| x.max(tol::TINY));
-        let domain = super::super::super::uvdomain::FaceDomain::new(surf, polys);
         // The lead over (the box's measure of u, of v, t).
         let uv = |z: &V3| P2::new(lo.x + size.x * z.x, lo.y + size.y * z.y);
         let g = |z: &V3| self.lead(face, uv(z), z.z);
@@ -1069,7 +1125,7 @@ impl Env<'_> {
             if z.z <= span[0] + slack
                 || z.z >= span[1] - slack
                 || saddle <= tol::DIFF_STEP * (xx * xx + yy * yy + 2.0 * xy * xy)
-                || !domain.contains(q.x, q.y, true)
+                || !self.face_holds(face, q.x, q.y, true)
                 || out.iter().any(|o| (o.0 - z).norm() <= tol::TANGENT)
             {
                 continue;

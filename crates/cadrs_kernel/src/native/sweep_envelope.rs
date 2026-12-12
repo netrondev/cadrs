@@ -118,6 +118,8 @@ fn fans(b: &Body) -> Vec<Fan> {
 
 /// A body and its motion, prepared for [`Env::maker`].
 pub(crate) struct Env<'a> {
+    /// Its own number among the envelopes made, from one up.
+    name: u64,
     b: &'a Body,
     motion: &'a Motion<'a>,
     md: MeshDistance,
@@ -134,6 +136,20 @@ pub(crate) struct Env<'a> {
     stride: (f64, f64),
     /// Each face's loops in its (u, v), to a thousandth of a millimetre.
     polys: Vec<Vec<Vec<P2>>>,
+    /// The edges' regions of the contact set, the faces' curves on them and the contacts
+    /// at the motion's ends, once made ([`Env::contact_made`]).
+    #[allow(clippy::type_complexity)]
+    edges_made: std::sync::OnceLock<(
+        Vec<contact::EdgeLoop>,
+        Vec<contact::LeadArc>,
+        Vec<contact::TimeLink>,
+    )>,
+    /// The cuts of the faces' contacts found so far.
+    cuts_made: contact::cut::CutsMade,
+    /// The faces' sheets fitted so far ([`contact::Fits`]).
+    fits: contact::Fits,
+    /// The box of each face's loops in its (u, v); None of a face with none.
+    uv_boxes: Vec<Option<(P2, P2)>>,
     /// Each face's domain by those loops, made once.
     domains: Vec<super::uvdomain::KeptDomain>,
     /// Each edge's box, grown by the longest of 32 chords along it.
@@ -162,7 +178,9 @@ impl<'a> Env<'a> {
             .iter()
             .map(|f| super::classify::face_polygons_coarse(b, f, 100.0))
             .collect();
+        static NAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Some(Env {
+            name: NAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             b,
             motion,
             md: MeshDistance::new(b, defl)?,
@@ -177,6 +195,21 @@ impl<'a> Env<'a> {
             stride,
             places,
             edge_faces: b.edge_faces(),
+            edges_made: Default::default(),
+            fits: Default::default(),
+            cuts_made: Default::default(),
+            uv_boxes: polys
+                .iter()
+                .map(|polys| {
+                    let first = *polys.iter().flatten().next()?;
+                    Some(
+                        polys
+                            .iter()
+                            .flatten()
+                            .fold((first, first), |(lo, hi), p| (lo.inf(p), hi.sup(p))),
+                    )
+                })
+                .collect(),
             fans: fans(b),
             domains: b
                 .faces
@@ -490,7 +523,30 @@ impl<'a> Env<'a> {
 
     /// A point of the body's frame, its velocity in that frame at t.
     fn speed(&self, t: f64, p: &P3) -> V3 {
-        self.motion.rate(t, &p.coords)
+        self.jet1(t).rate(&p.coords)
+    }
+
+    /// The motion's place and rate at t ([`Motion::jet1`]): the one this thread made last
+    /// for that t, where it has it. (A contact followed at one instant asks at every step.)
+    fn jet1(&self, t: f64) -> super::sweep_tube::Jet {
+        type Kept = Vec<(u64, u64, super::sweep_tube::Jet)>;
+        thread_local! {
+            static KEPT: std::cell::RefCell<Kept> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        const SLOTS: usize = 64;
+        let bits = t.to_bits();
+        let slot = (bits.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - SLOTS.trailing_zeros())) as usize;
+        KEPT.with_borrow_mut(|kept| {
+            if kept.is_empty() {
+                // (No envelope has the name 0.)
+                kept.resize(SLOTS, (0, 0, self.motion.jet1(t)));
+            }
+            let at = &mut kept[slot];
+            if at.0 != self.name || at.1 != bits {
+                *at = (self.name, bits, self.motion.jet1(t));
+            }
+            at.2
+        })
     }
 
     /// The instants at which the body's mesh comes nearest x, each a dip of its distance over
@@ -1105,7 +1161,12 @@ impl<'a> Env<'a> {
     /// Whether (u, v), shifted by whole periods, lies in a face of the body or on its
     /// boundary ([`super::uvdomain::FaceDomain::contains`]).
     pub(super) fn within_face(&self, face: usize, u: f64, v: f64) -> bool {
-        self.domains[face].contains(&self.b.faces[face].surf, &self.polys[face], u, v, false)
+        self.face_holds(face, u, v, false)
+    }
+
+    /// [`Env::within_face`], or with `strict` within the face and off its boundary.
+    pub(super) fn face_holds(&self, face: usize, u: f64, v: f64, strict: bool) -> bool {
+        self.domains[face].contains(&self.b.faces[face].surf, &self.polys[face], u, v, strict)
     }
 
     /// How far w lies outside the body at t (negative inside): by its mesh's distance, or
@@ -1197,21 +1258,37 @@ impl<'a> Env<'a> {
     /// tried before the others): all within `depth`, less the mesh's error, of w is in the
     /// body then. None says nothing.
     pub(super) fn deep_at(&self, w: &P3, depth: f64, first: Option<usize>) -> Option<usize> {
-        let far = |k: usize| self.md.distance(&Self::seat(&self.places[k], w));
-        if let Some(k) = first.filter(|&k| far(k) < -depth) {
+        if let Some(k) = first.filter(|&k| self.md.deeper(&Self::seat(&self.places[k], w), depth)) {
             return Some(k);
         }
-        // (A sample on, w has moved no farther in the body's frame.)
-        let moved = (self.stride.0 * w.coords.norm() + self.stride.1).max(tol::TINY);
         let mut k = 0;
         while k < self.places.len() {
-            let d = far(k);
+            let at = Self::seat(&self.places[k], w);
+            let d = self.md.distance(&at);
             if d < -depth {
                 return Some(k);
             }
-            k += (((d + depth) / moved) as usize).max(1);
+            k = self.next_within(w, &at, k, d + depth);
         }
         None
+    }
+
+    /// The first sample after k at which w, seated at `at` at k, is `room` or farther from
+    /// there in the body's frame (the next, at the least): at those between, what is
+    /// `room` from the body's boundary at k is not past it
+    /// (`lean/Sweep/Prune.lean`, `no_hold_within`), so the walk by these strides finds what
+    /// the walk through every sample does (`stride_eq`). (The proofs are of exact numbers:
+    /// the `tol::REL` taken off `room` is for rounding, and they do not cover it.)
+    fn next_within(&self, w: &P3, at: &P3, k: usize, room: f64) -> usize {
+        // (A sample on, w has moved no farther in the body's frame: so many are passed
+        // over unseated.)
+        let moved = (self.stride.0 * w.coords.norm() + self.stride.1).max(tol::TINY);
+        let mut j = k + ((room / moved) as usize).max(1);
+        let room = room * (1.0 - tol::REL);
+        while j < self.places.len() && (Self::seat(&self.places[j], w) - at).norm() < room {
+            j += 1;
+        }
+        j
     }
 
     /// Whether the body covers w at some instant: w is inside the sweep, not on its boundary.
@@ -1255,25 +1332,24 @@ impl<'a> Env<'a> {
         walk: bool,
     ) -> (Option<usize>, Option<usize>) {
         let depth = need + self.defl;
-        let far = |k: usize| self.md.distance(&Self::seat(&self.places[k], w));
-        if let Some(k) = first.filter(|&k| k < self.places.len() && far(k) < -depth) {
+        let deep = |k: usize| self.md.deeper(&Self::seat(&self.places[k], w), depth);
+        if let Some(k) = first.filter(|&k| k < self.places.len() && deep(k)) {
             return (Some(k), Some(k));
         }
         if !walk {
             return (None, None);
         }
-        // (A sample on, w has moved no farther in the body's frame.)
-        let moved = (self.stride.0 * w.coords.norm() + self.stride.1).max(tol::TINY);
         let (mut k, mut least) = (0, (0.0, None));
         while k < self.places.len() {
-            let d = far(k);
+            let at = Self::seat(&self.places[k], w);
+            let d = self.md.distance(&at);
             if d < -depth {
                 return (Some(k), Some(k));
             }
             if d < least.0 {
                 least = (d, Some(k));
             }
-            k += (((d + depth) / moved) as usize).max(1);
+            k = self.next_within(w, &at, k, d + depth);
         }
         (None, least.1)
     }

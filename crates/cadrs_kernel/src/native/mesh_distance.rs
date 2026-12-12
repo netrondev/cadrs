@@ -289,6 +289,29 @@ impl MeshDistance {
         best.sqrt()
     }
 
+    /// Whether the signed distance from `p` is under `-depth`, the same as asking
+    /// [`MeshDistance::distance`]: a triangle nearer than `depth` says no at once, with no
+    /// search for the nearest (`lean/Sweep/Prune.lean`, `not_deeper_of_near`).
+    pub fn deeper(&self, p: &P3, depth: f64) -> bool {
+        if depth > 0.0 {
+            let cap = depth * depth;
+            let mut near = false;
+            self.search(p, cap, |k| {
+                let c = &self.corners[k];
+                if closest(p, &c[0], &c[1], &c[2]).0 < cap {
+                    near = true;
+                    0.0
+                } else {
+                    cap
+                }
+            });
+            if near {
+                return false;
+            }
+        }
+        self.distance(p) < -depth
+    }
+
     /// The signed distance from `p`, known to lie within `cap` of the mesh: a search that
     /// starts with that bound passes over most of the tree (any distance is found without it,
     /// should the bound be wrong).

@@ -224,11 +224,6 @@ impl Motion<'_> {
         }
     }
 
-    /// How fast the body's point p moves at t, in the body's own frame.
-    pub(super) fn rate(&self, t: f64, p: &V3) -> V3 {
-        self.jet1(t).rate(p)
-    }
-
     /// The place at t with its first derivative (and, of turns and slides, its second: nothing
     /// here reads another motion's).
     pub(super) fn jet(&self, t: f64) -> Jet {

@@ -187,8 +187,9 @@ struct Patch {
     hi: P2,
     /// Its points at the corners, the sides' middles and the centre, row by row of v.
     at: [P3; 9],
-    /// How open its contact is at the corners and the centre, where told.
-    theta: [Option<f64>; 5],
+    /// How open its contact is at the corners and the centre, as far as [`Patch::folded`]
+    /// had to ask.
+    theta: [Theta; 5],
     /// How far the sheet strays from the eight triangles between its points, at most:
     /// twice what its points' second differences say.
     stray: f64,
@@ -201,6 +202,56 @@ struct Patch {
     faces: Option<V3>,
     /// What a walk through the motion told of it, once made ([`Cells::buried`]).
     held: OnceLock<Asked>,
+    /// What the samples asked of it without a walk told.
+    kept: Kept,
+}
+
+/// How open a cell's contact is at a point of a patch: told (None where the cell does not
+/// say), or not asked yet, with the cell's parameters to ask at.
+#[derive(Clone, Copy)]
+enum Theta {
+    At(P2),
+    Told(Option<f64>),
+}
+
+/// What a patch asked of the samples last given it ([`Cells::buried`]): a sample and
+/// whether the body held the patch whole at it, or [`Kept::NONE`].
+struct Kept([std::sync::atomic::AtomicU32; 4]);
+
+impl Kept {
+    const NONE: u32 = u32::MAX;
+
+    fn new() -> Self {
+        Kept([const { std::sync::atomic::AtomicU32::new(Kept::NONE) }; 4])
+    }
+
+    /// Whether the body held the patch at sample k, where that was asked.
+    fn get(&self, k: usize) -> Option<bool> {
+        self.0.iter().find_map(|slot| {
+            let x = slot.load(std::sync::atomic::Ordering::Relaxed);
+            (x != Kept::NONE && (x >> 1) as usize == k).then_some(x & 1 == 1)
+        })
+    }
+
+    fn set(&self, k: usize, held: bool) {
+        if k >= (Kept::NONE >> 1) as usize {
+            return;
+        }
+        let x = (k as u32) << 1 | u32::from(held);
+        // (The first slot free, else the one the sample falls on.)
+        let slot = self
+            .0
+            .iter()
+            .find(|slot| slot.load(std::sync::atomic::Ordering::Relaxed) == Kept::NONE)
+            .unwrap_or(&self.0[k % self.0.len()]);
+        slot.store(x, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Clone for Kept {
+    fn clone(&self) -> Self {
+        Kept::new()
+    }
 }
 
 /// The eight triangles between a patch's nine points, each the way round the patch is.
@@ -270,13 +321,23 @@ impl Patch {
     }
 
     /// Whether its contact is folded in all over it: the body then holds it within itself
-    /// (`lean/Sweep/Contact.lean`, `buried_of_folded`).
-    fn folded(&self) -> bool {
+    /// (`lean/Sweep/Contact.lean`, `buried_of_folded`). `theta` is asked of a point only
+    /// while those before it are below zero: one that is not tells the answer
+    /// (`lean/Sweep/Prune.lean`, `not_folded_of_nonneg`).
+    fn folded(&mut self, theta: impl Fn(&P2) -> Option<f64>) -> bool {
         let mut told = [0.0; 5];
-        for (t, x) in told.iter_mut().zip(&self.theta) {
-            match x {
-                Some(x) => *t = *x,
-                None => return false,
+        for (t, x) in told.iter_mut().zip(&mut self.theta) {
+            let known = match *x {
+                Theta::Told(known) => known,
+                Theta::At(q) => {
+                    let known = theta(&q);
+                    *x = Theta::Told(known);
+                    known
+                }
+            };
+            match known {
+                Some(known) if known < 0.0 => *t = known,
+                _ => return false,
             }
         }
         // (Between its corners it bends by twice what its centre is off their mean.)
@@ -322,8 +383,38 @@ impl Patch {
     fn pierced(&self, o: &Patch) -> Option<(P2, P2)> {
         let (mut qa, mut qz, mut n) = (V2::zeros(), V2::zeros(), 0.0);
         let corners = |p: &Patch, t: &[usize; 3]| [p.q(t[0]), p.q(t[1]), p.q(t[2])];
-        for ta in &TRIANGLES {
-            for tz in &TRIANGLES {
+        // Which side of each triangle's plane the other patch's points lie on, where
+        // clear of it: a triangle wholly on one side of another's plane has no point in
+        // that one (`lean/Sweep/Prune.lean`, `disjoint_of_side`), so no side of either
+        // passes through the other.
+        let big = self
+            .at
+            .iter()
+            .chain(&o.at)
+            .map(|p| p.coords.amax())
+            .fold(1.0, f64::max);
+        let sides = |x: &Patch, y: &Patch| -> [[i8; 9]; 8] {
+            TRIANGLES.map(|t| {
+                let normal = (x.at[t[1]] - x.at[t[0]]).cross(&(x.at[t[2]] - x.at[t[0]]));
+                // (The proof is of exact numbers; this margin is for the rounding of
+                // these, and the proof does not cover it.)
+                let clear = 1e-11 * big * normal.norm();
+                y.at.map(|p| {
+                    let h = (p - x.at[t[0]]).dot(&normal);
+                    i8::from(h > clear) - i8::from(h < -clear)
+                })
+            })
+        };
+        let (of_a, of_z) = (sides(self, o), sides(o, self));
+        let aside = |s: &[i8; 9], t: &[usize; 3]| {
+            let sum = s[t[0]] + s[t[1]] + s[t[2]];
+            sum == 3 || sum == -3
+        };
+        for (ia, ta) in TRIANGLES.iter().enumerate() {
+            for (iz, tz) in TRIANGLES.iter().enumerate() {
+                if aside(&of_a[ia], tz) || aside(&of_z[iz], ta) {
+                    continue;
+                }
                 // (Each one's sides through the other.)
                 for (x, tx, y, ty, swap) in [(self, ta, o, tz, false), (o, tz, self, ta, true)] {
                     let (cx, cy) = (corners(x, tx), corners(y, ty));
@@ -518,6 +609,8 @@ pub(super) struct Tally {
     pub asked: usize,
     pub held: usize,
     pub walked: usize,
+    /// Samples asked of a patch that it had not been asked before.
+    pub fresh: usize,
     pub asking: f64,
     /// Crossings' points asked how deep the body holds them, and the seconds that took.
     pub sunk: usize,
@@ -544,6 +637,7 @@ impl Tally {
         self.asked += o.asked;
         self.held += o.held;
         self.walked += o.walked;
+        self.fresh += o.fresh;
         self.asking += o.asking;
         self.sunk += o.sunk;
         self.sinking += o.sinking;
@@ -604,7 +698,7 @@ impl Cells<'_> {
         (lo, hi): (P2, P2),
         depth: usize,
         whole: bool,
-        known: ([Option<P3>; 9], [Option<Option<f64>>; 5]),
+        known: ([Option<P3>; 9], [Option<Theta>; 5]),
     ) -> Option<Patch> {
         let rim = if whole {
             false
@@ -615,13 +709,14 @@ impl Cells<'_> {
             lo,
             hi,
             at: [P3::origin(); 9],
-            theta: [None; 5],
+            theta: [Theta::Told(None); 5],
             stray: 0.0,
             bb: Bbox::empty(),
             rim,
             depth,
             faces: None,
             held: OnceLock::new(),
+            kept: Kept::new(),
         };
         let s = self.surf(c);
         for k in 0..9 {
@@ -635,10 +730,10 @@ impl Cells<'_> {
             p.bb.add(&p.at[k]);
         }
         for (k, at) in [0, 2, 6, 8, 4].into_iter().enumerate() {
-            p.theta[k] = known.1[k].unwrap_or_else(|| (self.theta)(c, &p.q(at)));
+            p.theta[k] = known.1[k].unwrap_or_else(|| Theta::At(p.q(at)));
         }
         // (Only within the cell: past its outline the contact is not the cell's.)
-        if !rim && p.folded() {
+        if !rim && p.folded(|q| (self.theta)(c, q)) {
             return None;
         }
         let bend = |a: usize, m: usize, z: usize| {
@@ -685,16 +780,17 @@ impl Cells<'_> {
                 [[(0, 0), (1, 1)], [(2, 2), (3, 3)]],
             )
         };
-        // (The thetas at the two points where the cut meets the patch's sides, told once.)
+        // (The thetas at the two points where the cut meets the patch's sides: asked at
+        // the patch's own points, and what the first half asked told the second.)
         let (a, z) = if by_u { (1, 7) } else { (3, 5) };
-        let cut = [(self.theta)(c, &p.q(a)), (self.theta)(c, &p.q(z))];
+        let mut cut = [Theta::At(p.q(a)), Theta::At(p.q(z))];
         let cut_at: [[usize; 2]; 2] = if by_u {
             [[1, 3], [0, 2]]
         } else {
             [[2, 3], [0, 1]]
         };
         [0, 1].map(|half| {
-            let mut known: ([Option<P3>; 9], [Option<Option<f64>>; 5]) = ([None; 9], [None; 5]);
+            let mut known: ([Option<P3>; 9], [Option<Theta>; 5]) = ([None; 9], [None; 5]);
             for (mine, theirs) in points[half] {
                 known.0[mine] = Some(p.at[theirs]);
             }
@@ -704,7 +800,13 @@ impl Cells<'_> {
             for (k, mine) in cut_at[half].into_iter().enumerate() {
                 known.1[mine] = Some(cut[k]);
             }
-            self.patch(c, boxes[half], p.depth + 1, !p.rim, known)
+            let made = self.patch(c, boxes[half], p.depth + 1, !p.rim, known);
+            if let Some(made) = &made {
+                for (k, mine) in cut_at[half].into_iter().enumerate() {
+                    cut[k] = made.theta[mine];
+                }
+            }
+            made
         })
     }
 
@@ -727,8 +829,21 @@ impl Cells<'_> {
         let need = p.at.iter().map(|x| (x - mid).norm()).fold(0.0, f64::max) + p.stray + self.fit;
         let mut told = (None, None);
         for (i, k) in firsts.into_iter().enumerate() {
-            if told.0.is_none() && k.is_some() && (i == 0 || k != firsts[0]) {
-                told = (self.depth)(&mid, need, k, false);
+            if told.0.is_none()
+                && let Some(k) = k
+                && (i == 0 || Some(k) != firsts[0])
+            {
+                // (A sample asked of the patch before tells the same again.)
+                told = match p.kept.get(k) {
+                    Some(true) => (Some(k), Some(k)),
+                    Some(false) => (None, None),
+                    None => {
+                        let told = (self.depth)(&mid, need, Some(k), false);
+                        p.kept.set(k, told.0.is_some());
+                        tally.borrow_mut().fresh += 1;
+                        told
+                    }
+                };
             }
         }
         if told.0.is_none() && walk {
@@ -937,10 +1052,6 @@ impl Cells<'_> {
         first: Option<usize>,
         tally: &mut Tally,
     ) -> (Found, Option<usize>) {
-        if a.parts(b) || b.parts(a) {
-            tally.parted += 1;
-            return (Found::Apart, None);
-        }
         // (A patch that folds over is no stand-in for its sheet.)
         if a.faces.is_none() || b.faces.is_none() {
             tally.why[0] += 1;
@@ -1078,6 +1189,14 @@ impl Cells<'_> {
         let (fa, fb) = (a.flat(self.fit), b.flat(self.fit));
         let (mut place, mut held, mut fold) = (false, false, false);
         if fa && fb {
+            // (A plane between them first: it costs the least, and a pair one bound clears
+            // is cleared whichever is asked first: `lean/Sweep/Prune.lean`, `clear_comm`.)
+            if a.parts(b) || b.parts(a) {
+                let mut t = tally.borrow_mut();
+                t.flat += 1;
+                t.parted += 1;
+                return Told::Apart;
+            }
             // Side by side in their sheets: the sheet runs on from one into the other
             // and does not meet itself there, or the two meet at an angle, along their
             // edge alone.

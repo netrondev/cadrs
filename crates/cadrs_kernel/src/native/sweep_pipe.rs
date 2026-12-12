@@ -563,7 +563,11 @@ pub(super) fn fit_patch_sited(
                 .iter()
                 .map(|x| x.2)
                 .fold(f64::INFINITY, f64::min);
-            if !(least <= 0.5 * r[round - 6].2 || least <= 16.0 * tol) {
+            // (Nor one still halving round by round: sites that missed a narrow part of the
+            // surface at first find it late, and the miss falls from there; the boat's
+            // face 148 was given up seven times a round on its way down.)
+            let falling = r[round - 1].2 <= 0.5 * r[round - 2].2;
+            if !(least <= 0.5 * r[round - 6].2 || least <= 16.0 * tol || falling) {
                 drop(r);
                 give_up("a miss that stays");
                 return None;
