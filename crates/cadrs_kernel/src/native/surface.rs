@@ -51,6 +51,8 @@ pub enum Surface {
     /// A rolling ball's surface between two faces: u along its centre's curve, v ∈ [0, 1] round
     /// each section from the first face to the second.
     RollingBall(Arc<super::rolling::RollingBall>),
+    /// A sheet of a moving body's sweep: u along what makes it, v the motion's parameter.
+    Swept(Arc<super::sweep_sheet::Swept>),
 }
 
 /// Point and derivatives: S, Su, Sv, Suu, Suv, Svv.
@@ -65,12 +67,13 @@ const MIN_STEP: f64 = 1e-4;
 /// Squared distances (mm²) closer than this are a tie.
 const TIE: f64 = 1e-24;
 
-/// The surface a kept grid ([`Surface::grid_points`]) is of: a B-spline surface, or an extrusion
-/// of a B-spline curve along a direction.
+/// The surface a kept grid ([`Surface::grid_points`]) is of: a B-spline surface, an extrusion
+/// of a B-spline curve along a direction, or a sweep's sheet.
 #[derive(Clone)]
 enum GridOf {
     Nurbs(Weak<NurbsSurface>),
     Extrusion(Weak<NurbsCurve>, V3),
+    Swept(Weak<super::sweep_sheet::Swept>),
 }
 
 /// [`GridOf`] as a hash key: the kind, the address (the `Weak` held keeps it), the direction.
@@ -126,6 +129,7 @@ impl GridOf {
         match self {
             GridOf::Nurbs(w) => (0, w.as_ptr() as usize, [0; 3]),
             GridOf::Extrusion(w, d) => (1, w.as_ptr() as usize, d.map(f64::to_bits).into()),
+            GridOf::Swept(w) => (2, w.as_ptr() as usize, [0; 3]),
         }
     }
 
@@ -133,6 +137,7 @@ impl GridOf {
         match (self, other) {
             (GridOf::Nurbs(a), GridOf::Nurbs(b)) => Weak::ptr_eq(a, b),
             (GridOf::Extrusion(a, d), GridOf::Extrusion(b, e)) => Weak::ptr_eq(a, b) && d == e,
+            (GridOf::Swept(a), GridOf::Swept(b)) => Weak::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -167,7 +172,7 @@ impl Surface {
     /// Whether u closes with period 2π.
     pub fn u_periodic(&self) -> bool {
         match self {
-            Surface::Plane { .. } | Surface::Nurbs(_) => false,
+            Surface::Plane { .. } | Surface::Nurbs(_) | Surface::Swept(_) => false,
             Surface::Extrusion { c, .. } => c.is_periodic(),
             Surface::Cylinder { .. }
             | Surface::Cone { .. }
@@ -208,6 +213,7 @@ impl Surface {
             // derivatives' first, the same sums.)
             Surface::Extrusion { c, d } => c.point(u) + d * v,
             Surface::RollingBall(b) => b.point(u, v),
+            Surface::Swept(w) => w.point(u, v),
             Surface::Revolution { f, m } => {
                 let l = f.local(&m.point(v));
                 let (s, c) = u.sin_cos();
@@ -242,6 +248,9 @@ impl Surface {
         if let Surface::Extrusion { c, d } = self {
             let (p, t) = c.d1(u);
             return (p + d * v, t, *d);
+        }
+        if let Surface::Swept(w) = self {
+            return w.d1(u, v);
         }
         let d = self.d2(u, v);
         (P3::from(d[0]), d[1], d[2])
@@ -340,6 +349,7 @@ impl Surface {
             }
             Surface::Nurbs(n) => n.ders2(u, v),
             Surface::RollingBall(b) => b.d2(u, v),
+            Surface::Swept(w) => w.d2(u, v),
         }
     }
 
@@ -347,6 +357,14 @@ impl Surface {
     pub fn normal(&self, u: f64, v: f64) -> V3 {
         if let Surface::RollingBall(b) = self {
             return b.normal(u, v);
+        }
+        if let Surface::Swept(w) = self {
+            let (_, su, sv) = w.d1(u, v);
+            let n = su.cross(&sv);
+            let l = n.norm();
+            if l > NO_NORMAL {
+                return n / l;
+            }
         }
         let d = self.d2(u, v);
         let n = d[1].cross(&d[2]);
@@ -505,6 +523,9 @@ impl Surface {
             }
             Surface::Extrusion { c, d } if hint.is_none() => project_extrusion(c, d, p),
             Surface::Extrusion { .. } | Surface::Nurbs(_) => self.project_newton(p, hint),
+            Surface::Swept(w) => w
+                .foot(p, hint)
+                .unwrap_or_else(|| self.project_newton(p, hint)),
             Surface::RollingBall(b) => b.project(p, hint),
         }
     }
@@ -939,6 +960,7 @@ impl Surface {
                 c: Curve::Nurbs(c),
                 d,
             } => GridOf::Extrusion(Arc::downgrade(c), *d),
+            Surface::Swept(w) => GridOf::Swept(Arc::downgrade(w)),
             _ => return compute(),
         };
         /// The grids kept per thread.
@@ -1045,6 +1067,7 @@ impl Surface {
                 return bb;
             }
             Surface::RollingBall(b) => return b.bbox(u),
+            Surface::Swept(w) => return w.bbox(u, v),
             _ => {}
         }
         // Bounds on |S_uu| and |S_vv| over the rectangle.
@@ -1207,6 +1230,7 @@ impl Surface {
             }
             Surface::Nurbs(n) => (**n).clone(),
             Surface::RollingBall(b) => b.spline(u, v),
+            Surface::Swept(w) => w.spline(u, v),
         }
     }
 
@@ -1230,6 +1254,7 @@ impl Surface {
             ),
             Surface::Cylinder { .. } | Surface::Cone { .. } => ((0.0, TAU), open),
             Surface::RollingBall(b) => b.param_box(),
+            Surface::Swept(w) => w.param_box(),
         }
     }
 
@@ -1348,7 +1373,7 @@ impl Surface {
                 Surface::RollingBall(Arc::new(b.transformed(m)))
             }
             // (Under an uneven map no ball's: its B-spline, mapped.)
-            Surface::RollingBall(_) => self.as_spline(None).transformed(m),
+            Surface::RollingBall(_) | Surface::Swept(_) => self.as_spline(None).transformed(m),
         }
     }
 
@@ -1361,6 +1386,7 @@ impl Surface {
                 | Surface::Extrusion { .. }
                 | Surface::Revolution { .. }
                 | Surface::RollingBall(_)
+                | Surface::Swept(_)
         )
     }
 
@@ -1369,7 +1395,10 @@ impl Surface {
     pub fn is_sampled(&self) -> bool {
         matches!(
             self,
-            Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::RollingBall(_)
+            Surface::Nurbs(_)
+                | Surface::Extrusion { .. }
+                | Surface::RollingBall(_)
+                | Surface::Swept(_)
         )
     }
 
@@ -1377,7 +1406,7 @@ impl Surface {
     /// itself, but a rolling ball's surface as its B-spline there.
     pub fn as_spline(&self, uv: Option<((f64, f64), (f64, f64))>) -> Surface {
         match self {
-            Surface::RollingBall(_) => {
+            Surface::RollingBall(_) | Surface::Swept(_) => {
                 let (u, v) = uv.unwrap_or_else(|| self.param_box());
                 Surface::Nurbs(Arc::new(self.to_nurbs(u, v)))
             }

@@ -131,12 +131,12 @@ fn jet_to(steps: &[RigidStep], t: f64, second: bool) -> Jet {
     Jet { r, d }
 }
 
-fn jet(steps: &[RigidStep], t: f64) -> Jet {
+pub(super) fn jet(steps: &[RigidStep], t: f64) -> Jet {
     jet_to(steps, t, true)
 }
 
 /// The steps' place at t (the motion only).
-fn place(steps: &[RigidStep], t: f64) -> (M3, V3) {
+pub(super) fn place(steps: &[RigidStep], t: f64) -> (M3, V3) {
     let (mut r, mut d) = (M3::identity(), V3::zeros());
     for s in steps {
         match *s {
@@ -144,14 +144,59 @@ fn place(steps: &[RigidStep], t: f64) -> (M3, V3) {
                 let q = *nalgebra::Rotation3::from_axis_angle(&axis.dir, from + (to - from) * t)
                     .matrix();
                 let c = axis.origin.coords;
-                r = q * r;
-                d = q * (d - c) + c;
+                r = mm(&q, &r);
+                d = mv(&q, &(d - c)) + c;
             }
             RigidStep::Slide { from, to } => d += from + (to - from) * t,
             RigidStep::Glide { poles } => d += RigidStep::glide_at(&poles, t)[0],
         }
     }
     (r, d)
+}
+
+/// Jets [`jet_kept`] keeps on each thread (300 bytes each).
+const JETS: usize = 1 << 12;
+
+/// The jets a thread made of one motion, by t and by whether with the second derivative: a
+/// sheet's points along a row of a grid, and a point's two sheets at a vertex, ask at one t.
+type KeptJets = (std::sync::Weak<[RigidStep]>, Vec<(u64, bool, Jet)>);
+
+/// [`jet_to`] of steps shared by all the sheets of a sweep, from this thread's kept ones
+/// where it made the same before (`CADRS_SWEEP_DEBUG` counts them, [`jets_kept`]).
+pub(super) fn jet_kept(steps: &std::sync::Arc<[RigidStep]>, t: f64, second: bool) -> Jet {
+    thread_local! {
+        static KEPT: std::cell::RefCell<KeptJets> =
+            std::cell::RefCell::new((std::sync::Weak::<[RigidStep; 0]>::new(), Vec::new()));
+    }
+    let bits = t.to_bits();
+    // (Fibonacci hashing: neighbouring instants differ in their low bits only.)
+    let slot = (bits.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - JETS.trailing_zeros())) as usize;
+    KEPT.with_borrow_mut(|(of, slots)| {
+        // (The weak reference holds the steps' allocation: no other motion takes its address.)
+        if !std::ptr::addr_eq(of.as_ptr(), std::sync::Arc::as_ptr(steps)) || slots.is_empty() {
+            *of = std::sync::Arc::downgrade(steps);
+            slots.clear();
+            slots.resize(JETS, (0, false, jet_to(&[], 0.0, false)));
+            // (No instant has these bits: a NaN.)
+            slots.iter_mut().for_each(|s| s.0 = u64::MAX);
+        }
+        let kept = &mut slots[slot];
+        let hit = kept.0 == bits && (kept.1 || !second);
+        JETS_ASKED[usize::from(hit)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if !hit {
+            *kept = (bits, second, jet_to(steps, t, second));
+        }
+        kept.2
+    })
+}
+
+static JETS_ASKED: [std::sync::atomic::AtomicUsize; 2] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 2];
+
+/// How many jets [`jet_kept`] made and how many it had kept, since the process began.
+pub(crate) fn jets_kept() -> (usize, usize) {
+    let read = |k: usize| JETS_ASKED[k].load(std::sync::atomic::Ordering::Relaxed);
+    (read(0), read(1))
 }
 
 /// A rigid motion over t from 0 to 1: where it places a body at t.
@@ -177,11 +222,6 @@ impl Motion<'_> {
             Motion::Steps(steps) => jet_to(steps, t, false),
             Motion::Place(_) => self.jet(t),
         }
-    }
-
-    /// How fast the body's point p moves at t, in the body's own frame.
-    pub(super) fn rate(&self, t: f64, p: &V3) -> V3 {
-        self.jet1(t).rate(p)
     }
 
     /// The place at t with its first derivative (and, of turns and slides, its second: nothing

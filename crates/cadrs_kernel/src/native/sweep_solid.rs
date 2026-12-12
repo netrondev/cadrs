@@ -2992,6 +2992,54 @@ pub fn sweep_solid(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> 
     Err(last.expect("an outline tried"))
 }
 
+/// What the count told of an exact sweep's pieces ([`sweep_solid_exact`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CountTold {
+    /// Pieces whose count was asked on both sides.
+    pub asked: usize,
+    /// Of those, the pieces whose high side's count is not one more than the low side's.
+    pub not_one_more: usize,
+    /// Edges about which a piece on the boundary and another disagree.
+    pub torn: usize,
+    /// Pieces whose contact the closed form has open where the count found it folded in,
+    /// or the other way.
+    pub unlike: usize,
+}
+
+/// The solid `body` sweeps by a rigid `motion`, by its contact set trimmed by its own
+/// crossings alone ([`super::sweep_envelope::swept_exact`]): no other way and no meshed
+/// stand-in, for a caller that asks for that way's answer (the simple shapes' tests), with
+/// what the count told of the trim's pieces.
+pub fn sweep_solid_exact(
+    k: &mut NativeKernel,
+    body: BodyId,
+    motion: &SolidMotion,
+) -> Result<(OpResult, CountTold)> {
+    let SolidMotion::Rigid { steps } = motion else {
+        return Err(KernelError::Unsupported(
+            "the contact set's sweep of a motion not rigid",
+        ));
+    };
+    let b = std::sync::Arc::clone(k.get(body)?);
+    let (solid, counted) = super::sweep_envelope::swept_exact_counted(&b, steps);
+    let solid = solid
+        .map_err(|e| KernelError::EmptyResult(format!("sweep by makers: {e}")))?
+        .0;
+    let told = counted.map_or_else(CountTold::default, |c| CountTold {
+        asked: c.rule[0],
+        not_one_more: c.rule[1],
+        torn: c.torn.len(),
+        unlike: c.unlike,
+    });
+    Ok((
+        OpResult {
+            bodies: vec![k.insert(solid)],
+            history: History::default(),
+        },
+        told,
+    ))
+}
+
 /// An endless sweep's outline in closed form ([`exact_outline`]), where [`OUTLINE_SLICES`]
 /// asks for no slices.
 const EXACT: usize = 0;
@@ -3592,7 +3640,7 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
             let solid = if crate::native::env_flag!("CADRS_SWEEP_CONTACT") {
                 super::sweep_envelope::swept_body(&b, steps, 0.25)
             } else {
-                super::sweep_envelope::swept_exact(&b, steps)
+                super::sweep_envelope::swept_exact(&b, steps).map(|s| s.0)
             }
             .map_err(|e| KernelError::EmptyResult(format!("sweep by makers: {e}")))?;
             eprintln!(
@@ -3729,10 +3777,23 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
         // (`CADRS_SWEEP_MESHED=1`: not tried, to compare the meshed sweep with it).
         if b.faces.len() <= EXACT_FACES && !crate::native::env_flag!("CADRS_SWEEP_MESHED") {
             match super::sweep_envelope::swept_exact(&b, steps) {
-                Ok(solid) => {
+                Ok((solid, made)) => {
+                    // Each swept face continues the face of the body that made it (an
+                    // edge's sweep, one of its two): what the body's colours follow.
+                    let modified = made
+                        .iter()
+                        .enumerate()
+                        .map(|(f, &of)| {
+                            let face = crate::FaceId(of as u64);
+                            (crate::FaceId(f as u64), crate::InputFace { body, face })
+                        })
+                        .collect();
                     return Ok(OpResult {
                         bodies: vec![k.insert(solid)],
-                        history: History::default(),
+                        history: History {
+                            modified,
+                            ..History::default()
+                        },
                     });
                 }
                 Err(e) => declined(format!("its contact set trimmed by its crossings: {e}")),
