@@ -452,7 +452,7 @@ impl Patch {
                 let normal = (x.at[t[1]] - x.at[t[0]]).cross(&(x.at[t[2]] - x.at[t[0]]));
                 // (The proof is of exact numbers; this margin is for the rounding of
                 // these, and the proof does not cover it.)
-                let clear = 1e-11 * big * normal.norm();
+                let clear = 10.0 * tol::REL_FINE * big * normal.norm();
                 y.at.map(|p| {
                     let h = (p - x.at[t[0]]).dot(&normal);
                     i8::from(h > clear) - i8::from(h < -clear)
@@ -1467,7 +1467,16 @@ impl Cells<'_> {
             .filter_map(|(ca, cb)| {
                 let other = cb.map_or(Some(None), |cb| part(cb).map(Some));
                 let pair = Pair::of(part(ca)?, other?, None);
+                let t0 = web_time::Instant::now();
                 let (found, tally) = self.run((&joints, &lately), pair, FUEL);
+                // (A pair that takes long is told as it ends: which, and what it was asked.)
+                let took = t0.elapsed().as_secs_f64();
+                if took > 10.0 && self.floors.is_some() {
+                    eprintln!(
+                        "  crossings: cells {ca} and {cb:?} took {took:.0} s: {} starts, {tally:?}",
+                        found.len()
+                    );
+                }
                 Some((ca, found, tally))
             })
             .collect();

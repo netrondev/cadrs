@@ -3785,7 +3785,21 @@ fn splined(solid: &mut Body) -> Result<(), String> {
         for c in solid.faces[i].loops.iter().flatten() {
             let e = &solid.edges[c.edge];
             if !e.degenerate {
-                let stray = super::topo::pcurve_gap(e, &c.pc, &solid.faces[i].surf);
+                let surf = &solid.faces[i].surf;
+                // (How far a B-spline is off what it was fitted to rises and falls in each of
+                // its spans: looked at in each, not only about the worst of a few points.)
+                let spans = match surf {
+                    Surface::Nurbs(n) => n.ku.len() + n.kv.len(),
+                    _ => 0,
+                };
+                let stray = (0..=2 * spans)
+                    .map(|k| {
+                        let t = e.t[0] + (e.t[1] - e.t[0]) * k as f64 / (2 * spans).max(1) as f64;
+                        let q = c.pc.point(t);
+                        (surf.eval(q.x, q.y) - e.curve.point(t)).norm()
+                    })
+                    .fold(super::topo::pcurve_gap_sampled(e, &c.pc, surf), f64::max)
+                    .max(super::topo::pcurve_gap(e, &c.pc, surf));
                 let ends = super::topo::pcurve_ends(e, &c.pc, &solid.faces[i].surf);
                 let v = e.v;
                 solid.edges[c.edge].tol = e.tol.max(stray);

@@ -46,7 +46,7 @@ pub(crate) struct Tilt {
 
 impl Tilt {
     /// (For [`super::replay`].)
-    pub(crate) fn write(&self, w: &mut crate::native::bodyio::W) {
+    pub(in crate::native) fn write(&self, w: &mut crate::native::bodyio::W) {
         w.u32(self.face);
         w.v(&self.origin);
         for v in self.axes.iter().chain(&self.duals) {
@@ -65,7 +65,7 @@ impl Tilt {
         }
     }
 
-    pub(crate) fn read(r: &mut crate::native::bodyio::Rd) -> Result<Self, String> {
+    pub(in crate::native) fn read(r: &mut crate::native::bodyio::Rd) -> Result<Self, String> {
         let face = r.u32()?;
         let origin = r.v()?;
         let axes = [r.v()?, r.v()?, r.v()?];

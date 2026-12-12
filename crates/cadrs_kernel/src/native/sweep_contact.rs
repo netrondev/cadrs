@@ -111,17 +111,52 @@ fn refined<X: Clone>(
 
 /// A curve's own in a surface it lies on: through `uv` at `at`, and through the feet of more
 /// of the curve's points between them until the surface there is within `within` of the
-/// curve (a cubic in the surface's parameters is no cubic in space).
+/// curve (a cubic in the surface's parameters is no cubic in space). With `pinned` its ends
+/// stay where they are given, on the ends of the curves they meet there.
 pub(super) fn curve_on(
     surf: &super::super::surface::Surface,
     curve: &super::super::curve::Curve,
     at: &[f64],
     uv: Vec<P3>,
     within: f64,
+    pinned: bool,
 ) -> super::super::nurbs::NurbsCurve {
     use super::super::nurbs::NurbsCurve;
     let through =
         |uv: &[P3], at: &[f64]| NurbsCurve::interpolate(uv, at, 3.min(uv.len() - 1), None, None);
+    // The surface's point nearest `p` and how far off it is: the nearest of `from`, the foot
+    // sought from it and, where that is past `within`, the foot sought from nowhere. (From a
+    // guess that has run off the foot found is another branch's: a boat's cell was bounded
+    // by a curve 32 mm off its edge.)
+    let foot = |from: P3, p: &P3| -> (P3, f64) {
+        let off = |q: &P3| (surf.eval(q.x, q.y) - p).norm();
+        let mut best = (from, off(&from));
+        for (hint, nearer) in [(Some((from.x, from.y)), 1.0), (None, 0.5)] {
+            if best.1 <= within {
+                break;
+            }
+            let (u, v) = surf.project(p, hint);
+            let q = P3::new(u, v, 0.0);
+            let far = off(&q);
+            // (NaN: a guess that is no number is farther than any. From nowhere, clearly
+            // nearer: on a closed surface the same foot a period away is as near.)
+            if far < nearer * best.1 || best.1.is_nan() {
+                best = (q, far);
+            }
+        }
+        best
+    };
+    // (Its own points too: an end moved onto the side of the sheet's box was 7e-3 mm off.)
+    let last = uv.len() - 1;
+    let uv: Vec<P3> = uv
+        .into_iter()
+        .zip(at)
+        .enumerate()
+        .map(|(k, (q, &t))| match pinned && (k == 0 || k == last) {
+            true => q,
+            false => foot(q, &curve.point(t)).0,
+        })
+        .collect();
     let (mut at, mut uv) = (at.to_vec(), uv);
     // How far the surface is from the curve at each foot found: between two of them the
     // curve's own in it comes no nearer than that. (Do not stop at every foot past `within`
@@ -140,8 +175,8 @@ pub(super) fn curve_on(
             if strays {
                 let t = 0.5 * (at[k] + at[k + 1]);
                 let (q, p) = (pc.point(t), curve.point(t));
-                let (u, v) = surf.project(&p, Some((q.x, q.y)));
-                more.push((k + 1, t, P3::new(u, v, 0.0), (surf.eval(u, v) - p).norm()));
+                let (q, far) = foot(P3::new(q.x, q.y, 0.0), &p);
+                more.push((k + 1, t, q, far));
             }
         }
         if more.is_empty() {
@@ -5245,7 +5280,7 @@ impl Env<'_> {
                                         None,
                                     )
                                 } else {
-                                    curve_on(&surf, &e.curve, at, uv, fit)
+                                    curve_on(&surf, &e.curve, at, uv, fit, false)
                                 })),
                             }
                         })
@@ -5253,6 +5288,50 @@ impl Env<'_> {
                 );
             }
             out.faces.push(Face { surf, sense, loops });
+        }
+        // (`CADRS_SWEEP_DEBUG`: the cells' edges a thousand fits or more off their sheets.)
+        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+            use rayon::prelude::*;
+            let off: Vec<(usize, usize, f64, f64)> = out
+                .faces
+                .par_iter()
+                .enumerate()
+                .flat_map_iter(|(i, f)| {
+                    let out = &out;
+                    f.loops.iter().flatten().filter_map(move |c| {
+                        let e = &out.edges[c.edge];
+                        let (far, at) = (0..=256)
+                            .map(|k| {
+                                let w = k as f64 / 256.0;
+                                let t = e.t[0] + (e.t[1] - e.t[0]) * w;
+                                let q = c.pc.point(t);
+                                ((f.surf.eval(q.x, q.y) - e.curve.point(t)).norm(), w)
+                            })
+                            .max_by(|a, z| a.0.total_cmp(&z.0))?;
+                        (!e.degenerate && !(far <= 1e3 * fit)).then_some((i, c.edge, far, at))
+                    })
+                })
+                .collect();
+            eprintln!(
+                "  contact set: {} edges of cells a thousand fits ({:.1e}) or more off their sheets",
+                off.len(),
+                1e3 * fit
+            );
+            let mut off = off;
+            off.sort_by(|a, z| z.2.total_cmp(&a.2));
+            for (i, e, far, at) in off.iter().take(24) {
+                eprintln!(
+                    "    cell {i} edge {e}: {far:.2e} at {at:.3} of it, {:?}",
+                    match &owns[*i] {
+                        Own::Edge(e) => format!("the sweep of edge {e}"),
+                        Own::At(t, f) => format!("face {f} at {t}"),
+                        Own::Face(face) | Own::Solved { face, .. } | Own::Chord { face, .. } => {
+                            format!("face {face}'s contact")
+                        }
+                        Own::Tilt(tilt) => format!("face {}'s contact over a plane", tilt.face),
+                    }
+                );
+            }
         }
         // An edge between two contacts a little apart has that for its tolerance.
         let apart = apart.into_inner().unwrap();

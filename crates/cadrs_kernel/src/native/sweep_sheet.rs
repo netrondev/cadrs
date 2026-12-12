@@ -496,7 +496,8 @@ pub(crate) struct Chart {
     slopes: Vec<[f64; 2]>,
     /// The makers' (w, t) and other parameter, for a cell with none.
     have: Vec<(P2, f64)>,
-    /// The other parameter's least and most among the makers, and as much again either way:
+    /// The other parameter's least and most among the makers, and as much again either way
+    /// (no bound from one maker alone):
     /// a zero of the lead found past it is another contact's (a plane's face has one at
     /// 1e18, where a step by a slope near nothing lands).
     reach: (f64, f64),
@@ -533,7 +534,8 @@ impl Chart {
                 chart.have.push((q, other));
             }
         }
-        if least <= most {
+        // (One maker alone tells nothing of how far the others' would lie apart.)
+        if chart.have.len() > 1 {
             let more = (most - least).max(tol::REL_POINT * (1.0 + least.abs().max(most.abs())));
             chart.reach = (least - more, most + more);
         }
