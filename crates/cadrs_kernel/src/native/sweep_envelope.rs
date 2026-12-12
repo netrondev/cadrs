@@ -3470,7 +3470,15 @@ impl Env<'_> {
         {
             env.held_against_band(cell, &shell, &own, &solid);
         }
-        let fitted = splined(&mut solid);
+        // The faces on contacts fitted, not on the body's own surfaces (where it begins and ends).
+        let on_fit: Vec<bool> = (0..solid.faces.len())
+            .map(|i| {
+                cells
+                    .get(i)
+                    .is_some_and(|&c| !matches!(own[c], contact::Own::At(..)))
+            })
+            .collect();
+        let fitted = splined(&mut solid, &on_fit);
         // (`CADRS_SWEEP_KEPT=<file>`: the kept faces as an open shell in a STEP file, checked or
         // not, to look at what does not close; less those a reader refuses for their size, as
         // two of the boat's with an edge fitted through a point that is no number.)
@@ -3759,21 +3767,87 @@ impl Env<'_> {
 /// face's own extent, on the same parameters: what a file can keep.
 /// How many of its sheet's fits a kept face's B-spline is fitted to.
 const LOOSE: f64 = 4.0;
-/// How many fits more it may move when thinned ([`super::nurbs::NurbsSurface::thinned`]).
+/// How many fits more it may move when refitted ([`super::nurbs::NurbsSurface::refitted`]).
 /// With [`LOOSE`], half the trim's vertex tolerance of sixteen fits; the edges' tolerances
 /// then cover what their curves miss the face by. (The side of the simple shapes: 19% less
 /// STEP, its volume one ten millionth more.)
 const THIN: f64 = 4.0;
 
-fn splined(solid: &mut Body) -> Result<(), String> {
+/// A face's B-spline `n` on few control points, within `tol` of itself: all of it, or over
+/// the face alone where that takes fewer still.
+fn laid(
+    n: &super::nurbs::NurbsSurface,
+    f: &super::topo::Face,
+    edges: &[super::topo::Edge],
+    tol: f64,
+) -> super::nurbs::NurbsSurface {
+    /// The pieces a curve of the outline is drawn in.
+    const DRAWN: usize = 48;
+    let all = n.refitted(tol);
+    let loops: Vec<Vec<P2>> = f
+        .loops
+        .iter()
+        .map(|l| {
+            l.iter()
+                .flat_map(|c| {
+                    let t = edges[c.edge].t;
+                    let (a, z) = if c.fwd { (t[0], t[1]) } else { (t[1], t[0]) };
+                    (0..DRAWN).map(move |k| {
+                        let q = c.pc.point(a + (z - a) * k as f64 / DRAWN as f64);
+                        P2::new(q.x, q.y)
+                    })
+                })
+                .collect()
+        })
+        .collect();
+    // How far the curves bulge past those pieces: twice the most they do at their middles.
+    let bulge = f
+        .loops
+        .iter()
+        .flatten()
+        .flat_map(|c| {
+            let t = edges[c.edge].t;
+            (0..DRAWN).map(move |k| {
+                let at = |x: f64| {
+                    c.pc.point(t[0] + (t[1] - t[0]) * (k as f64 + x) / DRAWN as f64)
+                };
+                let off = at(0.5) - (at(0.0) + (at(1.0) - at(0.0)) * 0.5);
+                V2::new(2.0 * off.x.abs(), 2.0 * off.y.abs())
+            })
+        })
+        // (And how far a curve's end is from where the next begins.)
+        .chain(f.loops.iter().flat_map(|l| {
+            l.iter().zip(l.iter().cycle().skip(1)).map(|(a, b)| {
+                let (s, t) = (edges[a.edge].t, edges[b.edge].t);
+                let off = a.pc.point(s[usize::from(a.fwd)]) - b.pc.point(t[usize::from(!b.fwd)]);
+                V2::new(off.x.abs(), off.y.abs())
+            })
+        }))
+        .fold(V2::zeros(), |a, b| a.sup(&b));
+    n.refitted_over(&loops, bulge, tol, all.cps.len() * all.cps[0].len())
+        .unwrap_or(all)
+}
+
+fn splined(solid: &mut Body, on_fit: &[bool]) -> Result<(), String> {
     use super::surface::Surface;
     use rayon::prelude::*;
     let began = web_time::Instant::now();
+    // What every contact of the set is fitted within.
+    let fit = solid.faces.iter().find_map(|f| match &f.surf {
+        Surface::Swept(s) => Some(s.fit()),
+        _ => None,
+    });
     let fits: Vec<(usize, Option<Surface>)> = solid
         .faces
         .par_iter()
         .enumerate()
         .filter_map(|(i, f)| {
+            // (A contact kept as a B-spline is within a fit of it already: moved by what a
+            // sheet's may be off in all, less that one.)
+            if let (Surface::Nurbs(n), true, Some(fit)) = (&f.surf, on_fit[i], fit) {
+                let n = laid(n, f, &solid.edges, (LOOSE + THIN - 1.0) * fit);
+                return Some((i, Some(Surface::Nurbs(std::sync::Arc::new(n)))));
+            }
             let Surface::Swept(sheet) = &f.surf else {
                 return None;
             };
@@ -3799,14 +3873,59 @@ fn splined(solid: &mut Body) -> Result<(), String> {
                 i,
                 sheet
                     .fitted(u, v, LOOSE * sheet.fit())
-                    .map(|s| Surface::Nurbs(std::sync::Arc::new(s.thinned(THIN * sheet.fit()))))
+                    .map(|s| laid(&s, f, &solid.edges, THIN * sheet.fit()))
+                    .map(|s| Surface::Nurbs(std::sync::Arc::new(s)))
                     .or_else(|| sheet.first_spline().cloned()),
             ))
         })
         .collect();
     let n = fits.len();
+    // Control points to the decimal step under a sixty-fourth of the fit: a surface or a curve
+    // moves no farther than they do (`net_move_le`), and a file has no digits to keep past it.
+    let steps = fit.map(|f| 10f64.powi(-(f / 64.0).log10().floor() as i32));
+    let short = |h: &mut super::nurbs::H| {
+        if let (Some(k), true) = (steps, h.w == 1.0) {
+            h.iter_mut().take(3).for_each(|x| *x = (*x * k).round() / k);
+        }
+    };
+    if let (Some(k), Some(fit)) = (steps, fit) {
+        let mut on_sheets = vec![false; solid.edges.len()];
+        for (i, _) in &fits {
+            for c in solid.faces[*i].loops.iter().flatten() {
+                on_sheets[c.edge] = true;
+            }
+        }
+        // Their edges too, on as few points as [`THIN`] fits allow, and then in few digits:
+        // rounded first, no shorter curve would follow the rounding.
+        solid
+            .edges
+            .par_iter_mut()
+            .zip(on_sheets)
+            .filter(|(e, on)| *on && !e.degenerate)
+            .for_each(|(e, _)| {
+                let super::curve::Curve::Nurbs(c) = &mut e.curve else {
+                    return;
+                };
+                if c.is_rational() {
+                    return;
+                }
+                let (mut thin, moved) = c
+                    .refitted(THIN * fit)
+                    .unwrap_or_else(|| ((**c).clone(), 0.0));
+                // (The ends are the vertices' own points.)
+                let last = thin.cps.len() - 1;
+                thin.cps[1..last].iter_mut().for_each(short);
+                *c = std::sync::Arc::new(thin);
+                // (A coordinate is rounded by half a step at most.)
+                e.tol += moved + 1.0 / k;
+            });
+    }
     for (i, fit) in fits {
         solid.faces[i].surf = fit.ok_or_else(|| format!("face {i}'s sheet has no B-spline"))?;
+        if let Surface::Nurbs(n) = &mut solid.faces[i].surf {
+            let n = std::sync::Arc::make_mut(n);
+            n.cps.iter_mut().flatten().for_each(short);
+        }
         // An edge's tolerance covers its faces' curves along it, on the B-spline too.
         for c in solid.faces[i].loops.iter().flatten() {
             let e = &solid.edges[c.edge];
