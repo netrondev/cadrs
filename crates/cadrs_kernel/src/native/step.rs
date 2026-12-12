@@ -3023,6 +3023,53 @@ const LIGHT_FROM: usize = 10;
 /// How near its curve a lighter one stays, as a share of the curve's extent.
 const LIGHT_WITHIN: f64 = 1e-8;
 
+/// The first and last control points that bear on each span of a B-spline.
+fn bearing(knots: &[f64], degree: usize) -> Vec<(usize, usize)> {
+    (degree..knots.len() - degree - 1)
+        .filter(|&j| knots[j] < knots[j + 1])
+        .map(|j| (j - degree, j))
+        .collect()
+}
+
+/// How far apart the control points that bear on a span of a B-spline are, for the span's part
+/// of all its knots, at most: a blend of de Boor's there has its share moved by 4e/d at most
+/// when the knots are rounded by e (`share_move_le` in lean, d the span), and after p levels
+/// the point by p·4e/d times that width (`boor_move_le`); with weights, by both its weighted
+/// point's and its weight's share of that (`proj_move_le`). `at(i, c)` is point i of row c of
+/// the points, and `across` the rows that bear on one place together.
+fn reach(
+    knots: &[f64],
+    degree: usize,
+    across: &[(usize, usize)],
+    at: impl Fn(usize, usize) -> super::nurbs::H,
+) -> f64 {
+    let whole = knots[knots.len() - 1] - knots[0];
+    let mut most: f64 = 0.0;
+    for (first, last) in bearing(knots, degree) {
+        let part = (knots[last + 1] - knots[last]) / whole;
+        for &(c0, c1) in across {
+            let from = super::nurbs::dehom(&at(first, c0));
+            let (mut wide, mut weights, mut far): (f64, f64, f64) = (0.0, 0.0, 0.0);
+            let mut light = f64::INFINITY;
+            for c in c0..=c1 {
+                let mut bb = Bbox::empty();
+                let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                for i in first..=last {
+                    let h = at(i, c);
+                    bb.add(&P3::from(h.xyz() - from.coords * h.w));
+                    (lo, hi) = (lo.min(h.w), hi.max(h.w));
+                    far = far.max((super::nurbs::dehom(&h) - from).norm());
+                }
+                wide = wide.max(bb.diagonal());
+                weights = weights.max(hi - lo);
+                light = light.min(lo);
+            }
+            most = most.max((wide + far * weights) / (light * part));
+        }
+    }
+    most
+}
+
 /// A curve of many poles (two surfaces' intersection, traced and fitted by a cubic) as a quintic
 /// through fewer: the same curve at the same parameters to [`LIGHT_WITHIN`] of its extent, its
 /// sites halved wherever it misses in between, and its two ends the curve's own. A file of
@@ -3462,22 +3509,25 @@ impl Writer {
             .join(",")
     }
 
-    /// A B-spline's distinct knots on 0 to 1, where a span halved and halved again ends on a
-    /// short number, to twelve places. (For an edge's curve or a face's surface: no record
-    /// says where on those anything lies. A wire's curve is trimmed by its own parameters.)
-    fn knots(k: &[f64]) -> String {
+    /// A B-spline's distinct knots `k` on 0 to 1, in as few places as move no point of it by
+    /// more than a step of the body's ([`Self::spot`]): rounded by e, no more than 4e times the
+    /// degree times its [`reach`]. (For an edge's curve or a face's surface: no record says
+    /// where on those anything lies. A wire's curve is trimmed by its own parameters.)
+    fn knots(&self, k: &[f64], degree: usize, reach: f64) -> String {
         let (a, z) = (k[0], k[k.len() - 1]);
-        let steps = (1.0 / tol::REL_FINE).round();
-        let on: Vec<f64> = k
-            .iter()
-            .map(|x| ((x - a) / (z - a) * steps).round() / steps)
-            .collect();
-        // (Knots nearer than that stay as they are.)
-        if on.windows(2).all(|w| w[0] < w[1]) {
-            Self::reals(&on)
-        } else {
-            Self::reals(k)
+        let on: Vec<f64> = k.iter().map(|x| (x - a) / (z - a)).collect();
+        let least = on.windows(2).map(|w| w[1] - w[0]).fold(1.0, f64::min);
+        for places in 1..=15 {
+            let steps = 10f64.powi(places);
+            // (And what the division above is off by.)
+            let off = 0.5 / steps + f64::EPSILON;
+            let moved = degree as f64 * 4.0 * off * reach;
+            if 2.0 * off < least && moved * self.scale <= 1.0 {
+                let short: Vec<f64> = on.iter().map(|x| (x * steps).round() / steps).collect();
+                return Self::reals(&short);
+            }
         }
+        Self::reals(k)
     }
 
     fn bspline_curve(&mut self, n: &NurbsCurve, own: bool) -> u64 {
@@ -3495,7 +3545,8 @@ impl Writer {
             if own {
                 Self::reals(&k)
             } else {
-                Self::knots(&k)
+                let reach = reach(&n.knots, n.degree, &[(0, 0)], |i, _| n.cps[i]);
+                self.knots(&k, n.degree, reach)
             },
         );
         if n.is_rational() {
@@ -3657,12 +3708,16 @@ impl Writer {
                 .any(|h| (h.w - w0).abs() > tol::EXACT)
         };
         let (du, dv, net) = (n.du, n.dv, rows.join(","));
+        // (Each way, over the points the other way that bear on a span of it.)
+        let (across_u, across_v) = (bearing(&n.kv, dv), bearing(&n.ku, du));
+        let reach_u = reach(&n.ku, du, &across_u, |i, j| n.cps[i][j]);
+        let reach_v = reach(&n.kv, dv, &across_v, |j, i| n.cps[i][j]);
         let kn = format!(
             "({}),({}),({}),({})",
             Self::ints(&mu),
             Self::ints(&mv),
-            Self::knots(&ku),
-            Self::knots(&kv)
+            self.knots(&ku, du, reach_u),
+            self.knots(&kv, dv, reach_v)
         );
         if rational {
             let w: Vec<String> = n

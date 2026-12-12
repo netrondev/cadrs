@@ -3195,6 +3195,16 @@ impl NurbsSurface {
         if !(lo.x < hi.x && lo.y < hi.y) {
             return None;
         }
+        // Only about the face: a hundredth of it past its outline, within the surface's range.
+        let about = |b: &mut Vec<f64>, lo: f64, hi: f64, bulge: f64| {
+            let past = 0.01 * (hi - lo) + bulge;
+            let (lo, hi) = ((lo - past).max(b[0]), (hi + past).min(b[b.len() - 1]));
+            b.retain(|x| *x > lo && *x < hi);
+            b.insert(0, lo);
+            b.push(hi);
+        };
+        about(&mut bu, lo.x, hi.x, bulge.x);
+        about(&mut bv, lo.y, hi.y, bulge.y);
         let face = Outline { loops, pad: bulge };
         let net: Vec<V3> = self.cps.iter().flatten().map(|h| h.xyz()).collect();
         let value = |net: &[V3], wide: usize, fu: &(usize, Vec<f64>), fv: &(usize, Vec<f64>)| {

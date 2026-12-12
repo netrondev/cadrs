@@ -5200,6 +5200,12 @@ impl Env<'_> {
         if debug {
             eprintln!("  crossings: {handed} corners past a crossing handed to the face beyond");
         }
+        for (face, beside) in self.across_rings(&out, vtol) {
+            out.faces.push(face);
+            made_from.push(made_from[beside]);
+            cells.push(cells[beside]);
+            kept += 1;
+        }
         if debug {
             let cut_edges: std::collections::HashSet<usize> =
                 cuts_on.iter().flatten().map(|c| c.0).collect();
