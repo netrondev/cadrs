@@ -917,16 +917,45 @@ fn curvature_breaks(
 /// or the curve's an extrusion or a surface of revolution is made of), and restricts each
 /// face's surface to the stretch between breaks it lies in, so that over each face and past
 /// it the normal's turning is continuous in the surface's parameters: what a sweep's contact
-/// with a face is followed by. Returns each result face's face of `b`.
-pub fn split_curvature(b: &mut Body) -> Result<Vec<usize>> {
+/// with a face is followed by. A break nearer than `least` to the last cut, or to the edge's
+/// or the face's end, is not cut at: the knots of a blend that runs out to a point crowd
+/// there, a dozen in a hundredth of a micron, and each cut would leave a face that narrow.
+/// Returns each result face's face of `b`.
+pub fn split_curvature(b: &mut Body, least: f64) -> Result<Vec<usize>> {
     split_edges_at(b, &|n, a, z| {
-        c1_knots(n.degree, &n.knots, a, z, &|t, r| side_ders(n, t, r))
+        let breaks = c1_knots(n.degree, &n.knots, a, z, &|t, r| side_ders(n, t, r));
+        spaced(
+            &breaks,
+            a,
+            z,
+            &|s, t| (n.point(t) - n.point(s)).norm(),
+            least,
+        )
     });
     let from = each_face(b, |b, fi| {
         let Some(at) = face_uv_box(b, fi) else {
             return Ok(vec![fi]);
         };
-        let (us, vs) = curvature_breaks(&b.faces[fi].surf.clone(), at, at);
+        let surf = b.faces[fi].surf.clone();
+        let (us, vs) = curvature_breaks(&surf, at, at);
+        let ((u0, u1), (v0, v1)) = at;
+        // (Two lines of one parameter are as far apart as at the farthest of three places.)
+        let along = |lo: f64, hi: f64| [0.25, 0.5, 0.75].map(|w| lo + (hi - lo) * w);
+        let widest = |d: [f64; 3]| d.into_iter().fold(0.0, f64::max);
+        let us = spaced(
+            &us,
+            u0,
+            u1,
+            &|s, t| widest(along(v0, v1).map(|v| (surf.eval(t, v) - surf.eval(s, v)).norm())),
+            least,
+        );
+        let vs = spaced(
+            &vs,
+            v0,
+            v1,
+            &|s, t| widest(along(u0, u1).map(|u| (surf.eval(u, t) - surf.eval(u, s)).norm())),
+            least,
+        );
         split_both(b, fi, &us, &vs)
     })?;
     for fi in 0..b.faces.len() {
@@ -987,6 +1016,21 @@ pub fn split_curvature(b: &mut Body) -> Result<Vec<usize>> {
         };
     }
     Ok(from)
+}
+
+/// The `values` inside (a, z), in order, less each one nearer than `least` (by `apart`) to the
+/// one kept before it, to `a` or to `z`.
+fn spaced(values: &[f64], a: f64, z: f64, apart: &dyn Fn(f64, f64) -> f64, least: f64) -> Vec<f64> {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let mut kept: Vec<f64> = Vec::new();
+    for x in sorted {
+        let last = kept.last().copied().unwrap_or(a);
+        if apart(last, x) >= least && apart(x, z) >= least {
+            kept.push(x);
+        }
+    }
+    kept
 }
 
 /// Reparametrises the B-spline curves of edges, and the surfaces made of B-splines, that run
@@ -1349,4 +1393,22 @@ pub fn count_bspline_surfaces(b: &Body) -> usize {
             _ => false,
         })
         .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spaced;
+
+    #[test]
+    fn breaks_crowded_at_an_end_are_not_cut_at() {
+        // A blend's knots as they run out to a point at 10, and two well inside.
+        let breaks = [9.97, 4.0, 9.99, 9.98, 4.01];
+        let apart = |s: f64, t: f64| (t - s).abs();
+        assert_eq!(spaced(&breaks, 0.0, 10.0, &apart, 0.1), vec![4.0]);
+        assert_eq!(
+            spaced(&breaks, 0.0, 10.0, &apart, 0.005),
+            vec![4.0, 4.01, 9.97, 9.98, 9.99]
+        );
+        assert!(spaced(&[0.01], 0.0, 10.0, &apart, 0.1).is_empty());
+    }
 }

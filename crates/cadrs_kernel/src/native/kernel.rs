@@ -2059,10 +2059,12 @@ impl Kernel for NativeKernel {
         super::sweep_solid::clear_declined();
         if let Some((m, moved)) = canonical_motion(self, &[body], motion) {
             return self.in_frame(&[body], m, |k, ids| {
-                super::sweep_cache::sweep_solid(k, ids[0], &moved)
+                let swept = super::sweep_cache::sweep_solid(k, ids[0], &moved);
+                k.colored(swept)
             });
         }
-        super::sweep_cache::sweep_solid(self, body, motion)
+        let swept = super::sweep_cache::sweep_solid(self, body, motion);
+        self.colored(swept)
     }
 
     fn cut_swept(

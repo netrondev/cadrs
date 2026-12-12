@@ -11,6 +11,12 @@
 use super::super::sweep_pipe::Ask;
 use super::*;
 
+#[path = "sweep_cut.rs"]
+mod cut;
+
+#[path = "sweep_tilt.rs"]
+mod tilt;
+
 /// What a piece of a region's boundary in an edge's (s, t) lies on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Bound {
@@ -48,6 +54,14 @@ pub(crate) struct EdgeLoop {
 
 /// The nodes along s and t the leads' signs are first read at.
 const GRID: (usize, usize) = (64, 256);
+
+/// The first stride along a lead's zero toward a corner ([`Env::corner_ahead`]), as a part of
+/// a cell of the grid.
+const STRIDES: u32 = 64;
+
+/// How many times the reach to either side of a guess is doubled, up to two cells of the
+/// grid, to find a lead's zero there.
+const WIDENINGS: i32 = 12;
 
 /// `xs` with points put between its neighbours (`mid`, on the true curve) until the cubic
 /// through their points in space (`at`) passes within `within` of every point between.
@@ -180,7 +194,16 @@ impl Env<'_> {
     }
 
     /// Whether the edge's two faces meet at an angle all along it (at five points of it).
-    fn sharp(&self, edge: usize) -> bool {
+    /// Do not take a small angle for none: the faces' contacts then end at different curves
+    /// along the edge, and at a vertex shared with a sharper edge a face's boundary no
+    /// longer closes (the roof at [`tol::TANGENT`]: 683 mm² of holes).
+    pub(super) fn sharp(&self, edge: usize) -> bool {
+        self.bent_over(edge, tol::ANGULAR_POINT)
+    }
+
+    /// Whether the edge's two faces meet at more than `angle` all along it (at five points
+    /// of it).
+    fn bent_over(&self, edge: usize, angle: f64) -> bool {
         let e = &self.b.edges[edge];
         let faces = &self.edge_faces[edge];
         if e.degenerate || faces.len() != 2 || faces[0] == faces[1] {
@@ -194,7 +217,7 @@ impl Env<'_> {
                 let (u, v) = self.b.faces[face].surf.project(&pe, None);
                 self.out(face, P2::new(u, v))
             };
-            n(faces[0]).cross(&n(faces[1])).norm() > tol::ANGULAR_POINT
+            n(faces[0]).cross(&n(faces[1])).norm() > angle
         })
     }
 
@@ -202,7 +225,7 @@ impl Env<'_> {
     /// turn of it, at five points): where such an edge is in contact the body about it has
     /// its point within itself an instant before and an instant after, so its sweep is no
     /// part of the swept solid's boundary.
-    fn hollow(&self, edge: usize) -> bool {
+    pub(super) fn hollow(&self, edge: usize) -> bool {
         let e = &self.b.edges[edge];
         let faces = &self.edge_faces[edge];
         if e.degenerate || faces.len() != 2 || faces[0] == faces[1] {
@@ -552,7 +575,7 @@ impl Env<'_> {
         let mut starts: Vec<Side> = links.keys().copied().collect();
         starts.sort_unstable();
         let mut seen: std::collections::HashSet<Side> = Default::default();
-        let mut out = Vec::new();
+        let mut rings: Vec<(Vec<Arc>, f64)> = Vec::new();
         for start in starts {
             if !seen.insert(start) {
                 continue;
@@ -601,11 +624,124 @@ impl Env<'_> {
                 for k in 0..count {
                     let z = (k + 1) % count;
                     let seed = nalgebra::center(arcs[k].pts.last().unwrap(), &arcs[z].pts[0]);
-                    let node = self.corner(edge, arcs[k].bound, arcs[z].bound, seed);
+                    let (last, next) = (arcs[k].pts.len() - 1, arcs[z].pts.get(1).copied());
+                    let ends = [
+                        (
+                            arcs[k].pts[last],
+                            last.checked_sub(1).map(|i| arcs[k].pts[i]),
+                        ),
+                        (arcs[z].pts[0], next),
+                    ];
+                    let node = self.corner(edge, arcs[k].bound, arcs[z].bound, seed, ends);
                     arcs[k].pts.push(node);
                     arcs[z].pts.insert(0, node);
                 }
             }
+            rings.push((arcs, area));
+        }
+        // A ring no wider than a node is one point of the edge's (s, t): where it meets no
+        // other ring the contact's curve passes through that very point and has no part
+        // here. (One at another ring's corner joins that ring's curves to the rectangle's
+        // rim: two leads that cross at the edge's end, where its faces come smooth.)
+        let near = |p: &P2, q: &P2| {
+            let d = p - q;
+            (d.x / (e.t[1] - e.t[0])).abs().max(d.y.abs()) <= tol::DIFF_STEP
+        };
+        let wide: Vec<bool> = rings
+            .iter()
+            .map(|(arcs, _)| {
+                let first = arcs[0].pts[0];
+                arcs.iter().flat_map(|a| &a.pts).any(|p| !near(p, &first))
+            })
+            .collect();
+        let joins: Vec<bool> = (0..rings.len())
+            .map(|i| {
+                wide[i] || {
+                    let at = rings[i].0[0].pts[0];
+                    (0..rings.len()).filter(|&j| wide[j]).any(|j| {
+                        rings[j].0.iter().any(|a| {
+                            [a.pts.first(), a.pts.last()]
+                                .into_iter()
+                                .flatten()
+                                .any(|p| near(p, &at))
+                        })
+                    })
+                }
+            })
+            .collect();
+        let mut kept = joins.iter();
+        rings.retain(|_| *kept.next().unwrap_or(&true));
+        // The corners of two leads, each by its ring and the arc that ends there: two parts
+        // of the contact meet where the zeros cross, so each is another ring's too. Two found
+        // at different crossings are given one: along a stretch its faces are all but smooth
+        // across, an edge's two zeros cross again and again within the leads' round-off.
+        let lead = |b: Bound| matches!(b, Bound::Lead(_));
+        let corners: Vec<(usize, usize)> = (0..rings.len())
+            .flat_map(|r| {
+                let arcs = &rings[r].0;
+                let n = arcs.len();
+                (0..n)
+                    .filter(move |&k| n > 1 && lead(arcs[k].bound) && lead(arcs[(k + 1) % n].bound))
+                    .map(move |k| (r, k))
+            })
+            .collect();
+        let at = |rings: &[(Vec<Arc>, f64)], (r, k): (usize, usize)| {
+            rings[r].0[k].pts.last().copied().unwrap_or_else(P2::origin)
+        };
+        let cell = [(e.t[1] - e.t[0]) / n as f64, 1.0 / m as f64];
+        let mut met = vec![false; corners.len()];
+        for i in 0..corners.len() {
+            for j in i + 1..corners.len() {
+                if !met[i]
+                    && !met[j]
+                    && (at(&rings, corners[i]) - at(&rings, corners[j])).norm() <= tol::DIFF_STEP
+                {
+                    (met[i], met[j]) = (true, true);
+                }
+            }
+        }
+        loop {
+            // The nearest two of different rings left, the one ending the bound the other
+            // starts, within a cell of the grid of one another.
+            let apart = |i: usize, j: usize| {
+                let d = at(&rings, corners[i]) - at(&rings, corners[j]);
+                (d.x / cell[0]).abs().max((d.y / cell[1]).abs())
+            };
+            let pair = (0..corners.len())
+                .flat_map(|i| (i + 1..corners.len()).map(move |j| (i, j)))
+                .filter(|&(i, j)| {
+                    let ((ri, ki), (rj, kj)) = (corners[i], corners[j]);
+                    let (ai, aj) = (&rings[ri].0, &rings[rj].0);
+                    !met[i]
+                        && !met[j]
+                        && ri != rj
+                        && ai[ki].bound == aj[(kj + 1) % aj.len()].bound
+                        && aj[kj].bound == ai[(ki + 1) % ai.len()].bound
+                        && apart(i, j) <= 1.0
+                })
+                .min_by(|a, z| apart(a.0, a.1).total_cmp(&apart(z.0, z.1)));
+            let Some((i, j)) = pair else {
+                break;
+            };
+            (met[i], met[j]) = (true, true);
+            // (The larger ring's corner is kept.)
+            let (keep, moved) = if rings[corners[i].0].1 >= rings[corners[j].0].1 {
+                (corners[i], corners[j])
+            } else {
+                (corners[j], corners[i])
+            };
+            let node = at(&rings, keep);
+            let arcs = &mut rings[moved.0].0;
+            let next = (moved.1 + 1) % arcs.len();
+            if let Some(p) = arcs[moved.1].pts.last_mut() {
+                *p = node;
+            }
+            if let Some(p) = arcs[next].pts.first_mut() {
+                *p = node;
+            }
+        }
+        let mut out = Vec::new();
+        for (mut arcs, area) in rings {
             // Each lead's curve as closely as its cubic must follow it.
             for a in &mut arcs {
                 let Bound::Lead(face) = a.bound else {
@@ -655,7 +791,9 @@ impl Env<'_> {
 
     /// Where two bounds of an edge's region meet, nearest `seed`: both leads zero, a lead
     /// zero at an end of the edge or of the motion, or a corner of the (s, t) rectangle.
-    fn corner(&self, edge: usize, a: Bound, z: Bound, seed: P2) -> P2 {
+    /// `ends` are the two bounds' curves there: each one's point nearest the corner and, where
+    /// it has one, the point before that.
+    fn corner(&self, edge: usize, a: Bound, z: Bound, seed: P2, ends: [(P2, Option<P2>); 2]) -> P2 {
         let e = &self.b.edges[edge];
         let which = |face: usize| {
             self.edge_faces[edge]
@@ -695,6 +833,35 @@ impl Env<'_> {
         }
         let span = [e.t[1] - e.t[0], 1.0];
         let g = |q: &P2, k: usize| self.edge_lead(edge, k, q.x, q.y);
+        // Two leads' zeros: the one followed on from its last point to the other, or the
+        // other back from its first. Do not start with Newton's steps from between the two:
+        // they rest at whichever crossing is nearest (the zeros of faces all but smooth
+        // across the edge cross every few hundredths of it) and leap a lead that is steep
+        // only near its zero (a tight bend of a face).
+        let ahead = (leads.len() == 2)
+            .then(|| {
+                [0, 1].into_iter().find_map(|i| {
+                    let (at, behind) = ends[i];
+                    self.corner_ahead(edge, leads[i], leads[1 - i], at, behind, i == 0, seed)
+                })
+            })
+            .flatten();
+        // (`CADRS_SWEEP_EDGE=<n>`: that edge's corners of two leads.)
+        if leads.len() == 2
+            && std::env::var("CADRS_SWEEP_EDGE")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                == Some(edge)
+        {
+            eprintln!(
+                "    edge {edge}: the corner of {a:?} and {z:?} from {seed:.7?}: ahead {ahead:.7?} from {ends:.7?}; the leads there {:?}",
+                ahead.map(|at| [g(&at, leads[0]), g(&at, leads[1])])
+            );
+        }
+        if let Some(at) = ahead {
+            return at;
+        }
+        // Newton's steps from the seed.
         for _ in 0..30 {
             let r: Vec<f64> = leads.iter().map(|&k| g(&q, k)).collect();
             // (The leads' slopes along the free parameters, by a step each way.)
@@ -744,13 +911,189 @@ impl Env<'_> {
         q
     }
 
+    /// Where the zero of the edge's lead `ka`, followed from its point `at`, first meets the
+    /// zero of its lead `kz`: found by the two leads' signs alone. Followed away from
+    /// `behind`; with no point behind, the way its region's boundary runs (the contact on its
+    /// left) if `forward`, else against it. None where it meets none within two cells of the
+    /// grid from `seed`.
+    #[allow(clippy::too_many_arguments)]
+    fn corner_ahead(
+        &self,
+        edge: usize,
+        ka: usize,
+        kz: usize,
+        at: P2,
+        behind: Option<P2>,
+        forward: bool,
+        seed: P2,
+    ) -> Option<P2> {
+        use crate::native::math::bracket_root;
+        let e = &self.b.edges[edge];
+        let (lo, hi) = ([e.t[0], 0.0], [e.t[1], 1.0]);
+        let span = [e.t[1] - e.t[0], 1.0];
+        let cell = [span[0] / GRID.0 as f64, span[1] / GRID.1 as f64];
+        let g = |q: &P2, k: usize| self.edge_lead(edge, k, q.x, q.y);
+        // The lead's change over each parameter's whole span, as it changes here.
+        let change = [0, 1].map(|axis| {
+            let h = tol::DIFF_STEP * span[axis];
+            let (mut up, mut down) = (at, at);
+            up[axis] = (at[axis] + h).min(hi[axis]);
+            down[axis] = (at[axis] - h).max(lo[axis]);
+            (g(&up, ka) - g(&down, ka)) / (up[axis] - down[axis]) * span[axis]
+        });
+        // The parameter the zero runs along here: the one its lead changes less along.
+        let along = if change[1].abs() >= change[0].abs() {
+            0
+        } else {
+            1
+        };
+        let across = 1 - along;
+        // The zero's point at a value of that parameter, about a guess of the other: the
+        // nearest change of the lead's sign to either side of the guess.
+        let on = |x: f64, guess: f64| -> Option<P2> {
+            let place = |y: f64| {
+                let mut q = at;
+                q[along] = x;
+                q[across] = y.clamp(lo[across], hi[across]);
+                q
+            };
+            let here = g(&place(guess), ka);
+            if here == 0.0 {
+                return Some(place(guess));
+            }
+            (0..=WIDENINGS).find_map(|w| {
+                let reach = cell[across] * 2f64.powi(w - WIDENINGS + 1);
+                [guess - reach, guess + reach].into_iter().find_map(|y| {
+                    let there = g(&place(y), ka);
+                    ((there > 0.0) != (here > 0.0)).then(|| {
+                        place(bracket_root(
+                            |y| Some(g(&place(y), ka)),
+                            (guess, here),
+                            (y, there),
+                        ))
+                    })
+                })
+            })
+        };
+        // The other lead along the zero, by that parameter.
+        let other = |x: f64, guess: f64| on(x, guess).map(|q| (q, g(&q, kz)));
+        let start = g(&at, kz);
+        if start == 0.0 {
+            return Some(at);
+        }
+        let first = cell[along] / STRIDES as f64;
+        let way = match behind.map(|b| at[along] - b[along]) {
+            Some(d) if d.abs() > tol::REL_FINE * span[along] => d.signum(),
+            _ => {
+                // (A boundary runs with its contact on the left, and the contact is where
+                // the two leads differ in sign: this one's there is not the other's here.)
+                let left = if along == 0 { change[1] } else { -change[0] };
+                if left == 0.0 {
+                    return None;
+                }
+                let runs = -(left * start).signum();
+                if forward { runs } else { -runs }
+            }
+        };
+        // Strides along the zero, each twice the last, to where the other lead has changed
+        // sign.
+        let (mut near, mut far) = ((at[along], at, start), None);
+        // (The last stride ends at the edge's end, the motion's or two cells from the seed.)
+        let end = if way > 0.0 {
+            hi[along].min(seed[along] + 2.0 * cell[along])
+        } else {
+            lo[along].max(seed[along] - 2.0 * cell[along])
+        };
+        for k in 1..=STRIDES.ilog2() + 2 {
+            let x = at[along] + way * first * (2f64.powi(k as i32) - 1.0);
+            let last = (x - end) * way >= 0.0;
+            let x = if last { end } else { x };
+            if (x - near.0) * way <= 0.0 {
+                break;
+            }
+            let (q, v) = other(x, near.1[across])?;
+            if (v > 0.0) != (start > 0.0) {
+                far = Some((x, q, v));
+                break;
+            }
+            if last {
+                break;
+            }
+            near = (x, q, v);
+        }
+        let far = far?;
+        // (The guess across at a value between the two: the line between their points.)
+        let guess = |x: f64| {
+            let w = (x - near.0) / (far.0 - near.0);
+            near.1[across] + (far.1[across] - near.1[across]) * w
+        };
+        let x = bracket_root(
+            |x| other(x, guess(x)).map(|(_, v)| v),
+            (near.0, near.2),
+            (far.0, far.2),
+        );
+        on(x, guess(x))
+    }
+
     /// Every sharp edge's parts of the contact set ([`Env::edge_loops`]).
     pub(crate) fn edges_loops(&self) -> Vec<EdgeLoop> {
         use rayon::prelude::*;
-        (0..self.b.edges.len())
+        let loops: Vec<EdgeLoop> = (0..self.b.edges.len())
             .into_par_iter()
             .flat_map_iter(|edge| self.edge_loops(edge))
-            .collect()
+            .collect();
+        // (`CADRS_SWEEP_EDGE=<n>`: that edge's loops, each arc by its bound and ends.)
+        if let Some(edge) = std::env::var("CADRS_SWEEP_EDGE")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+        {
+            let e = &self.b.edges[edge];
+            eprintln!(
+                "    edge {edge}: s {:.5}..{:.5}, faces {:?}, sharp {}, hollow {}",
+                e.t[0],
+                e.t[1],
+                &self.edge_faces[edge],
+                self.sharp(edge),
+                self.hollow(edge)
+            );
+            // (`CADRS_SWEEP_EDGE_BOX=s0,s1,t0,t1`: the two leads' signs over that box, t
+            // upward: A both out, D both in, b and c one of each.)
+            let bx: Vec<f64> = std::env::var("CADRS_SWEEP_EDGE_BOX")
+                .ok()
+                .map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect())
+                .unwrap_or_default();
+            if let [s0, s1, t0, t1] = bx[..] {
+                for j in (0..=32).rev() {
+                    let t = t0 + (t1 - t0) * j as f64 / 32.0;
+                    let row: String = (0..=96)
+                        .map(|i| {
+                            let s = s0 + (s1 - s0) * i as f64 / 96.0;
+                            let g = [0, 1].map(|k| self.edge_lead(edge, k, s, t) > 0.0);
+                            match g {
+                                [true, true] => 'A',
+                                [true, false] => 'b',
+                                [false, true] => 'c',
+                                [false, false] => 'D',
+                            }
+                        })
+                        .collect();
+                    eprintln!("      {t:.5} {row}");
+                }
+            }
+            for l in loops.iter().filter(|l| l.edge == edge) {
+                eprintln!("    edge {edge}: a loop of area {:.3e}:", l.area);
+                for a in &l.arcs {
+                    eprintln!(
+                        "      {:?}: {} points from {:.6?} to {:.6?}",
+                        a.bound,
+                        a.pts.len(),
+                        a.pts[0],
+                        a.pts[a.pts.len() - 1]
+                    );
+                }
+            }
+        }
+        loops
     }
 }
 
@@ -765,6 +1108,9 @@ pub(crate) enum ArcEnd {
     Time(bool, f64),
     /// Where the edge's other face's lead is zero too.
     Crossing(P2),
+    /// Where a cut of a face's contact ([`cut::TimeCut`]) meets the curve, at that point of
+    /// the edge's (s, t): the curve runs on as its next piece.
+    Split(P2),
     /// Nowhere: the curve is closed.
     Closed,
 }
@@ -881,7 +1227,7 @@ impl Env<'_> {
                     match end {
                         ArcEnd::Vertex(v, t) => at_vertex.push((v, t)),
                         ArcEnd::Time(..) => timed += 1,
-                        ArcEnd::Crossing(_) => crossings += 1,
+                        ArcEnd::Crossing(_) | ArcEnd::Split(_) => crossings += 1,
                         ArcEnd::Closed => closed += 1,
                     }
                 }
@@ -917,6 +1263,22 @@ impl Env<'_> {
     }
 }
 
+/// What [`Env::contact_made`] gives: the contact set as a body with each face's own
+/// surface, or the body's faces that have a contact no surface fits.
+pub(crate) enum Contact {
+    Made(Body, Vec<Own>),
+    Unfit(Vec<usize>),
+}
+
+/// How [`Env::contact_march`] sets out along a contact: into the face from a point of its
+/// boundary, each way that is strictly within the face in so many steps, or along a way given
+/// (in the measure of the face's box) from a point within it.
+enum Way {
+    Into,
+    Both(usize),
+    Along(V2),
+}
+
 /// A face's contact where the motion starts or ends, from one of its curves' ends over the
 /// face to another's: where the face's part of the contact set meets the face itself, placed
 /// there.
@@ -950,6 +1312,21 @@ impl Env<'_> {
             .surf
             .project(&self.b.edges[edge].curve.point(s), None);
         self.in_face(face, P2::new(u, v))
+    }
+
+    /// Where a face's own surface ends in u and in v: a spline's range, or its curve's of an
+    /// extrusion or a surface of revolution. None of a way it has no end in.
+    fn surface_ends(&self, face: usize) -> [Option<(f64, f64)>; 2] {
+        use crate::native::Surface;
+        match &self.b.faces[face].surf {
+            Surface::Nurbs(n) => {
+                let (u, v) = n.range();
+                [Some(u), Some(v)]
+            }
+            Surface::Extrusion { c, .. } => [c.nurbs_range(), None],
+            Surface::Revolution { m, .. } => [None, m.nurbs_range()],
+            _ => [None, None],
+        }
     }
 
     /// (`CADRS_SWEEP_DEBUG`: a face's kind of surface and the size of its box in (u, v), for
@@ -1020,6 +1397,27 @@ impl Env<'_> {
     /// The face's contact at t followed from a point of the face's boundary over the face
     /// until it leaves: its points in (u, v), the first `from`.
     fn contact_across(&self, face: usize, t: f64, from: P2) -> Vec<P2> {
+        self.contact_march(face, t, from, Way::Into)
+            .pop()
+            .unwrap_or_else(|| vec![from])
+    }
+
+    /// [`Env::contact_across`] each way along the contact that comes strictly within the
+    /// face in `enter` steps: none from a point where the contact only touches the face.
+    fn contact_ways(&self, face: usize, t: f64, from: P2, enter: usize) -> Vec<Vec<P2>> {
+        self.contact_march(face, t, from, Way::Both(enter))
+    }
+
+    /// [`Env::contact_across`] from a point within the face, setting out along `way` (in
+    /// the measure of the face's box): None of a contact followed no step.
+    fn contact_along(&self, face: usize, t: f64, from: P2, way: V2) -> Option<Vec<P2>> {
+        self.contact_march(face, t, from, Way::Along(way))
+            .pop()
+            .filter(|uvs| uvs.len() > 1)
+    }
+
+    /// The face's contact at t followed from `from`, set out as `how` says.
+    fn contact_march(&self, face: usize, t: f64, from: P2, how: Way) -> Vec<Vec<P2>> {
         let polys = &self.polys[face];
         let surf = &self.b.faces[face].surf;
         let domain = super::super::uvdomain::FaceDomain::new(surf, polys);
@@ -1040,53 +1438,105 @@ impl Env<'_> {
             )
         };
         let moved = |q: &P2, d: V2| P2::new(q.x + d.x * span.x, q.y + d.y * span.y);
+        let apart = |p: &P2, q: &P2| ((p.x - q.x) / span.x).hypot((p.y - q.y) / span.y);
+        // (And whether it came onto the contact.)
         let onto = |mut q: P2| {
+            let mut last = f64::INFINITY;
             for _ in 0..4 {
                 let d = slope(&q);
                 let n = d.norm_squared();
                 if n <= f64::MIN_POSITIVE {
                     break;
                 }
-                q = moved(&q, -d * (g(&q) / n));
+                let step = -d * (g(&q) / n);
+                last = step.norm();
+                q = moved(&q, step);
             }
-            q
+            (q, last <= tol::DIFF_STEP)
         };
+        /// The longest step, in the measure of the face's box; how many times one is halved
+        /// where the contact turns; and how far off its line a step may come down, as a
+        /// share of it.
         const STEP: f64 = 0.01;
+        const HALVED: usize = 12;
+        const OFF: f64 = 0.25;
         let along = |q: &P2| {
             let d = slope(q);
             V2::new(-d.y, d.x).try_normalize(f64::MIN_POSITIVE)
         };
-        let Some(mut way) = along(&from) else {
-            return vec![from];
-        };
-        // (Into the face: the way whose half step is inside it.)
         let inside = |q: &P2| domain.contains(q.x, q.y, true);
+        // (The contact from `from` one way: None where it is not strictly within the face
+        // in `enter` steps, having kept to the face's boundary until then.)
+        let march = |mut way: V2, enter: Option<usize>| -> Option<Vec<P2>> {
+            let mut within = enter.is_none();
+            let mut out = vec![from];
+            let mut q = from;
+            let mut len = STEP;
+            for step in 0..4000 {
+                // A step that comes down by its own line. Do not take the longest one
+                // whatever it finds: where the contact turned within a step (a thin face's
+                // box is no measure of its turns) that came down on another of its curves,
+                // and the cut made of the two ran through the cell.
+                let mut taken = None;
+                for _ in 0..=HALVED {
+                    let ahead = moved(&q, way * len);
+                    let (next, on) = onto(ahead);
+                    if on && apart(&next, &ahead) <= OFF * len {
+                        taken = Some(next);
+                        break;
+                    }
+                    len *= 0.5;
+                }
+                // (None at any length: the contact has a corner here, or ends.)
+                let Some(next) = taken else {
+                    break;
+                };
+                len = (2.0 * len).min(STEP);
+                if within {
+                    if !inside(&next) {
+                        break;
+                    }
+                } else if inside(&next) {
+                    within = true;
+                } else if !domain.contains(next.x, next.y, false)
+                    || enter.is_some_and(|n| step + 1 >= n)
+                {
+                    return None;
+                }
+                let Some(mut ahead) = along(&next) else {
+                    break;
+                };
+                if ahead.dot(&way) < 0.0 {
+                    ahead = -ahead;
+                }
+                (q, way) = (next, ahead);
+                out.push(q);
+            }
+            within.then_some(out)
+        };
+        if let Way::Along(way) = how {
+            return march(way, None).into_iter().collect();
+        }
+        let Some(first) = along(&from) else {
+            return Vec::new();
+        };
+        if let Way::Both(enter) = how {
+            return [first, -first]
+                .into_iter()
+                .filter_map(|way| march(way, Some(enter)))
+                .collect();
+        }
+        // (Into the face: the way whose half step is inside it.)
+        let mut way = first;
         if !inside(&moved(&from, way * (0.5 * STEP))) {
             way = -way;
             if !inside(&moved(&from, way * (0.5 * STEP))) {
-                return vec![from];
+                return Vec::new();
             }
         }
-        let mut out = vec![from];
-        let mut q = from;
-        for _ in 0..4000 {
-            let next = onto(moved(&q, way * STEP));
-            if !inside(&next) {
-                break;
-            }
-            // (Brought back to where it was: the contact turns too sharply here to follow.)
-            if ((next.x - q.x) / span.x).hypot((next.y - q.y) / span.y) < 0.25 * STEP {
-                break;
-            }
-            let Some(mut ahead) = along(&next) else {
-                break;
-            };
-            if ahead.dot(&way) < 0.0 {
-                ahead = -ahead;
-            }
-            (q, way) = (next, ahead);
-            out.push(q);
-        }
+        let Some(out) = march(way, None) else {
+            return Vec::new();
+        };
         if out.len() > 4000 && crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
             eprintln!(
                 "  contact at t {t} across face {face}: never left; box {lo:.3?}..{hi:.3?}, closed in u {} v {}, at every 250th step {:?}",
@@ -1098,7 +1548,20 @@ impl Env<'_> {
                     .collect::<Vec<_>>()
             );
         }
-        out
+        vec![out]
+    }
+
+    /// The point of the face's contact at t between two of it: their middle moved onto the
+    /// contact, or left where that takes it further than they are apart (no contact
+    /// between them to come onto).
+    pub(super) fn contact_between(&self, face: usize, t: f64, p: &P2, q: &P2) -> P2 {
+        let middle = nalgebra::center(p, q);
+        let on = self.onto_contact(face, t, middle);
+        if (on - middle).norm_squared() <= (q - p).norm_squared() {
+            on
+        } else {
+            middle
+        }
     }
 
     /// A point of the face's (u, v) moved onto its contact at t, across the contact.
@@ -1125,6 +1588,19 @@ impl Env<'_> {
             q = P2::new(q.x + step.x * span.x, q.y + step.y * span.y);
         }
         q
+    }
+
+    /// Whether a face's contact at the motion's start or end has no length: its two ends
+    /// meet at one point, and it joins them without being a curve.
+    pub(crate) fn link_is_point(&self, l: &TimeLink) -> bool {
+        let surf = &self.b.faces[l.face].surf;
+        let Some(first) = l.uvs.first().map(|q| surf.eval(q.x, q.y)) else {
+            return true;
+        };
+        let near = tol::REL_POINT * self.size;
+        l.uvs
+            .iter()
+            .all(|q| (surf.eval(q.x, q.y) - first).norm() <= near)
     }
 
     /// The faces' contacts at the motion's start and end between the ends of their curves
@@ -1210,7 +1686,7 @@ impl Env<'_> {
                 }
                 let uvs = refined(
                     uvs,
-                    &|p, q| self.onto_contact(face, t, nalgebra::center(p, q)),
+                    &|p, q| self.contact_between(face, t, p, q),
                     &|q| self.world(&surf.eval(q.x, q.y), t),
                     0.25 * tol::REL_CONFUSION * self.size,
                 );
@@ -1286,6 +1762,11 @@ impl Env<'_> {
                     .find(|&(j, e)| {
                         matches!(arcs[j].ends[e], ArcEnd::Crossing(q) if (q - p).norm() <= tol::DIFF_STEP)
                     }),
+                ArcEnd::Split(p) => mine
+                    .iter()
+                    .flat_map(|&j| [(j, 0), (j, 1)])
+                    .filter(|&(j, e)| (j, e) != (i, k) && arcs[j].source == arcs[i].source)
+                    .find(|&(j, e)| arcs[j].ends[e] == ArcEnd::Split(p)),
                 ArcEnd::Time(..) => linked(i, k),
             }
         };
@@ -1322,11 +1803,10 @@ impl Env<'_> {
                 loose += 1;
             }
         }
-        if loose > 0
-            && std::env::var("CADRS_SWEEP_CELL")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                == Some(face)
+        if std::env::var("CADRS_SWEEP_CELL")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            == Some(face)
         {
             for &i in &mine {
                 let a = &arcs[i];
@@ -1412,8 +1892,8 @@ pub(crate) enum Own {
     Edge(usize),
     /// The cell's second parameter: this face's.
     Face(usize),
-    /// The same for all of it: a face where the motion starts or ends.
-    At(f64),
+    /// The same for all of it: where the motion starts or ends, of this face.
+    At(f64, usize),
     /// Where the face's lead is zero at the point: [`Env::instant_over`]'s.
     Solved {
         face: usize,
@@ -1426,6 +1906,8 @@ pub(crate) enum Own {
         span: [f64; 2],
         warp: [bool; 2],
     },
+    /// Where the face's lead is zero over the cell's parameters: [`Env::tilt_instant`]'s.
+    Tilt(Box<tilt::Tilt>),
 }
 
 /// The instant at a chart's second parameter y (0 to 1 over `span`): flat at a warped end,
@@ -1493,6 +1975,9 @@ enum Shared {
     Rim(usize, bool, usize),
     /// A face's contact at the motion's start or end: one of [`Env::time_links`].
     Link(usize),
+    /// A face's contact at an instant its boundary turns back at: one of
+    /// [`Env::time_cuts`], and which of its pieces.
+    Cut(usize, usize),
     /// A pole of a face at the motion's start or end (true), in a ring of it, after a use.
     Pole(usize, bool, usize, usize),
     /// A contact's tip, the pole of its sheet over (how far along, t): its cell, its use.
@@ -1557,15 +2042,17 @@ fn inside(ring: &[P2], q: P2) -> bool {
 }
 
 /// What a face's contact is fitted over: the face's u (true) or v with t, the face's own
-/// (u, v), or the place along the chord between the contact's ends with t.
+/// (u, v), the place along the chord between the contact's ends with t, or a plane of the
+/// face's (u, v, t) ([`tilt::Tilt`]) along its u, v or t (0, 1, 2) or any.
 #[derive(Clone, Copy, Debug)]
 enum Over {
     U(bool),
     Face,
     Chord,
+    Tilt(Option<usize>),
 }
 
-/// A face's contact between two runs of its boundary's contact curves ([`Env::chord_of`]):
+/// A face's contact between two runs of its boundary's contact curves ([`Env::chord_by`]):
 /// the instants it spans, a spline through points of it in the body's own place (at instants
 /// across the span, each instant's in equal lengths along the contact), and each of the cell's
 /// curves in the sheet's (how far along, t).
@@ -1580,7 +2067,8 @@ struct Chord {
 }
 
 /// A cell's outline in its sheet's parameters as a raster over the sheet's box: where a fit
-/// must have the sheet (within the outline), may (within a margin about it) and is not asked.
+/// must have the sheet (within the outline), may (within a margin about it), takes it
+/// unheld (a wider ring) and is not asked.
 struct Outline {
     lo: P2,
     span: V2,
@@ -1591,6 +2079,11 @@ impl Outline {
     /// How many cells a side the raster has, and how many of them the margin is wide.
     const SIDE: usize = 256;
     const MARGIN: isize = 6;
+    /// How many cells past the margin the sheet's points are still taken. Do not end them
+    /// at the margin: past its points a fit's sites are filled by carrying them on a few
+    /// sites and then flat, a bend the sites' spacing wide whose miss beside it shrinks only
+    /// as that spacing does, so no fit held to the margin's rim came within tolerance.
+    const RING: isize = 24;
 
     /// None of an outline that laps over itself: the sheet is no graph over its parameters
     /// there.
@@ -1634,17 +2127,24 @@ impl Outline {
                 }
             }
         }
-        // The margin: the cells about the outline's own.
-        let m = Self::MARGIN;
-        for k in 0..ring.len() {
-            let (a, z) = (ring[k], ring[(k + 1) % ring.len()]);
-            let steps = (2.0 * (z - a).amax()).ceil().max(1.0) as usize;
-            for s in 0..=steps {
-                let q = a + (z - a) * (s as f64 / steps as f64);
-                let (ci, cj) = (q.x.floor() as isize, q.y.floor() as isize);
-                for j in (cj - m).max(0)..=(cj + m).min(n as isize - 1) {
-                    for i in (ci - m).max(0)..=(ci + m).min(n as isize - 1) {
-                        cells[j as usize * n + i as usize] = Ask::May;
+        // The ring, then the margin: the cells about the outline's own.
+        for (m, asked) in [
+            (Self::MARGIN + Self::RING, Ask::Soft),
+            (Self::MARGIN, Ask::May),
+        ] {
+            for k in 0..ring.len() {
+                let (a, z) = (ring[k], ring[(k + 1) % ring.len()]);
+                let steps = (2.0 * (z - a).amax()).ceil().max(1.0) as usize;
+                for s in 0..=steps {
+                    let q = a + (z - a) * (s as f64 / steps as f64);
+                    let (ci, cj) = (q.x.floor() as isize, q.y.floor() as isize);
+                    for j in (cj - m).max(0)..=(cj + m).min(n as isize - 1) {
+                        for i in (ci - m).max(0)..=(ci + m).min(n as isize - 1) {
+                            let c = &mut cells[j as usize * n + i as usize];
+                            if asked == Ask::May || *c == Ask::No {
+                                *c = asked;
+                            }
+                        }
                     }
                 }
             }
@@ -1655,7 +2155,7 @@ impl Outline {
     /// Without a hole's inside: the sheet may be there, and is not asked for.
     fn less(&mut self, hole: &Outline) {
         for (c, h) in self.cells.iter_mut().zip(&hole.cells) {
-            if !matches!(h, Ask::No) && !matches!(c, Ask::No) {
+            if matches!(h, Ask::Must | Ask::May) && matches!(c, Ask::Must) {
                 *c = Ask::May;
             }
         }
@@ -1673,6 +2173,19 @@ type Asked<'a> = dyn Fn(f64, f64) -> Ask + Sync + 'a;
 
 /// How many cells a side the grid of [`Env::instants_within`] has.
 const INSTANTS: usize = 32;
+
+/// The step of the trim's grid over a cell, by the body's size: what the cover is told
+/// apart by.
+pub(crate) const COVER_STEP: f64 = 0.004;
+
+/// The most nodes a side at which a contact is asked whether the sweep covers it.
+const FINEST: usize = 64;
+
+/// How far past its cell's own instants a contact over its face is followed into the cell's
+/// margin, by the span of them. Do not hold it to the span itself: past a cut at one instant
+/// the margin then has no point at all, and a fit ending at the cut swings there (a torus's
+/// sliver between a cut and the contact that turns about its circle never fitted).
+const PAST: f64 = 1.0;
 
 /// How many stretches along the contact and in t [`Chord`]'s grid has.
 const CHORD_GRID: (usize, usize) = (16, 16);
@@ -1930,7 +2443,7 @@ impl Env<'_> {
             at[j * GRID + i].get_or_insert(*t);
             (t0, t1) = (t0.min(*t), t1.max(*t));
         }
-        let slack = 0.01 * (t1 - t0);
+        let slack = PAST * (t1 - t0);
         let mut reached: std::collections::VecDeque<(usize, usize)> = (0..GRID * GRID)
             .filter(|&k| at[k].is_some())
             .map(|k| (k % GRID, k / GRID))
@@ -1993,7 +2506,7 @@ impl Env<'_> {
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, z), s| {
                 (a.min(s.1), z.max(s.1))
             });
-        let slack = 0.01 * (t1 - t0);
+        let slack = PAST * (t1 - t0);
         let found = |u: f64, v: f64| {
             let uv = P2::new(u, v);
             let near = ask.and_then(|(_, at)| {
@@ -2006,19 +2519,24 @@ impl Env<'_> {
                 .or_else(|| self.instant_over(face, seeds, span, uv).filter(held))
                 .map(|t| self.world(&surf.eval(u, v), t))
         };
-        super::super::sweep_pipe::fit_patch_asked(
+        let [ku, kv] = super::super::sweep_pipe::knots_of(surf);
+        super::super::sweep_pipe::fit_patch_sited(
             &found,
             ask.map_or(&|_, _| Ask::Must, |a| a.0),
             ((lo.x, hi.x), (lo.y, hi.y)),
             (8, 8),
+            (&ku, &kv),
             fit,
         )
     }
 
     /// A face's contact between two runs of its boundary's contact curves, for a sheet over
     /// (how far along the contact at t, t): `None` unless the cell's boundary is two such
-    /// runs, each going on in t, joined at their ends.
-    fn chord_of(&self, face: usize, run: &[FaceRun]) -> Option<Chord> {
+    /// runs, each going on in t, joined at their ends. With `by_sides`, t is warped too at
+    /// an end of the span a side comes to by the root of the time: where the contact
+    /// touches its face's edge and its end runs along that edge to the touching point (the
+    /// roof's corner, a torus), a spline over t itself has no slope there.
+    fn chord_by(&self, face: usize, run: &[FaceRun], by_sides: bool) -> Option<Chord> {
         let surf = &self.b.faces[face].surf;
         // (`CADRS_SWEEP_CHORD`: why a cell has none.)
         let none = |why: String| -> Option<Chord> {
@@ -2029,11 +2547,15 @@ impl Env<'_> {
         };
         // The boundary's points on edges, the way round: (run, (u, v), t).
         let mut ring: Vec<(usize, P2, f64)> = Vec::new();
-        // Where the ring skips a contact at the motion's start or end: the index after it.
-        let mut gaps: Vec<usize> = Vec::new();
-        for (ri, r) in run.iter().enumerate() {
+        // Where the ring skips a contact at one instant (the motion's start or end, or a
+        // cut): the index after it, and its run.
+        let mut skipped: Vec<(usize, usize)> = Vec::new();
+        // (From a run on an edge: the skipped runs between two such are then together.)
+        let first = run.iter().position(|r| r.3.is_some()).unwrap_or(0);
+        for ri in (0..run.len()).map(|k| (first + k) % run.len()) {
+            let r = &run[ri];
             if r.3.is_none() {
-                gaps.push(ring.len());
+                skipped.push((ring.len(), ri));
                 continue;
             }
             let mut pts: Vec<(usize, P2, f64)> = r.2.iter().map(|q| (ri, q.0, q.1)).collect();
@@ -2047,7 +2569,29 @@ impl Env<'_> {
         }
         let slack = tol::DIFF_STEP;
         let len = ring.len();
-        let gaps: Vec<usize> = gaps.into_iter().map(|g| g % len).collect();
+        // A skipped contact of two runs or more (a cut through a point where the contact
+        // crosses itself) in the face's (u, v), the way round: followed from one side it
+        // goes straight on through the crossing, to another part's side.
+        let kinked = |g: usize| -> Option<Vec<P2>> {
+            let of: Vec<&FaceRun> = skipped
+                .iter()
+                .filter(|s| s.0 % len == g)
+                .map(|s| &run[s.1])
+                .collect();
+            (of.len() > 1).then(|| {
+                let mut line: Vec<P2> = Vec::new();
+                for r in of {
+                    let mut pts: Vec<P2> = r.2.iter().map(|q| q.0).collect();
+                    if !r.1 {
+                        pts.reverse();
+                    }
+                    line.extend(pts);
+                }
+                line.dedup();
+                line
+            })
+        };
+        let gaps: Vec<usize> = skipped.iter().map(|s| s.0 % len).collect();
         let lowest = ring.iter().map(|p| p.2).fold(f64::INFINITY, f64::min);
         let highest = ring.iter().map(|p| p.2).fold(f64::NEG_INFINITY, f64::max);
         // (A skipped link at the lowest instant is the cell's foot: the ring starts after it.)
@@ -2066,6 +2610,15 @@ impl Env<'_> {
                 && (ring[g].2 - highest).abs() <= slack
                 && (ring[g - 1].2 - highest).abs() <= slack
         });
+        // The contact at the span's first and last instant where it is such a cut, from
+        // the first side to the second.
+        let ends_cut = [
+            foot.and_then(kinked).map(|mut line| {
+                line.reverse();
+                line
+            }),
+            head.and_then(|g| kinked((g + low) % len)),
+        ];
         // (The first side runs on from the lowest instant to the highest, the second back.)
         let mut sides = match (head, foot) {
             (Some(g), _) => [ring[..g].to_vec(), ring[g..].to_vec()],
@@ -2131,27 +2684,69 @@ impl Env<'_> {
             } else {
                 0.0
             };
+            // (By its sides: the side's own point at t, between its two points where the
+            // lead is zero then. Moved across a contact that all but lies along the side,
+            // the point between them by t lands far along it.)
+            let g = |w: f64| self.lead(face, a.1 + (z.1 - a.1) * w, t);
+            let (ga, gz) = (g(0.0), g(1.0));
+            if by_sides && ga * gz < 0.0 {
+                let w = crate::native::math::bracket_root(|w| Some(g(w)), (0.0, ga), (1.0, gz));
+                return a.1 + (z.1 - a.1) * w;
+            }
             self.onto_contact(face, t, a.1 + (z.1 - a.1) * w)
         };
         // The contact at t from one side to the other, with its lengths along.
         let row = |t: f64| -> Option<(Vec<P3>, Vec<f64>)> {
-            let (from, to) = (at(&sides[0], t), at(&sides[1], t));
-            let end = surf.eval(to.x, to.y);
-            let mut line: Vec<P3> = self
-                .contact_across(face, t, from)
-                .iter()
-                .map(|q| surf.eval(q.x, q.y))
-                .collect();
-            // (To its end on the other side: where it comes nearest, then that end.)
-            let nearest = (0..line.len())
-                .min_by(|&a, &z| (line[a] - end).norm().total_cmp(&(line[z] - end).norm()))?;
-            line.truncate(nearest + 1);
-            if line.len() > 1
-                && (line[line.len() - 2] - end).dot(&(line[line.len() - 1] - end)) < 0.0
-            {
-                line.pop();
-            }
-            line.push(end);
+            let cut = (0..2).find_map(|k| {
+                ends_cut[k]
+                    .as_ref()
+                    .filter(|_| (t - span[k]).abs() <= slack)
+            });
+            let line: Vec<P3> = match cut {
+                Some(line) => line.iter().map(|q| surf.eval(q.x, q.y)).collect(),
+                None => {
+                    // The contact followed from one side's point to the other's, and how
+                    // far from that it came.
+                    let across = |from: P2, to: P2| -> Option<(Vec<P3>, f64)> {
+                        let end = surf.eval(to.x, to.y);
+                        let mut line: Vec<P3> = self
+                            .contact_across(face, t, from)
+                            .iter()
+                            .map(|q| surf.eval(q.x, q.y))
+                            .collect();
+                        // (To its end on the other side: where it comes nearest, then that
+                        // end.)
+                        let nearest = (0..line.len()).min_by(|&a, &z| {
+                            (line[a] - end).norm().total_cmp(&(line[z] - end).norm())
+                        })?;
+                        let miss = (line[nearest] - end).norm();
+                        line.truncate(nearest + 1);
+                        if line.len() > 1
+                            && (line[line.len() - 2] - end).dot(&(line[line.len() - 1] - end)) < 0.0
+                        {
+                            line.pop();
+                        }
+                        line.push(end);
+                        Some((line, miss))
+                    };
+                    let (from, to) = (at(&sides[0], t), at(&sides[1], t));
+                    let (line, miss) = across(from, to)?;
+                    // From a side the contact only touches, where it turns back along the
+                    // face's edge, it is followed no step, and the row was the straight
+                    // line between the sides: from the other side then.
+                    let apart = (surf.eval(from.x, from.y) - surf.eval(to.x, to.y)).norm();
+                    match miss > 0.1 * apart {
+                        true => match across(to, from) {
+                            Some((mut back, less)) if less < miss => {
+                                back.reverse();
+                                back
+                            }
+                            _ => line,
+                        },
+                        false => line,
+                    }
+                }
+            };
             let mut len = vec![0.0];
             for w in line.windows(2) {
                 len.push(len[len.len() - 1] + (w[1] - w[0]).norm());
@@ -2167,7 +2762,21 @@ impl Env<'_> {
         let warp = [0, 1].map(|k| {
             let d = (span[1] - span[0]) / 64.0 * if k == 0 { 1.0 } else { -1.0 };
             let (near, far) = (length(span[k] + 0.25 * d), length(span[k] + d));
+            // (How far a side's point is from its place at the span's end.)
+            let rooted = |side: &[(usize, P2, f64)]| {
+                let p = |t: f64| {
+                    let q = at(side, t);
+                    surf.eval(q.x, q.y)
+                };
+                let end = p(span[k]);
+                let (near, far) = (
+                    (p(span[k] + 0.25 * d) - end).norm(),
+                    (p(span[k] + d) - end).norm(),
+                );
+                near > tol::REL_POINT * self.size && far < 3.0 * near
+            };
             poles[k] && near > 0.0 && far < 3.0 * near
+                || by_sides && !poles[k] && sides.iter().any(|s| rooted(s))
         });
         // The contact at instants across the span, each cut in equal lengths: a seed.
         let (n, m) = CHORD_GRID;
@@ -2278,6 +2887,25 @@ impl Env<'_> {
             }
             chord.uvs.push(uv);
         }
+        if std::env::var_os("CADRS_SWEEP_CHORD").is_some() {
+            eprintln!(
+                "    face {face}: chord over t {span:?}, warp {warp:?}, poles {poles:?}; each run's points along (edge, first, least, most, last): {:?}",
+                run.iter()
+                    .zip(&chord.uvs)
+                    .map(|(r, uv)| {
+                        let xs = || uv.iter().map(|q| q.x);
+                        format!(
+                            "{:?} {:.4} {:.4} {:.4} {:.4}",
+                            r.3.as_ref().map(|e| e.0),
+                            uv[0].x,
+                            xs().fold(f64::INFINITY, f64::min),
+                            xs().fold(f64::NEG_INFINITY, f64::max),
+                            uv[uv.len() - 1].x
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            );
+        }
         Some(chord)
     }
 
@@ -2371,7 +2999,7 @@ impl Env<'_> {
         None
     }
 
-    /// A face's contact over (how far along it, t): [`Env::chord_of`]'s.
+    /// A face's contact over (how far along it, t): [`Env::chord_by`]'s.
     fn sheet_by_chord(
         &self,
         face: usize,
@@ -2425,8 +3053,75 @@ impl Env<'_> {
     /// face's, and the faces where the motion starts and ends that trail or lead), joined
     /// along the curves they share. It crosses itself wherever the sweep does: the envelope
     /// is the part of it no place of the body covers.
-    #[allow(clippy::type_complexity)]
     pub(crate) fn contact_body(&self) -> Result<(Body, Vec<Own>), String> {
+        let first = self.contact_first()?;
+        self.contact_after(first)
+    }
+
+    /// The contact set with no contact cut smaller, or the faces that have a contact no
+    /// surface fits then. Do not cut those of a body whose contacts all fit: the cuts'
+    /// cells cost the trim two of the shapes it closed (`side` and `side_sharp` through the
+    /// whole tumble).
+    /// (`CADRS_SWEEP_SLICED=all`: cut at once, to compare; `none`: never; `unfit`: only the
+    /// faces with such a contact.)
+    pub(crate) fn contact_first(&self) -> Result<Contact, String> {
+        let sliced: Option<Vec<usize>> = match std::env::var("CADRS_SWEEP_SLICED").as_deref() {
+            Ok("all") => Some((0..self.b.faces.len()).collect()),
+            Ok("none") => Some(Vec::new()),
+            _ => None,
+        };
+        self.contact_made(sliced.as_deref(), &[], sliced.is_some())
+    }
+
+    /// The contact set after [`Env::contact_first`]: what that made, or the set taken again
+    /// cut smaller ([`Env::contact_cut`]).
+    pub(crate) fn contact_after(&self, first: Contact) -> Result<(Body, Vec<Own>), String> {
+        match first {
+            Contact::Made(body, owns) => Ok((body, owns)),
+            Contact::Unfit(faces) => self.contact_cut(faces),
+        }
+    }
+
+    /// The contact set with every face's contacts cut smaller, for a body with a contact no
+    /// surface fits (on the faces `unfit`). Not only those faces': that left the boat
+    /// 2631 mm² bare in 27 holes, where cutting them all leaves 764 in 11. Theirs are cut
+    /// as well where a side comes to a vertex of the face: the side turns a corner there (a
+    /// torus's end on the roof, from the edge at one u to the edge at one v), and the place
+    /// along the chord has a crease across that instant which no spline over it fits. Once
+    /// more with the faces whose contact fitted whole and cut smaller does not (the boat's
+    /// face 148, a side of two edges).
+    pub(crate) fn contact_cut(&self, unfit: Vec<usize>) -> Result<(Body, Vec<Own>), String> {
+        let mut cornered = unfit;
+        for last in [false, true] {
+            if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                eprintln!(
+                    "  contact set: {} faces have a contact no surface fits, the contacts taken again cut smaller: {cornered:?}",
+                    cornered.len()
+                );
+            }
+            let sliced: Vec<usize> = match std::env::var("CADRS_SWEEP_SLICED").as_deref() {
+                Ok("unfit") => cornered.clone(),
+                _ => (0..self.b.faces.len()).collect(),
+            };
+            match self.contact_made(Some(&sliced), &cornered, last)? {
+                Contact::Made(body, owns) => return Ok((body, owns)),
+                Contact::Unfit(more) => cornered.extend(more),
+            }
+        }
+        Err("a contact has no surface".into())
+    }
+
+    /// [`Env::contact_body`] with the contacts of the faces `sliced` cut smaller
+    /// ([`Env::time_cuts`]), those of `cornered` where a side comes to a vertex too; or,
+    /// unless it is the `last` time, the faces not `cornered` that have a contact no surface
+    /// fits, where there are any.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn contact_made(
+        &self,
+        sliced: Option<&[usize]>,
+        cornered: &[usize],
+        last: bool,
+    ) -> Result<Contact, String> {
         use super::super::curve::Curve;
         use super::super::nurbs::NurbsCurve;
         use super::super::surface::Surface;
@@ -2449,8 +3144,22 @@ impl Env<'_> {
         let arcs = self.lead_arcs(&loops);
         let links = self.time_links(&arcs);
         stage("the contacts at the motion's ends");
+        let (arcs, links, cuts) = self.time_cuts(arcs, links, sliced.unwrap_or(&[]), cornered);
+        stage("the contacts where a boundary turns back");
         let fit = tol::REL_CONFUSION * self.size;
         let near = tol::REL_POINT * self.size;
+        // Two ends at one of the body's vertices are one place though it holds them
+        // further apart than `near`. Do not chain by `near` alone: cutting the boat's closed
+        // faces left an edge's end 1.9e-4 mm from the edge it ends on, and the two faces
+        // beside it had no boundary at the motion's end (a hole of 240 mm²).
+        let loose = self
+            .b
+            .edges
+            .iter()
+            .flat_map(|e| (0..2).map(move |k| (e.curve.point(e.t[k]), e.v[k])))
+            .map(|(p, v)| (p - self.b.verts[v].p).norm())
+            .fold(0.0, f64::max);
+        let join = near.max(2.0 * loose);
         // Each vertex's instants and each edge's points at the motion's ends where the
         // cells about it change.
         let merged = |mut xs: Vec<f64>, within: f64| {
@@ -2588,19 +3297,19 @@ impl Env<'_> {
                 let (first, last) = (a.pts[0], *a.pts.last().unwrap());
                 match a.bound {
                     Bound::Lead(_) => {
-                        let Some(i) = arcs.iter().position(|x| x.source == (li, k)) else {
-                            continue;
-                        };
-                        uses.push(Use {
-                            curve: curve(Shared::Lead(i), &|| {
-                                a.pts
-                                    .iter()
-                                    .map(|q| self.world(&e.curve.point(q.x), q.y))
-                                    .collect()
-                            }),
-                            fwd: true,
-                            uv: a.pts.clone(),
-                        });
+                        // (A curve a cut split is its pieces, in its order.)
+                        for (i, x) in arcs.iter().enumerate().filter(|x| x.1.source == (li, k)) {
+                            uses.push(Use {
+                                curve: curve(Shared::Lead(i), &|| {
+                                    x.pts
+                                        .iter()
+                                        .map(|q| self.world(&e.curve.point(q.x), q.y))
+                                        .collect()
+                                }),
+                                fwd: true,
+                                uv: x.pts.clone(),
+                            });
+                        }
                     }
                     Bound::Low => uses.extend(path(&mut curve, e.v[0], first.y, last.y, &|t| {
                         P2::new(e.t[0], t)
@@ -2625,6 +3334,7 @@ impl Env<'_> {
         stage("the edges' cells");
         // The faces' cells: over (u or v, t).
         let mut holed = (0, 0);
+        let mut cuts_made = 0;
         for face in 0..self.b.faces.len() {
             let (cycles, loose) = self.face_cycles(face, &arcs, &links);
             if loose > 0 {
@@ -2633,49 +3343,29 @@ impl Env<'_> {
                     self.face_over(face)
                 ));
             }
-            let mut runs: Vec<Vec<FaceRun>> = Vec::new();
-            for cycle in cycles {
-                // Its curves with their points in the face's (u, v) and t.
-                let mut run: Vec<FaceRun> = Vec::new();
-                for &(i, back) in &cycle {
-                    let a = &arcs[i];
-                    run.push((
-                        curve(Shared::Lead(i), &|| {
-                            a.pts
-                                .iter()
-                                .map(|q| self.world(&self.b.edges[a.edge].curve.point(q.x), q.y))
-                                .collect()
-                        }),
-                        !back,
-                        a.pts
-                            .iter()
-                            .map(|q| (self.uv_on(face, a.edge, q.x), q.y))
-                            .collect(),
-                        Some((a.edge, a.pts.clone())),
-                    ));
-                    let far = (i, if back { 0 } else { 1 });
-                    if let ArcEnd::Time(end, _) = a.ends[far.1]
-                        && let Some((li, l)) = links
-                            .iter()
-                            .enumerate()
-                            .find(|(_, l)| l.face == face && (l.from == far || l.to == Some(far)))
-                    {
-                        let surf = &self.b.faces[face].surf;
-                        run.push((
-                            curve(Shared::Link(li), &|| {
-                                l.uvs
+            let surf = &self.b.faces[face].surf;
+            let runs: Vec<Vec<FaceRun>> = cycles
+                .iter()
+                .map(|cycle| {
+                    self.face_runs(face, cycle, &arcs, &links)
+                        .into_iter()
+                        .map(|(key, mut r)| {
+                            r.0 = curve(key, &|| match &r.3 {
+                                Some((edge, pts)) => pts
                                     .iter()
-                                    .map(|q| self.world(&surf.eval(q.x, q.y), time_of(end)))
-                                    .collect()
-                            }),
-                            l.from == far,
-                            l.uvs.iter().map(|&q| (q, time_of(end))).collect(),
-                            None,
-                        ));
-                    }
-                }
-                runs.push(run);
-            }
+                                    .map(|q| self.world(&self.b.edges[*edge].curve.point(q.x), q.y))
+                                    .collect(),
+                                None => {
+                                    r.2.iter()
+                                        .map(|(q, t)| self.world(&surf.eval(q.x, q.y), *t))
+                                        .collect()
+                                }
+                            });
+                            r
+                        })
+                        .collect()
+                })
+                .collect();
             let within = self.holes_among(face, &runs);
             // (A hole the contact closes over within the tolerance is no boundary of it.)
             let shut: Vec<bool> = (0..runs.len())
@@ -2684,14 +3374,68 @@ impl Env<'_> {
             holed.0 += within.iter().flatten().count();
             holed.1 += shut.iter().filter(|s| **s).count();
             for (k, run) in runs.iter().enumerate().filter(|r| within[r.0].is_none()) {
-                let holes = (0..runs.len())
+                let holes: Vec<Vec<FaceRun>> = (0..runs.len())
                     .filter(|&h| within[h] == Some(k) && !shut[h])
                     .map(|h| runs[h].clone())
                     .collect();
-                plans.push(Plan::Face(face, run.clone(), holes));
+                // The contact cut where its boundary turns back: each cut makes two of a
+                // boundary, or one of the boundary and a hole it reaches.
+                let mut parts: Vec<Vec<FaceRun>> = vec![run.clone()];
+                parts.extend(holes.iter().cloned());
+                let mut cut = 0;
+                for (ci, c) in cuts.iter().enumerate().filter(|c| c.1.face == face) {
+                    let mut legs: Vec<(usize, Vec<(P2, f64)>)> = c
+                        .legs
+                        .iter()
+                        .map(|l| (usize::MAX, l.iter().map(|&q| (q, c.t)).collect()))
+                        .collect();
+                    // (Its curves are made only where it cuts: a cut of another boundary
+                    // of the face has no end here.)
+                    if !cut::cut_cycles(&mut parts.clone(), &legs) {
+                        continue;
+                    }
+                    for (k, leg) in legs.iter_mut().enumerate() {
+                        leg.0 = curve(Shared::Cut(ci, k), &|| {
+                            c.legs[k]
+                                .iter()
+                                .map(|q| self.world(&surf.eval(q.x, q.y), c.t))
+                                .collect()
+                        });
+                    }
+                    cut::cut_cycles(&mut parts, &legs);
+                    cut += 1;
+                }
+                if cut == 0 {
+                    plans.push(Plan::Face(face, run.clone(), holes));
+                    continue;
+                }
+                cuts_made += cut;
+                // A part within another is a hole the cuts did not reach.
+                let within: Vec<Option<usize>> = (0..parts.len())
+                    .map(|h| {
+                        (0..parts.len()).filter(|&o| o != h).find(|&o| {
+                            holes.contains(&parts[h])
+                                && self.holes_among(face, &[parts[o].clone(), parts[h].clone()])[1]
+                                    == Some(0)
+                        })
+                    })
+                    .collect();
+                for (o, part) in parts.iter().enumerate().filter(|p| within[p.0].is_none()) {
+                    let holes = (0..parts.len())
+                        .filter(|&h| within[h] == Some(o))
+                        .map(|h| parts[h].clone())
+                        .collect();
+                    plans.push(Plan::Face(face, part.clone(), holes));
+                }
             }
         }
         stage("the faces' cycles");
+        if told && !cuts.is_empty() {
+            eprintln!(
+                "  contact set: {cuts_made} of {} cuts made in the faces' boundaries",
+                cuts.len()
+            );
+        }
         if told && holed.0 > 0 {
             eprintln!(
                 "  contact set: {} boundaries are holes in a face's contact, {} of them shut within the tolerance",
@@ -2757,10 +3501,14 @@ impl Env<'_> {
         }
         // (`CADRS_SWEEP_COUNT`: no further, to see what a body and motion ask for.)
         if std::env::var("CADRS_SWEEP_COUNT").is_ok() {
+            for r in &refused {
+                eprintln!("    refused: {r}");
+            }
             return Err("counted only".into());
         }
         // (`CADRS_SWEEP_DEBUG`: what each try at a sheet cost.)
         let tries: std::sync::Mutex<Vec<(String, bool, f64)>> = Default::default();
+        let unfit: std::sync::Mutex<Vec<usize>> = Default::default();
         let keep_hollow = crate::native::env_flag!("CADRS_SWEEP_HOLLOW");
         // (`CADRS_SWEEP_FITTED=1`: an edge's sweep as a B-spline fitted before the trim, as a
         // motion without derivatives has it, to compare.)
@@ -2773,21 +3521,35 @@ impl Env<'_> {
         // (None: a sheet left out, being within the sweep wherever it is.)
         let fitted: Vec<Result<Option<(Surface, bool, Vec<Vec<Use>>, Own, String)>, String>> = {
             use rayon::prelude::*;
-            // (`CADRS_SWEEP_FIT=<n>`: only that face's sheets are fitted, to read its fits.)
-            let lone: Option<usize> = std::env::var("CADRS_SWEEP_FIT")
-                .ok()
-                .and_then(|v| v.parse().ok());
+            // (`CADRS_SWEEP_FIT=<n>,…,<m>-`: only those faces' sheets are fitted, and those of
+            // the faces from m on, to read their fits.)
+            let lone: Option<(Vec<usize>, usize)> =
+                std::env::var("CADRS_SWEEP_FIT").ok().map(|v| {
+                    let from = v.split(',').find_map(|x| x.strip_suffix('-')?.parse().ok());
+                    let faces = v.split(',').filter_map(|x| x.parse().ok()).collect();
+                    (faces, from.unwrap_or(usize::MAX))
+                });
             plans
                 .into_par_iter()
                 .filter(|plan| {
-                    lone.is_none_or(|n| matches!(plan, Plan::Face(face, ..) if *face == n))
+                    lone.as_ref().is_none_or(|(n, from)| {
+                        matches!(plan, Plan::Face(face, ..) if n.contains(face) || face >= from)
+                    })
                 })
                 .map(|plan| match plan {
                     Plan::Edge(li, uses) => {
                         let l = &loops[li];
                         // (`CADRS_SWEEP_HOLLOW=1`: a hollow edge's sweep and a covered
                         // contact fitted and trimmed like any other, to compare.)
-                        if !keep_hollow && self.hollow(l.edge) {
+                        // Not one its faces all but meet smoothly along: their sheets
+                        // cross within a micron of both their ends there, at an angle no
+                        // crossing is traced by, and without the edge's sweep between
+                        // them each ended at a curve of its own (the roof's fillets, a
+                        // hundred thousandth of a radian off their faces).
+                        if !keep_hollow
+                            && self.hollow(l.edge)
+                            && self.bent_over(l.edge, tol::TANGENT)
+                        {
                             return Ok(None);
                         }
                         let e = &self.b.edges[l.edge];
@@ -2912,7 +3674,7 @@ impl Env<'_> {
                         let first = self.by_u(&makers);
                         // (A contact with a hole is not fitted along a chord.)
                         let chord = match holes.is_empty() {
-                            true => self.chord_of(face, &run),
+                            true => self.chord_by(face, &run, false),
                             false => None,
                         };
                         if std::env::var_os("CADRS_SWEEP_CHORD").is_some() {
@@ -2939,11 +3701,58 @@ impl Env<'_> {
                             (Over::U(first), true),
                             (Over::U(!first), true),
                             (Over::Face, true),
+                            (Over::Tilt(Some(0)), true),
+                            (Over::Tilt(Some(1)), true),
+                            (Over::Tilt(Some(2)), true),
+                            (Over::Tilt(None), true),
+                            (Over::Chord, true),
                         ] {
-                            let on = |q: &(P2, f64)| match over {
-                                Over::U(true) => P2::new(q.0.x, q.1),
-                                Over::U(false) => P2::new(q.0.y, q.1),
-                                Over::Face | Over::Chord => q.0,
+                            if told {
+                                let ts = || run.iter().flat_map(|r| r.2.iter().map(|q| q.1));
+                                let of = format!(
+                                    " of face {face}'s contact from t {:.5} to {:.5} over {over:?}{}",
+                                    ts().fold(f64::INFINITY, f64::min),
+                                    ts().fold(f64::NEG_INFINITY, f64::max),
+                                    if alone { " alone" } else { "" }
+                                );
+                                crate::native::sweep_pipe::FITTING.with_borrow_mut(|f| *f = of);
+                            }
+                            // (The last try: the chord with t warped by its sides.)
+                            let by_sides;
+                            let chord = match (over, alone) {
+                                (Over::Chord, true) if holes.is_empty() => {
+                                    by_sides = self.chord_by(face, &run, true);
+                                    &by_sides
+                                }
+                                _ => &chord,
+                            };
+                            let tilt = match over {
+                                Over::Tilt(keep) => {
+                                    let pts: Vec<(P2, f64)> = run
+                                        .iter()
+                                        .chain(holes.iter().flatten())
+                                        .flat_map(|r| r.2.iter().copied())
+                                        .collect();
+                                    match self.tilt_of(face, &pts, keep) {
+                                        Some(tilt) => Some(tilt),
+                                        None => {
+                                            if std::env::var_os("CADRS_SWEEP_CHORD").is_some() {
+                                                eprintln!(
+                                                    "    face {face}: no plane for {over:?} (from t {:.5})",
+                                                    pts[0].1
+                                                );
+                                            }
+                                            continue;
+                                        }
+                                    }
+                                }
+                                _ => None,
+                            };
+                            let on = |q: &(P2, f64)| match (over, &tilt) {
+                                (Over::U(true), _) => P2::new(q.0.x, q.1),
+                                (Over::U(false), _) => P2::new(q.0.y, q.1),
+                                (Over::Tilt(_), Some(tilt)) => tilt.over(q.0, q.1).0,
+                                _ => q.0,
                             };
                             let mut uses: Vec<Use> = match (over, &chord) {
                                 (Over::Chord, None) => continue,
@@ -2998,6 +3807,46 @@ impl Env<'_> {
                                 (lo, hi) = (lo.inf(p), hi.sup(p));
                             }
                             let pad = (hi - lo) * 0.01;
+                            // The sheet's box: the cell's and a little more, but not past
+                            // an end of the face's own surface along the chart's first
+                            // parameter (or both, over the face). Do not pad past it: a
+                            // spline carried on beyond its last knot swings a strip's
+                            // width within the pad, and every chart of a cell that ends
+                            // at such an edge missed there.
+                            let (blo, bhi) = {
+                                let ends = self.surface_ends(face);
+                                let (mut blo, mut bhi) = (lo - pad, hi + pad);
+                                let mut keep = |k: usize, end: Option<(f64, f64)>| {
+                                    if let Some((a, z)) = end {
+                                        blo[k] = blo[k].max(a.min(lo[k]));
+                                        bhi[k] = bhi[k].min(z.max(hi[k]));
+                                    }
+                                };
+                                match (over, &tilt) {
+                                    (Over::U(true), _) => keep(0, ends[0]),
+                                    (Over::U(false), _) => keep(0, ends[1]),
+                                    (Over::Face, _) => {
+                                        keep(0, ends[0]);
+                                        keep(1, ends[1]);
+                                    }
+                                    (Over::Tilt(Some(k @ (0 | 1))), Some(tilt)) => {
+                                        keep(0, ends[k].map(|(a, z)| (tilt.along(a), tilt.along(z))))
+                                    }
+                                    // A chord ending at the cell's own instants and
+                                    // sides. Past a cut where the contact turns about a
+                                    // point of its face (a torus's circle all in contact
+                                    // at once) there is no row to carry on, and past a
+                                    // side the contact touches, the contact beyond the
+                                    // face's edge comes back to it: every fit over the pad
+                                    // missed there.
+                                    (Over::Chord, _) if alone => {
+                                        keep(0, Some((lo.x, hi.x)));
+                                        keep(1, Some((lo.y, hi.y)));
+                                    }
+                                    _ => {}
+                                }
+                                (blo, bhi)
+                            };
                             // The holes' boundaries: clockwise.
                             let mut hole_rings: Vec<(Vec<Use>, Vec<P2>)> = Vec::new();
                             for hole in &holes {
@@ -3020,15 +3869,17 @@ impl Env<'_> {
                                 hole_rings.push((uses, ring));
                             }
                             let began = web_time::Instant::now();
+                            // (A chord is fitted over all its box either way.)
+                            let alone = alone && !matches!(over, Over::Chord);
                             let cell = match alone {
                                 true => {
-                                    let Some(mut cell) = Outline::of(&ring, lo - pad, hi + pad)
+                                    let Some(mut cell) = Outline::of(&ring, blo, bhi)
                                     else {
                                         continue;
                                     };
                                     let holes: Option<Vec<Outline>> = hole_rings
                                         .iter()
-                                        .map(|h| Outline::of(&h.1, lo - pad, hi + pad))
+                                        .map(|h| Outline::of(&h.1, blo, bhi))
                                         .collect();
                                     let Some(holes) = holes else {
                                         continue;
@@ -3052,23 +3903,43 @@ impl Env<'_> {
                             if let (Over::Face, Some(ask)) = (over, ask) {
                                 let within;
                                 (instants, within) =
-                                    self.instants_within(face, &seeds, lo - pad, hi + pad, ask);
+                                    self.instants_within(face, &seeds, blo, bhi, ask);
                                 seeds.extend(within);
                             }
+                            // (The boundary's points in the chart, to hold the sheet against.)
+                            let rim: Vec<(P2, (P2, f64))> = match (over, &chord) {
+                                (Over::Chord, Some(c)) => run
+                                    .iter()
+                                    .zip(&c.uvs)
+                                    .flat_map(|(r, uv)| uv.iter().copied().zip(r.2.iter().copied()))
+                                    .collect(),
+                                _ => run
+                                    .iter()
+                                    .flat_map(|r| r.2.iter())
+                                    .map(|q| (on(q), *q))
+                                    .collect(),
+                            };
+                            // (The heights of a plane's contact: over the cell and its margin.)
+                            let tilt = tilt.zip(ask).map(|(tilt, ask)| {
+                                self.tilt_over(&tilt, &seeds, blo, bhi, ask)
+                            });
                             let sheet = match over {
+                                Over::Tilt(_) => tilt.as_ref().zip(ask).and_then(|(tilt, ask)| {
+                                    self.sheet_by_tilt(tilt, blo, bhi, fit, ask)
+                                }),
                                 Over::U(by_u) => {
-                                    self.sheet_asked(&makers, by_u, lo - pad, hi + pad, fit, ask)
+                                    self.sheet_asked(&makers, by_u, blo, bhi, fit, ask)
                                 }
                                 Over::Face => self.sheet_by_time(
                                     face,
                                     &seeds,
-                                    lo - pad,
-                                    hi + pad,
+                                    blo,
+                                    bhi,
                                     fit,
                                     ask.map(|a| (a, &instants[..])),
                                 ),
                                 Over::Chord => chord.as_ref().and_then(|c| {
-                                    self.sheet_by_chord(face, c, lo - pad, hi + pad, fit)
+                                    self.sheet_by_chord(face, c, blo, bhi, fit)
                                 }),
                             };
                             if told {
@@ -3086,7 +3957,7 @@ impl Env<'_> {
                             let surf = match (over, self.motion) {
                                 (Over::U(by_u), Motion::Steps(steps)) if !alone && !fitted => {
                                     let chart =
-                                        self.chart(face, &makers, by_u, lo - pad, hi + pad);
+                                        self.chart(face, &makers, by_u, blo, bhi);
                                     Surface::Swept(Rc::new(super::super::sweep_sheet::Swept::face(
                                         &shared(steps),
                                         chart,
@@ -3096,47 +3967,163 @@ impl Env<'_> {
                                 }
                                 _ => Surface::Nurbs(Rc::new(sheet)),
                             };
+                            // A sheet has its cell's boundary. A cell with no area in the
+                            // chart holds a fit nowhere: the roof's contact that stays on
+                            // one curve of its face while the body turns fitted over the
+                            // face, 1 mm off its own edges.
+                            // (By the sheet's nearest point where its point at the
+                            // boundary's own parameters is off: a boundary point a little
+                            // along its face from the contact is as far along the sheet.)
+                            let stray = rim
+                                .iter()
+                                .map(|(uv, q)| {
+                                    let x = self.b.faces[face].surf.eval(q.0.x, q.0.y);
+                                    let x = self.world(&x, q.1);
+                                    let off = (surf.eval(uv.x, uv.y) - x).norm();
+                                    if off <= 16.0 * fit {
+                                        return off;
+                                    }
+                                    let (u, v) = surf.project(&x, Some((uv.x, uv.y)));
+                                    off.min((surf.eval(u, v) - x).norm())
+                                })
+                                .fold(0.0, f64::max);
+                            if stray > 16.0 * fit {
+                                if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                                    eprintln!(
+                                        "    face {face}'s sheet over {over:?}{} is {stray:.3e} off its cell's boundary",
+                                        if alone { " alone" } else { "" }
+                                    );
+                                }
+                                continue;
+                            }
                             // A contact the instants beside it cover, at every point of
                             // its boundary and at the nodes of a grid within it, is within
                             // the sweep: left out.
-                            let under = |uv: P2, t: f64| {
+                            // (How far a point of the face is bare at t, by its speed:
+                            // under zero the instants beside it cover it.)
+                            let bare = |uv: P2, t: f64| {
                                 let p = self.b.faces[face].surf.eval(uv.x, uv.y);
                                 let rate = self.speed(t, &p).norm_squared() / self.size;
-                                self.exposure(face, uv, t)
-                                    .is_some_and(|x| x < -tol::REL_POINT * rate)
+                                self.exposure(face, uv, t).map(|x| x / rate.max(tol::TINY))
                             };
+                            let under =
+                                |uv: P2, t: f64| bare(uv, t).is_some_and(|x| x < -tol::REL_POINT);
                             let within = |q: P2| {
                                 inside(&ring, q) && !hole_rings.iter().any(|h| inside(&h.1, q))
                             };
+                            // (The chart's point as the face's (u, v) and its instant.)
+                            let node = |q: P2| -> Option<(P2, f64)> {
+                                match over {
+                                    Over::Face => self
+                                        .instant_over(face, &seeds, hi - lo, q)
+                                        .map(|t| (q, t)),
+                                    Over::Tilt(_) => {
+                                        tilt.as_ref().and_then(|tilt| self.tilt_point(tilt, q))
+                                    }
+                                    _ => {
+                                        let place = self.motion.place(q.y);
+                                        let p = Self::seat(&place, &surf.eval(q.x, q.y));
+                                        let (u, v) = self.b.faces[face].surf.project(&p, None);
+                                        Some((P2::new(u, v), q.y))
+                                    }
+                                }
+                            };
+                            let bare_at = |q: P2| node(q).and_then(|(uv, t)| bare(uv, t));
                             const GRID: usize = 12;
-                            let inner: Option<Vec<bool>> = match over {
-                                Over::Chord => None,
-                                _ if keep_hollow => None,
-                                _ => (0..GRID * GRID)
+                            // (The nodes of an n by m grid over the box that lie within the
+                            // cell, each with how bare: none if one of them is.)
+                            let nodes = |n: usize, m: usize| -> Option<Vec<(P2, f64)>> {
+                                (0..n * m)
                                     .map(|g| {
-                                        let part = |i: usize| (i as f64 + 0.5) / GRID as f64;
                                         P2::new(
-                                            lo.x + (hi.x - lo.x) * part(g % GRID),
-                                            lo.y + (hi.y - lo.y) * part(g / GRID),
+                                            lo.x + (hi.x - lo.x) * ((g % n) as f64 + 0.5) / n as f64,
+                                            lo.y + (hi.y - lo.y) * ((g / n) as f64 + 0.5) / m as f64,
                                         )
                                     })
                                     .filter(|q| within(*q))
-                                    .map(|q| match over {
-                                        Over::Face => self
-                                            .instant_over(face, &seeds, hi - lo, q)
-                                            .map(|t| under(q, t)),
-                                        _ => {
-                                            let place = self.motion.place(q.y);
-                                            let p = Self::seat(&place, &surf.eval(q.x, q.y));
-                                            let (u, v) = self.b.faces[face].surf.project(&p, None);
-                                            Some(under(P2::new(u, v), q.y))
-                                        }
+                                    .map(|q| {
+                                        bare_at(q)
+                                            .filter(|x| *x < -tol::REL_POINT)
+                                            .map(|x| (q, x))
                                     })
-                                    .collect(),
+                                    .collect()
                             };
-                            if inner.is_some_and(|i| i.len() >= 4 && i.iter().all(|u| *u))
-                                && seeds.iter().all(|&(uv, t)| under(uv, t))
-                            {
+                            // As fine as the trim's own grid over a cell: what is bare
+                            // between coarser nodes the trim would have kept. (Coarsely
+                            // first: most contacts are bare at one of few nodes.)
+                            let (gu, gv) = {
+                                let (_, su, sv) =
+                                    surf.d1(0.5 * (lo.x + hi.x), 0.5 * (lo.y + hi.y));
+                                let fine = |d: V3, span: f64| {
+                                    let n = d.norm() * span / (COVER_STEP * self.size);
+                                    (n.ceil() as usize).clamp(GRID, FINEST)
+                                };
+                                (fine(su, hi.x - lo.x), fine(sv, hi.y - lo.y))
+                            };
+                            let inner: Option<Vec<(P2, f64)>> = match over {
+                                Over::Chord => None,
+                                _ if keep_hollow => None,
+                                _ => nodes(GRID, GRID)
+                                    .filter(|coarse| coarse.len() >= 4)
+                                    .and_then(|coarse| match (gu, gv) {
+                                        (GRID, GRID) => Some(coarse),
+                                        _ => nodes(gu, gv),
+                                    }),
+                            };
+                            // Between the nodes too: from the eight least covered, uphill
+                            // by ever smaller steps. (The boat's hull under its chimney: a
+                            // contact 25 mm by 6 mm, under at every node, was bare over
+                            // 2.8 mm² between them, and left out it was a hole.)
+                            let uphill = |from: P2, mut x: f64| -> bool {
+                                const WAYS: [(f64, f64); 8] = [
+                                    (-1.0, 0.0),
+                                    (1.0, 0.0),
+                                    (0.0, -1.0),
+                                    (0.0, 1.0),
+                                    (-1.0, -1.0),
+                                    (1.0, 1.0),
+                                    (-1.0, 1.0),
+                                    (1.0, -1.0),
+                                ];
+                                let mut q = from;
+                                let mut step = V2::new(
+                                    (hi.x - lo.x) * 0.5 / gu as f64,
+                                    (hi.y - lo.y) * 0.5 / gv as f64,
+                                );
+                                let mut moves = 0;
+                                for _ in 0..6 {
+                                    while moves < 64 {
+                                        let best = WAYS
+                                            .iter()
+                                            .map(|w| P2::new(q.x + step.x * w.0, q.y + step.y * w.1))
+                                            .filter(|p| within(*p))
+                                            .filter_map(|p| bare_at(p).map(|y| (p, y)))
+                                            .max_by(|a, z| a.1.total_cmp(&z.1));
+                                        match best {
+                                            Some((p, y)) if y > x => {
+                                                (q, x) = (p, y);
+                                                moves += 1;
+                                                if x >= -tol::REL_POINT {
+                                                    return true;
+                                                }
+                                            }
+                                            _ => break,
+                                        }
+                                    }
+                                    step *= 0.5;
+                                }
+                                false
+                            };
+                            let covered = inner.is_some_and(|mut nodes| {
+                                nodes.sort_by(|a, z| z.1.total_cmp(&a.1));
+                                !nodes.iter().take(8).any(|&(q, x)| uphill(q, x))
+                            });
+                            if covered && seeds.iter().all(|&(uv, t)| under(uv, t)) {
+                                if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                                    eprintln!(
+                                        "    face {face}'s contact over {over:?} {lo:?}..{hi:?} left out: within the sweep at every node"
+                                    );
+                                }
                                 return Ok(None);
                             }
                             let at = uses
@@ -3153,6 +4140,10 @@ impl Env<'_> {
                                     .collect(),
                                 match over {
                                     Over::U(_) => Own::Face(face),
+                                    Over::Tilt(_) => match tilt {
+                                        Some(tilt) => Own::Tilt(Box::new(tilt)),
+                                        None => Own::Face(face),
+                                    },
                                     Over::Chord => match &chord {
                                         Some(c) => Own::Chord {
                                             face,
@@ -3170,13 +4161,41 @@ impl Env<'_> {
                                 format!("face {face} over {over:?} {lo:?}..{hi:?}"),
                             )));
                         }
+                        // A contact no surface fits, smaller than the trim tells the cover
+                        // apart by and under the instants beside it all round its boundary,
+                        // is within the sweep: left out. (The boat's face 1958 between two
+                        // contacts left out: a part 1.5e-5 of the face's u wide.)
+                        let rim = || run.iter().flat_map(|r| r.2.iter());
+                        let own = &self.b.faces[face].surf;
+                        let place = |q: &(P2, f64)| self.world(&own.eval(q.0.x, q.0.y), q.1);
+                        let (low, high) = rim().map(place).fold(
+                            (V3::repeat(f64::INFINITY), V3::repeat(f64::NEG_INFINITY)),
+                            |(low, high), p| (low.inf(&p.coords), high.sup(&p.coords)),
+                        );
+                        let small = (high - low).norm() < COVER_STEP * self.size;
+                        let under = |q: &(P2, f64)| {
+                            let p = own.eval(q.0.x, q.0.y);
+                            let rate = self.speed(q.1, &p).norm_squared() / self.size;
+                            self.exposure(face, q.0, q.1)
+                                .is_some_and(|x| x / rate.max(tol::TINY) < -tol::REL_POINT)
+                        };
+                        if !keep_hollow && small && rim().all(under) {
+                            if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                                eprintln!(
+                                    "    face {face}'s contact no surface fits, {:.3e} across, left out: within the sweep all round",
+                                    (high - low).norm()
+                                );
+                            }
+                            return Ok(None);
+                        }
                         if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
                             eprintln!(
-                                "    face {face}'s contact won't fit (a chord {}): its boundary's runs (edge, from t, to t, the least and most t, points) {:?}",
+                                "    face {face}'s contact won't fit (a chord {}): its boundary's runs (edge, from t, to t, the least and most t, points, the least and most u) {:?}",
                                 chord.is_some(),
                                 run.iter()
                                     .map(|r| {
                                         let ts = r.2.iter().map(|q| q.1);
+                                        let us = r.2.iter().map(|q| q.0.x);
                                         (
                                             r.3.as_ref().map(|e| e.0),
                                             r.2[0].1,
@@ -3184,10 +4203,15 @@ impl Env<'_> {
                                             ts.clone().fold(f64::INFINITY, f64::min),
                                             ts.fold(f64::NEG_INFINITY, f64::max),
                                             r.2.len(),
+                                            us.clone().fold(f64::INFINITY, f64::min),
+                                            us.fold(f64::NEG_INFINITY, f64::max),
                                         )
                                     })
                                     .collect::<Vec<_>>()
                             );
+                        }
+                        if let Ok(mut unfit) = unfit.lock() {
+                            unfit.push(face);
                         }
                         Err(format!("a contact of face {face} won't fit"))
                     }
@@ -3212,15 +4236,42 @@ impl Env<'_> {
             }
         }
         stage("the sheets fitted");
+        let mut unfit = unfit.into_inner().unwrap_or_default();
+        unfit.sort_unstable();
+        unfit.dedup();
+        unfit.retain(|f| !cornered.contains(f));
+        if !last && !unfit.is_empty() {
+            return Ok(Contact::Unfit(unfit));
+        }
         if told {
             let sharp: Vec<usize> = (0..self.b.edges.len()).filter(|&e| self.sharp(e)).collect();
             if std::env::var_os("CADRS_SWEEP_NAMES").is_some() {
+                // (And the sine of the angle its faces meet at, at its middle.)
+                let angle = |e: usize| {
+                    let edge = &self.b.edges[e];
+                    let pe = edge.curve.point(0.5 * (edge.t[0] + edge.t[1]));
+                    let n = |face: usize| {
+                        let (u, v) = self.b.faces[face].surf.project(&pe, None);
+                        self.out(face, P2::new(u, v))
+                    };
+                    n(self.edge_faces[e][0])
+                        .cross(&n(self.edge_faces[e][1]))
+                        .norm()
+                };
                 eprintln!(
-                    "  contact set: the hollow edges (with their faces) {:?}",
+                    "  contact set: the hollow edges (with their faces and angle) {:?}",
                     sharp
                         .iter()
                         .filter(|&&e| self.hollow(e))
-                        .map(|&e| (e, &self.edge_faces[e]))
+                        .map(|&e| (e, &self.edge_faces[e], format!("{:.2e}", angle(e))))
+                        .collect::<Vec<_>>()
+                );
+                eprintln!(
+                    "  contact set: the sharp edges under a hundredth of a radian (with their faces and angle) {:?}",
+                    sharp
+                        .iter()
+                        .filter(|&&e| !self.hollow(e) && angle(e) < 0.01)
+                        .map(|&e| (e, &self.edge_faces[e], format!("{:.2e}", angle(e))))
                         .collect::<Vec<_>>()
                 );
             }
@@ -3259,6 +4310,30 @@ impl Env<'_> {
                     }
                     let ss = &stops[&(c.edge, end)];
                     let mut of: Vec<(Use, P3, P3)> = Vec::new();
+                    if std::env::var("CADRS_SWEEP_CELL")
+                        .ok()
+                        .and_then(|v| v.parse::<usize>().ok())
+                        == Some(face)
+                    {
+                        eprintln!(
+                            "    face {face} at the motion's end {end}: edge {} (fwd {}, of faces {:?}) stops {ss:.5?}, the lead between {:?}; from {:.7?} to {:.7?}",
+                            c.edge,
+                            c.fwd,
+                            &self.edge_faces[c.edge],
+                            (0..ss.len() - 1)
+                                .map(|i| format!(
+                                    "{:.3e}",
+                                    self.lead(
+                                        face,
+                                        self.uv_on(face, c.edge, 0.5 * (ss[i] + ss[i + 1])),
+                                        t
+                                    )
+                                ))
+                                .collect::<Vec<_>>(),
+                            self.world(&e.curve.point(e.t[0]), t),
+                            self.world(&e.curve.point(e.t[1]), t)
+                        );
+                    }
                     for i in 0..ss.len() - 1 {
                         let mid = self.uv_on(face, c.edge, 0.5 * (ss[i] + ss[i + 1]));
                         if !kept(self.lead(face, mid, t)) {
@@ -3292,6 +4367,7 @@ impl Env<'_> {
                     .iter()
                     .enumerate()
                     .filter(|(_, l)| l.face == face && l.end == end && l.to.is_some())
+                    .filter(|(_, l)| !self.link_is_point(l))
                     .map(|(li, l)| {
                         let at = |q: &P2| self.world(&f.surf.eval(q.x, q.y), t);
                         (li, at(&l.uvs[0]), at(l.uvs.last().unwrap()))
@@ -3307,15 +4383,15 @@ impl Env<'_> {
                     let (u, start, mut at) = pieces[first].take().unwrap();
                     let mut ring = vec![u];
                     for _ in 0..4 * left.len() + 8 {
-                        if (at - start).norm() <= near {
+                        if (at - start).norm() <= join {
                             break;
                         }
-                        let next = (0..left.len()).find(|&k| {
-                            left[k]
-                                && pieces[k]
-                                    .as_ref()
-                                    .is_some_and(|p| (p.1 - at).norm() <= near)
-                        });
+                        let next = (0..left.len())
+                            .filter(|&k| left[k])
+                            .filter_map(|k| Some((k, (pieces[k].as_ref()?.1 - at).norm())))
+                            .filter(|n| n.1 <= join)
+                            .min_by(|a, z| a.1.total_cmp(&z.1))
+                            .map(|n| n.0);
                         if let Some(k) = next {
                             left[k] = false;
                             let (u, _, z) = pieces[k].take().unwrap();
@@ -3391,7 +4467,7 @@ impl Env<'_> {
                     rings,
                     true,
                 ));
-                owns.push(Own::At(t));
+                owns.push(Own::At(t, face));
                 names.push(format!("face {face} at {t}"));
             }
         }
@@ -3528,12 +4604,45 @@ impl Env<'_> {
         stage("the faces at the motion's ends");
         // The body: a vertex where curves end, an edge a curve, a face a cell.
         let mut out = Body::default();
-        let vertex = |out: &mut Body, p: P3| -> usize {
-            match out.verts.iter().position(|v| (v.p - p).norm() <= near) {
+        // The places the curves end at, and each curve's two.
+        let mut places: Vec<P3> = Vec::new();
+        let mut place = |p: P3| -> usize {
+            match places.iter().position(|q| (q - p).norm() <= near) {
                 Some(i) => i,
-                None => out.add_vertex(p),
+                None => {
+                    places.push(p);
+                    places.len() - 1
+                }
             }
         };
+        let ends: Vec<[usize; 2]> = curves
+            .iter()
+            .map(|pts| [place(pts[0]), place(pts[pts.len() - 1])])
+            .collect();
+        // (Two that follow one another in a cell's boundary are one, within `join`.)
+        let mut one: Vec<usize> = (0..places.len()).collect();
+        let first = |one: &[usize], mut i: usize| {
+            for _ in 0..one.len() {
+                if one[i] == i {
+                    break;
+                }
+                i = one[i];
+            }
+            i
+        };
+        for (_, _, rings, _) in &cells {
+            for ring in rings {
+                for (k, a) in ring.iter().enumerate() {
+                    let z = &ring[(k + 1) % ring.len()];
+                    let from = first(&one, ends[a.curve][usize::from(a.fwd)]);
+                    let to = first(&one, ends[z.curve][usize::from(!z.fwd)]);
+                    if from != to && (places[from] - places[to]).norm() <= join {
+                        one[from.max(to)] = from.min(to);
+                    }
+                }
+            }
+        }
+        let mut vertex_of: Vec<Option<usize>> = vec![None; places.len()];
         let mut params: Vec<Vec<f64>> = Vec::with_capacity(curves.len());
         // Per curve, which of its points it is fitted through: not one within half a
         // spacing of an end, where a point a little off the end's own turns the fit into
@@ -3562,10 +4671,10 @@ impl Env<'_> {
                 at.push(at[at.len() - 1] + (w[1] - w[0]).norm().max(tol::TINY));
             }
             kept.push(keep);
-            let v = [
-                vertex(&mut out, pts[0]),
-                vertex(&mut out, *pts.last().unwrap()),
-            ];
+            let v = ends[params.len()].map(|end| {
+                let at = first(&one, end);
+                *vertex_of[at].get_or_insert_with(|| out.add_vertex(places[at]))
+            });
             // (A pole's: one point, its parameter from 0 to 1.)
             let degenerate = pts.iter().all(|p| (p - pts[0]).norm() <= near);
             if degenerate {
@@ -3582,6 +4691,12 @@ impl Env<'_> {
                 tol: fit,
             });
             params.push(at);
+        }
+        for (i, p) in places.iter().enumerate() {
+            let at = first(&one, i);
+            if let Some(v) = vertex_of[at] {
+                out.verts[v].tol = out.verts[v].tol.max((p - places[at]).norm());
+            }
         }
         for (surf, sense, rings, as_faced) in cells {
             let mut loops = Vec::new();
@@ -3623,7 +4738,7 @@ impl Env<'_> {
             }
             out.faces.push(Face { surf, sense, loops });
         }
-        Ok((out, owns))
+        Ok(Contact::Made(out, owns))
     }
 }
 

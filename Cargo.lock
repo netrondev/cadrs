@@ -3178,6 +3178,7 @@ dependencies = [
  "rayon",
  "rustc-hash 2.1.3",
  "serde",
+ "serde_json",
  "spade",
  "ttf-parser",
  "uuid",

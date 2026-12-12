@@ -1,12 +1,15 @@
 #!/bin/bash
 # The exact sweep's ladder: each part of the bench's boat tumbled by a share of the motion, one
-# line a run (docs/work/kernel.md, "The bench's tumbling benchy is a faceted stand-in").
+# line a run.
 #
-#   tools/sweep_ladder.sh [-s] [-w <points>] [-u <until>,…] [-t <seconds>] [-b <test binary>] [<part> …]
+#   tools/sweep_ladder.sh [-s] [-w <points>] [-B <mm>] [-u <until>,…] [-t <seconds>] [-b <test binary>] [<part> …]
 #
 # -s: the simple shapes (SHAPES, built by the test itself) in place of the boat's parts.
 # -w: check each solid at this many points of its box, and as many of the body's, against
 #     where the body itself goes (default 2000 with -s, else none).
+# -B: hold each run's kept faces against the sweep by a band of grid cells this wide
+#     (CADRS_SWEEP_BAND): the share of the boundary no kept face lies on, and how many of the
+#     kept faces' points lie off it.
 # -u: shares of the motion (default 0.002778,0.013889,1.0: 1°, 5°, all of it).
 # -t: a run's time limit (default 120).
 # -b: a kernel test binary to run, in place of building one.
@@ -22,10 +25,12 @@ limit=120
 binary=""
 shapes=""
 points=""
-while getopts "su:t:b:w:" opt; do
+band=""
+while getopts "su:t:b:w:B:" opt; do
   case $opt in
     s) shapes=1 ;;
     w) points=$OPTARG ;;
+    B) band=$OPTARG ;;
     u) untils=$OPTARG ;;
     t) limit=$OPTARG ;;
     b) binary=$OPTARG ;;
@@ -43,6 +48,7 @@ fi
 
 out=target/sweep_ladder
 mkdir -p $out/logs
+[ -n "$band" ] && export CADRS_SWEEP_BAND=$band
 runner=${BREP_BENCH:-$HOME/work/brep-bench}/kernels/cadrs/target/release/brep-bench-cadrs
 
 if [ -z "$binary" ]; then
@@ -89,6 +95,10 @@ for part in $parts; do
     [ $code = 124 ] && end="over ${limit} s"
     checked=$(grep -o 'witnesses: .*' $log | head -1 \
       | sed 's/witnesses: \([0-9]*\) points, [0-9]* within the solid; \([0-9]*\) the body passes through lie outside it, \([0-9]*\) within it the body never reaches/\1 points: \2 outside, \3 unreached/')
+    banded=$(grep -o 'of its cells have no kept face, about [0-9.]* mm² of [0-9.]*, in [0-9]* holes' $log | head -1 \
+      | sed 's/of its cells have no kept face, about \([0-9.]*\) mm² of \([0-9.]*\), in \([0-9]*\) holes/\1 of \2 mm² bare in \3 holes/')
+    strays=$(grep -o "of the kept faces' [0-9]* points [0-9]* lie off it" $log | head -1 | sed "s/of the kept faces' \([0-9]*\) points \([0-9]*\) lie off it/\2 of \1 points off/")
+    [ -n "$band" ] && checked="${checked:-unchecked} | band ${band} mm: ${banded:-none}, ${strays:--}"
     printf "%-12s %-8s %5s -> %5s | %6.1f s (sheets %s, cover %s, passings %s, trim by %s) | %5s sheets, %3s refused | %s | %s | %s | %s | %s\n" \
       "$part" "$until" "${faces:-?}" "${cut:-?}" "$took" "${sheets_s:--}" "${cover_s:--}" "${pass_s:--}" "${all_s:--}" \
       "${sheets:-?}" "$refused" "${kept:-no trim}" "${why:--}" "${volume:-no volume}" "${end:-?}" "${checked:-unchecked}"

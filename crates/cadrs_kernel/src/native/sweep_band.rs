@@ -84,8 +84,8 @@ pub(crate) struct Against {
     /// How many of them lie off the band's boundary: no cell of it beside them, or the
     /// body's least distance from them over three quarters of a cell.
     pub off: usize,
-    /// The faces with more points off than on: (face, off, of).
-    pub faces_off: Vec<(usize, usize, usize)>,
+    /// The faces with more points off than on: (face, off, of, one of the points off).
+    pub faces_off: Vec<(usize, usize, usize, P3)>,
     /// How many of the band's cells have no point of a face in them or beside them.
     pub bare: usize,
     /// The bare cells that touch, as one hole each, the largest first: how many, the one
@@ -138,7 +138,7 @@ impl Env<'_> {
     /// The least of the body's signed distance from `w` over the whole motion and its
     /// instant; how many times the distance was asked; whether it is lower than the dip
     /// `first` leads down to.
-    fn least(&self, w: &P3, first: Option<f64>) -> (f64, f64, usize, bool) {
+    pub(super) fn least(&self, w: &P3, first: Option<f64>) -> (f64, f64, usize, bool) {
         let f = |t: f64| self.md.distance(&Self::seat(&self.motion.place(t), w));
         let dt = 1.0 / SAMPLES as f64;
         let mut asked = 0;
@@ -358,15 +358,16 @@ impl SweptBand {
             let v = *v;
             (0..27).map(move |o| [v[0] + o % 3 - 1, v[1] + o / 3 % 3 - 1, v[2] + o / 9 - 1])
         };
-        // Per face: its points off and on, and the band's cells its points touch.
-        let by_face: Vec<(usize, usize, Vec<Ijk>)> = solid
+        // Per face: its points off (and one of them) and on, and the band's cells its
+        // points touch.
+        let by_face: Vec<(usize, usize, Vec<Ijk>, Option<P3>)> = solid
             .faces
             .par_iter()
             .map(|f| {
                 let polys = super::super::classify::face_polygons_coarse(solid, f, 100.0);
                 let mut uv: Vec<P2> = polys.iter().flatten().copied().collect();
                 let Some(&first) = uv.first() else {
-                    return (0, 0, Vec::new());
+                    return (0, 0, Vec::new(), None);
                 };
                 let (mut lo, mut hi) = (first, first);
                 let mut bb = Bbox::empty();
@@ -388,6 +389,7 @@ impl SweptBand {
                     }
                 }
                 let (mut off, mut of) = (0, 0);
+                let mut stray = None;
                 let mut touched: Vec<Ijk> = Vec::new();
                 for q in &uv {
                     let x = f.surf.eval(q.x, q.y);
@@ -401,22 +403,23 @@ impl SweptBand {
                     let deep = self.value(&x).is_some_and(|v| v.0.abs() > 0.75 * self.cell);
                     if beside.is_empty() || deep {
                         off += 1;
+                        stray = Some(x);
                     } else {
                         touched.extend(beside);
                     }
                 }
                 touched.sort_unstable();
                 touched.dedup();
-                (off, of, touched)
+                (off, of, touched, stray)
             })
             .collect();
         let mut at = Against::default();
         let mut touched: HashSet<Ijk> = HashSet::new();
-        for (fi, (off, of, cells)) in by_face.into_iter().enumerate() {
+        for (fi, (off, of, cells, stray)) in by_face.into_iter().enumerate() {
             at.points += of;
             at.off += off;
-            if 2 * off > of {
-                at.faces_off.push((fi, off, of));
+            if let Some(x) = stray.filter(|_| 2 * off > of) {
+                at.faces_off.push((fi, off, of, x));
             }
             touched.extend(cells);
         }

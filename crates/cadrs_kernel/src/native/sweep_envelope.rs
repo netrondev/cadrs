@@ -8,7 +8,7 @@
 //! there. [`Env::maker`] finds which for a point near the boundary and moves the point onto
 //! it: the nearest point of that maker's sheet.
 
-// Not yet called by the sweep (docs/work/kernel.md, the faceted stand-ins).
+// (Some of it is called only by the debugging switches and the tests.)
 #![allow(dead_code)]
 
 use super::math::*;
@@ -22,6 +22,14 @@ use std::f64::consts::TAU;
 pub(crate) mod band;
 #[path = "sweep_contact.rs"]
 mod contact;
+#[path = "sweep_cross.rs"]
+mod cross;
+#[path = "sweep_keep.rs"]
+pub(crate) mod keep;
+#[path = "sweep_proved.rs"]
+pub(crate) mod proved;
+#[path = "sweep_spans.rs"]
+mod spans;
 #[path = "sweep_trim.rs"]
 mod trim;
 
@@ -1009,8 +1017,8 @@ impl<'a> Env<'a> {
         best
     }
 
-    /// How far a point `off` from the edge's point at s is out of the wedge of its two faces'
-    /// tangent planes there (negative within it).
+    /// How far a point `off` from the edge's point at s is from the wedge of its two faces'
+    /// tangent planes there: its distance out of it, negative within it.
     fn wedge(&self, edge: usize, s: f64, off: &V3) -> Option<f64> {
         let along = self.b.edges[edge].curve.d1(s).1.try_normalize(tol::TINY)?;
         let mut sides = self.edge_faces[edge].iter().filter_map(|&f| {
@@ -1027,12 +1035,35 @@ impl<'a> Env<'a> {
         let (first, second) = if fwd { (na, nb) } else { (nb, na) };
         let turn = (-second.cross(&along)).dot(&first);
         let (a, z) = (off.dot(&na), off.dot(&nb));
-        Some(if turn.abs() <= tol::ANGULAR {
-            0.5 * (a + z)
-        } else if turn < 0.0 {
-            a.max(z)
-        } else {
+        if turn.abs() <= tol::ANGULAR {
+            return Some(0.5 * (a + z));
+        }
+        // Whether the point is over each face (on its side of the edge), and how far it is
+        // from the edge's line: its distance where it is over neither.
+        let way = if fwd { along } else { -along };
+        let over = [
+            off.dot(&na.cross(&way)) >= 0.0,
+            off.dot(&nb.cross(&way)) <= 0.0,
+        ];
+        let ridge = (off - along * off.dot(&along)).norm();
+        Some(if turn < 0.0 {
+            match (a, z) {
+                _ if a <= 0.0 && z <= 0.0 => a.max(z),
+                _ if a > 0.0 && over[0] => a,
+                _ if z > 0.0 && over[1] => z,
+                _ => ridge,
+            }
+        } else if a > 0.0 && z > 0.0 {
             a.min(z)
+        } else {
+            // (Within a hollow edge's body: under the nearer face it is under, or by the
+            // edge where it is under neither.)
+            let under = [(a, over[0]), (z, over[1])]
+                .into_iter()
+                .filter(|(far, over)| *far <= 0.0 && *over)
+                .map(|(far, _)| -far)
+                .fold(f64::INFINITY, f64::min);
+            -(if under.is_finite() { under } else { ridge })
         })
     }
 
@@ -1192,6 +1223,146 @@ impl<'a> Env<'a> {
     fn buried_apart(&self, w: &P3, own: f64) -> bool {
         self.buried_under_(w, None, Some(own))
     }
+    /// How deep the body holds w within itself at its deepest instant, apart from `owns`,
+    /// the instants at which it touches w: zero where no instant holds it. About an own
+    /// instant only deeper than the sheet's fit counts. A crossing's point is a crease of
+    /// the sweep where this is zero (`lean/Sweep/Basic.lean`, `crease`), and bounds nothing
+    /// where it is not.
+    pub(super) fn sunk(&self, w: &P3, owns: &[f64]) -> f64 {
+        self.sunk_when(w, owns).0
+    }
+
+    /// A sample of the motion at which the body holds w within itself deeper than `need`,
+    /// by its mesh: `first`, or with `walk` one found by a walk through the motion; and the
+    /// sample at which it holds w deepest of those looked at. All within `need` of w is in
+    /// the body at the first (`lean/Sweep/Prune.lean`, `HeldDeeper.of_standIn`,
+    /// `subset_buried_of_heldDeeper`); the walk strides over the samples that cannot hold w
+    /// so deep (`no_hold_near`). None says nothing.
+    pub(super) fn held_deeper(
+        &self,
+        w: &P3,
+        need: f64,
+        first: Option<usize>,
+        walk: bool,
+    ) -> (Option<usize>, Option<usize>) {
+        let depth = need + self.defl;
+        let far = |k: usize| self.md.distance(&Self::seat(&self.places[k], w));
+        if let Some(k) = first.filter(|&k| k < self.places.len() && far(k) < -depth) {
+            return (Some(k), Some(k));
+        }
+        if !walk {
+            return (None, None);
+        }
+        // (A sample on, w has moved no farther in the body's frame.)
+        let moved = (self.stride.0 * w.coords.norm() + self.stride.1).max(tol::TINY);
+        let (mut k, mut least) = (0, (0.0, None));
+        while k < self.places.len() {
+            let d = far(k);
+            if d < -depth {
+                return (Some(k), Some(k));
+            }
+            if d < least.0 {
+                least = (d, Some(k));
+            }
+            k += (((d + depth) / moved) as usize).max(1);
+        }
+        (None, least.1)
+    }
+
+    /// [`Env::sunk`] and the sample of the motion it is deepest at. `first` is asked
+    /// first: what the mesh holds there deeper than four times its error is deep enough,
+    /// and need not be the deepest.
+    pub(super) fn sunk_from(
+        &self,
+        w: &P3,
+        owns: &[f64],
+        first: Option<usize>,
+    ) -> (f64, Option<usize>) {
+        let dt = 1.0 / SAMPLES as f64;
+        if let Some(k) = first.filter(|&k| k < self.places.len()) {
+            let d = self.md.distance(&Self::seat(&self.places[k], w));
+            if d < -4.0 * self.defl {
+                return (-d - self.defl, Some(k));
+            }
+            // (Nearer than the mesh's error the faces themselves say, away from the
+            // instants the body touches w at.)
+            let t = k as f64 * dt;
+            if d < 2.0 * self.defl && owns.iter().all(|o| (t - o).abs() > 4.0 * dt) {
+                let f = self.outside(t, w);
+                if f < -self.slack {
+                    return (-f, Some(k));
+                }
+            }
+        }
+        let (deep, at) = self.sunk_when(w, owns);
+        let sample = |t: f64| ((t * SAMPLES as f64).round() as usize).min(self.places.len() - 1);
+        (deep, at.map(sample))
+    }
+
+    /// [`Env::sunk`] and the instant it is deepest at.
+    fn sunk_when(&self, w: &P3, owns: &[f64]) -> (f64, Option<f64>) {
+        let deep = -self.slack;
+        let dt = 1.0 / SAMPLES as f64;
+        let reach = 4.0 * self.defl;
+        let dips = self.dips_in(w, reach, &self.scan(w, reach, None));
+        let own_deep = -(self.slack + 2.0 * tol::REL_CONFUSION * self.size);
+        let deep_at = |t: f64| match owns.iter().any(|o| (t - o).abs() <= 4.0 * dt) {
+            true => own_deep,
+            false => deep,
+        };
+        // (Deeper than the mesh's error the mesh says how deep.)
+        let by_mesh = dips
+            .iter()
+            .min_by(|p, q| p.0.total_cmp(&q.0))
+            .filter(|d| -d.0 > 4.0 * self.defl);
+        if let Some(&(d, t)) = by_mesh {
+            return (-d - self.defl, Some(t));
+        }
+        let mut near: Vec<(f64, f64)> = dips
+            .into_iter()
+            .filter(|d| d.0 <= 2.0 * self.defl)
+            .map(|(_, t)| (t, self.outside(t, w)))
+            .collect();
+        near.sort_by(|p, q| p.0.total_cmp(&q.0));
+        // (Of dips within four samples of one another only the lowest: [`Env::buried`].)
+        let lowest = |i: usize| {
+            let beside =
+                |j: usize| (near[j].0 - near[i].0).abs() <= 4.0 * dt && near[j].1 < near[i].1;
+            !(i > 0 && beside(i - 1)) && !(i + 1 < near.len() && beside(i + 1))
+        };
+        let mut most = (0.0f64, None);
+        for i in (0..near.len()).filter(|&i| lowest(i)) {
+            let (t, first) = near[i];
+            // The least of the faces' own distance about the mesh's dip: by a parabola
+            // through three instants, four times over.
+            let (lo, hi) = ((t - dt).max(0.0), (t + dt).min(1.0));
+            let (mut h, mut at, mut f0) = (0.5 * dt, t, first);
+            for _ in 0..4 {
+                let (a, z) = ((at - h).max(lo), (at + h).min(hi));
+                let (fa, fz) = (self.outside(a, w), self.outside(z, w));
+                let (da, dz) = (a - at, z - at);
+                let mut next = if fa < fz { a } else { z };
+                if da < 0.0 && dz > 0.0 {
+                    let (sa, sz) = ((fa - f0) / da, (fz - f0) / dz);
+                    let curve = (sz - sa) / (dz - da);
+                    if curve > 0.0 {
+                        next = (at + 0.5 * da - 0.5 * sa / curve).clamp(lo, hi);
+                    }
+                }
+                let fn_ = self.outside(next, w);
+                (f0, at) = [(fa, a), (f0, at), (fz, z), (fn_, next)]
+                    .into_iter()
+                    .min_by(|p, q| p.0.total_cmp(&q.0))
+                    .unwrap_or((f0, at));
+                h *= 0.25;
+            }
+            if f0 < deep_at(at) && -f0 > most.0 {
+                most = (-f0, Some(at));
+            }
+        }
+        most
+    }
+
     fn buried_under_(&self, w: &P3, under: Option<(&[f64], f64, f64)>, own: Option<f64>) -> bool {
         COUNT[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let deep = -self.slack;
@@ -1714,28 +1885,29 @@ impl Env<'_> {
             Maker::Face { face, .. } => {
                 let chart = self.chart(face, makers, by_u, lo, hi);
                 let found = |w: f64, t: f64| chart.point(self.motion, w, t);
-                let point = |w: f64, t: f64| {
-                    found(w, t).unwrap_or_else(|| {
+                // (A point not found ends the fit: fitting on through points that are
+                // not the surface's halves its sites to the last.)
+                let sound = |w: f64, t: f64| {
+                    let p = found(w, t);
+                    if p.is_none() {
                         failed.store(true, std::sync::atomic::Ordering::Relaxed);
-                        P3::origin()
-                    })
+                    }
+                    p
                 };
-                match ask {
-                    Some(ask) => super::sweep_pipe::fit_patch_asked(
-                        &found,
-                        ask,
-                        ((lo.x, hi.x), (lo.y, hi.y)),
-                        (8, 8),
-                        fit,
-                    ),
-                    None => super::sweep_pipe::fit_patch_while(
-                        &point,
-                        ((lo.x, hi.x), (lo.y, hi.y)),
-                        (8, 8),
-                        fit,
-                        &|| !failed.load(std::sync::atomic::Ordering::Relaxed),
-                    ),
-                }
+                let [ku, kv] = super::sweep_pipe::knots_of(&self.b.faces[face].surf);
+                let knots = if by_u { ku } else { kv };
+                let must = |_: f64, _: f64| super::sweep_pipe::Ask::Must;
+                super::sweep_pipe::fit_patch_sited(
+                    match ask {
+                        Some(_) => &found,
+                        None => &sound,
+                    },
+                    ask.unwrap_or(&must),
+                    ((lo.x, hi.x), (lo.y, hi.y)),
+                    (8, 8),
+                    (&knots, &[]),
+                    fit,
+                )
             }
             _ => None,
         };
@@ -2659,12 +2831,21 @@ fn junction_of_sheets(
 }
 
 /// The body with no face closed on itself and each face's normal turning continuously in its
-/// surface's parameters: a face's contact is followed over such a face only.
-fn conditioned(b: &Body) -> Body {
+/// surface's parameters: a face's contact is followed over such a face only. With each of
+/// its faces' face of `b`, and which piece of that face between its seams it is cut from.
+fn conditioned(b: &Body) -> (Body, Vec<(usize, usize)>) {
     let mut cut = b.clone();
     let began = web_time::Instant::now();
-    let closed = super::heal_split::split_closed(&mut cut).is_ok();
-    let smooth = closed && super::heal_split::split_curvature(&mut cut).is_ok();
+    let halves = super::heal_split::split_closed(&mut cut).ok();
+    let least = tol::REL_POINT * b.bbox().diagonal();
+    let strips = halves
+        .as_ref()
+        .and_then(|_| super::heal_split::split_curvature(&mut cut, least).ok());
+    let (closed, smooth) = (halves.is_some(), strips.is_some());
+    let from: Vec<(usize, usize)> = match (&halves, &strips) {
+        (Some(halves), Some(strips)) => strips.iter().map(|&h| (halves[h], h)).collect(),
+        _ => (0..b.faces.len()).map(|f| (f, f)).collect(),
+    };
     super::heal_split::unit_speed(&mut cut);
     if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
         eprintln!(
@@ -2675,20 +2856,83 @@ fn conditioned(b: &Body) -> Body {
             cut.edges.len(),
             began.elapsed().as_secs_f64()
         );
+        // (The faces left narrower than a cut is made.)
+        for f in 0..cut.faces.len() {
+            let pts: Vec<P3> = cut.faces[f]
+                .loops
+                .iter()
+                .flatten()
+                .flat_map(|c| {
+                    let e = &cut.edges[c.edge];
+                    (0..=8).map(move |i| e.curve.point(e.t[0] + (e.t[1] - e.t[0]) * i as f64 / 8.0))
+                })
+                .collect();
+            let lo = pts
+                .iter()
+                .fold(V3::repeat(f64::INFINITY), |m, p| m.inf(&p.coords));
+            let hi = pts
+                .iter()
+                .fold(V3::repeat(f64::NEG_INFINITY), |m, p| m.sup(&p.coords));
+            if (hi - lo).norm() < least {
+                eprintln!("    face {f} is {:.3e} across", (hi - lo).norm());
+            }
+        }
     }
     if smooth {
-        cut
+        (cut, from)
     } else {
         let mut whole = b.clone();
         super::heal_split::unit_speed(&mut whole);
-        whole
+        (whole, from)
     }
 }
 
 impl Env<'_> {
+    /// The body with each of `faces` (those with a contact no surface fits) cut along the
+    /// lines of u and of v beside the points its contact crosses itself at
+    /// ([`Env::beside_crossings`]); with each face's face of the first body as `from` gives
+    /// them, and `faces` with the pieces they are cut into. None where no contact of them
+    /// crosses itself, or no cut divides its face.
+    #[allow(clippy::type_complexity)]
+    fn cut_beside_crossings(
+        &self,
+        faces: &[usize],
+        from: &[(usize, usize)],
+    ) -> Option<(Body, Vec<(usize, usize)>, Vec<usize>)> {
+        use super::heal_split::{Dir, split_face_iso};
+        use rayon::prelude::*;
+        let lines: Vec<(usize, (Vec<f64>, Vec<f64>))> = faces
+            .par_iter()
+            .map(|&f| (f, self.beside_crossings(f)))
+            .filter(|(_, (us, vs))| !us.is_empty() || !vs.is_empty())
+            .collect();
+        let mut cut = self.b.clone();
+        let mut from = from.to_vec();
+        let mut unfit = faces.to_vec();
+        for (face, (us, vs)) in &lines {
+            let strips = split_face_iso(&mut cut, *face, Dir::U, us).ok()?;
+            let mut pieces = Vec::new();
+            for strip in strips {
+                pieces.extend(split_face_iso(&mut cut, strip, Dir::V, vs).ok()?);
+            }
+            from.resize(cut.faces.len(), from[*face]);
+            if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                eprintln!(
+                    "  contact set: face {face} cut beside the points its contact crosses itself, at u {us:.5?} and v {vs:.5?}, into {pieces:?}"
+                );
+            }
+            unfit.extend(pieces.into_iter().filter(|p| p != face));
+        }
+        if cut.faces.len() == self.b.faces.len() {
+            return None;
+        }
+        super::heal_split::unit_speed(&mut cut);
+        Some((cut, from, unfit))
+    }
+
     /// Prints how `solid`, the faces kept of the contact set `shell`, lies about the sweep's
     /// boundary by a grid of step `cell` ([`band::SweptBand::against`]).
-    fn held_against_band(&self, cell: f64, shell: &Body, solid: &Body) {
+    fn held_against_band(&self, cell: f64, shell: &Body, own: &[contact::Own], solid: &Body) {
         let t0 = web_time::Instant::now();
         let band = match self.band(cell) {
             Ok(band) => band,
@@ -2709,8 +2953,36 @@ impl Env<'_> {
             at.points,
             at.off,
             at.faces_off.len(),
-            at.faces_off.iter().take(16).collect::<Vec<_>>()
+            at.faces_off
+                .iter()
+                .take(16)
+                .map(|f| (f.0, f.1, f.2))
+                .collect::<Vec<_>>()
         );
+        // (Whose is the error: the body's least distance from a point of each such face,
+        // over the whole motion. Near nothing, the band has no cell where the boundary is.)
+        // (A cell's maker: the body's face or edge, and its chart.)
+        let kind = |c: usize| match &own[c] {
+            contact::Own::Edge(e) => format!("edge {e}"),
+            contact::Own::Face(f) => format!("face {f} over u or v"),
+            contact::Own::At(t, f) => format!("face {f} at {t}"),
+            contact::Own::Solved { face, .. } => format!("face {face} over itself"),
+            contact::Own::Chord { face, span, warp } => {
+                format!("face {face} along a chord over {span:.4?}, warped {warp:?}")
+            }
+            contact::Own::Tilt(tilt) => format!("face {} over a plane", tilt.face),
+        };
+        for (fi, off, of, x) in at.faces_off.iter().take(16) {
+            let (least, t, ..) = self.least(x, None);
+            let from = shell
+                .faces
+                .iter()
+                .position(|f| f.surf == solid.faces[*fi].surf)
+                .map_or(String::new(), |c| format!(" (cell {c}: {})", kind(c)));
+            eprintln!(
+                "    kept face {fi}{from}: {off} of its {of} points off the band; at {x:.3?} the body's least distance is {least:.3e} (t {t:.5})"
+            );
+        }
         eprintln!(
             "  band of {cell} mm: {} of its cells have no kept face, about {:.1} mm² of {:.1}, in {} holes ({:.1} s)",
             at.bare,
@@ -2724,7 +2996,7 @@ impl Env<'_> {
         let polys = std::sync::Mutex::new(polys);
         for &(size, x, t) in at.holes.iter().take(24) {
             use rayon::prelude::*;
-            let pass: Vec<(usize, f64)> = (0..shell.faces.len())
+            let pass: Vec<(usize, f64, bool)> = (0..shell.faces.len())
                 .into_par_iter()
                 .filter_map(|fi| {
                     let f = &shell.faces[fi];
@@ -2741,15 +3013,135 @@ impl Env<'_> {
                             })
                             .clone()
                     };
-                    trim::within(&poly, &P2::new(u, v)).then_some((fi, off))
+                    // (Whether the body covers the cell's point there at another instant.)
+                    let w = f.surf.eval(u, v);
+                    let under = self.buried_apart(&w, t.clamp(0.0, 1.0));
+                    trim::within(&poly, &P2::new(u, v)).then_some((fi, off, under))
                 })
                 .collect();
+            // (The body's face that touches there then: a refused contact has no cell.)
+            let place = self.motion.place(t.clamp(0.0, 1.0));
+            let seat = Self::seat(&place, &x);
+            let (_, face, _) = self.md.nearest(&seat);
             eprintln!(
-                "    a hole of {size} cells (about {:.1} mm²) about {x:.3?}, touched at t {t:.5}: cells passing there {:?}",
+                "    a hole of {size} cells (about {:.1} mm²) about {x:.3?}, touched at t {t:.5} by the body's face {face}: cells passing there {:?}",
                 size as f64 * each,
                 pass.iter()
-                    .map(|(fi, off)| format!("{fi} ({off:.3} off)"))
+                    .map(|(fi, off, under)| format!(
+                        "{fi} ({}, {off:.3} off, {} there)",
+                        kind(*fi),
+                        if *under { "covered" } else { "bare" }
+                    ))
                     .collect::<Vec<_>>()
+            );
+            // (Where a bare cell about the hole comes under the sweep, eight ways out along
+            // its sheet: how far, the instant the body is deepest over it just past there
+            // and its face nearest then, and the other cells and kept faces that pass
+            // there. A sheet that should cross the cell there is one of those, or none is.)
+            for &(fi, _, under) in &pass {
+                if under {
+                    continue;
+                }
+                let f = &shell.faces[fi];
+                let (u, v) = f.surf.project(&x, None);
+                let (_, su, sv) = f.surf.d1(u, v);
+                let at_t = t.clamp(0.0, 1.0);
+                for k in 0..8 {
+                    let turn = k as f64 * std::f64::consts::FRAC_PI_4;
+                    let (Some(along), Some(across)) = (
+                        su.try_normalize(tol::TINY),
+                        su.cross(&sv).cross(&su).try_normalize(tol::TINY),
+                    ) else {
+                        continue;
+                    };
+                    let way = along * turn.cos() + across * turn.sin();
+                    let on = |far: f64| {
+                        let w = f.surf.eval(u, v) + way * far;
+                        let (a, z) = f.surf.project(&w, Some((u, v)));
+                        f.surf.eval(a, z)
+                    };
+                    let step = 0.25 * cell;
+                    let Some(out) = (1..=64)
+                        .map(|n| n as f64 * step)
+                        .find(|&far| self.buried_apart(&on(far), at_t))
+                    else {
+                        eprintln!(
+                            "      on cell {fi}, way {k}: bare as far as {:.1}",
+                            64.0 * step
+                        );
+                        continue;
+                    };
+                    let (mut bare, mut covered) = (out - step, out);
+                    for _ in 0..10 {
+                        let mid = 0.5 * (bare + covered);
+                        match self.buried_apart(&on(mid), at_t) {
+                            true => covered = mid,
+                            false => bare = mid,
+                        }
+                    }
+                    let rim = on(covered);
+                    let (deep, at, ..) = self.least(&on(covered + 0.1 * cell), None);
+                    let seat = Self::seat(&self.motion.place(at), &rim);
+                    let (_, face, _) = self.md.nearest(&seat);
+                    let near = |body: &Body, own: bool| -> Vec<String> {
+                        (0..body.faces.len())
+                            .into_par_iter()
+                            .filter_map(|c| {
+                                let g = &body.faces[c];
+                                if own && c == fi {
+                                    return None;
+                                }
+                                let (a, z) = g.surf.project(&rim, None);
+                                let off = (g.surf.eval(a, z) - rim).norm();
+                                if !(off <= 0.05 * cell) {
+                                    return None;
+                                }
+                                let poly = super::classify::face_polygons_coarse(body, g, 100.0);
+                                let inside = trim::within(&poly, &P2::new(a, z));
+                                Some(match own {
+                                    true => {
+                                        format!("{c} ({}, {off:.1e} off, within {inside})", kind(c))
+                                    }
+                                    false => format!("{c} ({off:.1e} off, within {inside})"),
+                                })
+                            })
+                            .collect()
+                    };
+                    eprintln!(
+                        "      on cell {fi}, way {k}: under the sweep from {covered:.3} out at {rim:.3?} ({deep:.3} at t {at:.5} under face {face}); cells there {:?}; kept faces there {:?}",
+                        near(shell, true),
+                        near(solid, false)
+                    );
+                }
+            }
+            // (What of the face touches: its inside, where its contact is the maker, or an
+            // edge of it, whose sweep is.)
+            let face = face as usize;
+            let f = &self.b.faces[face];
+            let (u, v) = f.surf.project(&seat, None);
+            let foot = f.surf.eval(u, v);
+            let uv = P2::new(u, v);
+            let edge = f
+                .loops
+                .iter()
+                .flatten()
+                .map(|c| {
+                    let e = &self.b.edges[c.edge];
+                    let s = e.curve.closest(&foot, e.t[0], e.t[1]);
+                    (c.edge, (e.curve.point(s) - foot).norm())
+                })
+                .min_by(|a, z| a.1.total_cmp(&z.1));
+            eprintln!(
+                "      the face there at ({u:.4}, {v:.4}), {:.3e} off: lead {:.3e}, exposure {:?}; its nearest edge {:?}",
+                (foot - seat).norm(),
+                self.lead(face, uv, t),
+                self.exposure(face, uv, t),
+                edge.map(|(e, off)| format!(
+                    "{e}, {off:.3e} off, sharp {}, hollow {}, of faces {:?}",
+                    self.sharp(e),
+                    self.hollow(e),
+                    &self.edge_faces[e]
+                ))
             );
         }
     }
@@ -2758,12 +3150,54 @@ impl Env<'_> {
 /// The swept solid of `b` by `steps`, exactly: its contact set ([`Env::contact_body`])
 /// trimmed by its own crossings ([`Env::cut_by_crossings`]); an error says what could not
 /// be made, or how what was made is not the sweep ([`Env::is_sweep`]).
-pub(crate) fn swept_exact(b: &Body, steps: &[crate::RigidStep]) -> Result<Body, String> {
+pub(crate) fn swept_exact(
+    b: &Body,
+    steps: &[crate::RigidStep],
+) -> Result<(Body, Vec<usize>), String> {
+    swept_exact_(b, steps, false, &mut None)
+}
+
+/// [`swept_exact`], with what the count told of the trim's pieces (where the trim was made),
+/// the count across each witnessed piece asked too ([`keep::Counted::rule`]).
+pub(crate) fn swept_exact_counted(
+    b: &Body,
+    steps: &[crate::RigidStep],
+) -> (Swept, Option<keep::Counted>) {
+    let mut counted = None;
+    let solid = swept_exact_(b, steps, true, &mut counted);
+    (solid, counted)
+}
+
+/// An exact sweep's solid and the face of the body each of its faces continues, or what
+/// could not be made.
+type Swept = Result<(Body, Vec<usize>), String>;
+
+fn swept_exact_(
+    b: &Body,
+    steps: &[crate::RigidStep],
+    both: bool,
+    told: &mut Option<keep::Counted>,
+) -> Swept {
     let motion = Motion::Steps(steps);
-    let cut = conditioned(b);
+    let (cut, from) = conditioned(b);
     let env = Env::new(&cut, &motion).ok_or("the body's mesh doesn't close")?;
-    let (shell, own) = env.contact_body()?;
-    let mut solid = env.cut_by_crossings(&shell, &own)?;
+    let first = env.contact_first()?;
+    let again = match &first {
+        contact::Contact::Unfit(faces) => env.cut_beside_crossings(faces, &from),
+        contact::Contact::Made(..) => None,
+    };
+    let env_again;
+    let (env, from, (shell, own)) = match &again {
+        Some((cut, from, unfit)) => {
+            env_again = Env::new(cut, &motion).ok_or("the body's mesh doesn't close")?;
+            let made = env_again.contact_cut(unfit.clone())?;
+            (&env_again, from, made)
+        }
+        None => (&env, &from, env.contact_after(first)?),
+    };
+    let (mut solid, cells, counted) = env.cut_by_crossings(&shell, &own, both)?;
+    *told = Some(counted);
+    let made = env.ends_whole(b, from, &own, &cells, &mut solid);
     if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
         let (made, kept) = super::sweep_tube::jets_kept();
         eprintln!("  the motion's place asked of the sheets: {made} made, {kept} kept");
@@ -2775,7 +3209,7 @@ pub(crate) fn swept_exact(b: &Body, steps: &[crate::RigidStep]) -> Result<Body, 
         .ok()
         .and_then(|v| v.parse::<f64>().ok())
     {
-        env.held_against_band(cell, &shell, &solid);
+        env.held_against_band(cell, &shell, &own, &solid);
     }
     let fitted = splined(&mut solid);
     // (`CADRS_SWEEP_KEPT=<file>`: the kept faces as an open shell in a STEP file, checked or
@@ -2816,11 +3250,249 @@ pub(crate) fn swept_exact(b: &Body, steps: &[crate::RigidStep]) -> Result<Body, 
             faces,
             closed: false,
         }];
-        let _ = std::fs::write(&file, super::step::write("swept", &[(&kept, "swept")], &[]));
+        // (`CADRS_SWEEP_COLOURS=<step file>`: each kept face in the colour that file gives
+        // the body's face that made it.)
+        let colours: Vec<Option<super::step::Rgba>> = std::env::var("CADRS_SWEEP_COLOURS")
+            .ok()
+            .map(|from| {
+                let of = colours_from(&from, b);
+                made.iter().map(|&f| of.get(f).copied().flatten()).collect()
+            })
+            .unwrap_or_default();
+        let step = super::step::write_colored("swept", &[(&kept, "swept")], &[&colours], &[]);
+        let _ = std::fs::write(&file, step);
     }
     fitted?;
     env.is_sweep(&solid)?;
-    Ok(solid)
+    Ok((solid, made))
+}
+
+/// (`CADRS_SWEEP_COLOURS`: the colour a STEP file gives each face of `b`, by the file's face
+/// nearest a point within it; none where the file can't be read or colours nothing there.)
+fn colours_from(file: &str, b: &Body) -> Vec<Option<super::step::Rgba>> {
+    use super::classify::face_polygons_coarse;
+    use rayon::prelude::*;
+    let Some(model) = std::fs::read(file)
+        .ok()
+        .and_then(|bytes| super::step::read(&bytes).ok())
+    else {
+        return Vec::new();
+    };
+    // The file's faces where they are placed, each with its outline and colour.
+    let placed: Vec<(Body, Vec<Option<super::step::Rgba>>)> = model
+        .occurrences
+        .iter()
+        .filter_map(|o| {
+            let part = model.parts.get(o.part)?;
+            Some((part.body.transformed(&o.placement), part.colors.clone()))
+        })
+        .collect();
+    let theirs: Vec<Theirs> = placed
+        .iter()
+        .flat_map(|(body, colours)| {
+            body.faces.iter().enumerate().map(move |(i, f)| {
+                let outline = face_polygons_coarse(body, f, 100.0);
+                // Its box: its outline's points and a grid over their (u, v) box, and a
+                // tenth more.
+                let first = outline
+                    .iter()
+                    .flatten()
+                    .next()
+                    .copied()
+                    .unwrap_or(P2::origin());
+                let (qlo, qhi) = outline
+                    .iter()
+                    .flatten()
+                    .fold((first, first), |(lo, hi), q| (lo.inf(q), hi.sup(q)));
+                let grid = (0..=8).flat_map(|i| {
+                    (0..=8).map(move |j| {
+                        P2::new(
+                            qlo.x + (qhi.x - qlo.x) * i as f64 / 8.0,
+                            qlo.y + (qhi.y - qlo.y) * j as f64 / 8.0,
+                        )
+                    })
+                });
+                let pts: Vec<P3> = outline
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .chain(grid)
+                    .map(|q| f.surf.eval(q.x, q.y))
+                    .collect();
+                let start = pts.first().copied().unwrap_or(P3::origin());
+                let (lo, hi) = pts
+                    .iter()
+                    .fold((start, start), |(lo, hi), p| (lo.inf(p), hi.sup(p)));
+                let pad = V3::repeat(0.1 * (hi - lo).norm() + tol::REL_POINT * b.bbox().diagonal());
+                Theirs {
+                    surf: &f.surf,
+                    outline,
+                    lo: lo - pad,
+                    hi: hi + pad,
+                    colour: colours.get(i).copied().flatten(),
+                }
+            })
+        })
+        .collect();
+    let size = b.bbox().diagonal();
+    b.faces
+        .par_iter()
+        .map(|f| {
+            let polys = face_polygons_coarse(b, f, 100.0);
+            let q = super::boolean::interior_points_of_polys(&polys)
+                .first()
+                .copied()?;
+            let p = f.surf.eval(q.x, q.y);
+            theirs
+                .iter()
+                .filter(|t| (0..3).all(|k| t.lo[k] <= p[k] && p[k] <= t.hi[k]))
+                .filter_map(|t| {
+                    let (u, v) = t.surf.project(&p, None);
+                    let within =
+                        super::uvdomain::FaceDomain::new(t.surf, &t.outline).contains(u, v, false);
+                    within.then(|| ((t.surf.eval(u, v) - p).norm(), t.colour))
+                })
+                .min_by(|a, z| a.0.total_cmp(&z.0))
+                // (A face of the file the point is not on says nothing of it.)
+                .filter(|near| near.0 <= 100.0 * tol::REL_POINT * size)
+                .and_then(|near| near.1)
+        })
+        .collect()
+}
+
+/// A face of the colours' file ([`colours_from`]): its surface, its outline in (u, v), the
+/// box it lies in and its colour.
+struct Theirs<'a> {
+    surf: &'a super::surface::Surface,
+    outline: Vec<Vec<P2>>,
+    lo: P3,
+    hi: P3,
+    colour: Option<super::step::Rgba>,
+}
+
+impl Env<'_> {
+    /// The faces of the body at the motion's two ends on the body's own surfaces again, and
+    /// those of one face that the conditioning cut apart joined where both are kept: a
+    /// fillet is one face there, not the strips its knots cut it into. `raw` is the body as
+    /// given, `from` each conditioned face's face of it and its piece between seams, `cells`
+    /// each face of `solid`'s cell. Returns each face's face of `raw`; none where the cells
+    /// are not known.
+    fn ends_whole(
+        &self,
+        raw: &Body,
+        from: &[(usize, usize)],
+        own: &[contact::Own],
+        cells: &[usize],
+        solid: &mut Body,
+    ) -> Vec<usize> {
+        use super::unify::merge_faces;
+        if cells.len() != solid.faces.len() {
+            return Vec::new();
+        }
+        let made = |o: &contact::Own| match o {
+            contact::Own::Edge(e) => self.edge_faces[*e][0],
+            contact::Own::Face(f) | contact::Own::At(_, f) => *f,
+            contact::Own::Chord { face, .. } | contact::Own::Solved { face, .. } => *face,
+            contact::Own::Tilt(tilt) => tilt.face,
+        };
+        let of: Vec<usize> = cells.iter().map(|&c| from[made(&own[c])].0).collect();
+        // Each face of the body at an end: (at the motion's end, its piece between seams).
+        let ends: Vec<Option<(bool, usize)>> = cells
+            .iter()
+            .map(|&c| match &own[c] {
+                contact::Own::At(t, f) => Some((*t > 0.5, from[*f].1)),
+                _ => None,
+            })
+            .collect();
+        let mut joined = solid.clone();
+        for (i, &c) in cells.iter().enumerate() {
+            let contact::Own::At(t, f) = &own[c] else {
+                continue;
+            };
+            // (A face whose surface the conditioning left as it was has its curves on it.)
+            if self.b.faces[*f].surf == raw.faces[from[*f].0].surf {
+                continue;
+            }
+            let pl = self.motion.place(*t);
+            let surf = raw.faces[from[*f].0]
+                .surf
+                .transformed(&super::math::Affine { m: pl.0, t: pl.1 });
+            let curves: Vec<Vec<super::curve::Curve>> = joined.faces[i]
+                .loops
+                .iter()
+                .map(|l| {
+                    l.iter()
+                        .map(|c| {
+                            let e = &joined.edges[c.edge];
+                            let mid = e.curve.point(0.5 * (e.t[0] + e.t[1]));
+                            let (u, v) = surf.project(&mid, None);
+                            super::pcurve::pcurve(
+                                &surf,
+                                &e.curve,
+                                e.t[0],
+                                e.t[1],
+                                Some(P2::new(u, v)),
+                            )
+                        })
+                        .collect()
+                })
+                .collect();
+            // (On a surface closed on itself a curve along the seam may be fitted a period
+            // away: the face then stays on its own stretch, and is not joined.)
+            let end = |l: usize, k: usize, last: bool| {
+                let c = &joined.faces[i].loops[l][k];
+                let q = curves[l][k].point(joined.edges[c.edge].t[(c.fwd == last) as usize]);
+                P2::new(q.x, q.y)
+            };
+            let round: [f64; 2] = match &surf {
+                super::surface::Surface::Nurbs(n) => {
+                    let (u, v) = n.range();
+                    [u.1 - u.0, v.1 - v.0]
+                }
+                s => [s.u_periodic(), s.v_periodic()].map(|p| if p { TAU } else { f64::MAX }),
+            };
+            let closes = (0..curves.len()).all(|l| {
+                (0..curves[l].len()).all(|k| {
+                    let gap = end(l, k, true) - end(l, (k + 1) % curves[l].len(), false);
+                    gap.x.abs() < 0.25 * round[0] && gap.y.abs() < 0.25 * round[1]
+                })
+            });
+            if !closes {
+                continue;
+            }
+            let face = &mut joined.faces[i];
+            face.surf = surf;
+            for (c, pc) in face
+                .loops
+                .iter_mut()
+                .flatten()
+                .zip(curves.into_iter().flatten())
+            {
+                c.pc = pc;
+            }
+        }
+        let lists: Vec<Vec<(usize, usize)>> = of.iter().map(|&f| vec![(f, 0)]).collect();
+        // (Not `unify_faces`: it joins coincident lines over all the body first.)
+        let lists = merge_faces(&mut joined, lists, &|f, g| {
+            ends[f].is_some() && ends[f] == ends[g]
+        });
+        // (Joined only where the body is as sound after: what closed still closes.)
+        joined.shells.clear();
+        joined.solids.clear();
+        let closes = super::boolean::assemble_shells(&mut joined).is_ok();
+        if (closes || solid.solids.is_empty()) && joined.check().len() <= solid.check().len() {
+            if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                eprintln!(
+                    "  the body's faces at the motion's ends: {} faces for {}",
+                    joined.faces.len(),
+                    solid.faces.len()
+                );
+            }
+            *solid = joined;
+            return lists.iter().map(|l| l[0].0).collect();
+        }
+        of
+    }
 }
 
 /// Every face on a sweep's sheet ([`Surface::Swept`]) given the sheet's B-spline over the
@@ -2891,6 +3563,39 @@ impl Env<'_> {
                 for p in problems.iter().take(12) {
                     eprintln!("    {p}");
                 }
+                // (The first problem's face, where it names one: its loops' edges.)
+                let named = problem
+                    .strip_prefix("face ")
+                    .and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next())
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .filter(|&i| i < solid.faces.len());
+                if let Some(i) = named {
+                    for (li, l) in solid.faces[i].loops.iter().enumerate() {
+                        for c in l {
+                            let e = &solid.edges[c.edge];
+                            let (a, z) = if c.fwd {
+                                (e.t[0], e.t[1])
+                            } else {
+                                (e.t[1], e.t[0])
+                            };
+                            let (qa, qm, qz) =
+                                (c.pc.point(a), c.pc.point(0.5 * (a + z)), c.pc.point(z));
+                            eprintln!(
+                                "      face {i} loop {li}: edge {} from ({:.6}, {:.6}) by ({:.6}, {:.6}) to ({:.6}, {:.6}), {:.4?} to {:.4?}, tolerance {:.2e}",
+                                c.edge,
+                                qa.x,
+                                qa.y,
+                                qm.x,
+                                qm.y,
+                                qz.x,
+                                qz.y,
+                                e.curve.point(a),
+                                e.curve.point(z),
+                                e.tol
+                            );
+                        }
+                    }
+                }
             }
             return Err(format!("its faces make no valid solid: {problem}"));
         }
@@ -2916,6 +3621,23 @@ impl Env<'_> {
             }
         }
         let most = (reach.max - reach.min).iter().product::<f64>();
+        if !(volume <= most) && crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+            let terms = super::mass::faces_volume_terms(solid, &reach.center().coords);
+            let mut by: Vec<usize> = (0..terms.len()).collect();
+            by.sort_by(|a, b| terms[*b].abs().total_cmp(&terms[*a].abs()));
+            for &i in by.iter().take(6) {
+                let f = &solid.faces[i];
+                let bb = solid.face_bbox(i);
+                eprintln!(
+                    "    face {i} adds {:.4e} to the volume: {} loops of {:?} coedges, box {:.3?} to {:.3?}",
+                    terms[i],
+                    f.loops.len(),
+                    f.loops.iter().map(|l| l.len()).collect::<Vec<_>>(),
+                    bb.min,
+                    bb.max
+                );
+            }
+        }
         if !(volume <= most) {
             return Err(format!("its volume {volume} is over its box's {most}"));
         }
@@ -2992,7 +3714,7 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
     use rayon::prelude::*;
     use std::sync::Arc;
     let motion = Motion::Steps(steps);
-    let cut = conditioned(b);
+    let (cut, _) = conditioned(b);
     let b = &cut;
     let env = Env::new(b, &motion).ok_or("the body's mesh doesn't close")?;
     let place = |t: f64| super::sweep_solid::rigid_at(steps, t);
@@ -3047,7 +3769,7 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
             Ok("trim" | "pieces") => return env.trimmed(&env.contact_body()?.0),
             Ok("cut" | "cutpieces") => {
                 let (shell, own) = env.contact_body()?;
-                return env.cut_by_crossings(&shell, &own);
+                return env.cut_by_crossings(&shell, &own, false).map(|c| c.0);
             }
             _ => {}
         }

@@ -80,8 +80,16 @@ impl Swept {
         const STEPS: usize = 6;
         /// Halvings of a step that ends farther from the point than it began.
         const HALVINGS: usize = 3;
-        let (mut u, mut t) = self.seed.as_ref()?.project(p, hint);
         let ((u0, u1), (t0, t1)) = self.over;
+        // Within the sheet's box: the seed's foot of a point off its rim may be anywhere
+        // (the boat's face 1413: at u 21235 and t 229, where the sheet is 1e20 away, and
+        // the cell's boundary was laid through it).
+        let within = |x: f64, lo: f64, hi: f64| match x.is_finite() {
+            true => x.clamp(lo, hi),
+            false => 0.5 * (lo + hi),
+        };
+        let (u, t) = self.seed.as_ref()?.project(p, hint);
+        let (mut u, mut t) = (within(u, u0, u1), within(t, t0, t1));
         // Gauss–Newton, by the sheet's first derivatives alone: the second cost three firsts.
         let (mut at, mut su, mut st) = self.d1(u, t);
         let mut off = (at - p).norm_squared();
@@ -130,8 +138,31 @@ impl Swept {
             }
             Of::Face(chart) => {
                 let j = jet_kept(&self.steps, t, false);
-                let (a, b) = chart.uv(u, chart.other_at(&j, u, t));
-                P3::from(mv(&j.r[0], &chart.surf.eval(a, b).coords) + j.d[0])
+                let (other, found) = chart.other_at(&j, u, t);
+                // (No contact found there: the B-spline's point, within its fit of one.)
+                if let (false, Some(seed)) = (found, &self.seed) {
+                    return seed.eval(u, t);
+                }
+                let (a, b) = chart.uv(u, other);
+                let p = P3::from(mv(&j.r[0], &chart.surf.eval(a, b).coords) + j.d[0]);
+                // (`CADRS_SWEEP_DEBUG`: a point that is no number or nowhere near, a dozen
+                // times.)
+                if !(p.coords.norm() <= tol::SIZE) && crate::native::env_flag!("CADRS_SWEEP_DEBUG")
+                {
+                    static TOLD: std::sync::atomic::AtomicUsize =
+                        std::sync::atomic::AtomicUsize::new(0);
+                    if TOLD.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 12 {
+                        eprintln!(
+                            "    a contact's point at ({u}, {t}) over {:?} is {p:?}: the other parameter {other} (found {found}, sought from {:?}, within {:?}), the face's ({a}, {b}), its point {:?}, the place's shift {:?}",
+                            self.over,
+                            chart.seed(u, t),
+                            chart.reach,
+                            chart.surf.eval(a, b),
+                            j.d[0]
+                        );
+                    }
+                }
+                p
             }
         }
     }
@@ -150,7 +181,11 @@ impl Swept {
             }
             Of::Face(chart) => {
                 let j = jet_kept(&self.steps, t, true);
-                let (a, b) = chart.uv(u, chart.other_at(&j, u, t));
+                let (other, found) = chart.other_at(&j, u, t);
+                if let (false, Some(seed)) = (found, &self.seed) {
+                    return seed.d1(u, t);
+                }
+                let (a, b) = chart.uv(u, other);
                 let Some(l) = lead_at(&chart.surf, chart.sense, &j, a, b) else {
                     let p = chart.surf.eval(a, b);
                     return (
@@ -277,7 +312,22 @@ impl Swept {
 
     /// The surface over `u` by `t` as a B-spline within `fit`, if one fits.
     pub(crate) fn fitted(&self, u: (f64, f64), t: (f64, f64), fit: f64) -> Option<NurbsSurface> {
-        super::sweep_pipe::fit_patch(&|u, t| self.point(u, t), (u, t), (8, 8), fit)
+        // (A face's contact over its u or v: the sites begin at its surface's knots.)
+        let knots = match &self.of {
+            Of::Edge(_) => Vec::new(),
+            Of::Face(chart) => {
+                let [ku, kv] = super::sweep_pipe::knots_of(&chart.surf);
+                if chart.by_u { ku } else { kv }
+            }
+        };
+        super::sweep_pipe::fit_patch_sited(
+            &|u, t| Some(self.point(u, t)),
+            &|_, _| super::sweep_pipe::Ask::Must,
+            (u, t),
+            (8, 8),
+            (&knots, &[]),
+            fit,
+        )
     }
 
     /// How near its B-spline keeps to it.
@@ -343,6 +393,10 @@ pub(crate) struct Chart {
     slopes: Vec<[f64; 2]>,
     /// The makers' (w, t) and other parameter, for a cell with none.
     have: Vec<(P2, f64)>,
+    /// The other parameter's least and most among the makers, and as much again either way:
+    /// a zero of the lead found past it is another contact's (a plane's face has one at
+    /// 1e18, where a step by a slope near nothing lands).
+    reach: (f64, f64),
 }
 
 impl Chart {
@@ -365,13 +419,20 @@ impl Chart {
             seeds: vec![None; GRID * GRID],
             slopes: vec![[0.0; 2]; GRID * GRID],
             have: Vec::new(),
+            reach: (f64::NEG_INFINITY, f64::INFINITY),
         };
+        let (mut least, mut most) = (f64::INFINITY, f64::NEG_INFINITY);
         for (q, other) in makers {
+            (least, most) = (least.min(other), most.max(other));
             let k = chart.cell(&q);
             if chart.seeds[k].is_none() {
                 chart.seeds[k] = Some(other);
                 chart.have.push((q, other));
             }
+        }
+        if least <= most {
+            let more = (most - least).max(tol::REL_POINT * (1.0 + least.abs().max(most.abs())));
+            chart.reach = (least - more, most + more);
         }
         // The grid's other cells from their neighbours inward, each at its middle: the
         // nearest maker's may be on the far side of a turn of the contact (a cylinder's has
@@ -490,17 +551,22 @@ impl Chart {
             // (The step from within the tolerance lands as near as the numbers go.)
             other += step;
             if f.abs() <= tol::REL * speed.max(tol::TINY) {
-                return Some(other);
+                return (self.reach.0..=self.reach.1)
+                    .contains(&other)
+                    .then_some(other);
             }
         }
         None
     }
 
-    /// The other parameter of the contact at (w, t); where none is found, the one sought
-    /// from.
-    fn other_at(&self, j: &Jet, w: f64, t: f64) -> f64 {
+    /// The other parameter of the contact at (w, t), and whether it was found there: where
+    /// not, the one sought from.
+    fn other_at(&self, j: &Jet, w: f64, t: f64) -> (f64, bool) {
         let from = self.seed(w, t).unwrap_or(0.0);
-        self.solve(j, w, from).unwrap_or(from)
+        match self.solve(j, w, from) {
+            Some(other) => (other, true),
+            None => (from, false),
+        }
     }
 
     /// The contact's point at (w, t), in the world.
@@ -729,7 +795,7 @@ mod tests {
         for (i, k) in [(0.0, 0.0), (0.15, -0.008), (-0.19, 0.009)] {
             let (w, t) = (u + i, t + k);
             let j = jet_kept(&steps, t, true);
-            let other = chart.other_at(&j, w, t);
+            let (other, _) = chart.other_at(&j, w, t);
             assert!(lead(w, other, t).abs() < tol::REL, "{}", lead(w, other, t));
             let (hw, ht) = (10.0 * tol::DIFF_STEP, tol::DIFF_STEP);
             let p = |a: f64, b: f64| sheet.point(w + a * hw, t + b * ht).coords;

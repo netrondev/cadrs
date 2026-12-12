@@ -1,5 +1,6 @@
 //! Simple bodies tumbled by the bench's motion, each sweep checked against where the body
-//! itself goes, for `tools/sweep_ladder.sh -s`.
+//! itself goes: each through the whole tumble as a test, and any share of it for
+//! `tools/sweep_ladder.sh -s`.
 use crate::sweep_ladder::{banded, tumble, until, witnessed, witnesses};
 use cadrs_kernel::native::NativeKernel;
 use cadrs_kernel::*;
@@ -137,4 +138,73 @@ fn shape() {
         }
         Err(e) => eprintln!("part: refused in {:?}: {e:?}", t0.elapsed()),
     }
+}
+
+/// A shape swept by the whole tumble through the contact set alone: a solid that holds every
+/// point the body passes through and no other, at 400 points of its box and as many of the
+/// body's; and across every piece whose count was asked on both sides, the count one more
+/// on its high side (each sheet adds one span of time on the side its body moves into).
+fn whole(name: &str) {
+    let mut k = NativeKernel::new();
+    let b = body(&mut k, name);
+    let motion = tumble(1.0);
+    let (r, told) = cadrs_kernel::native::sweep_solid::sweep_solid_exact(&mut k, b, &motion)
+        .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    let s = r.bodies[0];
+    assert!(
+        told.asked > 0 && told.not_one_more == 0 && told.torn == 0 && told.unlike == 0,
+        "{name}: {told:?}"
+    );
+    let (lacks, over) = witnessed(&k, b, s, &motion, 400);
+    assert!(
+        lacks.is_empty() && over.is_empty(),
+        "{name}: {} points the body passes through lie outside the solid, {} within it the body never reaches",
+        lacks.len(),
+        over.len()
+    );
+}
+
+#[test]
+fn box_whole() {
+    whole("box");
+}
+
+#[test]
+fn cylinder_whole() {
+    whole("cylinder");
+}
+
+#[test]
+fn ell_whole() {
+    whole("ell");
+}
+
+#[test]
+fn torus_whole() {
+    whole("torus");
+}
+
+#[test]
+fn washer_whole() {
+    whole("washer");
+}
+
+#[test]
+fn cup_whole() {
+    whole("cup");
+}
+
+#[test]
+fn rounded_whole() {
+    whole("rounded");
+}
+
+#[test]
+fn side_sharp_whole() {
+    whole("side_sharp");
+}
+
+#[test]
+fn side_whole() {
+    whole("side");
 }
