@@ -75,7 +75,7 @@ The sketch toolbar's tools are grouped under buttons; a button with ▾ holds re
 | **Tangent arc** | Click the end of a line or arc, then the arc's end. |
 | **Center point arc** | The centre, then the arc's ends. |
 | **Inscribed polygon**, **Circumscribed polygon** | The centre, then the size. Move up or right for more sides, down or left for fewer. |
-| **Bézier curve** | Four clicks: the start, two control points, the end. |
+| **Bézier curve** | Click the start, then a control point per click; double-click (or press <kbd>Enter</kbd>) to place the end. Each control point raises the curve a degree, up to 15 (sixteen points). <kbd>Esc</kbd> drops the curve. |
 | **Point** (<kbd>Shift</kbd>+<kbd>S</kbd>) | A single point. |
 | **Text** | Draw a box: its lower edge is the baseline and its height the height of the capitals. Type the text in the dialog that opens. Right-click a text and choose **Edit text** to change it. |
 

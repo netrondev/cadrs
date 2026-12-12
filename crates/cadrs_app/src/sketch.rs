@@ -1239,6 +1239,13 @@ pub(crate) fn sketch_keys(
             {
                 commands.queue(crate::sketch_tools::finish_spline_world)
             }
+            // Enter places a Bézier curve's end at its last point (Esc drops it, as Onshape's
+            // "Escape bezier" does).
+            KeyCode::Enter | KeyCode::NumpadEnter
+                if matches!(draw.state, DrawState::Bezier { .. }) =>
+            {
+                commands.queue(crate::sketch_tools::finish_spline_world)
+            }
             // Enter ends the Mirror tool rather than the sketch.
             KeyCode::Enter | KeyCode::NumpadEnter if tool.tool == SketchTool::Mirror => {
                 tool.tool = SketchTool::Select

@@ -199,11 +199,12 @@ pub enum SketchOp {
         end: Vec2,
         construction: bool,
     },
-    /// A cubic Bézier curve (S12.14, Final): its end `points[0]`, control points `points[1]`
-    /// and `points[2]`, and end `points[3]`. An end placed on an existing point shares it (so a
-    /// curve drawn from another's end joins it).
+    /// A Bézier curve (S12.14, Final; Onshape's, of degree 2 to 15): its control points, from
+    /// its start `points[0]` to its end, the last (three to sixteen; four make a cubic). An end
+    /// placed on an existing point shares it (so a curve drawn from another's end joins it).
     AddBezier {
-        points: [Vec2; 4],
+        #[serde(with = "crate::geom::bezier_points")]
+        points: Vec<Vec2>,
         construction: bool,
     },
     /// A polygon on a construction circle (S7, see [`crate::entity::add_polygon`]).
@@ -1114,18 +1115,15 @@ impl SketchOp {
                 points,
                 construction,
             } => {
-                if points[0].distance(points[3]) <= 1e-9 {
-                    return Err("a Bézier curve needs two different ends".into());
+                if !(3..=crate::geom::BEZIER_MAX_POLES).contains(&points.len()) {
+                    return Err(format!(
+                        "a Bézier curve has 3 to {} control points",
+                        crate::geom::BEZIER_MAX_POLES
+                    ));
                 }
-                let a = s.ensure_point(points[0]);
-                let c1 = s.add_point(points[1]);
-                let c2 = s.add_point(points[2]);
-                let b = s.ensure_point(points[3]);
-                s.curves.insert(Curve {
-                    kind: CurveKind::Bezier { a, c1, c2, b },
-                    construction: *construction,
-                });
-                Ok(())
+                s.add_bezier(points, *construction)
+                    .map(|_| ())
+                    .ok_or_else(|| "a Bézier curve needs two different ends".into())
             }
             SketchOp::AddPolygon {
                 center,

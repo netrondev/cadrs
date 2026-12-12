@@ -472,8 +472,9 @@ pub struct EditSketch {
     /// Geometry: add_polyline {points, closed, construction}; add_circle {center, radius, construction};
     /// add_center_rectangle {center, corners: [4], construction}; add_arc {center, start, end,
     /// construction} (counter-clockwise from start to end); add_point {pos}; add_ellipse {center,
-    /// major, minor, construction}; add_bezier {points: [4], construction}; add_spline {points,
-    /// periodic, start_tangent?, end_tangent?, construction}; set_spline_tangents {curve, start?, end?};
+    /// major, minor, construction}; add_bezier {points: [3 to 16] (start, control points, end:
+    /// degree = points − 1), construction}; add_spline {points, periodic, start_tangent?,
+    /// end_tangent?, construction}; set_spline_tangents {curve, start?, end?};
     /// add_polygon {center, radius, angle (radians), sides, inscribed, construction}; slot {source,
     /// width, equal_to?, construction}; text: add_text {origin, dir, height, style}, edit_text {id,
     /// style} (style: {text, font, bold, italic, mirror_h, mirror_v}).

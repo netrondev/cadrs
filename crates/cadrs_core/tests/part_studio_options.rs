@@ -361,6 +361,58 @@ fn draft_feature_on_a_cube() {
     close(d.volume(), 1e6 - 1.5e6 * t + 2.0 / 3.0 * 1e6 * t * t, 1e-4);
 }
 
+/// A region bounded by Bézier curves of other degrees than 3 (Onshape's Bézier tool: a degree per
+/// control point): a quintic over the top, a quadratic back under. It extrudes to its exact area
+/// × depth (the kernel takes each as the B-spline of its control points).
+#[test]
+fn extrude_bezier_curves_of_other_degrees() {
+    let top = vec![
+        Vec2::new(-60.0, 0.0),
+        Vec2::new(-50.0, 40.0),
+        Vec2::new(-25.0, -10.0),
+        Vec2::new(0.0, 45.0),
+        Vec2::new(25.0, 5.0),
+        Vec2::new(60.0, 0.0),
+    ];
+    let under = vec![
+        Vec2::new(60.0, 0.0),
+        Vec2::new(0.0, -40.0),
+        Vec2::new(-60.0, 0.0),
+    ];
+    let area = (cadrs_sketch::geom::BezierGeom::from_poles(&top)
+        .unwrap()
+        .area_term()
+        + cadrs_sketch::geom::BezierGeom::from_poles(&under)
+            .unwrap()
+            .area_term())
+    .abs();
+    let mut d = Doc::new();
+    let s = d.sketch(
+        PlaneRef::Top,
+        vec![
+            SketchOp::AddBezier {
+                points: top,
+                construction: false,
+            },
+            SketchOp::AddBezier {
+                points: under,
+                construction: false,
+            },
+        ],
+    );
+    let g = d.geometry(s);
+    let degrees: Vec<usize> = g
+        .curves
+        .keys()
+        .filter_map(|c| g.bezier_geom(c))
+        .map(|b| b.degree())
+        .collect();
+    assert_eq!(degrees.len(), 2);
+    assert!(degrees.contains(&5) && degrees.contains(&2), "{degrees:?}");
+    d.extrude(s, &[Vec2::new(0.0, 0.0)], 10.0, |_| {});
+    close(d.volume(), area * 10.0, 1e-6 * area * 10.0);
+}
+
 #[test]
 fn extrude_with_draft() {
     // X3 / PS4.9: a 100 × 100 square extruded 100 with Draft 5°: the same frustum as the Draft
@@ -2293,7 +2345,7 @@ fn a_remove_about_a_bulging_sweeps_base_circle() {
         let path = d.sketch(
             PlaneRef::Front,
             vec![SketchOp::AddBezier {
-                points: [v(0.0, 0.0), v(1.5, 3.0), v(1.5, 7.0), v(0.0, 10.0)],
+                points: vec![v(0.0, 0.0), v(1.5, 3.0), v(1.5, 7.0), v(0.0, 10.0)],
                 construction: false,
             }],
         );

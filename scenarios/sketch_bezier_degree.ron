@@ -1,0 +1,61 @@
+// Bézier curve of any degree (Onshape's Bézier tool: "click to start, click to establish
+// points, double-click to end"; at most degree 15). Each click adds a control point, raising
+// the curve a degree; the preview runs through the points so far to the cursor, which is where
+// a double click would end it (01). A double click places the end: a degree-5 curve, its whole
+// control polygon dashed, its inner control points hollow handles (02). A quadratic (three
+// points, ended with Enter) back from its end to its start closes a region (03). Dragging an
+// inner control point reshapes the curve (04). The region extrudes into a part whose curved
+// side is the degree-5 curve itself (05).
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Click(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Click(ui("feature-top")),
+        Key("N"),
+        Hover(ui("sketch-spline-caret")),
+        WaitFor("sketch-variant-bezier"),
+        Click(ui("sketch-variant-bezier")),
+        // Degree 5: six points.
+        ClickWorld(-60, 0),
+        ClickWorld(-50, 40),
+        ClickWorld(-25, -10),
+        ClickWorld(0, 45),
+        ClickWorld(25, 5),
+        MoveWorld(55, 20),
+        MoveWorld(60, 0),
+        Wait(3),
+        Screenshot("01-degree-5-preview"),
+        DoubleClick(world(60, 0)),
+        Hover(world(123.1, -81.8)),
+        Wait(3),
+        Screenshot("02-degree-5-curve"),
+        // A quadratic below, from the curve's end back to its start, ended with Enter.
+        ClickWorld(60, 0),
+        ClickWorld(0, -40),
+        ClickWorld(-60, 0),
+        Key("Enter"),
+        Key("Escape"),
+        Hover(world(123.1, -81.8)),
+        Wait(3),
+        Screenshot("03-closed-region"),
+        // Reshape: drag the middle control point of the degree-5 curve up.
+        DragWorld(-25, -10, -25, 20),
+        Hover(world(123.1, -81.8)),
+        Wait(3),
+        Screenshot("04-control-point-dragged"),
+        Click(ui("sketch-dialog-accept")),
+        Key("Shift+E"),
+        WaitFor("extrude-dialog"),
+        ClickWorld(0, 0),
+        Click(ui("extrude-depth-field")),
+        Key("Ctrl+A"),
+        Type("10"),
+        Key("Enter"),
+        Key("Numpad0"),
+        Hover(world(134.4, -9.4)),
+        Wait(3),
+        Screenshot("05-extruded"),
+    ],
+)
