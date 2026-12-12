@@ -76,6 +76,14 @@ theorem pair_split {P : B → Set X} {a b : B} {ka kb : List B} (ha : P a ⊆ �
   obtain ⟨d, hd, hxd⟩ := mem_iUnion₂.mp (hb hxb)
   exact mem_iUnion₂.mpr ⟨(c, d), List.pair_mem_product.mpr ⟨hc, hd⟩, hxc, hxd⟩
 
+/-- Halving one patch of a pair only: the pair's common points are held by that patch's
+parts, each paired with the other patch whole. -/
+theorem pair_split_left {P : B → Set X} {a b : B} {ka : List B} (ha : P a ⊆ ⋃ c ∈ ka, P c) :
+    P a ∩ P b ⊆ ⋃ c ∈ ka, P c ∩ P b := by
+  rintro x ⟨hxa, hxb⟩
+  obtain ⟨c, hc, hxc⟩ := mem_iUnion₂.mp (ha hxa)
+  exact mem_iUnion₂.mpr ⟨c, hc, hxc, hxb⟩
+
 /-- **Every crossing is found.** Two sheets' patches searched together, each pair split
 into the pairs of its patches' parts: every bare point the two patches share is in a pair
 the search keeps, where a pair is cleared only if it shares no bare point. -/
@@ -119,5 +127,32 @@ theorem injOn_of_slope_near {F G : Type*} [NormedAddCommGroup F] [NormedSpace �
   have h1 := hL (q - p)
   have h2 := mul_lt_mul_of_pos_right hlt hpos
   linarith
+
+/-! ### A sheet's crossings with itself -/
+
+/-- The pairs of parameters, the first in `A` and the second in `B`, that the sheet `σ`
+takes to one point: where the sheet's patch over `A` crosses its patch over `B`. -/
+def twice {F : Type*} (σ : F → X) (A B : Set F) : Set (F × F) :=
+  {p | p.1 ∈ A ∧ p.2 ∈ B ∧ p.1 ≠ p.2 ∧ σ p.1 = σ p.2}
+
+/-- A patch's crossings with itself are those of each of its two parts with itself, and
+those of the one part with the other, either way round. -/
+theorem twice_split {F : Type*} {σ : F → X} {A A₀ A₁ : Set F} (h : A ⊆ A₀ ∪ A₁) :
+    twice σ A A ⊆
+      twice σ A₀ A₀ ∪ twice σ A₁ A₁ ∪ twice σ A₀ A₁ ∪ Prod.swap '' twice σ A₀ A₁ := by
+  rintro ⟨p, q⟩ ⟨hp, hq, hne, heq⟩
+  rcases h hp with hp0 | hp1 <;> rcases h hq with hq0 | hq1
+  · exact Or.inl (Or.inl (Or.inl ⟨hp0, hq0, hne, heq⟩))
+  · exact Or.inl (Or.inr ⟨hp0, hq1, hne, heq⟩)
+  · exact Or.inr ⟨(q, p), ⟨hq0, hp1, hne.symm, heq.symm⟩, rfl⟩
+  · exact Or.inl (Or.inl (Or.inr ⟨hp1, hq1, hne, heq⟩))
+
+/-- A patch the sheet is one to one on does not cross itself. -/
+theorem twice_eq_empty_of_injOn {F : Type*} {σ : F → X} {A : Set F} (h : InjOn σ A) :
+    twice σ A A = ∅ := by
+  ext p
+  simp only [mem_empty_iff_false, iff_false]
+  rintro ⟨hp, hq, hne, heq⟩
+  exact hne (h hp hq heq)
 
 end Sweep
