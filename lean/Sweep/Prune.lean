@@ -244,6 +244,33 @@ theorem search_add (clear small : B → Bool) (split : B → List B) (n m : ℕ)
       · simp [search_of_small h1 h2]
     · simp
 
+/-- The search in runs at most `top` deep, as the kernel makes it (`Cells::run`): a run of
+the box, then a run of every box it kept, until `left` levels are spent. Each run's boxes
+are held only while it is searched. -/
+def runs (clear small : B → Bool) (split : B → List B) (top : ℕ) (left : ℕ) (b : B) :
+    List B :=
+  if _h : left ≤ top ∨ top = 0 then search clear small split left b
+  else (search clear small split top b).flatMap fun c => runs clear small split top (left - top) c
+termination_by left
+decreasing_by omega
+
+/-- **The search in runs is the search.** However deep each run, the boxes kept are those
+of the one search `left` deep, in the same order. -/
+theorem runs_eq_search (clear small : B → Bool) (split : B → List B) (top : ℕ) :
+    ∀ (left : ℕ) (b : B), runs clear small split top left b = search clear small split left b := by
+  intro left
+  induction left using Nat.strong_induction_on with
+  | _ left ih =>
+    intro b
+    rw [runs]
+    split_ifs with h
+    · rfl
+    · have hlt : left - top < left := by omega
+      have hsum : left = top + (left - top) := by omega
+      rw [List.flatMap_congr fun c _ => ih (left - top) hlt c]
+      conv_rhs => rw [hsum]
+      exact (search_add clear small split top (left - top) b).symm
+
 end Visits
 
 /-! ### An edge looked at from its own pieces -/

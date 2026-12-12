@@ -124,7 +124,8 @@ it loses nothing, and where it can be said, that it is the most its answer allow
 | `no_hold_near` | where the distance changes no faster than `L` in time, an instant at which the point is `m` short of held rules out every instant within `m / L` | the strides of `Env::held_deeper` |
 | `stride_longest` | no longer stride follows from that answer | the stride is not lengthened |
 | `visits_mono`, `search_mono` | a bound that clears more costs the search no box, and keeps no box more | every bound is tried, cheapest first |
-| `search_add` | the search `n + m` deep is the search `n` deep, then the search `m` deep of each box that kept | `Cells::starts`: runs, each of every pair at once |
+| `search_add` | the search `n + m` deep is the search `n` deep, then the search `m` deep of each box that kept | `Cells::run`: a run, then each of its pairs at once |
+| `runs`, `runs_eq_search` | the search in runs at most `top` deep, each of every box the one before kept, is the search, in the same order | `Cells::run`: runs [`TOP`] deep, so no run holds more than 2^`TOP` pairs |
 | `spread_step_skip` | what a piece tells about every edge it tells about its own edges | `proved::spread`'s list of each piece's edges |
 
 ### The vectors
