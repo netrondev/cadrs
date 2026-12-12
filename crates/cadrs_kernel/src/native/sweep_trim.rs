@@ -777,7 +777,6 @@ impl Env<'_> {
         };
         // The cover at each face's nodes, none outside the face; the face's box in space and
         // where it is near.
-        let keep_all = crate::native::env_flag!("CADRS_SWEEP_HOLLOW");
         let cover: Vec<(Vec<Option<bool>>, Bbox, Reach, bool)> = (0..nf)
             .into_par_iter()
             .map(|fi| {
@@ -843,8 +842,7 @@ impl Env<'_> {
                 // what crosses it there.
                 let depth = step + 4.0 * self.defl + self.slack;
                 let mut last = None;
-                let whole = !keep_all
-                    && !cloud.is_empty()
+                let whole = !cloud.is_empty()
                     && cloud.iter().all(|p| {
                         last = self.deep_at(p, depth, last);
                         last.is_some()
@@ -1287,15 +1285,11 @@ impl Env<'_> {
             boxes: &boxes,
             live: &live,
             theta: &theta,
-            depth: &|p: &P3, need: f64, first: Option<usize>, walk: bool| match keep_all {
-                true => (None, None),
-                false => self.held_deeper(p, need, first, walk),
+            depth: &|p: &P3, need: f64, first: Option<usize>, walk: bool| {
+                self.held_deeper(p, need, first, walk)
             },
             sunk: &|fa: usize, g: usize, qf: &P2, qg: &P2, p: &P3, first: Option<usize>| {
-                match keep_all {
-                    true => (0.0, None),
-                    false => self.sunk_from(p, &owns_at(fa, g, qf, qg), first),
-                }
+                self.sunk_from(p, &owns_at(fa, g, qf, qg), first)
             },
             face_edges: &face_edges,
             lines: &lines,
@@ -1764,7 +1758,7 @@ impl Env<'_> {
                                             // a crease there: one the body holds within
                                             // itself bounds nothing, and where it comes out
                                             // again it is found on its own.
-                                            let crease = keep_all || sunk_at(x, y, &qx, &qy, &p) <= 0.0;
+                                            let crease = sunk_at(x, y, &qx, &qy, &p) <= 0.0;
                                             if !crease {
                                                 sunken += 1;
                                             }
@@ -2770,7 +2764,7 @@ impl Env<'_> {
                         run.len()
                     );
                 }
-                if !keep_all && sunk.is_some_and(|d| d > 0.0) {
+                if sunk.is_some_and(|d| d > 0.0) {
                     drowned += 1;
                     continue;
                 }

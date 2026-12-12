@@ -3062,15 +3062,8 @@ impl Env<'_> {
     /// surface fits then. Do not cut those of a body whose contacts all fit: the cuts'
     /// cells cost the trim two of the shapes it closed (`side` and `side_sharp` through the
     /// whole tumble).
-    /// (`CADRS_SWEEP_SLICED=all`: cut at once, to compare; `none`: never; `unfit`: only the
-    /// faces with such a contact.)
     pub(crate) fn contact_first(&self) -> Result<Contact, String> {
-        let sliced: Option<Vec<usize>> = match std::env::var("CADRS_SWEEP_SLICED").as_deref() {
-            Ok("all") => Some((0..self.b.faces.len()).collect()),
-            Ok("none") => Some(Vec::new()),
-            _ => None,
-        };
-        self.contact_made(sliced.as_deref(), &[], sliced.is_some())
+        self.contact_made(None, &[], false)
     }
 
     /// The contact set after [`Env::contact_first`]: what that made, or the set taken again
@@ -3099,10 +3092,7 @@ impl Env<'_> {
                     cornered.len()
                 );
             }
-            let sliced: Vec<usize> = match std::env::var("CADRS_SWEEP_SLICED").as_deref() {
-                Ok("unfit") => cornered.clone(),
-                _ => (0..self.b.faces.len()).collect(),
-            };
+            let sliced: Vec<usize> = (0..self.b.faces.len()).collect();
             match self.contact_made(Some(&sliced), &cornered, last)? {
                 Contact::Made(body, owns) => return Ok((body, owns)),
                 Contact::Unfit(more) => cornered.extend(more),
@@ -3499,20 +3489,9 @@ impl Env<'_> {
                 refused.len()
             );
         }
-        // (`CADRS_SWEEP_COUNT`: no further, to see what a body and motion ask for.)
-        if std::env::var("CADRS_SWEEP_COUNT").is_ok() {
-            for r in &refused {
-                eprintln!("    refused: {r}");
-            }
-            return Err("counted only".into());
-        }
         // (`CADRS_SWEEP_DEBUG`: what each try at a sheet cost.)
         let tries: std::sync::Mutex<Vec<(String, bool, f64)>> = Default::default();
         let unfit: std::sync::Mutex<Vec<usize>> = Default::default();
-        let keep_hollow = crate::native::env_flag!("CADRS_SWEEP_HOLLOW");
-        // (`CADRS_SWEEP_FITTED=1`: an edge's sweep as a B-spline fitted before the trim, as a
-        // motion without derivatives has it, to compare.)
-        let fitted = crate::native::env_flag!("CADRS_SWEEP_FITTED");
         // The motion's steps, one copy for all the sheets of them.
         let kept_steps: std::sync::OnceLock<Rc<[crate::RigidStep]>> = Default::default();
         let shared = |steps: &[crate::RigidStep]| kept_steps.get_or_init(|| steps.into()).clone();
@@ -3521,33 +3500,17 @@ impl Env<'_> {
         // (None: a sheet left out, being within the sweep wherever it is.)
         let fitted: Vec<Result<Option<(Surface, bool, Vec<Vec<Use>>, Own, String)>, String>> = {
             use rayon::prelude::*;
-            // (`CADRS_SWEEP_FIT=<n>,…,<m>-`: only those faces' sheets are fitted, and those of
-            // the faces from m on, to read their fits.)
-            let lone: Option<(Vec<usize>, usize)> =
-                std::env::var("CADRS_SWEEP_FIT").ok().map(|v| {
-                    let from = v.split(',').find_map(|x| x.strip_suffix('-')?.parse().ok());
-                    let faces = v.split(',').filter_map(|x| x.parse().ok()).collect();
-                    (faces, from.unwrap_or(usize::MAX))
-                });
             plans
                 .into_par_iter()
-                .filter(|plan| {
-                    lone.as_ref().is_none_or(|(n, from)| {
-                        matches!(plan, Plan::Face(face, ..) if n.contains(face) || face >= from)
-                    })
-                })
                 .map(|plan| match plan {
                     Plan::Edge(li, uses) => {
                         let l = &loops[li];
-                        // (`CADRS_SWEEP_HOLLOW=1`: a hollow edge's sweep and a covered
-                        // contact fitted and trimmed like any other, to compare.)
                         // Not one its faces all but meet smoothly along: their sheets
                         // cross within a micron of both their ends there, at an angle no
                         // crossing is traced by, and without the edge's sweep between
                         // them each ended at a curve of its own (the roof's fillets, a
                         // hundred thousandth of a radian off their faces).
-                        if !keep_hollow
-                            && self.hollow(l.edge)
+                        if self.hollow(l.edge)
                             && self.bent_over(l.edge, tol::TANGENT)
                         {
                             return Ok(None);
@@ -3569,7 +3532,7 @@ impl Env<'_> {
                             t: lo.y,
                         };
                         let surf = match self.motion {
-                            Motion::Steps(steps) if !fitted => {
+                            Motion::Steps(steps) => {
                                 let (lo, hi) = (lo - pad, hi + pad);
                                 Surface::Swept(Rc::new(super::super::sweep_sheet::Swept::edge(
                                     &shared(steps),
@@ -3955,7 +3918,7 @@ impl Env<'_> {
                             // (Over all its box by the face's u or v, the contact itself
                             // where the motion has its derivatives: the fit says it is there.)
                             let surf = match (over, self.motion) {
-                                (Over::U(by_u), Motion::Steps(steps)) if !alone && !fitted => {
+                                (Over::U(by_u), Motion::Steps(steps)) if !alone => {
                                     let chart =
                                         self.chart(face, &makers, by_u, blo, bhi);
                                     Surface::Swept(Rc::new(super::super::sweep_sheet::Swept::face(
@@ -4062,7 +4025,6 @@ impl Env<'_> {
                             };
                             let inner: Option<Vec<(P2, f64)>> = match over {
                                 Over::Chord => None,
-                                _ if keep_hollow => None,
                                 _ => nodes(GRID, GRID)
                                     .filter(|coarse| coarse.len() >= 4)
                                     .and_then(|coarse| match (gu, gv) {
@@ -4179,7 +4141,7 @@ impl Env<'_> {
                             self.exposure(face, q.0, q.1)
                                 .is_some_and(|x| x / rate.max(tol::TINY) < -tol::REL_POINT)
                         };
-                        if !keep_hollow && small && rim().all(under) {
+                        if small && rim().all(under) {
                             if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
                                 eprintln!(
                                     "    face {face}'s contact no surface fits, {:.3e} across, left out: within the sweep all round",

@@ -762,11 +762,7 @@ impl Env<'_> {
         let surf = &self.b.faces[face].surf;
         let mut found: Vec<Found> = Vec::new();
         let mut n = [0usize; 2];
-        // (`CADRS_SWEEP_SLICES=<n>`: that many, to compare; 1 for none.)
-        let slices = std::env::var("CADRS_SWEEP_SLICES")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(SLICES);
+        let slices = SLICES;
         let (cycles, _) = self.face_cycles(face, arcs, links);
         if cycles.is_empty() || slices < 2 {
             return (found, n);
