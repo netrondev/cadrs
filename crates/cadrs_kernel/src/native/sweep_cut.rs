@@ -109,7 +109,16 @@ fn joints(cycles: &[Vec<FaceRun>], at: (P2, f64)) -> Vec<(usize, usize)> {
 /// The cycles with one cut along `legs` (each its curve and its points, end to end from one
 /// end of the cut to the other): a cycle with both ends is two, two cycles with an end each
 /// are one. False where an end is no joint of the cycles' runs.
-pub(super) fn cut_cycles(cycles: &mut Vec<Vec<FaceRun>>, legs: &[(usize, Vec<(P2, f64)>)]) -> bool {
+///
+/// `holes`: the curves of the boundaries that are holes. A cut joins a hole to what it is
+/// in, never two parts of an outline: where two contacts come to one vertex at two instants
+/// a cut at either divides the same two parts, and the second sewed them up again along
+/// itself.
+pub(super) fn cut_cycles(
+    cycles: &mut Vec<Vec<FaceRun>>,
+    legs: &[(usize, Vec<(P2, f64)>)],
+    holes: &std::collections::HashSet<usize>,
+) -> bool {
     let ends = (
         legs.first().and_then(|l| l.1.first()),
         legs.last().and_then(|l| l.1.last()),
@@ -156,6 +165,13 @@ pub(super) fn cut_cycles(cycles: &mut Vec<Vec<FaceRun>>, legs: &[(usize, Vec<(P2
     let Some(&(d, q)) = to.iter().find(|j| j.0 != c) else {
         return false;
     };
+    let outline = |cycle: &[FaceRun]| {
+        let mut on_edges = cycle.iter().filter(|r| r.3.is_some());
+        on_edges.any(|r| !holes.contains(&r.0))
+    };
+    if outline(&cycles[c]) && outline(&cycles[d]) {
+        return false;
+    }
     let mut merged = round(&cycles[c], p);
     merged.extend(there);
     merged.extend(round(&cycles[d], q));
@@ -558,6 +574,15 @@ impl Env<'_> {
                         }
                         continue;
                     }
+                    if shown {
+                        eprintln!(
+                            "    face {face}: the cut at t {t:.9} ends on curve {} at ({:.6} {:.6}); followed by {:.6?}",
+                            end.0,
+                            uv.x,
+                            uv.y,
+                            uvs.iter().map(|q| (q.x, q.y)).collect::<Vec<_>>()
+                        );
+                    }
                     uvs.push(uv);
                     found.push(Found {
                         cut: TimeCut {
@@ -849,7 +874,7 @@ impl Env<'_> {
                     .iter()
                     .map(|l| (usize::MAX, l.iter().map(|&q| (q, c.t)).collect()))
                     .collect();
-                cut_cycles(&mut parts, &legs);
+                cut_cycles(&mut parts, &legs, &Default::default());
             }
             for part in &parts {
                 let (first, last) = part
@@ -936,6 +961,30 @@ impl Env<'_> {
                                 })
                             {
                                 continue;
+                            }
+                            if std::env::var("CADRS_SWEEP_CELL")
+                                .ok()
+                                .and_then(|v| v.parse::<usize>().ok())
+                                == Some(face)
+                            {
+                                eprintln!(
+                                    "    face {face}: the slice at t {t:.9} from curve {i} ends on curve {} at ({:.6} {:.6}); followed by {:.6?}, the lead's slope there {:.4?}",
+                                    end.0,
+                                    uv.x,
+                                    uv.y,
+                                    uvs.iter().map(|q| (q.x, q.y)).collect::<Vec<_>>(),
+                                    uvs.iter()
+                                        .map(|q| {
+                                            let h = tol::DIFF_STEP;
+                                            let g =
+                                                |u: f64, v: f64| self.lead(face, P2::new(u, v), t);
+                                            (
+                                                (g(q.x + h, q.y) - g(q.x - h, q.y)) / (2.0 * h),
+                                                (g(q.x, q.y + h) - g(q.x, q.y - h)) / (2.0 * h),
+                                            )
+                                        })
+                                        .collect::<Vec<_>>()
+                                );
                             }
                             uvs.push(uv);
                             let legs = vec![refined(
@@ -1242,18 +1291,30 @@ mod tests {
             side(2, c, d),
             side(3, d, a),
         ]];
-        assert!(cut_cycles(&mut cycles, &[(9, vec![a, c])]));
+        assert!(cut_cycles(
+            &mut cycles,
+            &[(9, vec![a, c])],
+            &Default::default()
+        ));
         let curves = |cycle: &[FaceRun]| cycle.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>();
         assert_eq!(cycles.len(), 2);
         assert_eq!(curves(&cycles[0]), vec![(0, true), (1, true), (9, false)]);
         assert_eq!(curves(&cycles[1]), vec![(2, true), (3, true), (9, true)]);
         // A second cut from the same corner, to a point no run ends at: none.
-        assert!(!cut_cycles(&mut cycles, &[(8, vec![a, p(0.5, 0.5)])]));
+        assert!(!cut_cycles(
+            &mut cycles,
+            &[(8, vec![a, p(0.5, 0.5)])],
+            &Default::default()
+        ));
         // A cut in two pieces across the first half, and one more to their joint.
         let (m, n) = (p(0.5, 0.0), p(0.75, 0.25));
         let (ab, ba) = (side(0, a, m), side(4, m, b));
         cycles[0] = vec![ab, ba, side(1, b, c), (9, false, vec![a, c], None)];
-        assert!(cut_cycles(&mut cycles, &[(5, vec![m, n]), (6, vec![n, c])]));
+        assert!(cut_cycles(
+            &mut cycles,
+            &[(5, vec![m, n]), (6, vec![n, c])],
+            &Default::default()
+        ));
         assert_eq!(cycles.len(), 3);
         assert_eq!(
             curves(&cycles[0]),
@@ -1263,7 +1324,30 @@ mod tests {
             curves(&cycles[2]),
             vec![(9, false), (0, true), (5, true), (6, true)]
         );
-        assert!(cut_cycles(&mut cycles, &[(7, vec![b, n])]));
+        assert!(cut_cycles(
+            &mut cycles,
+            &[(7, vec![b, n])],
+            &Default::default()
+        ));
         assert_eq!(cycles.len(), 4);
+    }
+
+    #[test]
+    fn a_cut_joins_a_hole_to_its_outline_and_no_two_parts_of_one() {
+        let p = |x: f64, y: f64| (P2::new(x, y), y);
+        let on = |c: usize, a: (P2, f64), z: (P2, f64)| -> FaceRun {
+            (c, true, vec![a, z], Some((c, vec![a.0, z.0])))
+        };
+        let (a, b, c) = (p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0));
+        let (d, e, f) = (p(2.0, 0.0), p(3.0, 0.0), p(3.0, 1.0));
+        let two = vec![
+            vec![on(0, a, b), on(1, b, c), on(2, c, a)],
+            vec![on(3, d, e), on(4, e, f), on(5, f, d)],
+        ];
+        let cut = [(9, vec![b, d])];
+        assert!(!cut_cycles(&mut two.clone(), &cut, &Default::default()));
+        let mut one = two;
+        assert!(cut_cycles(&mut one, &cut, &[3, 4, 5].into()));
+        assert_eq!((one.len(), one[0].len()), (1, 8));
     }
 }

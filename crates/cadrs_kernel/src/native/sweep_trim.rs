@@ -1786,6 +1786,58 @@ impl Env<'_> {
             let on = c.pc.point(s);
             Some((at, At::Edge(c.edge, s), P2::new(on.x, on.y), q))
         };
+        // (`CADRS_SWEEP_DEBUG`: the cells whose outline is open at a corner, one edge's end
+        // another vertex than the next one's start.)
+        if debug {
+            let mut open: Vec<(f64, usize, usize, usize)> = Vec::new();
+            for (fi, f) in shell.faces.iter().enumerate() {
+                for l in &f.loops {
+                    for (k, c) in l.iter().enumerate() {
+                        let z = &l[(k + 1) % l.len()];
+                        let a = shell.edges[c.edge].v[c.fwd as usize];
+                        let b = shell.edges[z.edge].v[!z.fwd as usize];
+                        if a != b {
+                            let far = (shell.verts[a].p - shell.verts[b].p).norm();
+                            open.push((far, fi, c.edge, z.edge));
+                        }
+                    }
+                }
+            }
+            open.sort_by(|a, z| z.0.total_cmp(&a.0));
+            eprintln!("  contact set: {} corners of cells open", open.len());
+            for &(far, fi, e, z) in &open {
+                let made = match &own[fi] {
+                    contact::Own::Edge(e) => format!("the sweep of edge {e}"),
+                    contact::Own::At(t, f) => format!("face {f} at {t}"),
+                    contact::Own::Face(f)
+                    | contact::Own::Solved { face: f, .. }
+                    | contact::Own::Chord { face: f, .. } => format!("face {f}'s contact"),
+                    contact::Own::Tilt(t) => format!("face {}'s contact over a plane", t.face),
+                };
+                let with = |e: usize| -> Vec<usize> {
+                    (0..nf)
+                        .filter(|&g| {
+                            g != fi && shell.faces[g].loops.iter().flatten().any(|c| c.edge == e)
+                        })
+                        .collect()
+                };
+                let end = |e: usize, last: bool| {
+                    let c = shell.faces[fi].loops.iter().flatten().find(|c| c.edge == e);
+                    c.map(|c| {
+                        let x = &shell.edges[e];
+                        let t = x.t[(c.fwd == last) as usize];
+                        (x.curve.point(t), c.pc.point(t).xy())
+                    })
+                };
+                eprintln!(
+                    "    cell {fi} ({made}): {far:.2e} from the end of edge {e} with {:?}, {:.5?}, to the start of edge {z} with {:?}, {:.5?}",
+                    with(e),
+                    end(e, true),
+                    with(z),
+                    end(z, false)
+                );
+            }
+        }
         let edge_faces = shell.edge_faces();
         // Each vertex's cells, with the coedge and the end of it that is there.
         let mut vert_faces: HashMap<usize, Vec<(usize, &Coedge, usize)>> = HashMap::new();

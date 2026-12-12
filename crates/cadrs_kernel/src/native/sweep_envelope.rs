@@ -24,6 +24,8 @@ pub(crate) mod band;
 mod contact;
 #[path = "sweep_cross.rs"]
 mod cross;
+#[path = "sweep_edges.rs"]
+mod edges;
 #[path = "sweep_keep.rs"]
 pub(crate) mod keep;
 #[path = "sweep_proved.rs"]
@@ -3023,12 +3025,30 @@ fn junction_of_sheets(
     ((x, ms), on)
 }
 
+/// The body with its loose edges put on their faces ([`edges::on_their_faces`]): an edge
+/// 8e-4 mm off had a whole boat's sweep told no finer.
+fn tight(b: &Body) -> Body {
+    let began = web_time::Instant::now();
+    let within = tol::REL_CONFUSION * b.bbox().diagonal();
+    let mut b = b.clone();
+    let (put, left) = edges::on_their_faces(&mut b, within);
+    if crate::native::env_flag!("CADRS_SWEEP_DEBUG") && put + left > 0 {
+        eprintln!(
+            "  contact set: {put} loose edges put on their faces, {left} left as they are, in {:.1} s; the loosest edge is now {:.2e}, the loosest vertex {:.2e}",
+            began.elapsed().as_secs_f64(),
+            b.edges.iter().map(|e| e.tol).fold(0.0, f64::max),
+            b.verts.iter().map(|v| v.tol).fold(0.0, f64::max)
+        );
+    }
+    b
+}
+
 /// The body with no face closed on itself and each face's normal turning continuously in its
 /// surface's parameters: a face's contact is followed over such a face only. With each of
 /// its faces' face of `b`, and which piece of that face between its seams it is cut from.
 fn conditioned(b: &Body) -> (Body, Vec<(usize, usize)>) {
-    let mut cut = b.clone();
     let began = web_time::Instant::now();
+    let mut cut = b.clone();
     let halves = super::heal_split::split_closed(&mut cut).ok();
     let least = tol::REL_POINT * b.bbox().diagonal();
     let strips = halves
@@ -3040,14 +3060,19 @@ fn conditioned(b: &Body) -> (Body, Vec<(usize, usize)>) {
         _ => (0..b.faces.len()).map(|f| (f, f)).collect(),
     };
     super::heal_split::unit_speed(&mut cut);
+    // (The edges the cutting made, or cut: their curves in the faces are its own.)
+    let within = tol::REL_CONFUSION * b.bbox().diagonal();
+    edges::on_their_faces(&mut cut, within);
     if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
         eprintln!(
-            "  contact set: the body's {} faces and {} edges cut into {} and {} (closed faces {closed}, curvature breaks {smooth}) in {:.1} s",
+            "  contact set: the body's {} faces and {} edges cut into {} and {} (closed faces {closed}, curvature breaks {smooth}) in {:.1} s; the loosest edge {:.2e}, vertex {:.2e}",
             b.faces.len(),
             b.edges.len(),
             cut.faces.len(),
             cut.edges.len(),
-            began.elapsed().as_secs_f64()
+            began.elapsed().as_secs_f64(),
+            cut.edges.iter().map(|e| e.tol).fold(0.0, f64::max),
+            cut.verts.iter().map(|v| v.tol).fold(0.0, f64::max)
         );
         // (The faces left narrower than a cut is made.)
         for f in 0..cut.faces.len() {
@@ -3371,6 +3396,7 @@ fn swept_exact_(
     both: bool,
     told: &mut Option<keep::Counted>,
 ) -> Swept {
+    let b = &tight(b);
     let motion = Motion::Steps(steps);
     let kept = std::env::var("CADRS_SWEEP_REPLAY").ok();
     if let Some(before) = kept.as_ref().and_then(|f| replay::Before::read(f, steps)) {
@@ -3983,6 +4009,7 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
     use super::topo::{Coedge, Face};
     use rayon::prelude::*;
     use std::sync::Arc;
+    let b = &tight(b);
     let motion = Motion::Steps(steps);
     let (cut, _) = conditioned(b);
     let b = &cut;
