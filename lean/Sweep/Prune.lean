@@ -309,4 +309,191 @@ theorem spread_step_skip (edges : Array (List (ℕ × ℤ))) (k : ℕ) (s : Exec
     simpa using this
   simp only [this]
 
+/-! ### A fold told by the first theta that is not below zero -/
+
+/-- **One theta tells a patch is not folded.** A patch's contact is taken for folded in all
+over it where each theta asked of it, raised by the patch's bend, is below zero
+(`Patch::folded`). The bend is not below zero, so one theta that is not tells the answer:
+the thetas after it are not asked. -/
+theorem not_folded_of_nonneg {ι : Type*} {s : Finset ι} {θ : ι → ℝ} {bend : ℝ}
+    (hb : 0 ≤ bend) {i : ι} (hi : i ∈ s) (h : 0 ≤ θ i) : ¬ ∀ j ∈ s, θ j + bend < 0 := by
+  intro H
+  have := H i hi
+  linarith
+
+/-! ### Two triangles a plane parts -/
+
+section Side
+
+variable {V : Type*} [AddCommGroup V] [Module ℝ V]
+
+/-- **A triangle on one side of another's plane.** Where the corners `X` of one flat piece
+all lie on one side of a plane (`c < f x`) that holds the corners `Y` of another, the two
+pieces have no point in common: no side of either passes through the other, and the test of
+each side against each triangle is not made (`Patch::pierced`). -/
+theorem disjoint_of_side (f : V →ₗ[ℝ] ℝ) (c : ℝ) {X Y : Set V} (hX : ∀ x ∈ X, c < f x)
+    (hY : ∀ y ∈ Y, f y = c) : Disjoint (convexHull ℝ X) (convexHull ℝ Y) := by
+  have h1 : convexHull ℝ X ⊆ {x | c < f x} :=
+    convexHull_min (fun x hx => hX x hx) (convex_halfSpace_gt f.isLinear c)
+  have h2 : convexHull ℝ Y ⊆ {x | f x = c} :=
+    convexHull_min (fun y hy => hY y hy) (convex_hyperplane f.isLinear c)
+  refine Set.disjoint_left.mpr fun x hx hy => ?_
+  have a : c < f x := h1 hx
+  have b : f x = c := h2 hy
+  linarith
+
+end Side
+
+/-! ### A depth asked without the nearest point -/
+
+section Near
+
+variable {P : Type*} [PseudoMetricSpace P] {G : P → ℝ}
+
+/-- **A boundary point nearer than the depth says no.** `G` is how far a point is out of
+the body in the body's own frame. A point with a point of the boundary nearer than `n` is
+not held deeper than `n`: the search stops at the first such point it meets, without looking
+for the nearest (`MeshDistance::deeper`). -/
+theorem not_deeper_of_near (hG : LipschitzWith 1 G) {p q : P} {n : ℝ} (hq : G q = 0)
+    (hp : dist p q < n) : ¬ G p < -n := by
+  have h1 := hG.dist_le_mul p q
+  rw [Real.dist_eq, hq] at h1
+  have h2 := (abs_le.mp h1).1
+  simp only [NNReal.coe_one, one_mul, sub_zero] at h2
+  intro h
+  linarith
+
+/-- **A stride by how far the point has moved.** Where a point seated at `p` in the body's
+frame is no deeper than `n` less `m`, it is not deeper than `n` at any seat nearer `p` than
+`m`: the samples of the motion at which it sits so near are passed over, however many
+(`Env::next_within`). -/
+theorem no_hold_within (hG : LipschitzWith 1 G) {p q : P} {n m : ℝ} (h : -n + m ≤ G p)
+    (hq : dist q p < m) : -n < G q := by
+  have h1 := hG.dist_le_mul q p
+  rw [Real.dist_eq] at h1
+  have h2 := (abs_le.mp h1).1
+  simp only [NNReal.coe_one, one_mul] at h2
+  linarith
+
+end Near
+
+/-! ### The walk finds the first deep sample, whatever its strides -/
+
+section Stride
+
+variable {deep : ℕ → Bool} {next next' : ℕ → ℕ} {N : ℕ}
+
+/-- The walk through the samples of the motion (`Env::held_deeper`): from `k`, the first
+sample found deep, each sample not deep followed by the one `next` gives. -/
+def stride (deep : ℕ → Bool) (next : ℕ → ℕ) (N : ℕ) : ℕ → ℕ → Option ℕ
+  | 0, _ => none
+  | fuel + 1, k =>
+    if N ≤ k then none else if deep k then some k else stride deep next N fuel (next k)
+
+/-- What the walk finds is deep, and no sample before it from where it set out is. -/
+theorem stride_some (hs : ∀ k j, deep k = false → k < j → j < next k → deep j = false) :
+    ∀ (fuel k i : ℕ), stride deep next N fuel k = some i →
+      i < N ∧ deep i = true ∧ ∀ j, k ≤ j → j < i → deep j = false := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro k i h
+    simp [stride] at h
+  | succ fuel ih =>
+    intro k i h
+    rw [stride] at h
+    by_cases h1 : N ≤ k
+    · simp [h1] at h
+    · by_cases h2 : deep k = true
+      · simp only [h1, h2, ↓reduceIte, Option.some.injEq] at h
+        subst h
+        exact ⟨by omega, h2, fun j hj hji => by omega⟩
+      · simp only [h1, h2, ↓reduceIte, Bool.false_eq_true] at h
+        have h2' : deep k = false := by simpa using h2
+        obtain ⟨hi, hd, hall⟩ := ih (next k) i h
+        refine ⟨hi, hd, fun j hj hji => ?_⟩
+        by_cases hjk : j = k
+        · subst hjk
+          exact h2'
+        · by_cases hjn : j < next k
+          · exact hs k j h2' (by omega) hjn
+          · exact hall j (by omega) hji
+
+/-- Where the walk finds none, no sample from where it set out is deep. -/
+theorem stride_none (hn : ∀ k, k < next k)
+    (hs : ∀ k j, deep k = false → k < j → j < next k → deep j = false) :
+    ∀ (fuel k : ℕ), N ≤ k + fuel → stride deep next N fuel k = none →
+      ∀ j, k ≤ j → j < N → deep j = false := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro k hk _ j hj hjN
+    omega
+  | succ fuel ih =>
+    intro k hk h j hj hjN
+    rw [stride] at h
+    by_cases h1 : N ≤ k
+    · omega
+    · by_cases h2 : deep k = true
+      · simp [h1, h2] at h
+      · simp only [h1, h2, ↓reduceIte, Bool.false_eq_true] at h
+        have h2' : deep k = false := by simpa using h2
+        have hk' : N ≤ next k + fuel := by have := hn k; omega
+        by_cases hjk : j = k
+        · subst hjk
+          exact h2'
+        · by_cases hjn : j < next k
+          · exact hs k j h2' (by omega) hjn
+          · exact ih (next k) hk' h j (by omega) hjN
+
+/-- **The walk's answer does not hang on its strides.** Two walks, each passing over only
+samples that are not deep, find the same sample: the first that is deep. So a longer stride
+(`no_hold_within`) changes what the walk costs and not what it tells. -/
+theorem stride_eq (hn : ∀ k, k < next k)
+    (hs : ∀ k j, deep k = false → k < j → j < next k → deep j = false)
+    (hn' : ∀ k, k < next' k)
+    (hs' : ∀ k j, deep k = false → k < j → j < next' k → deep j = false) :
+    stride deep next N N 0 = stride deep next' N N 0 := by
+  rcases h : stride deep next N N 0 with _ | i <;>
+    rcases h' : stride deep next' N N 0 with _ | i'
+  · rfl
+  · obtain ⟨hi, hd, _⟩ := stride_some hs' N 0 i' h'
+    have := stride_none hn hs N 0 (by omega) h i' (by omega) hi
+    simp [this] at hd
+  · obtain ⟨hi, hd, _⟩ := stride_some hs N 0 i h
+    have := stride_none hn' hs' N 0 (by omega) h' i (by omega) hi
+    simp [this] at hd
+  · obtain ⟨_, hd, ha⟩ := stride_some hs N 0 i h
+    obtain ⟨_, hd', ha'⟩ := stride_some hs' N 0 i' h'
+    rcases Nat.lt_trichotomy i i' with hlt | heq | hgt
+    · have := ha' i (by omega) hlt
+      simp [this] at hd
+    · rw [heq]
+    · have := ha i' (by omega) hgt
+      simp [this] at hd'
+
+end Stride
+
+/-! ### A bound asked first -/
+
+/-- **The bounds in any order.** A pair one of two bounds clears is cleared whichever is
+asked first: the cheaper is asked first (`Cells::tell`, the plane before the patches'
+places in their sheets). -/
+theorem clear_comm (a b : Bool) : (a || b) = (b || a) := Bool.or_comm a b
+
+/-! ### A square about each cell, by rows and then by columns -/
+
+/-- **A square stamped is a spread along rows, then along columns.** A cell `(i, j)` of a
+raster lies in the square `m` wide about some marked cell exactly where some row within `m`
+of `j` has a marked cell within `m` of `i`: the squares are not stamped one by one
+(`Outline::of`). -/
+theorem square_iff_rows_cols (S : Set (ℤ × ℤ)) (m i j : ℤ) :
+    (∃ c ∈ S, |i - c.1| ≤ m ∧ |j - c.2| ≤ m) ↔
+      ∃ j', |j - j'| ≤ m ∧ ∃ c ∈ S, c.2 = j' ∧ |i - c.1| ≤ m := by
+  constructor
+  · rintro ⟨c, hc, hi, hj⟩
+    exact ⟨c.2, hj, c, hc, rfl, hi⟩
+  · rintro ⟨j', hj, c, hc, rfl, hi⟩
+    exact ⟨c, hc, hi, hj⟩
+
 end Sweep

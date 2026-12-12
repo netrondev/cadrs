@@ -127,6 +127,13 @@ it loses nothing, and where it can be said, that it is the most its answer allow
 | `search_add` | the search `n + m` deep is the search `n` deep, then the search `m` deep of each box that kept | `Cells::run`: a run, then each of its pairs at once |
 | `runs`, `runs_eq_search` | the search in runs at most `top` deep, each of every box the one before kept, is the search, in the same order | `Cells::run`: runs [`TOP`] deep, so no run holds more than 2^`TOP` pairs |
 | `spread_step_skip` | what a piece tells about every edge it tells about its own edges | `proved::spread`'s list of each piece's edges |
+| `not_folded_of_nonneg` | a patch is not folded once one of its thetas is not below zero | `Patch::folded` asks a theta only while those before it are below zero |
+| `disjoint_of_side` | two flat pieces have no common point where the corners of one lie on one side of a plane holding the other | `Patch::pierced`: a triangle on one side of another's plane is not tested against it |
+| `clear_comm` | a pair cleared by one of two bounds is cleared whichever is asked first | `Cells::tell`: the plane between two patches before their places in their sheets |
+| `not_deeper_of_near` | a point with a boundary point nearer than `n` is not held deeper than `n` | `MeshDistance::deeper` stops at the first triangle nearer than the depth |
+| `no_hold_within` | a point `m` short of held at one seat in the body's frame is not held at any seat nearer that one than `m` | `Env::next_within`: the walk passes over samples by how far the point has moved |
+| `stride`, `stride_some`, `stride_none`, `stride_eq` | a walk that passes over only samples that are not deep finds the first deep sample, whatever its strides | `Env::held_deeper`, `Env::deep_at`: a longer stride changes the cost, not the answer |
+| `square_iff_rows_cols` | a cell lies in the square about a marked cell exactly where a row within `m` has a marked cell within `m` | `Outline::of`: the margin spread along rows, then columns |
 
 ### The vectors
 
