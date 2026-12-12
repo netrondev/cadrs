@@ -134,6 +134,8 @@ pub(crate) struct Env<'a> {
     stride: (f64, f64),
     /// Each face's loops in its (u, v), to a thousandth of a millimetre.
     polys: Vec<Vec<Vec<P2>>>,
+    /// Each face's domain by those loops, made once.
+    domains: Vec<super::uvdomain::KeptDomain>,
     /// Each edge's box, grown by the longest of 32 chords along it.
     edge_boxes: Vec<Bbox>,
     fans: Vec<Fan>,
@@ -155,6 +157,11 @@ impl<'a> Env<'a> {
                 .1
                 .max((w[1].0.tr_mul(&w[1].1) - w[0].0.tr_mul(&w[0].1)).norm());
         }
+        let polys: Vec<Vec<Vec<P2>>> = b
+            .faces
+            .iter()
+            .map(|f| super::classify::face_polygons_coarse(b, f, 100.0))
+            .collect();
         Some(Env {
             b,
             motion,
@@ -171,11 +178,13 @@ impl<'a> Env<'a> {
             places,
             edge_faces: b.edge_faces(),
             fans: fans(b),
-            polys: b
+            domains: b
                 .faces
                 .iter()
-                .map(|f| super::classify::face_polygons_coarse(b, f, 100.0))
+                .zip(&polys)
+                .map(|(f, polys)| super::uvdomain::KeptDomain::new(&f.surf, polys))
                 .collect(),
+            polys,
             edge_boxes: b
                 .edges
                 .iter()
@@ -804,10 +813,7 @@ impl<'a> Env<'a> {
     /// touching from inside; an edge's sweep within the edge and the motion, one of its faces
     /// leading and the other trailing.
     pub(crate) fn valid(&self, m: &Maker) -> bool {
-        let within = |face: usize, uv: P2| {
-            super::uvdomain::FaceDomain::new(&self.b.faces[face].surf, &self.polys[face])
-                .contains(uv.x, uv.y, false)
-        };
+        let within = |face: usize, uv: P2| self.within_face(face, uv.x, uv.y);
         match *m {
             Maker::Start { face, uv } => within(face, uv) && self.lead(face, uv, 0.0) <= 0.0,
             Maker::End { face, uv } => within(face, uv) && self.lead(face, uv, 1.0) >= 0.0,
@@ -958,8 +964,7 @@ impl<'a> Env<'a> {
                     self.motion.place(t_end).0 * surf.eval(u, v).coords
                         + self.motion.place(t_end).1,
                 );
-                let on =
-                    super::uvdomain::FaceDomain::new(surf, &self.polys[face]).contains(u, v, false);
+                let on = self.within_face(face, u, v);
                 if !on {
                 } else if t_end == 0.0 && g <= 0.0 {
                     take(Maker::Start { face, uv }, w, &mut best);
@@ -970,8 +975,7 @@ impl<'a> Env<'a> {
             if let Some((q, w)) = self.on_sheet(face, x, [u, v, t])
                 && q[2] > 0.0
                 && q[2] < 1.0
-                && super::uvdomain::FaceDomain::new(surf, &self.polys[face])
-                    .contains(q[0], q[1], false)
+                && self.within_face(face, q[0], q[1])
                 && self.touches_from_inside(face, &w, P2::new(q[0], q[1]), q[2])
             {
                 take(
@@ -1098,6 +1102,12 @@ impl<'a> Env<'a> {
         Some(best.1)
     }
 
+    /// Whether (u, v), shifted by whole periods, lies in a face of the body or on its
+    /// boundary ([`super::uvdomain::FaceDomain::contains`]).
+    pub(super) fn within_face(&self, face: usize, u: f64, v: f64) -> bool {
+        self.domains[face].contains(&self.b.faces[face].surf, &self.polys[face], u, v, false)
+    }
+
     /// How far w lies outside the body at t (negative inside): by its mesh's distance, or
     /// within the mesh's error of its boundary by the nearest face's own surface.
     fn outside(&self, t: f64, w: &P3) -> f64 {
@@ -1124,8 +1134,7 @@ impl<'a> Env<'a> {
             let signed = off.dot(&out);
             // (A foot the point is not square over is the surface's own rim, short of it.)
             let square = (off - out * signed).norm() <= self.slack + 0.01 * off.norm();
-            let within = square
-                && super::uvdomain::FaceDomain::new(surf, &self.polys[face]).contains(u, v, false);
+            let within = square && self.within_face(face, u, v);
             (within, signed)
         };
         let own = at(face);
@@ -3759,8 +3768,7 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
             let surf = &b.faces[f].surf;
             let (u, v) = surf.project(&p, None);
             let (at, su, sv) = surf.d1(u, v);
-            let within =
-                super::uvdomain::FaceDomain::new(surf, &env.polys[f]).contains(u, v, false);
+            let within = env.within_face(f, u, v);
             eprintln!(
                 "  face {f} ({}, sense {}): foot ({u:.4}, {v:.4}) {:?} within {within}, normal {:?}, out {:?}, signed {:.5}, box {:?}",
                 format!("{surf:?}").chars().take(14).collect::<String>(),
