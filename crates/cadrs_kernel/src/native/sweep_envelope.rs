@@ -3497,6 +3497,14 @@ impl Env<'_> {
 
 /// Every face on a sweep's sheet ([`Surface::Swept`]) given the sheet's B-spline over the
 /// face's own extent, on the same parameters: what a file can keep.
+/// How many of its sheet's fits a kept face's B-spline is fitted to.
+const LOOSE: f64 = 4.0;
+/// How many fits more it may move when thinned ([`super::nurbs::NurbsSurface::thinned`]).
+/// With [`LOOSE`], half the trim's vertex tolerance of sixteen fits; the edges' tolerances
+/// then cover what their curves miss the face by. (The side of the simple shapes: 19% less
+/// STEP, its volume one ten millionth more.)
+const THIN: f64 = 4.0;
+
 fn splined(solid: &mut Body) -> Result<(), String> {
     use super::surface::Surface;
     use rayon::prelude::*;
@@ -3521,11 +3529,14 @@ fn splined(solid: &mut Body) -> Result<(), String> {
             let pad = (hi - lo) * 0.02;
             let u = ((lo.x - pad.x).max(u0), (hi.x + pad.x).min(u1));
             let v = ((lo.y - pad.y).max(v0), (hi.y + pad.y).min(v1));
+            // (At [`LOOSE`] fits, then thinned by [`THIN`] more: the fit adds sites by whole
+            // rows and columns where any point of them misses, more than most of the face
+            // needs.)
             Some((
                 i,
                 sheet
-                    .fitted(u, v, sheet.fit())
-                    .map(|s| Surface::Nurbs(std::sync::Arc::new(s))),
+                    .fitted(u, v, LOOSE * sheet.fit())
+                    .map(|s| Surface::Nurbs(std::sync::Arc::new(s.thinned(THIN * sheet.fit())))),
             ))
         })
         .collect();

@@ -2742,9 +2742,303 @@ fn cyclic_band_solve(
     Some(out)
 }
 
+/// The control points of a polynomial curve of degree `p` with knots `knots` once its
+/// simple interior knot `knots[r]` is removed, and how far the curve may then be from what
+/// it was: no farther anywhere, and only over `knots[r - p]..knots[r + p]` (Piegl and
+/// Tiller's A5.8, one removal). None where the knot is not a simple interior one.
+fn removed_once(p: usize, knots: &[f64], pts: &[V3], r: usize) -> Option<(f64, Vec<V3>)> {
+    let n = pts.len().checked_sub(1)?;
+    if r <= p || r > n || knots[r - 1] == knots[r] || knots[r] == knots[r + 1] {
+        return None;
+    }
+    let (ord, u) = (p + 1, knots[r]);
+    let (first, last) = (r - p, r - 1);
+    let off = first - 1;
+    let mut temp = vec![V3::zeros(); last + 2 - off];
+    temp[0] = pts[off];
+    temp[last + 1 - off] = pts[last + 1];
+    let (mut i, mut j, mut ii, mut jj) = (first, last, 1, last - off);
+    while j > i {
+        let alfi = (u - knots[i]) / (knots[i + ord] - knots[i]);
+        let alfj = (u - knots[j]) / (knots[j + ord] - knots[j]);
+        temp[ii] = (pts[i] - temp[ii - 1] * (1.0 - alfi)) / alfi;
+        temp[jj] = (pts[j] - temp[jj + 1] * alfj) / (1.0 - alfj);
+        (i, ii, j, jj) = (i + 1, ii + 1, j - 1, jj - 1);
+    }
+    let d = if j < i {
+        (temp[ii - 1] - temp[jj + 1]).norm()
+    } else {
+        let alfi = (u - knots[i]) / (knots[i + ord] - knots[i]);
+        (pts[i] - (temp[ii + 1] * alfi + temp[ii - 1] * (1.0 - alfi))).norm()
+    };
+    if !d.is_finite() {
+        return None;
+    }
+    let mut out = pts.to_vec();
+    let (mut i, mut j) = (first, last);
+    while j > i {
+        out[i] = temp[i - off];
+        out[j] = temp[j - off];
+        (i, j) = (i + 1, j - 1);
+    }
+    out.remove((2 * r - 1 - p) / 2);
+    Some((d, out))
+}
+
+impl NurbsSurface {
+    /// The surface with as many of its simple interior knots removed as keep it within `tol`
+    /// of itself: each time the knot whose removal moves it least, with what each removal
+    /// may move it by added up over the spans it changes (Tiller's knot removal), half of
+    /// `tol` for each direction; then checked at its knots and between them, and itself
+    /// where that finds it moved further. Only a polynomial surface (every weight 1): any
+    /// other is itself.
+    pub fn thinned(&self, tol: f64) -> NurbsSurface {
+        if self.screw.is_some() || self.cps.iter().flatten().any(|h| h.w != 1.0) {
+            return self.clone();
+        }
+        let (du, dv) = (self.du, self.dv);
+        let mut ku = self.ku.clone();
+        let mut kv = self.kv.clone();
+        // pts[i][j], i along u.
+        let mut pts: Vec<Vec<V3>> = self
+            .cps
+            .iter()
+            .map(|row| row.iter().map(|h| h.xyz()).collect())
+            .collect();
+        // What the removals so far may have moved it by, over each span of the first knots.
+        let breaks = |k: &[f64]| {
+            let mut b = k.to_vec();
+            b.dedup();
+            b
+        };
+        let (bu, bv) = (breaks(&ku), breaks(&kv));
+        let mut moved = [
+            vec![0.0f64; bu.len().max(2) - 1],
+            vec![0.0f64; bv.len().max(2) - 1],
+        ];
+        let half = 0.5 * tol;
+        loop {
+            // The least removal of either way: (moved by, way, knot, its points).
+            let mut best: Option<(f64, usize, usize, Vec<Vec<V3>>)> = None;
+            for (way, done) in moved.iter().enumerate() {
+                let (p, k, b) = if way == 0 {
+                    (du, &ku, &bu)
+                } else {
+                    (dv, &kv, &bv)
+                };
+                let lines = if way == 0 { pts[0].len() } else { pts.len() };
+                for r in p + 1..k.len().saturating_sub(p + 1) {
+                    let mut most = 0.0f64;
+                    let mut new = Vec::with_capacity(lines);
+                    for l in 0..lines {
+                        let line: Vec<V3> = if way == 0 {
+                            pts.iter().map(|row| row[l]).collect()
+                        } else {
+                            pts[l].clone()
+                        };
+                        let Some((d, q)) = removed_once(p, k, &line, r) else {
+                            most = f64::INFINITY;
+                            break;
+                        };
+                        most = most.max(d);
+                        if most > half {
+                            break;
+                        }
+                        new.push(q);
+                    }
+                    let (lo, hi) = (k[r - p], k[r + p]);
+                    let spans = (0..b.len() - 1).filter(|&s| b[s + 1] > lo && b[s] < hi);
+                    let worst = spans.map(|s| done[s]).fold(0.0, f64::max);
+                    if worst + most <= half && best.as_ref().is_none_or(|b| most < b.0) {
+                        best = Some((most, way, r, new));
+                    }
+                }
+            }
+            let Some((d, way, r, new)) = best else {
+                break;
+            };
+            let (p, k, b) = if way == 0 {
+                (du, &mut ku, &bu)
+            } else {
+                (dv, &mut kv, &bv)
+            };
+            let (lo, hi) = (k[r - p], k[r + p]);
+            for s in (0..b.len() - 1).filter(|&s| b[s + 1] > lo && b[s] < hi) {
+                moved[way][s] += d;
+            }
+            k.remove(r);
+            if way == 0 {
+                // new[l] is the l-th line along u (column l of pts).
+                let nu = new[0].len();
+                pts = (0..nu)
+                    .map(|i| new.iter().map(|line| line[i]).collect())
+                    .collect();
+            } else {
+                pts = new;
+            }
+        }
+        if ku.len() == self.ku.len() && kv.len() == self.kv.len() {
+            return self.clone();
+        }
+        let thin = NurbsSurface {
+            du,
+            dv,
+            ku,
+            kv,
+            cps: pts
+                .iter()
+                .map(|row| row.iter().map(|q| hom(&P3::from(*q), 1.0)).collect())
+                .collect(),
+            screw: None,
+        };
+        // (At each first knot and midway between: where a removal moves it most.)
+        let at = |b: &[f64]| -> Vec<f64> {
+            let mut out = b.to_vec();
+            out.extend(b.windows(2).map(|w| 0.5 * (w[0] + w[1])));
+            out
+        };
+        let (au, av) = (at(&bu), at(&bv));
+        let within = au.iter().all(|&u| {
+            av.iter()
+                .all(|&v| (thin.point(u, v) - self.point(u, v)).norm() <= tol)
+        });
+        if within { thin } else { self.clone() }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A knot inserted into a curve comes out again with nothing moved, and a surface made
+    /// finer by knots in both ways is thinned back to its own knots.
+    #[test]
+    fn an_inserted_knot_is_removed_again() {
+        let pts: Vec<P3> = (0..9)
+            .map(|i| {
+                let x = i as f64;
+                P3::new(x, (0.7 * x).sin() * 2.0, 0.1 * x * x)
+            })
+            .collect();
+        let sites: Vec<f64> = (0..9).map(|i| i as f64 / 8.0).collect();
+        let c = NurbsCurve::interpolate(&pts, &sites, 5, None, None);
+        let finer = c.insert_knot(0.4321);
+        let r = finer
+            .knots
+            .iter()
+            .position(|&k| k == 0.4321)
+            .expect("the knot is in");
+        let line: Vec<V3> = finer.cps.iter().map(|h| h.xyz()).collect();
+        let (d, back) = removed_once(5, &finer.knots, &line, r).expect("a simple knot");
+        assert!(d <= 64.0 * f64::EPSILON * 10.0, "{d}");
+        for (a, z) in back.iter().zip(&c.cps) {
+            assert!((a - z.xyz()).norm() <= 4096.0 * f64::EPSILON * 10.0);
+        }
+        // A surface: the curve swept along a line, with three knots more each way.
+        let rows: Vec<Vec<H>> = c
+            .cps
+            .iter()
+            .map(|h| {
+                (0..7)
+                    .map(|j| hom(&(P3::from(h.xyz()) + V3::z() * (j as f64)), 1.0))
+                    .collect()
+            })
+            .collect();
+        let kv = {
+            let mut k = vec![0.0; 6];
+            k.push(0.5);
+            k.extend(vec![1.0; 6]);
+            k
+        };
+        let plain = NurbsSurface {
+            du: 5,
+            dv: 5,
+            ku: c.knots.clone(),
+            kv,
+            cps: rows,
+            screw: None,
+        };
+        // (A knot into each line of poles one way.)
+        let insert = |s: &NurbsSurface, x: f64, along_u: bool| {
+            let lines: Vec<NurbsCurve> = if along_u {
+                (0..s.cps[0].len())
+                    .map(|j| NurbsCurve {
+                        degree: s.du,
+                        knots: s.ku.clone(),
+                        cps: s.cps.iter().map(|row| row[j]).collect(),
+                    })
+                    .map(|c| c.insert_knot(x))
+                    .collect()
+            } else {
+                s.cps
+                    .iter()
+                    .map(|row| NurbsCurve {
+                        degree: s.dv,
+                        knots: s.kv.clone(),
+                        cps: row.clone(),
+                    })
+                    .map(|c| c.insert_knot(x))
+                    .collect()
+            };
+            if along_u {
+                NurbsSurface {
+                    ku: lines[0].knots.clone(),
+                    cps: (0..lines[0].cps.len())
+                        .map(|i| lines.iter().map(|c| c.cps[i]).collect())
+                        .collect(),
+                    ..s.clone()
+                }
+            } else {
+                NurbsSurface {
+                    kv: lines[0].knots.clone(),
+                    cps: lines.iter().map(|c| c.cps.clone()).collect(),
+                    ..s.clone()
+                }
+            }
+        };
+        let finer = [0.21, 0.55, 0.83].iter().fold(plain.clone(), |s, &u| {
+            insert(&insert(&s, u, true), u, false)
+        });
+        let thin = finer.thinned(1.0e6 * f64::EPSILON);
+        // (Its own knot in v too: it is a line that way.)
+        assert_eq!(
+            (thin.ku.len(), thin.kv.len()),
+            (plain.ku.len(), plain.kv.len() - 1)
+        );
+        for k in 0..=20 {
+            let (u, v) = (k as f64 / 20.0, 1.0 - k as f64 / 20.0);
+            assert!((thin.point(u, v) - plain.point(u, v)).norm() <= 1.0e6 * f64::EPSILON);
+        }
+        // Nothing comes out that would move it more than it may.
+        let bent = NurbsSurface {
+            cps: finer
+                .cps
+                .iter()
+                .enumerate()
+                .map(|(i, row)| {
+                    row.iter()
+                        .enumerate()
+                        .map(|(j, h)| {
+                            hom(
+                                &(P3::from(h.xyz())
+                                    + V3::x() * (((i * 7 + j * 3) % 5) as f64 * 0.01)),
+                                1.0,
+                            )
+                        })
+                        .collect()
+                })
+                .collect(),
+            ..finer.clone()
+        };
+        let tol = 0.004;
+        let thin = bent.thinned(tol);
+        for a in 0..=40 {
+            for b in 0..=40 {
+                let (u, v) = (a as f64 / 40.0, b as f64 / 40.0);
+                assert!((thin.point(u, v) - bent.point(u, v)).norm() <= tol);
+            }
+        }
+    }
 
     /// A periodic cubic (uniform knots, its first three poles repeated at its end) clamped is the
     /// same curve over the same domain, and its Bézier segments cover the domain alone.
