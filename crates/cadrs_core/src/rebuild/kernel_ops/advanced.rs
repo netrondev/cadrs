@@ -112,10 +112,7 @@ pub(super) fn sketch_curves2(g: &Sketch, id: CurveId) -> Option<Vec<Curve2>> {
                 source,
             }
         }
-        CurveKind::Bezier { .. } => Curve2::Bezier {
-            poles: g.bezier_geom(id)?.p.map(p),
-            source,
-        },
+        CurveKind::Bezier { .. } => crate::brep::bezier_curve(&g.bezier_geom(id)?, source),
         CurveKind::Spline { .. } => return None,
     }])
 }

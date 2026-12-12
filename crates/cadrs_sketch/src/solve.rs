@@ -214,8 +214,9 @@ pub enum Kap {
     /// which runs counter-clockwise, −1 leaving its end).
     Arc(f64),
     /// Six inputs `[p0, p1, p2]`: the Bézier's end at the joint and its next two control
-    /// points: `⅔ (p1 − p0) × (p2 − p1) / |p1 − p0|³`.
-    Bezier,
+    /// points: `f (p1 − p0) × (p2 − p1) / |p1 − p0|³`, where `f` is `(n − 1)/n` for a curve
+    /// of degree `n` (⅔ for a cubic).
+    Bezier(f64),
 }
 
 impl Kap {
@@ -223,7 +224,7 @@ impl Kap {
         match self {
             Kap::Line => 0,
             Kap::Arc(_) => 4,
-            Kap::Bezier => 6,
+            Kap::Bezier(_) => 6,
         }
     }
 
@@ -238,14 +239,14 @@ impl Kap {
                     D::c(sign) / r
                 }
             }
-            Kap::Bezier => {
+            Kap::Bezier(f) => {
                 let (p0, p1, p2) = (pt(x, 0), pt(x, 2), pt(x, 4));
                 let d1 = p1.sub(p0);
                 let l = d1.len();
                 if l.v < 1e-9 {
                     return D::c(0.0);
                 }
-                d1.cross(p2.sub(p1)) * (2.0 / 3.0) / (l * l * l)
+                d1.cross(p2.sub(p1)) * f / (l * l * l)
             }
         }
     }
@@ -958,19 +959,20 @@ impl System {
                 let r = [pt(center), pt(p)].concat();
                 Some((Tg::Radial(sign), r.clone(), Kap::Arc(sign), r))
             }
-            CurveKind::Bezier { a, c1, c2, b } => {
-                let [p0, p1, p2] = if a == p {
-                    [a, c1, c2]
-                } else if b == p {
-                    [b, c2, c1]
-                } else {
-                    return None;
-                };
+            CurveKind::Bezier { a, b, .. } => {
+                let mut poles = s.bezier_points(id)?;
+                if a != p {
+                    if b != p {
+                        return None;
+                    }
+                    poles.reverse();
+                }
+                let n = poles.len() - 1;
                 Some((
                     Tg::Dir,
-                    [pt(p0), pt(p1)].concat(),
-                    Kap::Bezier,
-                    [pt(p0), pt(p1), pt(p2)].concat(),
+                    [pt(poles[0]), pt(poles[1])].concat(),
+                    Kap::Bezier((n - 1) as f64 / n as f64),
+                    [pt(poles[0]), pt(poles[1]), pt(poles[2])].concat(),
                 ))
             }
             _ => None,
@@ -1279,16 +1281,18 @@ impl System {
                         v.extend(ends((s1, e1), (s2, e2)));
                         v
                     }
-                    (
-                        CurveKind::Bezier { a: a1, c1: h1, c2: k1, b: b1 },
-                        CurveKind::Bezier { a: a2, c1: h2, c2: k2, b: b2 },
-                    ) => {
-                        // The second may run the other way round.
-                        let m = mirror(a1);
-                        if m.distance(s.pos(a2)) <= m.distance(s.pos(b2)) {
-                            vec![(a1, a2), (h1, h2), (k1, k2), (b1, b2)]
-                        } else {
-                            vec![(a1, b2), (h1, k2), (k1, h2), (b1, a2)]
+                    (CurveKind::Bezier { a: a1, .. }, CurveKind::Bezier { a: a2, b: b2, .. }) => {
+                        // Control point for control point (of the same degree only). The
+                        // second may run the other way round.
+                        match (s.bezier_points(ka), s.bezier_points(kb)) {
+                            (Some(p), Some(mut q)) if p.len() == q.len() => {
+                                let m = mirror(a1);
+                                if m.distance(s.pos(a2)) > m.distance(s.pos(b2)) {
+                                    q.reverse();
+                                }
+                                p.into_iter().zip(q).collect()
+                            }
+                            _ => vec![],
                         }
                     }
                     (
@@ -2367,6 +2371,9 @@ pub fn conflict_set_cached(s: &Sketch, conflicting: &[Source]) -> Vec<Source> {
             if let CurveKind::Spline { .. } = c.kind {
                 format!("{:?}", s.splines.get(k)).hash(&mut h);
             }
+            if let CurveKind::Bezier { .. } = c.kind {
+                format!("{:?}", s.beziers.get(k)).hash(&mut h);
+            }
             let joins = crate::curve_points(&c.kind);
             format!("{k:?}{joins:?}{}", c.construction).hash(&mut h);
         }
@@ -2539,7 +2546,7 @@ pub fn analyze(s: &Sketch) -> Analysis {
             // Its minor radius follows its ellipse and its distance the Offset dimension.
             CurveKind::EllipseOffset { center, major, .. } => point_ok(center) && point_ok(major),
             CurveKind::Spline { .. } => s.curve_points(k).iter().all(|p| point_ok(*p)),
-            CurveKind::Bezier { a, c1, c2, b } => [a, c1, c2, b].into_iter().all(&point_ok),
+            CurveKind::Bezier { .. } => s.curve_points(k).iter().all(|p| point_ok(*p)),
         };
         out.curves
             .insert(k, if ok { Status::Full } else { Status::Under });

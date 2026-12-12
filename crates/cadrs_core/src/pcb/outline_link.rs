@@ -133,7 +133,18 @@ fn piece_geom(p: &cadrs_sketch::region::Piece) -> Geom {
                 end: at(g.start_angle + g.sweep),
             }
         }
-        Piece::Bezier(b) => Geom::Bezier { pts: b.p.map(pt) },
+        Piece::Bezier(b) => match b.cubic() {
+            Some(c) => Geom::Bezier { pts: c.map(pt) },
+            // (Another degree: as chords, finely.)
+            None => Geom::Polyline {
+                pts: b
+                    .tessellate(std::f64::consts::PI / 360.0, 64 * b.degree())
+                    .into_iter()
+                    .map(pt)
+                    .collect(),
+                closed: false,
+            },
+        },
         Piece::Ellipse { g, t0, sweep } => {
             // Chords within 1 µm: n segments with a half-chord sag r(1 − cos(Δ/2)) ≤ 0.001.
             let r = g.a.length().max(g.minor + g.offset.abs());

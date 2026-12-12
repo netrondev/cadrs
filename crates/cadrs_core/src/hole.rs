@@ -1320,8 +1320,8 @@ pub fn hole_vertices(g: &cadrs_sketch::Sketch) -> Vec<cadrs_sketch::PointId> {
                 center, start, end, ..
             } => vec![center, start, end],
             // Its ends (its control points are handles, not places for holes).
-            CurveKind::Bezier { a, b, c1, c2 } => {
-                used.extend([c1, c2]);
+            CurveKind::Bezier { a, b, .. } => {
+                used.extend(g.kind_points(id, &c.kind));
                 vec![a, b]
             }
         };

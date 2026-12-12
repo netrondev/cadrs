@@ -919,7 +919,7 @@ fn conic(poles: &[[f64; 3]; 3], xf: &Xf, construction: bool) -> Option<SketchOp>
         .fold(0.0, f64::max);
     Some(if stray * 1000.0 <= CONIC_TOLERANCE {
         SketchOp::AddBezier {
-            points: cubic.map(|p| xf.apply(p)),
+            points: cubic.map(|p| xf.apply(p)).to_vec(),
             construction,
         }
     } else {

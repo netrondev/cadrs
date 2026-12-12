@@ -536,7 +536,7 @@ impl Importer<'_> {
                 .add_curve(
                     f,
                     SketchOp::AddBezier {
-                        points: *points,
+                        points: points.to_vec(),
                         construction,
                     },
                 )?

@@ -313,18 +313,43 @@ fn to_curve(piece: &Piece, curve: CurveId) -> kernel::Curve2 {
             sweep,
             source,
         },
-        Piece::Bezier(g) => kernel::Curve2::Bezier {
-            poles: g.p.map(p),
+        Piece::Bezier(g) => bezier_curve(&g, source),
+    }
+}
+
+/// A Bézier curve for the kernel: a cubic as itself, any other degree as the B-spline with its
+/// control points and clamped knots (one span: the same curve).
+pub(crate) fn bezier_curve(g: &BezierGeom, source: Option<u64>) -> kernel::Curve2 {
+    let p = |v: &Vec2| Point2::new(v.x, v.y);
+    match g.cubic() {
+        Some(c) => kernel::Curve2::Bezier {
+            poles: c.map(|v| p(&v)),
             source,
         },
+        None => {
+            let n = g.degree();
+            let mut knots = vec![0.0; n + 1];
+            knots.extend(vec![1.0; n + 1]);
+            kernel::Curve2::Spline {
+                degree: n,
+                knots,
+                poles: g.poles().iter().map(p).collect(),
+                weights: Vec::new(),
+                source,
+            }
+        }
     }
 }
 
 /// Whether Bézier `b` carries on from `a` smoothly: from its end, along its end's tangent.
+/// (Cubics only: [`spline_of`] joins cubic spans.)
 fn carries_on(a: &BezierGeom, b: &BezierGeom) -> bool {
-    let (u, v) = (a.p[3] - a.p[2], b.p[1] - b.p[0]);
+    let (Some(a), Some(b)) = (a.cubic(), b.cubic()) else {
+        return false;
+    };
+    let (u, v) = (a[3] - a[2], b[1] - b[0]);
     let (lu, lv) = (u.length(), v.length());
-    a.p[3].distance(b.p[0]) <= 1e-9
+    a[3].distance(b[0]) <= 1e-9
         && lu > 1e-12
         && lv > 1e-12
         && u.dot(v) > 0.0
@@ -334,22 +359,23 @@ fn carries_on(a: &BezierGeom, b: &BezierGeom) -> bool {
 /// Béziers that each carry on from the one before ([`carries_on`]) as one cubic B-spline: each
 /// span as long in the parameter as its handles are beside its neighbour's (so the curve runs
 /// through each joint at one speed), a double knot at each joint, the joints' own points left
-/// out (they lie between the handles either side).
+/// out (they lie between the handles either side). All cubics.
 fn spline_of(run: &[BezierGeom], source: Option<u64>) -> kernel::Curve2 {
     let p = |v: Vec2| Point2::new(v.x, v.y);
+    let run: Vec<[Vec2; 4]> = run.iter().filter_map(|g| g.cubic()).collect();
     let mut knots = vec![0.0; 4];
-    let mut poles = vec![p(run[0].p[0])];
+    let mut poles = vec![p(run[0][0])];
     let (mut t, mut h) = (0.0, 1.0);
     for (i, g) in run.iter().enumerate() {
         if i > 0 {
             let before = &run[i - 1];
-            h *= (g.p[1] - g.p[0]).length() / (before.p[3] - before.p[2]).length();
+            h *= (g[1] - g[0]).length() / (before[3] - before[2]).length();
             knots.extend([t, t]);
         }
         t += h;
-        poles.extend([p(g.p[1]), p(g.p[2])]);
+        poles.extend([p(g[1]), p(g[2])]);
     }
-    poles.push(p(run[run.len() - 1].p[3]));
+    poles.push(p(run[run.len() - 1][3]));
     knots.extend([t; 4]);
     kernel::Curve2::Spline {
         degree: 3,
@@ -375,7 +401,7 @@ fn loop_curves(ring: &[(Piece, CurveId)], stops: Option<&[Vec2]>) -> Vec<kernel:
                 n > 1
                     && a.1 == b.1
                     && carries_on(&g, &h)
-                    && !stops.iter().any(|q| q.distance(h.p[0]) <= 1e-7)
+                    && !stops.iter().any(|q| q.distance(h.start()) <= 1e-7)
             }
             _ => false,
         }
@@ -733,7 +759,7 @@ fn piece_box(piece: &Piece, d: f64) -> (Vec2, Vec2) {
         Piece::Line(a, b) => of(&[a, b]),
         Piece::Arc(g) => around(g.center, g.radius),
         Piece::Ellipse { g, .. } => around(g.center, g.a.length().max(g.minor) + g.offset.abs()),
-        Piece::Bezier(g) => of(&g.p),
+        Piece::Bezier(g) => of(g.poles()),
     }
 }
 

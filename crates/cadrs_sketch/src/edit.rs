@@ -88,6 +88,7 @@ pub fn mirror(
             continue;
         };
         let mut spline_copy = None;
+        let mut bezier_copy = None;
         let kind = match curve.kind {
             CurveKind::Spline { start, end } => {
                 let Some(mut d) = s.splines.get(c).cloned() else {
@@ -158,12 +159,17 @@ pub fn mirror(
                 start: image(s, end),
                 end: image(s, start),
             },
-            CurveKind::Bezier { a, c1, c2, b } => CurveKind::Bezier {
-                a: image(s, a),
-                c1: image(s, c1),
-                c2: image(s, c2),
-                b: image(s, b),
-            },
+            CurveKind::Bezier { a, c1, c2, b } => {
+                if let Some(d) = s.beziers.get(c).cloned() {
+                    bezier_copy = Some(d.iter().map(|p| image(s, *p)).collect::<Vec<_>>());
+                }
+                CurveKind::Bezier {
+                    a: image(s, a),
+                    c1: image(s, c1),
+                    c2: image(s, c2),
+                    b: image(s, b),
+                }
+            }
         };
         let copy = s.curves.insert(Curve {
             kind,
@@ -171,6 +177,9 @@ pub fn mirror(
         });
         if let Some(d) = spline_copy {
             s.splines.insert(copy, d);
+        }
+        if let Some(d) = bezier_copy {
+            s.beziers.insert(copy, d);
         }
         s.add_constraint(ConstraintOf::SymmetricCurves(
             CurveRef::Curve(c),
@@ -1588,6 +1597,10 @@ pub fn paste(dst: &mut Sketch, src: &Sketch, offset: Vec2) -> Vec<CurveId> {
             let mut d = d.clone();
             d.points = d.points.iter().map(|p| points[p]).collect();
             dst.splines.insert(new, d);
+        }
+        if let Some(d) = src.beziers.get(k) {
+            dst.beziers
+                .insert(new, d.iter().map(|p| points[p]).collect());
         }
         curves.insert(k, new);
     }

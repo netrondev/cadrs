@@ -569,11 +569,13 @@ pub enum DrawState {
         inscribed: bool,
         sides: u32,
     },
-    /// A Bézier curve (S12.14): the first `n` of its start and two control points placed
-    /// (1–3), the cursor the next; the fourth click places its end.
+    /// A Bézier curve (S12.14; Onshape's Bézier tool): its control points so far are the
+    /// pending points, from `start` to `last`, the cursor the next. Each click adds one (and a
+    /// degree); a double click (or Enter) places the end, as does the sixteenth point (degree
+    /// 15, Onshape's most).
     Bezier {
-        pts: [SVec2; 3],
-        n: u8,
+        start: SVec2,
+        last: SVec2,
     },
     /// A box selection dragged from `start` (screen px).
     BoxSelect {
@@ -1001,7 +1003,7 @@ pub fn tool_context(state: DrawState, draw: &SketchDraw, suppress: bool) -> Tool
             center,
             major: None,
         } => (Some(center), false),
-        DrawState::Bezier { pts, n } => (Some(pts[(n as usize).clamp(1, 3) - 1]), false),
+        DrawState::Bezier { last, .. } => (Some(last), false),
         DrawState::Polygon {
             center, size: None, ..
         } => (Some(center), false),
@@ -1528,6 +1530,13 @@ pub(crate) fn sketch_pointer(
                         draw.last_click = None;
                         continue;
                     }
+                    // A double click places a Bézier curve's end (its first click placed the
+                    // point).
+                    if double && matches!(draw.state, DrawState::Bezier { .. }) && !press.began {
+                        finish_bezier(&mut draw, &mut commands, target, snap_sketch, construction);
+                        draw.last_click = None;
+                        continue;
+                    }
                     if double && matches!(draw.state, DrawState::Line { .. }) && !press.began {
                         draw.state = DrawState::Idle;
                         draw.pending.clear();
@@ -1883,7 +1892,7 @@ fn begin(
             center: p,
             major: None,
         },
-        SketchTool::Bezier => DrawState::Bezier { pts: [p; 3], n: 1 },
+        SketchTool::Bezier => DrawState::Bezier { start: p, last: p },
         SketchTool::Polygon | SketchTool::CircumscribedPolygon => DrawState::Polygon {
             center: p,
             size: None,
@@ -1979,7 +1988,45 @@ pub(crate) fn finish_spline(
     );
 }
 
-/// [`finish_spline`] from a queued command (Enter or Esc while a spline is being drawn).
+/// Ends the Bézier curve being drawn (a double click, Enter, or its sixteenth point): one
+/// through the control points placed so far, the last its end. Only its ends keep the
+/// constraints inferred where they snapped; its control points are handles. Fewer than three
+/// points draw nothing.
+pub(crate) fn finish_bezier(
+    draw: &mut SketchDraw,
+    commands: &mut Commands,
+    target: (cadrs_core::ElementId, cadrs_core::FeatureId),
+    sketch: &Sketch,
+    construction: bool,
+) {
+    let mut pending = std::mem::take(&mut draw.pending);
+    draw.state = DrawState::Idle;
+    if pending.len() < 3 {
+        return;
+    }
+    let n = pending.len();
+    for (_, placed) in &mut pending[1..n - 1] {
+        placed.clear();
+    }
+    let points: Vec<SVec2> = pending.iter().map(|(p, _)| *p).collect();
+    if points[0].distance(points[n - 1]) <= 1e-9 {
+        return;
+    }
+    draw.pending = pending;
+    let specs = take_pending(draw, sketch);
+    execute_with(
+        commands,
+        target,
+        SketchOp::AddBezier {
+            points,
+            construction,
+        },
+        specs,
+    );
+}
+
+/// [`finish_spline`] or [`finish_bezier`] from a queued command (Enter, or Esc for a spline,
+/// while one is being drawn).
 pub(crate) fn finish_spline_world(world: &mut World) {
     let Some(s) = world.get_resource::<SketchSession>() else {
         return;
@@ -2000,14 +2047,18 @@ pub(crate) fn finish_spline_world(world: &mut World) {
     let mut queue = bevy::ecs::world::CommandQueue::default();
     {
         let mut commands = Commands::new(&mut queue, world);
-        finish_spline(
-            &mut draw,
-            &mut commands,
-            target,
-            &sketch,
-            construction,
-            false,
-        );
+        if matches!(draw.state, DrawState::Bezier { .. }) {
+            finish_bezier(&mut draw, &mut commands, target, &sketch, construction);
+        } else {
+            finish_spline(
+                &mut draw,
+                &mut commands,
+                target,
+                &sketch,
+                construction,
+                false,
+            );
+        }
     }
     *world.resource_mut::<SketchDraw>() = draw;
     queue.apply(world);
@@ -2473,32 +2524,16 @@ fn complete(
                 }
             });
         }
-        DrawState::Bezier { mut pts, n } => {
-            let n = n as usize;
-            if pts[n - 1].distance(p) < tiny {
+        DrawState::Bezier { start, last } => {
+            if p.distance(last) < tiny {
                 return;
             }
-            if n < 3 {
-                // A control point: a handle, so no constraints from where it snapped.
-                pts[n] = p;
-                draw.state = DrawState::Bezier {
-                    pts,
-                    n: n as u8 + 1,
-                };
-                return;
+            draw.pending.push((p, placed));
+            draw.state = DrawState::Bezier { start, last: p };
+            // Degree 15 is the most (Onshape's): the sixteenth point ends it.
+            if draw.pending.len() >= cadrs_sketch::geom::BEZIER_MAX_POLES {
+                finish_bezier(draw, commands, target, sketch, construction);
             }
-            draw.state = DrawState::Idle;
-            let mut specs = take_pending(draw, sketch);
-            specs.extend(placed_specs(sketch, p, &placed, None, false));
-            execute_with(
-                commands,
-                target,
-                SketchOp::AddBezier {
-                    points: [pts[0], pts[1], pts[2], p],
-                    construction,
-                },
-                specs,
-            );
         }
         DrawState::Ellipse {
             center,

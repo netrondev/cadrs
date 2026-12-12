@@ -1,10 +1,10 @@
 // Final re-audit / S12.14: "Curvature (Shift+U): two splines/conics (G2 continuity)". Spline ▾
 // shows Onshape's fit-point Spline (not built, disabled) and the Bézier curve, which the
-// toolbar button draws: four clicks, its start, two control points (hollow handles on dashed
-// lines) and its end. Two Bézier curves drawn end to end meet with a kink (02). Shift+U, then
-// the two curves: the second swings so the join is tangent with the same curvature (G2), with
-// a Curvature glyph at the join (03). A line closes them into a region, which extrudes into a
-// part whose curved side is one smooth face (04, 05).
+// toolbar button draws: a click for its start and each control point (hollow handles on dashed
+// lines), a double click for its end. Two cubic Bézier curves drawn end to end meet with a kink
+// (02). Shift+U, then the two curves: the second swings so the join is tangent with the same
+// curvature (G2), with a Curvature glyph at the join (03). A line closes them into a region,
+// which extrudes into a part whose curved side is one smooth face (04, 05).
 Scenario(
     start: Some("document"),
     steps: [
@@ -22,7 +22,7 @@ Scenario(
         ClickWorld(-60, 0),
         ClickWorld(-45, 35),
         ClickWorld(-15, 35),
-        ClickWorld(0, 10),
+        DoubleClick(world(0, 10)),
         ClickWorld(0, 10),
         ClickWorld(20, 30),
         ClickWorld(40, -20),
@@ -30,7 +30,7 @@ Scenario(
         MoveWorld(60, 0),
         Wait(3),
         Screenshot("02-second-curve-kinked-join"),
-        ClickWorld(60, 0),
+        DoubleClick(world(60, 0)),
         Key("Escape"),
         Key("Shift+U"),
         ClickWorld(-30, 27.5),

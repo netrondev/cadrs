@@ -685,9 +685,12 @@ impl DragInfo {
                         .collect(),
                 ),
                 // A Bézier curve moves as a whole (drag a handle to reshape it).
-                CurveKind::Bezier { a, c1, c2, b } => {
-                    Drag::Points([a, c1, c2, b].map(|p| (p, s.pos(p) + delta)).to_vec())
-                }
+                CurveKind::Bezier { .. } => Drag::Points(
+                    s.curve_points(c)
+                        .into_iter()
+                        .map(|p| (p, s.pos(p) + delta))
+                        .collect(),
+                ),
             },
             _ => return None,
         })

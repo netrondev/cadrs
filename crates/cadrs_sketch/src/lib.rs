@@ -708,10 +708,13 @@ pub enum CurveKind {
         start: PointId,
         end: PointId,
     },
-    /// A cubic Bézier curve (Final re-audit, S12.14: the spline the Curvature constraint joins
-    /// with G2 continuity; Onshape's *Bézier curve* under the Spline tool): its ends `a` and
-    /// `b`, and its control points `c1` (after `a`) and `c2` (before `b`), drawn as hollow
-    /// handles joined to the ends by dashed lines. Older documents simply have none.
+    /// A Bézier curve (Final re-audit, S12.14: the spline the Curvature constraint joins with
+    /// G2 continuity; Onshape's *Bézier curve* under the Spline tool), of degree 2 to 15: its
+    /// ends `a` and `b`, and the control points next to them, `c1` (after `a`) and `c2` (before
+    /// `b`), drawn as hollow handles joined by dashed lines. A cubic is just these four. Any
+    /// other degree lists all its control points, `a` to `b`, in [`Sketch::beziers`] under the
+    /// curve's id; a quadratic's one control point is both `c1` and `c2`. Older documents
+    /// simply have none.
     Bezier {
         a: PointId,
         c1: PointId,
@@ -1232,6 +1235,10 @@ pub struct Sketch {
     /// The points and end tangents of each [`CurveKind::Spline`], by curve.
     #[serde(default, skip_serializing_if = "slotmap::SecondaryMap::is_empty")]
     pub splines: slotmap::SecondaryMap<CurveId, spline::SplineData>,
+    /// The control points of each [`CurveKind::Bezier`] that is not a cubic, from its start to
+    /// its end, by curve.
+    #[serde(default, skip_serializing_if = "slotmap::SecondaryMap::is_empty")]
+    pub beziers: slotmap::SecondaryMap<CurveId, Vec<PointId>>,
     /// The formulas typed into driving dimensions (P3F.4: `#piston_d + #clearance`; #205:
     /// `100/2`), kept next to the value they evaluated to (the dimension's `value`). The
     /// document re-evaluates those that name variables when a variable changes.
@@ -1346,6 +1353,11 @@ impl PartialEq for Sketch {
                 .splines
                 .iter()
                 .all(|(k, v)| other.splines.get(k) == Some(v))
+            && self.beziers.len() == other.beziers.len()
+            && self
+                .beziers
+                .iter()
+                .all(|(k, v)| other.beziers.get(k) == Some(v))
             && self.expressions == other.expressions
             && self.patterns.len() == other.patterns.len()
             && self
@@ -1450,6 +1462,7 @@ impl Sketch {
         let used = self.curve_points(id);
         let curve = self.curves.remove(id)?;
         self.splines.remove(id);
+        self.beziers.remove(id);
         self.dimensions.retain(|_, d| !d.kind.uses_curve(id));
         self.constraints.retain(|_, c| !c.uses_curve(id));
         self.forget_in_patterns(Some(id), None);
@@ -1606,15 +1619,64 @@ impl Sketch {
             .unwrap_or_default()
     }
 
-    /// The points curve `id` of kind `kind` uses: a spline's are all its points.
+    /// The points curve `id` of kind `kind` uses: a spline's are all its points, a Bézier
+    /// curve's all its control points.
     pub fn kind_points(&self, id: CurveId, kind: &CurveKind) -> Vec<PointId> {
         match kind {
             CurveKind::Spline { .. } => match self.splines.get(id) {
                 Some(d) => d.points.clone(),
                 None => curve_points(kind),
             },
+            CurveKind::Bezier { .. } => match self.beziers.get(id) {
+                Some(d) => d.clone(),
+                None => curve_points(kind),
+            },
             _ => curve_points(kind),
         }
+    }
+
+    /// A Bézier curve's control points, from its start to its end.
+    pub fn bezier_points(&self, id: CurveId) -> Option<Vec<PointId>> {
+        match self.curves.get(id)?.kind {
+            CurveKind::Bezier { a, c1, c2, b } => Some(match self.beziers.get(id) {
+                Some(d) => d.clone(),
+                None => vec![a, c1, c2, b],
+            }),
+            _ => None,
+        }
+    }
+
+    /// Adds a Bézier curve with these control points (3 to [`geom::BEZIER_MAX_POLES`]): its
+    /// ends shared with points already at the spot, its control points its own.
+    pub fn add_bezier(&mut self, pts: &[Vec2], construction: bool) -> Option<CurveId> {
+        let n = pts.len();
+        if !(3..=geom::BEZIER_MAX_POLES).contains(&n) || pts[0].distance(pts[n - 1]) <= 1e-9 {
+            return None;
+        }
+        let points: Vec<PointId> = pts
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                if i == 0 || i == n - 1 {
+                    self.ensure_point(*p)
+                } else {
+                    self.add_point(*p)
+                }
+            })
+            .collect();
+        let id = self.curves.insert(Curve {
+            kind: CurveKind::Bezier {
+                a: points[0],
+                c1: points[1],
+                c2: points[n - 2],
+                b: points[n - 1],
+            },
+            construction,
+        });
+        if n != 4 {
+            self.beziers.insert(id, points);
+        }
+        Some(id)
     }
 
     /// A spline's cubic Bézier spans ([`spline`]), or `None` for other curves.
@@ -1720,21 +1782,30 @@ impl Sketch {
     /// A Bézier curve's geometry.
     pub fn bezier_geom(&self, id: CurveId) -> Option<geom::BezierGeom> {
         match self.curves.get(id)?.kind {
-            CurveKind::Bezier { a, c1, c2, b } => Some(geom::BezierGeom::new([
-                self.pos(a),
-                self.pos(c1),
-                self.pos(c2),
-                self.pos(b),
-            ])),
+            CurveKind::Bezier { a, c1, c2, b } => match self.beziers.get(id) {
+                Some(d) => {
+                    let pts: Vec<Vec2> = d.iter().map(|p| self.pos(*p)).collect();
+                    geom::BezierGeom::from_poles(&pts)
+                }
+                None => Some(geom::BezierGeom::new([
+                    self.pos(a),
+                    self.pos(c1),
+                    self.pos(c2),
+                    self.pos(b),
+                ])),
+            },
             _ => None,
         }
     }
 
     /// True for a Bézier curve's control point (a handle, not an end).
     pub fn bezier_handle(&self, p: PointId) -> bool {
-        self.curves
-            .values()
-            .any(|c| matches!(c.kind, CurveKind::Bezier { c1, c2, .. } if c1 == p || c2 == p))
+        self.curves.iter().any(|(k, c)| match c.kind {
+            CurveKind::Bezier { a, b, .. } => {
+                p != a && p != b && self.kind_points(k, &c.kind).contains(&p)
+            }
+            _ => false,
+        })
     }
 
     /// An ellipse's geometry.
@@ -1846,6 +1917,11 @@ impl Sketch {
                     *q = swap(*q);
                 }
             }
+            if let Some(d) = self.beziers.get_mut(c) {
+                for q in d {
+                    *q = swap(*q);
+                }
+            }
             changed = true;
         }
         changed
@@ -1863,6 +1939,11 @@ impl Sketch {
         }
         for d in self.splines.values_mut() {
             for p in &mut d.points {
+                *p = swap(*p);
+            }
+        }
+        for d in self.beziers.values_mut() {
+            for p in d {
                 *p = swap(*p);
             }
         }
@@ -1971,6 +2052,8 @@ pub(crate) fn curve_points(kind: &CurveKind) -> Vec<PointId> {
                 vec![start, end]
             }
         }
+        // (A curve of another degree lists the rest in `Sketch::beziers`: `kind_points`.)
+        CurveKind::Bezier { a, c1, c2, b } if c1 == c2 => vec![a, c1, b],
         CurveKind::Bezier { a, c1, c2, b } => vec![a, c1, c2, b],
     }
 }

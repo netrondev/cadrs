@@ -1070,7 +1070,7 @@ fn over_defining_dimensions_are_created_driven() {
 
 fn bezier(s: &mut Sketch, p: [Vec2; 4]) -> CurveId {
     SketchOp::AddBezier {
-        points: p,
+        points: p.to_vec(),
         construction: false,
     }
     .apply(s)
@@ -1235,6 +1235,220 @@ fn a_bezier_crossing_a_line_splits_regions() {
     assert_eq!(regions.len(), 2, "{}", regions.len());
     let total: f64 = regions.iter().map(|r| r.area()).sum();
     assert!((total - 800.0).abs() < 1e-6, "{total}");
+}
+
+/// A Bézier curve through any number of control points (Onshape's, whose degree grows with
+/// each one placed): `pts` from its start to its end.
+fn bezier_n(s: &mut Sketch, pts: &[Vec2]) -> CurveId {
+    SketchOp::AddBezier {
+        points: pts.to_vec(),
+        construction: false,
+    }
+    .apply(s)
+    .unwrap();
+    let last = pts[pts.len() - 1];
+    s.curves
+        .iter()
+        .find(|(_, c)| matches!(c.kind, CurveKind::Bezier { a, b, .. } if s.pos(a).distance(pts[0]) < 1e-9 && s.pos(b).distance(last) < 1e-9))
+        .map(|(k, _)| k)
+        .unwrap()
+}
+
+#[test]
+fn a_bezier_of_any_degree_keeps_all_its_control_points() {
+    let mut s = Sketch::new();
+    // A quintic: six control points, its own except its ends.
+    let pts = [
+        v(0.0, 0.0),
+        v(5.0, 10.0),
+        v(10.0, -5.0),
+        v(15.0, 12.0),
+        v(20.0, 3.0),
+        v(25.0, 0.0),
+    ];
+    let b = bezier_n(&mut s, &pts);
+    let ids = s.bezier_points(b).unwrap();
+    assert_eq!(ids.len(), 6);
+    assert_eq!(s.curve_points(b), ids);
+    for (id, p) in ids.iter().zip(pts) {
+        assert!(s.pos(*id).distance(p) < 1e-12);
+    }
+    let g = s.bezier_geom(b).unwrap();
+    assert_eq!(g.degree(), 5);
+    // The inner control points are handles, the ends are not.
+    assert!(ids[1..5].iter().all(|p| s.bezier_handle(*p)));
+    assert!(!s.bezier_handle(ids[0]) && !s.bezier_handle(ids[5]));
+    // Its points are all the solver's: 12 coordinates free.
+    assert_eq!(analyze(&s).dof, 12);
+    // A quadratic: one control point, both `c1` and `c2`, listed once.
+    let q = bezier_n(&mut s, &[v(0.0, 20.0), v(10.0, 30.0), v(20.0, 20.0)]);
+    assert_eq!(s.curve_points(q).len(), 3);
+    assert_eq!(analyze(&s).dof, 12 + 6);
+    // A cubic is just its four, as it always was.
+    let c = bezier(
+        &mut s,
+        [v(0.0, 40.0), v(5.0, 50.0), v(15.0, 50.0), v(20.0, 40.0)],
+    );
+    assert!(s.beziers.get(c).is_none());
+    assert_eq!(s.curve_points(c).len(), 4);
+    // Too few or too many control points is refused.
+    for n in [2, 17] {
+        let pts: Vec<Vec2> = (0..n).map(|i| v(i as f64, (i % 2) as f64)).collect();
+        assert!(
+            SketchOp::AddBezier {
+                points: pts,
+                construction: false
+            }
+            .apply(&mut s)
+            .is_err()
+        );
+    }
+    // Deleted, it takes its control points with it.
+    let before = s.points.len();
+    s.remove_curve(b);
+    assert!(s.beziers.get(b).is_none());
+    assert_eq!(s.points.len(), before - 6);
+    // The sketch reads back from RON, control points and all.
+    let back: Sketch = ron::from_str(&ron::to_string(&s).unwrap()).unwrap();
+    assert!(back == s);
+}
+
+#[test]
+fn a_cubic_bezier_op_reads_as_it_was_written() {
+    // Documents written before Béziers had other degrees: a four-point array (a RON tuple).
+    let old = "(type:\"add_bezier\",points:((x:0.0,y:0.0),(x:1.0,y:2.0),(x:3.0,y:2.0),(x:4.0,y:0.0)),construction:false)";
+    let op: SketchOp = ron::from_str(old).unwrap();
+    assert_eq!(ron::to_string(&op).unwrap(), old);
+    let mut s = Sketch::new();
+    op.apply(&mut s).unwrap();
+    assert_eq!(s.curves.len(), 1);
+    // Any other degree is a list.
+    let op = SketchOp::AddBezier {
+        points: vec![v(0.0, 0.0), v(1.0, 2.0), v(4.0, 0.0)],
+        construction: false,
+    };
+    let text = ron::to_string(&op).unwrap();
+    assert!(text.contains("points:["), "{text}");
+    assert_eq!(ron::from_str::<SketchOp>(&text).unwrap(), op);
+}
+
+#[test]
+fn a_quartic_bezier_closes_a_region_with_its_exact_area() {
+    let mut s = Sketch::new();
+    let b = bezier_n(
+        &mut s,
+        &[
+            v(0.0, 0.0),
+            v(-5.0, 10.0),
+            v(10.0, 20.0),
+            v(25.0, 10.0),
+            v(20.0, 0.0),
+        ],
+    );
+    line(&mut s, v(20.0, 0.0), v(0.0, 0.0));
+    let regions = crate::region::regions(&s);
+    assert_eq!(regions.len(), 1);
+    let g = s.bezier_geom(b).unwrap();
+    let n = 20000;
+    let pts: Vec<Vec2> = (0..=n).map(|i| g.point_at(i as f64 / n as f64)).collect();
+    let poly = crate::geom::polygon_area(&pts).abs();
+    assert!(
+        (regions[0].area() - poly).abs() < 1e-4,
+        "{} vs {}",
+        regions[0].area(),
+        poly
+    );
+}
+
+#[test]
+fn curvature_joins_a_quintic_bezier_to_an_arc() {
+    let mut s = Sketch::new();
+    let r = arc(&mut s, v(0.0, 0.0), v(10.0, 0.0), v(0.0, 10.0));
+    let b = bezier_n(
+        &mut s,
+        &[
+            v(10.0, 0.0),
+            v(10.5, -4.0),
+            v(12.0, -8.0),
+            v(15.0, -11.0),
+            v(18.0, -13.0),
+            v(22.0, -15.0),
+        ],
+    );
+    let sel = [SketchEntity::Curve(b), SketchEntity::Curve(r)];
+    let Fit::Complete(cs) = fit(ConstraintKind::Curvature, &s, &sel) else {
+        panic!()
+    };
+    SketchOp::AddConstraint {
+        constraints: cs,
+        label: "Add curvature",
+    }
+    .apply(&mut s)
+    .unwrap();
+    assert!(conflicts(&s).is_empty());
+    let g = s.bezier_geom(b).unwrap();
+    let arc = s.arc_geom(r).unwrap();
+    let t = g.tangent_at(0.0).normalize();
+    assert!(t.cross(-arc.start_tangent()).abs() < 1e-7);
+    // The degree-5 factor, ⅘, is what makes the curvature right.
+    assert!(
+        (g.curvature_at(0.0) - (-1.0 / arc.radius)).abs() < 1e-7,
+        "{} vs {}",
+        g.curvature_at(0.0),
+        -1.0 / arc.radius
+    );
+}
+
+#[test]
+fn mirroring_and_pasting_a_quartic_bezier_copies_its_control_points() {
+    let mut s = Sketch::new();
+    let (axis, ..) = line(&mut s, v(0.0, -10.0), v(0.0, 10.0));
+    let pts = [
+        v(2.0, 0.0),
+        v(4.0, 6.0),
+        v(8.0, -3.0),
+        v(10.0, 5.0),
+        v(12.0, 0.0),
+    ];
+    let b = bezier_n(&mut s, &pts);
+    let pairs = crate::edit::mirror(&mut s, CurveRef::Curve(axis), &[b]).unwrap();
+    let copy = pairs[0].1;
+    let g = s.bezier_geom(copy).unwrap();
+    assert_eq!(g.degree(), 4);
+    for (q, p) in g.poles().iter().zip(pts) {
+        assert!(q.distance(v(-p.x, p.y)) < 1e-9, "{q:?} {p:?}");
+    }
+    assert!(conflicts(&s).is_empty());
+    // Moving a control point of the original moves its image (Symmetric, pole for pole).
+    let inner = s.bezier_points(b).unwrap()[2];
+    s.points[inner].pos = v(8.0, -6.0);
+    solve(&mut s);
+    let g = s.bezier_geom(copy).unwrap();
+    // (Across the mirror line where the solve left it: it is free too.)
+    let CurveKind::Line { a, b: e } = s.curves[axis].kind else {
+        panic!()
+    };
+    for (i, p) in s.bezier_points(b).unwrap().iter().enumerate() {
+        let m = crate::geom::mirror_point(s.pos(*p), s.pos(a), s.pos(e));
+        assert!(
+            g.poles()[i].distance(m) < 1e-7,
+            "{i}: {:?} vs {m:?}",
+            g.poles()[i]
+        );
+    }
+    assert!(
+        s.pos(inner).distance(v(8.0, -3.0)) > 1.0,
+        "the drag moved it"
+    );
+    // Pasted into another sketch, it is still a quartic.
+    let mut t = Sketch::new();
+    let new = crate::edit::paste(&mut t, &s, v(100.0, 0.0));
+    let degrees: Vec<usize> = new
+        .iter()
+        .filter_map(|c| t.bezier_geom(*c))
+        .map(|g| g.degree())
+        .collect();
+    assert_eq!(degrees, vec![4, 4]);
 }
 
 // ---------------------------------------------------------------------------------------------
