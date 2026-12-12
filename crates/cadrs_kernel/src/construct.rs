@@ -624,6 +624,15 @@ impl SolidMotion {
         SolidMotion::Rigid { steps }
     }
 
+    /// Where a rigid motion's steps carry the body at `t` (0 at the motion's start, 1 at its
+    /// end): the turn `R` and the shift `d` of `x ↦ R·x + d`. None of the other motions.
+    pub fn place_at(&self, t: f64) -> Option<(nalgebra::Matrix3<f64>, V3)> {
+        match self {
+            SolidMotion::Rigid { steps } => Some(crate::native::rigid_place(steps, t)),
+            _ => None,
+        }
+    }
+
     /// Carried along `path` by the frame riding it upright: its z axis `up`
     /// ([`SolidMotion::Path`]).
     pub fn along(path: Vec<PathCurve>, up: V3) -> Self {

@@ -3346,8 +3346,8 @@ pub fn canonical(s: &Surface) -> Surface {
             m: m.clone(),
         },
         Surface::Extrusion { .. } | Surface::Nurbs(_) => s.clone(),
-        // (STEP has no rolling ball's surface: its B-spline.)
-        Surface::RollingBall(_) => s.as_spline(None),
+        // (STEP has no rolling ball's surface, nor a sweep's sheet: its B-spline.)
+        Surface::RollingBall(_) | Surface::Swept(_) => s.as_spline(None),
     }
 }
 
@@ -3571,7 +3571,9 @@ impl Writer {
                 self.add(format_args!("SURFACE_OF_LINEAR_EXTRUSION('',#{ci},#{v})"))
             }
             Surface::Nurbs(n) => self.bspline_surface(n),
-            Surface::RollingBall(_) => unreachable!("canonical makes it a B-spline"),
+            Surface::RollingBall(_) | Surface::Swept(_) => {
+                unreachable!("canonical makes it a B-spline")
+            }
         };
         if let Some(h) = held {
             self.splines.insert(h, (id, c.clone()));

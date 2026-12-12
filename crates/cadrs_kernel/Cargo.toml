@@ -34,6 +34,8 @@ neg_cmp_op_on_partial_ord = "allow"
 # The crate's own test kit (`native::draw`) for its integration tests.
 cadrs_kernel = { path = ".", features = ["testkit"] }
 proptest.workspace = true
+# The cases `lean/Vectors.lean` writes, which the ports of the Lean definitions are held to.
+serde_json.workspace = true
 
 [features]
 # Test-only code: the DRAW harness the generated OCCT suites run on. Not part of the kernel's API; the crate's own tests turn it on.

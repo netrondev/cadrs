@@ -307,7 +307,9 @@ impl Writer {
                 self.add(122, 0, vec![g.to_string(), real(e.x), real(e.y), real(e.z)])
             }
             Surface::Nurbs(n) => self.nurbs_surface(n),
-            Surface::RollingBall(_) => unreachable!("canonical makes it a B-spline"),
+            Surface::RollingBall(_) | Surface::Swept(_) => {
+                unreachable!("canonical makes it a B-spline")
+            }
         };
         (de, c)
     }

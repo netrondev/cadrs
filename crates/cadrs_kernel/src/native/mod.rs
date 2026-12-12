@@ -397,6 +397,7 @@ pub mod sweep_faces;
 #[cfg(not(feature = "testkit"))]
 #[allow(dead_code, reason = "items only the test kit uses")]
 pub(crate) mod sweep_faces;
+pub(crate) mod sweep_flat;
 pub(crate) mod sweep_generate;
 pub(crate) mod sweep_mill;
 #[cfg(feature = "testkit")]
@@ -409,6 +410,7 @@ pub mod sweep_planar;
 #[cfg(not(feature = "testkit"))]
 #[allow(dead_code, reason = "items only the test kit uses")]
 pub(crate) mod sweep_planar;
+pub(crate) mod sweep_sheet;
 #[cfg(feature = "testkit")]
 pub mod sweep_solid;
 #[cfg(not(feature = "testkit"))]
@@ -468,3 +470,8 @@ pub use tess::keep_meshes;
 pub use topo::{Body, BodyBuilder, CheckLevel, Coedge, Edge, Face, Shell, Solid, Vertex, Wire};
 
 pub use par::{clear_caches, run_on_this_thread};
+
+/// Where a rigid motion's steps carry a body at `t`: the turn and the shift.
+pub(crate) fn rigid_place(steps: &[crate::RigidStep], t: f64) -> (nalgebra::Matrix3<f64>, V3) {
+    sweep_tube::place(steps, t)
+}

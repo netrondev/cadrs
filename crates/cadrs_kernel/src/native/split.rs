@@ -255,6 +255,16 @@ pub struct SplitResult {
     pub faces: Vec<Vec<Vec<Arc>>>,
 }
 
+thread_local! {
+    /// Set by a caller around one call of [`split_face`] to have its walk printed.
+    pub(crate) static SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the split's walk is printed: `CADRS_SPLIT_DEBUG` for every call, [`SHOWN`] for one.
+fn shown() -> bool {
+    super::env_flag!("CADRS_SPLIT_DEBUG") || SHOWN.with(|s| s.get())
+}
+
 /// Splits the region bounded by `boundary` (loops of arcs, as the face has them) by `cuts`
 /// (each used both ways). `flip`: the face's sense is reversed (its loops run clockwise in uv).
 pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc]) -> SplitResult {
@@ -458,7 +468,7 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
             break;
         }
     }
-    if super::env_flag!("CADRS_SPLIT_DEBUG") {
+    if shown() {
         for (k, a) in arcs.iter().enumerate() {
             eprintln!(
                 "arc {k}: edge {} fwd {} cut {} alive {} nodes {:?} uv {:?} -> {:?}",
@@ -487,6 +497,15 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
     };
     let mut scale = vec![f64::INFINITY; nodes.len()];
     let lengths: Vec<f64> = arcs.iter().map(length).collect();
+    // A boundary arc with no length, both its ends one node (a swept cell's side shrunk to a
+    // point), is no way on: with no direction it is the sharpest turn at its node, taken
+    // again from itself, and the piece through that node was lost (a torus's sweep: 16 mm²
+    // of it).
+    for k in 0..arcs.len() {
+        if !arcs[k].cut && ends[k][0] == ends[k][1] && lengths[k] <= ntol {
+            alive[k] = false;
+        }
+    }
     for (k, &l) in lengths.iter().enumerate() {
         if alive[k] {
             for n in ends[k] {
@@ -646,7 +665,7 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
                 ang = -10.0; // only if nothing else
             }
             let key = (ang, ang2);
-            if super::env_flag!("CADRS_SPLIT_DEBUG") && out_at[n].len() > 1 {
+            if shown() && out_at[n].len() > 1 {
                 let at = arcs[k].uv_at(1.0);
                 eprintln!(
                     "split: at ({:.5}, {:.5}) from arc {k} (edge {}, in {:?}): arc {c} (edge {}) dep {:?} turns {ang:.4} ({ang2:.4})",
@@ -673,7 +692,7 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
         let mut ok = true;
         loop {
             let Some(nx) = next(cur) else {
-                if super::env_flag!("CADRS_SPLIT_DEBUG") {
+                if shown() {
                     eprintln!(
                         "split: a loop from arc {s} stops at arc {cur} (edge {}, end node {}): nothing to go on along",
                         arcs[cur].edge, ends[cur][1]
@@ -686,7 +705,7 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
                 break;
             }
             if used[nx] {
-                if super::env_flag!("CADRS_SPLIT_DEBUG") {
+                if shown() {
                     eprintln!(
                         "split: a loop from arc {s} runs into arc {nx} (edge {}), used already, after {:?}",
                         arcs[nx].edge, lp
@@ -788,7 +807,7 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
             faces[i].push(lp.iter().map(|&k| arcs[k].clone()).collect());
         }
     }
-    if super::env_flag!("CADRS_SPLIT_DEBUG") {
+    if shown() {
         for (i, f) in faces.iter().enumerate() {
             eprintln!(
                 "split face {i}: {:?}",

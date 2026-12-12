@@ -32,46 +32,49 @@ const MAGIC: &[u8; 8] = b"CADRSNB1";
 /// than [`TOL_MIN`], so exact bodies keep the first layout).
 const MAGIC2: &[u8; 8] = b"CADRSNB2";
 
-struct W(Vec<u8>);
+pub(super) struct W(pub(super) Vec<u8>);
 
 impl W {
-    fn u8(&mut self, x: u8) {
+    pub(super) fn u8(&mut self, x: u8) {
         self.0.push(x);
     }
-    fn u32(&mut self, x: usize) {
+    pub(super) fn u32(&mut self, x: usize) {
         self.0.extend_from_slice(&(x as u32).to_le_bytes());
     }
-    fn f(&mut self, x: f64) {
+    pub(super) fn f(&mut self, x: f64) {
         self.0.extend_from_slice(&x.to_le_bytes());
     }
-    fn p(&mut self, p: &P3) {
+    pub(super) fn fs(&mut self, x: &[f64]) {
+        x.iter().for_each(|&x| self.f(x));
+    }
+    pub(super) fn p(&mut self, p: &P3) {
         self.f(p.x);
         self.f(p.y);
         self.f(p.z);
     }
-    fn v(&mut self, v: &V3) {
+    pub(super) fn v(&mut self, v: &V3) {
         self.f(v.x);
         self.f(v.y);
         self.f(v.z);
     }
-    fn h(&mut self, h: &H) {
+    pub(super) fn h(&mut self, h: &H) {
         for k in 0..4 {
             self.f(h[k]);
         }
     }
-    fn frame(&mut self, f: &Frame) {
+    pub(super) fn frame(&mut self, f: &Frame) {
         self.p(&f.o);
         self.v(&f.x);
         self.v(&f.y);
         self.v(&f.z);
     }
-    fn knots(&mut self, k: &[f64]) {
+    pub(super) fn knots(&mut self, k: &[f64]) {
         self.u32(k.len());
         for x in k {
             self.f(*x);
         }
     }
-    fn curve(&mut self, c: &Curve) {
+    pub(super) fn curve(&mut self, c: &Curve) {
         match c {
             Curve::Line { o, d } => {
                 self.u8(0);
@@ -104,7 +107,7 @@ impl W {
             }
         }
     }
-    fn surface(&mut self, s: &Surface) {
+    pub(super) fn surface(&mut self, s: &Surface) {
         match s {
             Surface::Plane { f } => {
                 self.u8(0);
@@ -156,6 +159,8 @@ impl W {
                     }
                 }
             }
+            // (Kept as its B-spline: a file has the sheet without its body and motion.)
+            Surface::Swept(_) => self.surface(&s.as_spline(None)),
             Surface::RollingBall(b) => {
                 self.u8(8);
                 self.curve(b.spine());
@@ -252,15 +257,15 @@ pub fn write(b: &Body) -> Vec<u8> {
     w.0
 }
 
-struct Rd<'a> {
-    b: &'a [u8],
-    i: usize,
+pub(super) struct Rd<'a> {
+    pub(super) b: &'a [u8],
+    pub(super) i: usize,
 }
 
-type Res<T> = Result<T, String>;
+pub(super) type Res<T> = Result<T, String>;
 
 impl<'a> Rd<'a> {
-    fn take(&mut self, n: usize) -> Res<&'a [u8]> {
+    pub(super) fn take(&mut self, n: usize) -> Res<&'a [u8]> {
         let s = self
             .b
             .get(self.i..self.i + n)
@@ -268,40 +273,40 @@ impl<'a> Rd<'a> {
         self.i += n;
         Ok(s)
     }
-    fn u8(&mut self) -> Res<u8> {
+    pub(super) fn u8(&mut self) -> Res<u8> {
         Ok(self.take(1)?[0])
     }
-    fn bool(&mut self) -> Res<bool> {
+    pub(super) fn bool(&mut self) -> Res<bool> {
         Ok(self.u8()? != 0)
     }
-    fn u32(&mut self) -> Res<usize> {
+    pub(super) fn u32(&mut self) -> Res<usize> {
         let b = self.take(4)?;
         Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
     }
     /// A count, checked against the bytes left (each item at least `min` bytes).
-    fn count(&mut self, min: usize) -> Res<usize> {
+    pub(super) fn count(&mut self, min: usize) -> Res<usize> {
         let n = self.u32()?;
         if n.saturating_mul(min) > self.b.len() - self.i {
             return Err("a count runs past the end of the body data".into());
         }
         Ok(n)
     }
-    fn f(&mut self) -> Res<f64> {
+    pub(super) fn f(&mut self) -> Res<f64> {
         let b = self.take(8)?;
         Ok(f64::from_le_bytes([
             b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
         ]))
     }
-    fn p(&mut self) -> Res<P3> {
+    pub(super) fn p(&mut self) -> Res<P3> {
         Ok(P3::new(self.f()?, self.f()?, self.f()?))
     }
-    fn v(&mut self) -> Res<V3> {
+    pub(super) fn v(&mut self) -> Res<V3> {
         Ok(V3::new(self.f()?, self.f()?, self.f()?))
     }
-    fn h(&mut self) -> Res<H> {
+    pub(super) fn h(&mut self) -> Res<H> {
         Ok(H::new(self.f()?, self.f()?, self.f()?, self.f()?))
     }
-    fn frame(&mut self) -> Res<Frame> {
+    pub(super) fn frame(&mut self) -> Res<Frame> {
         Ok(Frame {
             o: self.p()?,
             x: self.v()?,
@@ -309,11 +314,11 @@ impl<'a> Rd<'a> {
             z: self.v()?,
         })
     }
-    fn knots(&mut self) -> Res<Vec<f64>> {
+    pub(super) fn knots(&mut self) -> Res<Vec<f64>> {
         let n = self.count(8)?;
         (0..n).map(|_| self.f()).collect()
     }
-    fn curve(&mut self) -> Res<Curve> {
+    pub(super) fn curve(&mut self) -> Res<Curve> {
         Ok(match self.u8()? {
             0 => Curve::Line {
                 o: self.p()?,
@@ -345,7 +350,7 @@ impl<'a> Rd<'a> {
             t => return Err(format!("unknown curve tag {t}")),
         })
     }
-    fn surface(&mut self) -> Res<Surface> {
+    pub(super) fn surface(&mut self) -> Res<Surface> {
         Ok(match self.u8()? {
             0 => Surface::Plane { f: self.frame()? },
             1 => Surface::Cylinder {

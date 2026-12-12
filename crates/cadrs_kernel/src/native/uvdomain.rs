@@ -2,10 +2,53 @@
 //! their box, with the point and box tests the face queries (silhouettes, hidden lines,
 //! distances) clip and prune by.
 
-use super::classify::{InFace, in_face};
+use super::classify::{InFace, PolyBoxes, in_face, in_face_boxed, poly_boxes};
 use super::math::*;
 use super::surface::Surface;
 use super::tol;
+
+/// What a [`FaceDomain`] works out of its polygons, kept for many points: their box, and
+/// each one's boxes ([`poly_boxes`]).
+pub struct KeptDomain {
+    ub: (f64, f64),
+    vb: (f64, f64),
+    whole: bool,
+    boxes: PolyBoxes,
+}
+
+impl KeptDomain {
+    pub fn new(surf: &Surface, polys: &[Vec<P2>]) -> Self {
+        let d = FaceDomain::new(surf, polys);
+        KeptDomain {
+            ub: d.ub,
+            vb: d.vb,
+            whole: d.whole,
+            boxes: poly_boxes(polys, surf),
+        }
+    }
+
+    /// [`FaceDomain::contains`] of the surface and polygons this was made of: the same
+    /// answer ([`in_face_boxed`]).
+    pub fn contains(
+        &self,
+        surf: &Surface,
+        polys: &[Vec<P2>],
+        u: f64,
+        v: f64,
+        strict: bool,
+    ) -> bool {
+        let domain = FaceDomain {
+            surf,
+            polys,
+            ub: self.ub,
+            vb: self.vb,
+            whole: self.whole,
+        };
+        domain.contains_by(u, v, strict, |uv| {
+            in_face_boxed(polys, &self.boxes, surf, uv, tol::point())
+        })
+    }
+}
 
 /// A face's trimmed domain: its uv polygons and their box.
 pub struct FaceDomain<'a> {
@@ -47,6 +90,13 @@ impl<'a> FaceDomain<'a> {
     /// `strict`). The boundary is a band of about 1e-3 mm (`in_face` at 1e-6, squared and
     /// scaled by the surface's metric).
     pub fn contains(&self, u: f64, v: f64, strict: bool) -> bool {
+        self.contains_by(u, v, strict, |uv| {
+            in_face(self.polys, self.surf, uv, tol::point())
+        })
+    }
+
+    /// [`Self::contains`], a point of the polygons' box told by `told`.
+    fn contains_by(&self, u: f64, v: f64, strict: bool, told: impl Fn(P2) -> InFace) -> bool {
         if self.is_empty() {
             return false;
         }
@@ -77,7 +127,7 @@ impl<'a> FaceDomain<'a> {
         };
         for u in shifts(u, self.ub, self.surf.u_periodic()) {
             for v in shifts(v, self.vb, self.surf.v_periodic()) {
-                match in_face(self.polys, self.surf, P2::new(u, v), tol::point()) {
+                match told(P2::new(u, v)) {
                     InFace::Inside => return true,
                     InFace::Boundary if !strict => return true,
                     _ => {}
