@@ -151,6 +151,11 @@ fn whole(name: &str) {
     let (r, told) = cadrs_kernel::native::sweep_solid::sweep_solid_exact(&mut k, b, &motion)
         .unwrap_or_else(|e| panic!("{name}: {e:?}"));
     let s = r.bodies[0];
+    eprintln!(
+        "{name}: {} faces, volume {:.9}",
+        k.faces(s).unwrap().len(),
+        k.mass_properties(s).unwrap().volume
+    );
     assert!(
         told.asked > 0 && told.not_one_more == 0 && told.torn == 0 && told.unlike == 0,
         "{name}: {told:?}"
