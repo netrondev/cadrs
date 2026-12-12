@@ -301,7 +301,7 @@ impl Env<'_> {
 
     /// Whether the edge's two faces meet at more than `angle` all along it (at five points
     /// of it).
-    fn bent_over(&self, edge: usize, angle: f64) -> bool {
+    pub(super) fn bent_over(&self, edge: usize, angle: f64) -> bool {
         let e = &self.b.edges[edge];
         let faces = &self.edge_faces[edge];
         if e.degenerate || faces.len() != 2 || faces[0] == faces[1] {
@@ -1987,6 +1987,16 @@ impl Env<'_> {
                 }
             })
         };
+        // The instant the face itself is in contact at the vertex an end is at. The curve along
+        // an edge its faces meet all but smoothly at is one of them's, and comes to the vertex
+        // when that one touches there, not this: two ends are one corner of the contact where
+        // they are of one root of this face's lead at the vertex, however far apart they are
+        // (`lean/Sweep/Contact.lean`, `root_unique`, `root_near`).
+        let own = |i: usize, k: usize, t: f64| -> Option<f64> {
+            let a = &arcs[i];
+            let s = a.pts[if k == 0 { 0 } else { a.pts.len() - 1 }].x;
+            self.instant_from(face, self.uv_on(face, a.edge, s), t)
+        };
         // The end another end is joined to.
         let partner = |i: usize, k: usize| -> Option<(usize, usize)> {
             match arcs[i].ends[k] {
@@ -1997,12 +2007,17 @@ impl Env<'_> {
                     .flat_map(|&j| [(j, 0), (j, 1)])
                     .filter(|&(j, e)| (j, e) != (i, k))
                     .filter_map(|(j, e)| match arcs[j].ends[e] {
-                        ArcEnd::Vertex(w, at) if w == v && (at - t).abs() <= 100.0 * tol::DIFF_STEP => {
-                            Some(((j, e), (at - t).abs()))
-                        }
+                        ArcEnd::Vertex(w, at) if w == v => Some(((j, e), at)),
                         _ => None,
                     })
-                    .min_by(|a, z| a.1.total_cmp(&z.1))
+                    .min_by(|a, z| (a.1 - t).abs().total_cmp(&(z.1 - t).abs()))
+                    .filter(|&((j, e), at)| {
+                        let one = |a: f64, z: f64| (a - z).abs() <= 100.0 * tol::DIFF_STEP;
+                        one(at, t)
+                            || own(i, k, t)
+                                .zip(own(j, e, at))
+                                .is_some_and(|(a, z)| one(a, z))
+                    })
                     .map(|x| x.0)
                     .or_else(|| linked(i, k)),
                 ArcEnd::Crossing(p) => mine

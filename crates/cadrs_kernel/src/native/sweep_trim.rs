@@ -1406,6 +1406,28 @@ impl Env<'_> {
                     c.pc.point(m).xy(),
                     c.pc.point(z).xy()
                 );
+                // (The body's own edge it is of, at its middle's instant.)
+                if let Some(t) = instant(fi, &P2::from(c.pc.point(m).xy().coords)) {
+                    let w = Self::seat(&self.motion.place(t.clamp(0.0, 1.0)), &e.curve.point(m));
+                    let near = (0..self.b.edges.len())
+                        .filter(|&k| !self.b.edges[k].degenerate)
+                        .map(|k| {
+                            let b = &self.b.edges[k];
+                            let at = b.curve.closest(&w, b.t[0], b.t[1]);
+                            ((b.curve.point(at) - w).norm(), k)
+                        })
+                        .min_by(|a, z| a.0.total_cmp(&z.0));
+                    if let Some((off, k)) = near {
+                        eprintln!(
+                            "        at {t:.6} {off:.1e} from the body's edge {k}, of its faces {:?}: hollow {}, sharp {}, bent over {:e} {}",
+                            &self.edge_faces[k],
+                            self.hollow(k),
+                            self.sharp(k),
+                            tol::TANGENT,
+                            self.bent_over(k, tol::TANGENT)
+                        );
+                    }
+                }
             }
             eprintln!("    cell {fi}'s sheet: {}", &kind[..kind.len().min(400)]);
             for j in 0..=N {
@@ -2660,7 +2682,15 @@ impl Env<'_> {
                                     // (Its last points, each a vertex tolerance on.)
                                     let mut by: Vec<(f64, f64, P2)> =
                                         vec![(0.0, gap(&qf, &qg), nalgebra::center(&qf, &qg))];
-                                    for l in run.iter().rev().take(4).chain([&before]) {
+                                    let start = (qf0, qg0, p0);
+                                    for l in [&before]
+                                        .into_iter()
+                                        .chain(run.iter().rev())
+                                        .chain([&start])
+                                    {
+                                        if by.len() > 4 {
+                                            break;
+                                        }
                                         let at = (l.2 - p).dot(&dir);
                                         if by.iter().all(|b| (b.0 - at).abs() > vtol) {
                                             by.push((
@@ -2985,37 +3015,59 @@ impl Env<'_> {
                     // sheet's crossing with itself ends where its two layers come
                     // together, a point each trace finds for itself.
                     let tip = |n: usize| fa == g && matches!(nodes[n].1, At::Free);
-                    let again = !closed
-                        && on_face[fa].iter().any(|&(t, slot)| {
-                            let tr = &traces[t];
-                            let alike = |a: usize, z: usize| a == z || (tip(a) && tip(z));
-                            let ends_alike = [(0, 1), (1, 0)].iter().any(|&(x, y)| {
-                                alike(tr.ends[0], ends[x])
-                                    && alike(tr.ends[1], ends[y])
-                                    && (tr.ends[0] == ends[x] || tr.ends[1] == ends[y])
-                            });
-                            tr.f[1 - slot] == g
-                                && tr.p.len() > 1
-                                && ends_alike
-                                && all.iter().all(|a| {
-                                    tr.p.windows(2).any(|w| {
-                                        let d = w[1] - w[0];
-                                        let at = ((a.2 - w[0]).dot(&d)
-                                            / d.norm_squared().max(tol::TINY))
-                                        .clamp(0.0, 1.0);
-                                        (w[0] + d * at - a.2).norm() <= d.norm() + vtol
+                    // (One that stopped short of its tip, its two sides apart there, gives way
+                    // to one that came to it.)
+                    let short_of_tip = |q: [&[P2]; 2], ends: [usize; 2]| {
+                        [(0, 0), (1, q[0].len() - 1)]
+                            .iter()
+                            .any(|&(x, k)| tip(ends[x]) && q[0][k] != q[1][k])
+                    };
+                    let again = (!closed)
+                        .then(|| {
+                            on_face[fa].iter().find(|&&(t, slot)| {
+                                let tr = &traces[t];
+                                let alike = |a: usize, z: usize| a == z || (tip(a) && tip(z));
+                                let ends_alike = [(0, 1), (1, 0)].iter().any(|&(x, y)| {
+                                    alike(tr.ends[0], ends[x])
+                                        && alike(tr.ends[1], ends[y])
+                                        && (tr.ends[0] == ends[x] || tr.ends[1] == ends[y])
+                                });
+                                tr.f[1 - slot] == g
+                                    && tr.p.len() > 1
+                                    && ends_alike
+                                    && all.iter().all(|a| {
+                                        tr.p.windows(2).any(|w| {
+                                            let d = w[1] - w[0];
+                                            let at = ((a.2 - w[0]).dot(&d)
+                                                / d.norm_squared().max(tol::TINY))
+                                            .clamp(0.0, 1.0);
+                                            (w[0] + d * at - a.2).norm() <= d.norm() + vtol
+                                        })
                                     })
-                                })
-                        });
+                            })
+                        })
+                        .flatten()
+                        .map(|on| on.0);
                     if shown == Some(fa) || shown == Some(g) {
                         eprintln!(
-                            "      trace {} of cells {fa} and {g}: {} points, ends {ends:?}, dead {dead}, again {again}",
+                            "      trace {} of cells {fa} and {g}: {} points, ends {ends:?}, dead {dead}, again {again:?}",
                             traces.len(),
                             all.len()
                         );
                     }
-                    if again {
+                    if let Some(t) = again {
                         *jobs_why.entry("traced already").or_default() += 1;
+                        let q = [0, 1]
+                            .map(|k| -> Vec<P2> { all.iter().map(|a| [a.0, a.1][k]).collect() });
+                        let was = &mut traces[t];
+                        if fa == g
+                            && !dead
+                            && short_of_tip([&was.q[0], &was.q[1]], was.ends)
+                            && !short_of_tip([&q[0], &q[1]], ends)
+                        {
+                            (was.q, was.ends) = (q, ends);
+                            was.p = all.iter().map(|a| a.2).collect();
+                        }
                         continue;
                     }
                     on_face[fa].push((traces.len(), 0));
