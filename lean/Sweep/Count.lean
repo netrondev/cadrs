@@ -100,6 +100,22 @@ theorem count_eq_of_clear {ι : Type*} [Fintype ι] [TopologicalSpace E] [Topolo
   simp only [Finset.mem_filter, Finset.mem_univ, true_and]
   exact (hsame i).symm
 
+/-- **Beside what is within.** A point the body holds strictly within itself at one instant
+has all the points about it in the sweep: each counts one at least, on every side of any
+sheet through the point. So a piece of a sheet that runs along the edge of a contact left
+out for being under the body at other instants is no boundary of the sweep there. -/
+theorem within_of_beside_within [TopologicalSpace E] {g : E → T → ℝ} {e : E} {t : T}
+    (hg : Continuous fun x => g x t) (h : g e t < 0) : ∀ᶠ x in nhds e, x ∈ swept g := by
+  have hopen : IsOpen {x | g x t < 0} := isOpen_lt hg continuous_const
+  filter_upwards [hopen.mem_nhds h] with x hx
+  exact ⟨t, le_of_lt hx⟩
+
+/-- Such a point is not on the sweep's boundary. -/
+theorem not_frontier_of_within [TopologicalSpace E] {g : E → T → ℝ} {e : E} {t : T}
+    (hg : Continuous fun x => g x t) (h : g e t < 0) : e ∉ frontier (swept g) := by
+  intro hf
+  exact hf.2 (mem_interior_iff_mem_nhds.mpr (within_of_beside_within hg h))
+
 /-- Through a span of time over which a point's distance out of the body curves one way,
 the body holds the point over one stretch at most. -/
 theorem ordConnected_holds {h : ℝ → ℝ} {W : Set ℝ} (hW : ConvexOn ℝ W h) :

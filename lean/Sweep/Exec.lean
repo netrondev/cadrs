@@ -8,3 +8,5 @@ public import Sweep.Exec.Spans
 public import Sweep.Exec.About
 public import Sweep.Exec.Boxes
 public import Sweep.Exec.Slide
+public import Sweep.Exec.Alone
+public import Sweep.Exec.Rides
