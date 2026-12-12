@@ -87,14 +87,37 @@ pub(super) fn onto(sf: &Surface, sg: &Surface, qf: &mut P2, qg: &mut P2, close: 
     None
 }
 
+/// The sine of the angle under which two sheets touch, and have no crossing to follow: where
+/// two sheets each off its contact by the fit have their crossing a twentieth of a step or
+/// more off the contacts' own. (The fit and the step are both a part of the body's size, so
+/// this is of every size.) Do not go by how near both a point is solved to instead: at a
+/// hundredth of this the search followed the sheets' errors, and the box never ended.
+pub(super) fn touching() -> f64 {
+    static SET: OnceLock<Option<f64>> = OnceLock::new();
+    SET.get_or_init(|| std::env::var("CADRS_SWEEP_TOUCH").ok()?.parse().ok())
+        .unwrap_or(20.0 * tol::REL_CONFUSION / super::contact::COVER_STEP)
+}
+
+/// The least of those sines a crossing is looked for at: where a point solved onto both
+/// sheets may be a fiftieth of a step along them from their crossing. Only about what did
+/// not close at [`touching`].
+pub(super) fn flattest() -> f64 {
+    0.5 * tol::REL_CONFUSION / super::contact::COVER_STEP
+}
+
 /// The crossing's direction at a point of it, none where the surfaces touch.
 pub(super) fn along(sf: &Surface, sg: &Surface, qf: &P2, qg: &P2) -> Option<V3> {
+    along_over(touching(), sf, sg, qf, qg)
+}
+
+/// [`along`], two sheets that meet at less than the sine `flat` taken to touch.
+pub(super) fn along_over(flat: f64, sf: &Surface, sg: &Surface, qf: &P2, qg: &P2) -> Option<V3> {
     let n = |s: &Surface, q: &P2| {
         let (_, su, sv) = s.d1(q.x, q.y);
         su.cross(&sv).try_normalize(tol::TINY)
     };
     let t = n(sf, qf)?.cross(&n(sg, qg)?);
-    (t.norm() > 0.002).then(|| t.normalize())
+    (t.norm() > flat).then(|| t.normalize())
 }
 
 /// Whether two points of one sheet's parameters are the same point of it, as near as a
@@ -361,6 +384,37 @@ impl Patch {
         })
     }
 
+    /// Whether a plane across this patch's sheet, through one of its sides, has every point
+    /// of this patch on one side of it and every point of `o` beyond it: the two then
+    /// share no point (`lean/Sweep/Prune.lean`, `disjoint_of_side`). What [`Patch::parts`]
+    /// cannot tell of two patches that lie side by side in one surface, as two of a sheet
+    /// sheared long and thin do with their boxes through one another (a thread's edge
+    /// swept nearly along itself: four hundred million such pairs halved to the fit).
+    fn aside(&self, o: &Patch) -> bool {
+        let Some(n) = self.normal() else {
+            return false;
+        };
+        const SIDES: [(usize, usize); 4] = [(0, 2), (2, 8), (8, 6), (6, 0)];
+        SIDES.iter().any(|&(from, to)| {
+            let Some(across) = (self.at[to] - self.at[from])
+                .cross(&n)
+                .try_normalize(tol::TINY)
+            else {
+                return false;
+            };
+            let off = |p: &P3| (p - self.at[from]).dot(&across);
+            let range = |x: &Patch| {
+                x.at.iter()
+                    .map(off)
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), d| {
+                        (lo.min(d), hi.max(d))
+                    })
+            };
+            let ((lo, hi), (olo, ohi)) = (range(self), range(o));
+            olo - o.stray > hi + self.stray || ohi + o.stray < lo - self.stray
+        })
+    }
+
     /// Whether every point of `o` lies beyond this patch's sheet, on one side of the plane
     /// through its middle.
     fn parts(&self, o: &Patch) -> bool {
@@ -531,9 +585,8 @@ enum Found {
 /// A patch of a cell: the cell, and the patch's place in the cell's tree.
 type Part = (usize, Arc<Node>);
 
-/// How deep the body holds a point within itself, and the sample of the motion it does so
-/// at.
-pub(super) type Held = (f64, Option<usize>);
+/// How deep the body holds a point within itself, and the instant it does so at.
+pub(super) type Held = (f64, Option<f64>);
 
 /// The sample of the motion at which the body holds a point within itself deeper than was
 /// asked, and the sample at which it holds it deepest of those looked at.
@@ -544,7 +597,7 @@ pub(super) type Asked = (Option<usize>, Option<usize>);
 pub(super) type DepthOf<'a> = dyn Fn(&P3, f64, Option<usize>, bool) -> Asked + Sync + 'a;
 
 /// How deep the body holds the crossing of two cells at a point ([`Cells::sunk`]).
-pub(super) type SunkOf<'a> = dyn Fn(usize, usize, &P2, &P2, &P3, Option<usize>) -> Held + Sync + 'a;
+pub(super) type SunkOf<'a> = dyn Fn(usize, usize, &P2, &P2, &P3, Option<f64>) -> Held + Sync + 'a;
 
 /// A patch's halves' boxes, each half's points as (the half's, the patch's), and its thetas.
 type Halves = (
@@ -555,6 +608,15 @@ type Halves = (
 
 /// The sample at which the body last held a patch of each cell, in one pair of cells' search.
 type Hints = RefCell<HashMap<usize, usize>>;
+
+/// The sample of the motion nearest an instant, and a sample's instant.
+fn sample_at(t: f64) -> usize {
+    (t * SAMPLES as f64).round() as usize
+}
+
+fn instant_of(k: usize) -> f64 {
+    k as f64 / SAMPLES as f64
+}
 
 /// What the search does with a pair of patches.
 enum Told {
@@ -574,13 +636,14 @@ struct Pair {
     a: Part,
     b: Option<Part>,
     told: OnceCell<Told>,
-    /// The sample of the motion at which the body held the last point asked of the pair or
-    /// of those it was halved from: the first asked of the next.
-    hint: Cell<Option<usize>>,
+    /// The instant at which the body held the last point asked of the pair or of those it was
+    /// halved from: the first asked of the next. (The instant, not the sample nearest it: a
+    /// body passes over a point beside its own sheets in far less than from one to the next.)
+    hint: Cell<Option<f64>>,
 }
 
 impl Pair {
-    fn of(a: Part, b: Option<Part>, hint: Option<usize>) -> Self {
+    fn of(a: Part, b: Option<Part>, hint: Option<f64>) -> Self {
         Pair {
             a,
             b,
@@ -661,6 +724,10 @@ pub(super) struct Cells<'a> {
     pub boxes: &'a [(P2, P2)],
     /// The cells looked at.
     pub live: &'a [bool],
+    /// Only pairs both of these cells, where given.
+    pub among: Option<&'a std::collections::HashSet<usize>>,
+    /// The sine of the angle under which two cells touch ([`touching`]).
+    pub flat: f64,
     /// How open a cell's contact is at a point of it: above zero where the body comes to
     /// the point and leaves, below where it has folded in, None where not told.
     pub theta: &'a (dyn Fn(usize, &P2) -> Option<f64> + Sync),
@@ -1042,16 +1109,15 @@ impl Cells<'_> {
         at.windows(2).any(|w| off(p, &w[0], &w[1]) <= reach)
     }
 
-    /// What two flat patches tell of their sheets' crossing, and the sample of the motion
-    /// at which the body holds the crossing's point, where it does. `first` is the sample
-    /// tried first.
+    /// What two flat patches tell of their sheets' crossing, and the instant at which the
+    /// body holds the crossing's point, where it does. `first` is the instant tried first.
     fn cross(
         &self,
         (ca, a): (usize, &Patch),
         (cb, b): (usize, &Patch),
-        first: Option<usize>,
+        first: Option<f64>,
         tally: &mut Tally,
-    ) -> (Found, Option<usize>) {
+    ) -> (Found, Option<f64>) {
         // (A patch that folds over is no stand-in for its sheet.)
         if a.faces.is_none() || b.faces.is_none() {
             tally.why[0] += 1;
@@ -1073,7 +1139,7 @@ impl Cells<'_> {
             (x.rim || !x.well_in(q) || x.span() < 64.0 * self.vtol) && self.on_rim(c, &p)
         };
         if (ca == cb && one(sa, &qa, &qb, &p, 4.0 * self.vtol))
-            || along(sa, sb, &qa, &qb).is_none()
+            || along_over(self.flat, sa, sb, &qa, &qb).is_none()
             || self.joined(ca, cb, &p)
             || on_rim(ca, a, &qa)
             || on_rim(cb, b, &qb)
@@ -1153,16 +1219,22 @@ impl Cells<'_> {
         let near = |c: usize| hints.borrow().get(&c).copied();
         // A patch asked whether the body holds it whole: by the samples that held the
         // pair's last answer and the cell's, and by a walk through the motion in the
-        // cells' first halvings and wherever the sheet folds (the body holds a fold:
-        // `lean/Sweep/Contact.lean`, `buried_of_folded`).
-        let ask = |c: usize, p: &Patch, fold: bool| -> bool {
-            let walk = fold || p.depth <= HALVINGS || p.faces.is_none();
-            let (held, deepest) = self.buried(p, [pair.hint.get(), near(c)], walk, tally);
+        // cells' first halvings alone. (An ask only clears pairs, so one left out loses no
+        // crossing: `lean/Sweep/Search.lean`, `search_complete`, holds for any `clear` that
+        // passes no more than it may. Below the first halvings a walk costs more than the
+        // pairs it clears: on a thread in its mesh 194,000 walks of 213,000 cleared 0.3% of
+        // the pairs.)
+        let ask = |c: usize, p: &Patch| -> bool {
+            let walk = p.depth <= HALVINGS;
+            let (held, deepest) =
+                self.buried(p, [pair.hint.get().map(sample_at), near(c)], walk, tally);
             if let Some(k) = held {
                 hints.borrow_mut().insert(c, k);
-                pair.hint.set(Some(k));
+                if pair.hint.get().map(sample_at) != Some(k) {
+                    pair.hint.set(Some(instant_of(k)));
+                }
             } else if pair.hint.get().is_none() {
-                pair.hint.set(deepest);
+                pair.hint.set(deepest.map(instant_of));
             }
             held.is_some()
         };
@@ -1174,7 +1246,7 @@ impl Cells<'_> {
                 Told::Apart
             } else if a.fine(self.fit) {
                 Told::Floor
-            } else if ask(ca, a, false) {
+            } else if ask(ca, a) {
                 tally.borrow_mut().buried += 1;
                 Told::Apart
             } else {
@@ -1187,11 +1259,11 @@ impl Cells<'_> {
         }
         tally.borrow_mut().pairs += 1;
         let (fa, fb) = (a.flat(self.fit), b.flat(self.fit));
-        let (mut place, mut held, mut fold) = (false, false, false);
+        let (mut place, mut held) = (false, false);
         if fa && fb {
             // (A plane between them first: it costs the least, and a pair one bound clears
             // is cleared whichever is asked first: `lean/Sweep/Prune.lean`, `clear_comm`.)
-            if a.parts(b) || b.parts(a) {
+            if a.parts(b) || b.parts(a) || a.aside(b) || b.aside(a) {
                 let mut t = tally.borrow_mut();
                 t.flat += 1;
                 t.parted += 1;
@@ -1220,13 +1292,12 @@ impl Cells<'_> {
                 tally.borrow_mut().beside += 1;
                 return Told::Apart;
             }
-            // (Side by side and not so told: the sheet folds between the two.)
-            fold = matches!(touching, Touch::Same | Touch::Along(..));
             let mut t = tally.borrow_mut();
             t.flat += 1;
             let (found, when) = self.cross((ca, a), (cb, b), pair.hint.get(), &mut t);
-            if let Some(k) = when {
+            if let Some(t) = when {
                 pair.hint.set(when);
+                let k = sample_at(t);
                 let mut hints = hints.borrow_mut();
                 hints.insert(ca, k);
                 hints.insert(cb, k);
@@ -1240,7 +1311,7 @@ impl Cells<'_> {
             // (A crossing's point the body holds tells of the patches about it.)
             held = when.is_some();
         }
-        if !held && (ask(ca, a, fold) || ask(cb, b, fold)) {
+        if !held && (ask(ca, a) || ask(cb, b)) {
             tally.borrow_mut().buried += 1;
             return Told::Apart;
         }
@@ -1379,6 +1450,15 @@ impl Cells<'_> {
             near.sort_unstable();
             near.retain(|&cb| cb > ca && trees[cb].is_some());
             pairs.extend(near.into_iter().map(|cb| (ca, Some(cb))));
+        }
+        if let Some(among) = self.among {
+            pairs.retain(|(a, b)| among.contains(a) && b.is_none_or(|b| among.contains(&b)));
+        }
+        // (`CADRS_SWEEP_AMONG=<cell>,…`: only the pairs with one of those cells, to look at
+        // a few crossings of a body of thousands.)
+        if let Ok(among) = std::env::var("CADRS_SWEEP_AMONG") {
+            let among: Vec<usize> = among.split(',').filter_map(|v| v.parse().ok()).collect();
+            pairs.retain(|(a, b)| among.contains(a) || b.is_some_and(|b| among.contains(&b)));
         }
         let part = |c: usize| trees[c].as_ref().map(|root| (c, root.clone()));
         let lately = Lately::default();

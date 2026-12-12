@@ -22,7 +22,15 @@ pub const SHAPES: [&str; 9] = [
 /// Shapes with more to them: a ball and a cone, rounds on a round body, holes, a window
 /// through a wall, a body of two, a free-form side.
 pub const HARDER: [&str; 9] = [
-    "ball", "ball_tilted", "cone", "capsule", "drilled", "cabin", "chimney", "bracket", "hull",
+    "ball",
+    "ball_tilted",
+    "cone",
+    "capsule",
+    "drilled",
+    "cabin",
+    "chimney",
+    "bracket",
+    "hull",
 ];
 
 fn one(made: Result<OpResult>) -> BodyId {

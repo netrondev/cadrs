@@ -35,9 +35,8 @@ pub(in super::super) struct Found {
 }
 
 /// A face's cuts at the motion's slices, by the face and the instants of its corners.
-type Slices = std::sync::Mutex<
-    std::collections::HashMap<(usize, Vec<u64>), (Vec<Found>, [usize; 2])>,
->;
+type Slices =
+    std::sync::Mutex<std::collections::HashMap<(usize, Vec<u64>), (Vec<Found>, [usize; 2])>>;
 
 /// The cuts an envelope has found: where the boundaries of the faces cut smaller turn
 /// back (with those faces), and each face's at the motion's slices.
@@ -257,7 +256,10 @@ impl Env<'_> {
                 // apart, by the measure the faces' cycles join such ends by: cut at both,
                 // the boat's face 1444 had a sliver a millionth of the motion thick.)
                 corners.dedup_by(|a, z| (*a - *z).abs() <= 100.0 * tol::DIFF_STEP);
-                let key = (face, corners.iter().map(|t| t.to_bits()).collect::<Vec<u64>>());
+                let key = (
+                    face,
+                    corners.iter().map(|t| t.to_bits()).collect::<Vec<u64>>(),
+                );
                 let kept = |slices: &Slices| slices.lock().ok()?.get(&key).cloned();
                 if again && let Some(made) = kept(&self.cuts_made.slices) {
                     return made;

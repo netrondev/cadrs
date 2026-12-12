@@ -15,7 +15,7 @@ use super::*;
 pub(super) mod cut;
 
 #[path = "sweep_tilt.rs"]
-mod tilt;
+pub(super) mod tilt;
 
 /// What a piece of a region's boundary in an edge's (s, t) lies on.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -198,7 +198,68 @@ impl Env<'_> {
     /// along the edge, and at a vertex shared with a sharper edge a face's boundary no
     /// longer closes (the roof at [`tol::TANGENT`]: 683 mm² of holes).
     pub(super) fn sharp(&self, edge: usize) -> bool {
-        self.bent_over(edge, tol::ANGULAR_POINT)
+        self.bent_over(edge, tol::ANGULAR_POINT) && !self.shut(edge)
+    }
+
+    /// Whether the body is hollow along the edge by so little that the fold of the sweep about
+    /// it is nowhere deeper than the slack. The edge's own sweep is then the fold's middle
+    /// layer, back over both faces' contacts, and the three are one sheet as near as the body
+    /// is told: the edge is taken as smooth, the two contacts with one curve between them
+    /// (`lean/Sweep/Fold.lean`, `closed_merge`, `hausdorffDist_fold_le`).
+    pub(super) fn shut(&self, edge: usize) -> bool {
+        // (Not in parallel: asked first within a parallel loop, this thread would take up
+        // another of that loop's tasks while it waits, which asks this and waits on itself.)
+        self.shut_made.get_or_init(|| {
+            (0..self.b.edges.len())
+                .map(|e| {
+                    self.bent_over(e, tol::ANGULAR_POINT)
+                        && !self.bent_over(e, tol::TANGENT)
+                        && self.hollow(e)
+                        && self.fold_depth(e) <= self.slack
+                })
+                .collect()
+        })[edge]
+    }
+
+    /// How deep the sweep folds about a hollow edge, at most. At the edge's point at s a
+    /// face's height over it goes from the instant that face touches it as half its lead's
+    /// slope by the square of the time; the edge's sweep is between the two faces' instants,
+    /// so no deeper under either than that time's (`lean/Sweep/Fold.lean`, `height_le`).
+    fn fold_depth(&self, edge: usize) -> f64 {
+        const ALONG: usize = 17;
+        const TIMES: usize = 256;
+        let e = &self.b.edges[edge];
+        let mut most = 0.0f64;
+        for i in 0..ALONG {
+            let s = e.t[0] + (e.t[1] - e.t[0]) * i as f64 / (ALONG - 1) as f64;
+            let feet = [0, 1].map(|k| self.edge_foot(edge, k, s));
+            let lead = |k: usize, t: f64| feet[k].1.dot(&self.speed(t, &feet[k].0));
+            let slope = |k: usize, t: f64| {
+                let (a, z) = ((t - tol::DIFF_STEP).max(0.0), (t + tol::DIFF_STEP).min(1.0));
+                (lead(k, z) - lead(k, a)) / (z - a)
+            };
+            let mut before = [lead(0, 0.0), lead(1, 0.0)];
+            for j in 1..=TIMES {
+                let (a, z) = ((j - 1) as f64 / TIMES as f64, j as f64 / TIMES as f64);
+                let now = [lead(0, z), lead(1, z)];
+                for k in 0..2 {
+                    if (before[k] > 0.0) == (now[k] > 0.0) {
+                        continue;
+                    }
+                    let t = crate::native::math::bracket_root(
+                        |t| Some(lead(k, t)),
+                        (a, before[k]),
+                        (z, now[k]),
+                    );
+                    // The other face's, by its lead there over its slope; and the steeper.
+                    let steep = slope(0, t).abs().min(slope(1, t).abs()).max(tol::TINY);
+                    let apart = lead(1 - k, t).abs() / steep;
+                    most = most.max(0.5 * slope(0, t).abs().max(slope(1, t).abs()) * apart * apart);
+                }
+                before = now;
+            }
+        }
+        most
     }
 
     /// Whether the edge's two faces meet at more than `angle` all along it (at five points
@@ -219,6 +280,18 @@ impl Env<'_> {
             };
             n(faces[0]).cross(&n(faces[1])).norm() > angle
         })
+    }
+
+    /// Whether a point of a smooth edge is on the contact at t of the edge's other face than
+    /// `face`.
+    fn others_contact(&self, edge: usize, face: usize, at: &P3, t: f64) -> bool {
+        !self.sharp(edge)
+            && self.edge_faces[edge].iter().any(|&other| {
+                let (u, v) = self.b.faces[other].surf.project(at, None);
+                other != face
+                    && self.lead(other, P2::new(u, v), t).abs()
+                        <= tol::ANGULAR_POINT * self.speed(t, at).norm()
+            })
     }
 
     /// Whether the body is hollow all along the edge (its faces meet about more than half a
@@ -794,10 +867,54 @@ impl Env<'_> {
             // of the boat's came down off its edge's end.)
             let apart = |a: &P2, z: &P2| ((a.x - z.x) / span.x).hypot((a.y - z.y) / span.y);
             if apart(&m, &middle) <= apart(p, q) {
-                m
-            } else {
-                middle
+                return m;
             }
+            // Then the nearest point of the curve straight across from the middle, by the
+            // lead's sign: where the curve turns back between the two it stands farther off
+            // than they are apart. (The plain middle only where it has none within two of
+            // the grid's cells: one kept at a tip was half a micron off its contact, and no
+            // sheet had the cell's boundary.)
+            // (Two that are one point, as near as the lead's slope is read by, have nothing
+            // between them, and no way across.)
+            if apart(p, q) <= tol::DIFF_STEP {
+                return middle;
+            }
+            let chord = V2::new((q.x - p.x) / span.x, q.y - p.y);
+            let Some(way) = V2::new(-chord.y, chord.x).try_normalize(0.0) else {
+                return middle;
+            };
+            let place = |d: f64| P2::new(middle.x + d * way.x * span.x, middle.y + d * way.y);
+            let held = |q: &P2| {
+                (e.t[0].min(e.t[1])..=e.t[0].max(e.t[1])).contains(&q.x)
+                    && (0.0..=1.0).contains(&q.y)
+            };
+            let here = g(&middle);
+            let mut reach = [(0.0, here); 2];
+            let least = apart(p, q) / 64.0;
+            let most = 2.0 / GRID.0.min(GRID.1) as f64;
+            for k in 0.. {
+                let far = least * 2f64.powi(k);
+                if far > most {
+                    break;
+                }
+                for (side, near) in [1.0, -1.0].into_iter().zip(&mut reach) {
+                    let d = side * far;
+                    if !held(&place(d)) {
+                        continue;
+                    }
+                    let there = g(&place(d));
+                    if (there > 0.0) != (here > 0.0) {
+                        let root = crate::native::math::bracket_root(
+                            |d| Some(g(&place(d))),
+                            *near,
+                            (d, there),
+                        );
+                        return place(root);
+                    }
+                    *near = (d, there);
+                }
+            }
+            middle
         };
         let at = |q: &P2| self.world(&e.curve.point(q.x), q.y);
         refined(pts, &mid, &at, 0.25 * tol::REL_CONFUSION * self.size)
@@ -1532,13 +1649,16 @@ impl Env<'_> {
         // had both poles on its contact then, and no way on from either.)
         let (_, su, _) = surf.d1(from.x, from.y);
         let (_, mid_u, _) = surf.d1(from.x, 0.5 * (lo.y + hi.y));
-        if matches!(how, Way::Into)
-            && su.norm() <= tol::REL_CONFUSION * mid_u.norm().max(tol::TINY)
+        if matches!(how, Way::Into) && su.norm() <= tol::REL_CONFUSION * mid_u.norm().max(tol::TINY)
         {
             // (The lead a step off the pole into the face, not its slope across the pole:
             // the face's normal turns over past a pole, the lead is the same on both
             // sides, and the difference across is nothing but rounding.)
-            let inward = if from.y - lo.y < hi.y - from.y { 1.0 } else { -1.0 };
+            let inward = if from.y - lo.y < hi.y - from.y {
+                1.0
+            } else {
+                -1.0
+            };
             let off = |u: f64| g(&P2::new(u, from.y + inward * tol::DIFF_STEP * span.y));
             const TRIED: usize = 64;
             let at = |k: usize| lo.x + (hi.x - lo.x) * k as f64 / TRIED as f64;
@@ -1780,7 +1900,9 @@ impl Env<'_> {
                         uvs[uvs.len() - 1],
                         to.map(|c| c.1),
                         ends.iter()
-                            .filter(|e| e.2 == end && (e.0, e.1) != (i, k) && arcs[e.0].faces.contains(&face))
+                            .filter(|e| e.2 == end
+                                && (e.0, e.1) != (i, k)
+                                && arcs[e.0].faces.contains(&face))
                             .map(|e| (e.0, e.1, arcs[e.0].edge, e.3, e.4))
                             .collect::<Vec<_>>()
                     );
@@ -2154,7 +2276,7 @@ struct Chord {
 /// A cell's outline in its sheet's parameters as a raster over the sheet's box: where a fit
 /// must have the sheet (within the outline), may (within a margin about it), takes it
 /// unheld (a wider ring) and is not asked.
-struct Outline {
+pub(super) struct Outline {
     lo: P2,
     span: V2,
     cells: Vec<Ask>,
@@ -2172,7 +2294,7 @@ impl Outline {
 
     /// None of an outline that laps over itself: the sheet is no graph over its parameters
     /// there.
-    fn of(ring: &[P2], lo: P2, hi: P2) -> Option<Self> {
+    pub(super) fn of(ring: &[P2], lo: P2, hi: P2) -> Option<Self> {
         let n = Self::SIDE;
         let span = hi - lo;
         let to = |q: &P2| {
@@ -2254,7 +2376,10 @@ impl Outline {
         for (m, asked) in [(wide, Ask::Soft), (Self::MARGIN, Ask::May)] {
             for j in 0..side {
                 let row = (j * side) as usize;
-                let (from, to) = (&own[row..row + side as usize], &mut along[row..row + side as usize]);
+                let (from, to) = (
+                    &own[row..row + side as usize],
+                    &mut along[row..row + side as usize],
+                );
                 spread(&|i| from[i as usize], m, to);
             }
             for i in 0..n as isize {
@@ -2282,7 +2407,7 @@ impl Outline {
         }
     }
 
-    fn ask(&self, u: f64, v: f64) -> Ask {
+    pub(super) fn ask(&self, u: f64, v: f64) -> Ask {
         let n = Self::SIDE;
         let cell = |x: f64| ((x * n as f64).floor().max(0.0) as usize).min(n - 1);
         self.cells[cell((v - self.lo.y) / self.span.y) * n + cell((u - self.lo.x) / self.span.x)]
@@ -2413,11 +2538,16 @@ impl Env<'_> {
         span: V2,
         uv: P2,
     ) -> Option<f64> {
-        let near = |q: &P2| ((q.x - uv.x) / span.x).hypot((q.y - uv.y) / span.y);
-        let t = seeds
-            .iter()
-            .min_by(|a, z| near(&a.0).total_cmp(&near(&z.0)))
-            .map_or(0.5, |s| s.1);
+        // (The squares, each seed's once: this is asked millions of times over hundreds.)
+        let over = V2::new(1.0 / span.x, 1.0 / span.y);
+        let mut least = (f64::INFINITY, 0.5);
+        for (q, t) in seeds {
+            let d = (q - uv).component_mul(&over).norm_squared();
+            if d < least.0 {
+                least = (d, *t);
+            }
+        }
+        let t = least.1;
         self.instant_from(face, uv, t)
     }
 
@@ -3445,6 +3575,8 @@ impl Env<'_> {
         // as the facing asks (else anticlockwise in the surface's parameters).
         let mut cells: Vec<(Surface, bool, Vec<Vec<Use>>, bool)> = Vec::new();
         let mut owns: Vec<Own> = Vec::new();
+        // The faces with a contact whose boundary is the next face's, not its own.
+        let apart: std::sync::Mutex<std::collections::HashSet<usize>> = Default::default();
         let mut names: Vec<String> = Vec::new();
         let mut plans: Vec<Plan> = Vec::new();
         let mut refused: Vec<String> = Vec::new();
@@ -3531,7 +3663,12 @@ impl Env<'_> {
         let mut cuts_made = 0;
         // (Each face's boundaries are made on their own, all at once; the curves the cells
         // share are numbered after, face by face, in the order they were before.)
-        type Bounds = (usize, Vec<Vec<(Shared, FaceRun)>>, Vec<Option<usize>>, Vec<bool>);
+        type Bounds = (
+            usize,
+            Vec<Vec<(Shared, FaceRun)>>,
+            Vec<Option<usize>>,
+            Vec<bool>,
+        );
         let bounds: Vec<Bounds> = {
             use rayon::prelude::*;
             (0..self.b.faces.len())
@@ -3723,6 +3860,8 @@ impl Env<'_> {
         let kept_steps: std::sync::OnceLock<Rc<[crate::RigidStep]>> = Default::default();
         let shared = |steps: &[crate::RigidStep]| kept_steps.get_or_init(|| steps.into()).clone();
         let mut left_out = 0;
+        // Cells of no extent: no sheet, and not for being within the sweep.
+        let empty = std::sync::atomic::AtomicUsize::new(0);
         // Each cell's sheet, all at once: the fitting is most of the work.
         // (None: a sheet left out, being within the sweep wherever it is.)
         let fitted: Vec<Result<Option<(Surface, bool, Vec<Vec<Use>>, Own, String)>, String>> = {
@@ -3753,6 +3892,7 @@ impl Env<'_> {
                         // (A cell of no extent, where the edge's region comes to a point of
                         // its (s, t), is no sheet.)
                         if hi.x <= lo.x || hi.y <= lo.y {
+                            empty.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             return Ok(None);
                         }
                         let pad = (hi - lo) * 0.01;
@@ -4181,17 +4321,46 @@ impl Env<'_> {
                             // (By the sheet's nearest point where its point at the
                             // boundary's own parameters is off: a boundary point a little
                             // along its face from the contact is as far along the sheet.)
+                            let edges: Vec<Option<usize>> = run
+                                .iter()
+                                .flat_map(|r| r.2.iter().map(|_| r.3.as_ref().map(|e| e.0)))
+                                .collect();
+                            let parted = std::cell::Cell::new(false);
                             let stray = rim
                                 .iter()
-                                .map(|(uv, q)| {
-                                    let x = self.b.faces[face].surf.eval(q.0.x, q.0.y);
-                                    let x = self.world(&x, q.1);
-                                    let off = (surf.eval(uv.x, uv.y) - x).norm();
+                                .enumerate()
+                                .map(|(i, (uv, q))| {
+                                    let own = &self.b.faces[face].surf;
+                                    let to = |x: P3| {
+                                        let off = (surf.eval(uv.x, uv.y) - x).norm();
+                                        if off <= 16.0 * fit {
+                                            return off;
+                                        }
+                                        let (u, v) = surf.project(&x, Some((uv.x, uv.y)));
+                                        off.min((surf.eval(u, v) - x).norm())
+                                    };
+                                    let at = own.eval(q.0.x, q.0.y);
+                                    let x = self.world(&at, q.1);
+                                    let off = to(x);
                                     if off <= 16.0 * fit {
                                         return off;
                                     }
-                                    let (u, v) = surf.project(&x, Some((uv.x, uv.y)));
-                                    off.min((surf.eval(u, v) - x).norm())
+                                    // (Along a smooth edge one curve stands for both faces'
+                                    // contacts. Where it is the other face's, a hair of an
+                                    // angle from this one's, the sheet is held to its own,
+                                    // and the edge's tolerance says how far that is.)
+                                    let edge = edges.get(i).copied().flatten();
+                                    if edges.len() != rim.len()
+                                        || !edge.is_some_and(|e| self.others_contact(e, face, &at, q.1))
+                                    {
+                                        return off;
+                                    }
+                                    let on = self.onto_contact(face, q.1, q.0);
+                                    let held = to(self.world(&own.eval(on.x, on.y), q.1));
+                                    if held < off {
+                                        parted.set(true);
+                                    }
+                                    held.min(off)
                                 })
                                 .fold(0.0, f64::max);
                             if stray > 16.0 * fit {
@@ -4202,6 +4371,9 @@ impl Env<'_> {
                                     );
                                 }
                                 continue;
+                            }
+                            if parted.get() {
+                                apart.lock().unwrap().insert(face);
                             }
                             // A contact the instants beside it cover, at every point of
                             // its boundary and at the nodes of a grid within it, is within
@@ -4320,9 +4492,45 @@ impl Env<'_> {
                                 }
                                 false
                             };
+                            // Covered by more than the sheets' fit and the mesh can be off, at some
+                            // node, and turning by more than two sheets that touch: the cells about a
+                            // contact left out close over it along a crossing of theirs, which meets at
+                            // no more than the contact turns by, and where the fold there is shallower
+                            // or flatter than that no crossing is found. Such a contact stays, and the
+                            // cells about it stay joined through it. (A contact left out only saves
+                            // work: `lean/Sweep/Trim.lean`, `bare_all_or_none`, drops one kept.)
+                            let turns = |nodes: &[(P2, f64)]| {
+                                let mut normals = nodes
+                                    .iter()
+                                    .filter_map(|(q, _)| surf.normal(q.x, q.y).try_normalize(tol::TINY));
+                                normals.next().is_some_and(|first| {
+                                    normals.any(|n| n.cross(&first).norm() > super::cross::touching())
+                                })
+                            };
+                            let deep = self.slack + 2.0 * tol::REL_CONFUSION * self.size;
+                            let resolved = |nodes: &[(P2, f64)]| {
+                                nodes.iter().rev().any(|&(q, _)| {
+                                    let w = match over {
+                                        Over::U(_) => Some(surf.eval(q.x, q.y)),
+                                        _ => node(q).map(|(uv, t)| {
+                                            self.world(&self.b.faces[face].surf.eval(uv.x, uv.y), t)
+                                        }),
+                                    };
+                                    w.is_some_and(|w| self.held_deeper(&w, deep, None, true).0.is_some())
+                                })
+                            };
                             let covered = inner.is_some_and(|mut nodes| {
                                 nodes.sort_by(|a, z| z.1.total_cmp(&a.1));
-                                !nodes.iter().take(8).any(|&(q, x)| uphill(q, x))
+                                if nodes.iter().take(8).any(|&(q, x)| uphill(q, x)) {
+                                    return false;
+                                }
+                                let resolved = turns(&nodes) && resolved(&nodes);
+                                if !resolved && crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                                    eprintln!(
+                                        "    face {face}'s contact over {over:?} {lo:?}..{hi:?} kept: within the sweep by less than {deep:.2e}"
+                                    );
+                                }
+                                resolved
                             });
                             if covered && seeds.iter().all(|&(uv, t)| under(uv, t)) {
                                 if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
@@ -4480,6 +4688,19 @@ impl Env<'_> {
                         .cross(&n(self.edge_faces[e][1]))
                         .norm()
                 };
+                eprintln!(
+                    "  contact set: the edges hollow by less than {:.0e} (each with how deep the sweep folds about it, and whether that is within the slack {:.2e}) {:?}",
+                    tol::TANGENT,
+                    self.slack,
+                    (0..self.b.edges.len())
+                        .filter(|&e| {
+                            self.bent_over(e, tol::ANGULAR_POINT)
+                                && !self.bent_over(e, tol::TANGENT)
+                                && self.hollow(e)
+                        })
+                        .map(|e| (e, format!("{:.2e}", self.fold_depth(e)), self.shut(e)))
+                        .collect::<Vec<_>>()
+                );
                 eprintln!(
                     "  contact set: the hollow edges (with their faces and angle) {:?}",
                     sharp
@@ -4728,6 +4949,18 @@ impl Env<'_> {
                     names.push(format!("face {face} at {t}"));
                 }
             }
+        }
+        let unburied = [
+            refused.len(),
+            empty.load(std::sync::atomic::Ordering::Relaxed),
+            holed.1,
+        ];
+        self.unburied
+            .store(unburied.iter().sum(), std::sync::atomic::Ordering::Relaxed);
+        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+            eprintln!(
+                "  contact set: cells missing but not for being within the sweep {unburied:?} (refused, of no extent, holes shut)"
+            );
         }
         if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
             eprintln!(
@@ -5020,6 +5253,37 @@ impl Env<'_> {
                 );
             }
             out.faces.push(Face { surf, sense, loops });
+        }
+        // An edge between two contacts a little apart has that for its tolerance.
+        let apart = apart.into_inner().unwrap();
+        for (f, own) in out.faces.iter().zip(&owns) {
+            let face = match own {
+                Own::Face(face) | Own::Solved { face, .. } | Own::Chord { face, .. } => face,
+                Own::Tilt(tilt) => &tilt.face,
+                Own::Edge(_) | Own::At(..) => continue,
+            };
+            if !apart.contains(face) {
+                continue;
+            }
+            for c in f.loops.iter().flatten() {
+                let e = &mut out.edges[c.edge];
+                if e.degenerate {
+                    continue;
+                }
+                let gap = params[c.edge]
+                    .iter()
+                    .map(|&t| {
+                        let uv = c.pc.point(t);
+                        (f.surf.eval(uv.x, uv.y) - e.point(t)).norm()
+                    })
+                    .fold(super::super::topo::pcurve_gap(e, &c.pc, &f.surf), f64::max);
+                if gap > e.tol && told {
+                    eprintln!(
+                        "  contact set: an edge of face {face}'s contact is {gap:.2e} off it, its tolerance now"
+                    );
+                }
+                e.tol = e.tol.max(gap);
+            }
         }
         Ok(Contact::Made(out, owns))
     }

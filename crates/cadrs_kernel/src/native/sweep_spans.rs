@@ -71,6 +71,11 @@ const STEPS: usize = 1 << 17;
 /// times the offset, is told from it.
 const OWN: f64 = 0.25 * tol::TANGENT;
 
+/// (`CADRS_SWEEP_DEBUG`: the walks made, the distances they asked, the walks that told no
+/// count and the distances those asked.)
+pub(crate) static WALKS: [std::sync::atomic::AtomicUsize; 4] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 4];
+
 impl Env<'_> {
     /// How many separate spans of the motion's time the body holds w through, and where a
     /// sheet of the sweep passes within `reach` of w.
@@ -79,6 +84,23 @@ impl Env<'_> {
     /// the body's boundary, so no span is passed over; a dip into the body no deeper than half
     /// [`Env`]'s slack is none. The walk is [`proved::spans`], which `lean/Sweep` proves.
     pub(crate) fn spans(&self, w: &P3, reach: f64) -> Spans {
+        self.spans_until(w, reach, STEPS, &|_| false)
+    }
+
+    /// [`Env::spans`], the walk left once `enough` says so of the turns found so far: the
+    /// turns are then those up to there, and the count is not one to be used. For an ask
+    /// whose answer the turns so far have settled ([`Env::count_alone`]: a turn that is not
+    /// the sheet's own, or a second one, and no later turn takes that back:
+    /// `lean/Sweep/Exec/Alone.lean`, `walkAlone_eq`). The walk is `steps` long at
+    /// most: a count a short one tells is the count a longer one tells
+    /// (`lean/Sweep/Exec/Rides.lean`, `spans_longer`).
+    pub(crate) fn spans_until(
+        &self,
+        w: &P3,
+        reach: f64,
+        steps: usize,
+        enough: &dyn Fn(&[Turn]) -> bool,
+    ) -> Spans {
         let n = self.places.len() - 1;
         let dt = 1.0 / n as f64;
         // How far w moves through the body's frame over each sample of the motion, at most:
@@ -125,7 +147,11 @@ impl Env<'_> {
         let mut way = 0.0;
         let (mut best, mut before) = ((0.0, 0.0), 0.0);
         let mut last: Option<(f64, f64)> = None;
+        let left = std::cell::Cell::new(false);
         let mut seen = |next: f64, gn: f64| {
+            if left.get() {
+                return;
+            }
             let Some((t, _)) = last.replace((next, gn)) else {
                 (best, before) = ((next, gn), next);
                 return;
@@ -139,6 +165,7 @@ impl Env<'_> {
                             far: best.1,
                             least: true,
                         });
+                        left.set(enough(&turns));
                     }
                     (before, best) = (t, (next, gn));
                 }
@@ -157,15 +184,36 @@ impl Env<'_> {
                             far,
                             least: way < 0.0,
                         });
+                        left.set(enough(&turns));
                     }
                 }
                 way = -way;
                 (before, best) = (t, (next, gn));
             }
         };
-        let g = |t: f64| self.outside(t, w);
+        let asked = std::cell::Cell::new(0usize);
+        // (Once left, the point is told to be far off: the walk then steps to its end.)
+        let g = |t: f64| {
+            if left.get() {
+                return f64::INFINITY;
+            }
+            asked.set(asked.get() + 1);
+            self.outside(t, w)
+        };
         let dip = 0.5 * self.slack;
-        let count = proved::spans(&next, &still, RIDES, dip, &g, (0.0, 1.0), STEPS, &mut seen);
+        let count = proved::spans(&next, &still, RIDES, dip, &g, (0.0, 1.0), steps, &mut seen);
+        {
+            use std::sync::atomic::Ordering::Relaxed;
+            WALKS[0].fetch_add(1, Relaxed);
+            WALKS[1].fetch_add(asked.get(), Relaxed);
+            if count.is_none() {
+                WALKS[2].fetch_add(1, Relaxed);
+                WALKS[3].fetch_add(asked.get(), Relaxed);
+            }
+        }
+        if left.get() {
+            return Spans { count: None, turns };
+        }
         if let (Some(_), Some((_, g))) = (count, last) {
             // (As far from the body all the way: it slides along the point.)
             let end = if way < 0.0 {
@@ -226,8 +274,16 @@ impl Env<'_> {
     /// the body there at the sheet's instant, or the way into it, with the sheet's own turn:
     /// None unless that sheet is the only one within the offset of w (`own` says its turn
     /// is its own), so that no other lies between and the count is that of the sheet's side.
-    fn count_alone(&self, w: &P3, off: f64, own: impl Fn(&Turn) -> bool) -> Option<(usize, Turn)> {
-        let s = self.spans(w, off * (1.0 + OWN));
+    fn count_alone(
+        &self,
+        w: &P3,
+        off: f64,
+        steps: usize,
+        own: impl Fn(&Turn) -> bool,
+    ) -> Option<(usize, Turn)> {
+        let s = self.spans_until(w, off * (1.0 + OWN), steps, &|turns| {
+            turns.len() > 1 || turns.last().is_some_and(|turn| !own(turn))
+        });
         match (s.count, &s.turns[..]) {
             (Some(count), &[turn]) if own(&turn) => Some((count, turn)),
             _ => None,
@@ -238,7 +294,19 @@ impl Env<'_> {
     /// way out of the body at its instant is `out` ([`Env::count_alone`]); `own` is how far
     /// out of the body p itself is at that instant (the sheet's fit).
     pub(crate) fn count_beside(&self, p: &P3, out: &V3, off: f64, own: f64) -> Option<Witness> {
-        self.count_alone(&(p + out * off), off, |turn| {
+        self.count_beside_in(p, out, off, own, STEPS)
+    }
+
+    /// [`Env::count_beside`], the walk `steps` long at most.
+    fn count_beside_in(
+        &self,
+        p: &P3,
+        out: &V3,
+        off: f64,
+        own: f64,
+        steps: usize,
+    ) -> Option<Witness> {
+        self.count_alone(&(p + out * off), off, steps, |turn| {
             turn.far >= off * (1.0 - OWN) + own
         })
         .map(|(count, turn)| Witness {
@@ -253,12 +321,35 @@ impl Env<'_> {
     /// sheet is alone ([`Env::count_beside`]). None where no offset stands: another sheet
     /// runs along this one nearer than the least.
     pub(crate) fn witness(&self, p: &P3, out: &V3, widest: f64, own: f64) -> Option<Witness> {
+        self.witness_in(p, out, widest, own, STEPS)
+    }
+
+    /// How long the walks of a witness may be, round by round, up to the longest: a point
+    /// along which the body slides is followed by steps no longer than its distance from it,
+    /// a hundred thousand of them, where the piece's next point, or a piece beside it, tells
+    /// as well by a thousand. What a short walk tells at a point a longer one tells there
+    /// too (`spans_longer`); a piece may be witnessed at another of its points, and a count
+    /// is true at each. Each round is four times the one before, so all of them together are
+    /// no more than a third longer than the last.
+    pub(crate) fn lengths() -> impl Iterator<Item = usize> {
+        (0..=4).rev().map(|k| STEPS >> (2 * k))
+    }
+
+    /// [`Env::witness`], each walk `steps` long at most.
+    pub(crate) fn witness_in(
+        &self,
+        p: &P3,
+        out: &V3,
+        widest: f64,
+        own: f64,
+        steps: usize,
+    ) -> Option<Witness> {
         let mut off = widest.min(self.witness_most());
         for _ in 0..12 {
             if off < self.witness_least() {
                 break;
             }
-            if let Some(told) = self.count_beside(p, out, off, own) {
+            if let Some(told) = self.count_beside_in(p, out, off, own, steps) {
                 return Some(told);
             }
             off *= 0.25;
@@ -277,7 +368,7 @@ impl Env<'_> {
     /// nearer than the offset, by its faces): one more than the witness's where the contact
     /// is open, one less where it has folded in.
     pub(crate) fn count_within(&self, p: &P3, out: &V3, off: f64) -> Option<usize> {
-        self.count_alone(&(p - out * off), off, |turn| turn.far < 0.0)
+        self.count_alone(&(p - out * off), off, STEPS, |turn| turn.far < 0.0)
             .map(|c| c.0)
     }
 }

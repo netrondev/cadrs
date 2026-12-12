@@ -29,7 +29,14 @@ impl KeptDomain {
 
     /// [`FaceDomain::contains`] of the surface and polygons this was made of: the same
     /// answer ([`in_face_boxed`]).
-    pub fn contains(&self, surf: &Surface, polys: &[Vec<P2>], u: f64, v: f64, strict: bool) -> bool {
+    pub fn contains(
+        &self,
+        surf: &Surface,
+        polys: &[Vec<P2>],
+        u: f64,
+        v: f64,
+        strict: bool,
+    ) -> bool {
         let domain = FaceDomain {
             surf,
             polys,

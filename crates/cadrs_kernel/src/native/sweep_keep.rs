@@ -31,6 +31,9 @@ pub(crate) enum By {
     Witness(Witness),
     /// From this piece, beside it across an edge.
     Beside(usize),
+    /// By itself: a point of it lies within the body at some instant, or nothing but what
+    /// the sweep covers is beside it along an edge. Its low count is one or more.
+    Within,
     /// Not at all: no point of it stands clear, and no piece beside it is told.
     Nothing,
 }
@@ -68,7 +71,7 @@ impl Counted {
         let mut n = [0; 3];
         for by in &self.by {
             n[match by {
-                By::Witness(_) => 0,
+                By::Witness(_) | By::Within => 0,
                 By::Beside(_) => 1,
                 By::Nothing => 2,
             }] += 1;
@@ -124,7 +127,9 @@ impl Env<'_> {
     /// Each piece's count on its low side ([`Counted`]): `edges` are the pieces' edges,
     /// `facing` the way out of the body that made a cell at a point of it, `instant` when
     /// the body touches that point and `open` whether the cell's contact is open there
-    /// (None where that is not known). With `both`, the count across each witnessed piece
+    /// (None where that is not known). The pieces `alone` along an edge whose other cell is
+    /// within the sweep are within it too (`lean/Sweep/Parity.lean`, `buried_of_alone`).
+    /// With `both`, the count across each witnessed piece
     /// is asked too.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn counted(
@@ -135,75 +140,152 @@ impl Env<'_> {
         facing: &(dyn Fn(usize, &P2) -> V3 + Sync),
         instant: &(dyn Fn(usize, &P2) -> Option<f64> + Sync),
         open: &(dyn Fn(usize, &P2) -> Option<bool> + Sync),
+        alone: &[bool],
         both: bool,
     ) -> Counted {
         use rayon::prelude::*;
-        // A witness of each piece: at the first of its widest points one stands at.
-        let witnessed: Vec<Option<(Witness, P2)>> = made
-            .par_iter()
-            .map(|(fi, _, polys, _)| {
-                let surf = &shell.faces[*fi].surf;
-                let rim: Vec<Vec<P3>> = polys
-                    .iter()
-                    .map(|l| l.iter().map(|q| surf.eval(q.x, q.y)).collect())
-                    .collect();
-                // (How far a point is from the piece's boundary.)
-                let clear = |p: &P3| {
-                    rim.iter()
-                        .flat_map(|l| (0..l.len()).map(move |k| (l[k], l[(k + 1) % l.len()])))
-                        .map(|(a, z)| {
-                            let d = z - a;
-                            let s =
-                                ((p - a).dot(&d) / d.norm_squared().max(tol::TINY)).clamp(0.0, 1.0);
-                            (a + d * s - p).norm()
-                        })
-                        .fold(f64::INFINITY, f64::min)
-                };
-                super::super::boolean::interior_points_of_polys(polys)
-                    .into_iter()
-                    .take(TRIES)
-                    .find_map(|q| {
-                        let p = surf.eval(q.x, q.y);
-                        // (How far the sheet's fit has the point off the body it touches.)
-                        let own = instant(*fi, &q).map_or(0.0, |t| self.own_at(t, &p));
-                        self.witness(&p, &facing(*fi, &q), 0.25 * clear(&p), own)
-                            .map(|w| (w, q))
-                    })
+        // A piece's rim in space, and how far a point is from it.
+        let rim_of = |k: usize| -> Vec<Vec<P3>> {
+            let (fi, _, polys, _) = &made[k];
+            let surf = &shell.faces[*fi].surf;
+            polys
+                .iter()
+                .map(|l| l.iter().map(|q| surf.eval(q.x, q.y)).collect())
+                .collect()
+        };
+        let clear = |rim: &[Vec<P3>], p: &P3| {
+            rim.iter()
+                .flat_map(|l| (0..l.len()).map(move |k| (l[k], l[(k + 1) % l.len()])))
+                .map(|(a, z)| {
+                    let d = z - a;
+                    let s = ((p - a).dot(&d) / d.norm_squared().max(tol::TINY)).clamp(0.0, 1.0);
+                    (a + d * s - p).norm()
+                })
+                .fold(f64::INFINITY, f64::min)
+        };
+        // Each piece's points a witness is tried at, widest first, and how wide the first is.
+        let spots: Vec<(Vec<P2>, f64)> = (0..made.len())
+            .into_par_iter()
+            .map(|k| {
+                let (fi, _, polys, _) = &made[k];
+                let mut at = super::super::boolean::interior_points_of_polys(polys);
+                at.truncate(TRIES);
+                let wide = at.first().map_or(0.0, |q| {
+                    clear(&rim_of(k), &shell.faces[*fi].surf.eval(q.x, q.y))
+                });
+                (at, wide)
             })
             .collect();
+        // A witness of a piece: at the first of its widest points one stands at.
+        let witness_of = |k: usize, steps: usize| -> Option<(Witness, P2)> {
+            let fi = made[k].0;
+            let surf = &shell.faces[fi].surf;
+            let rim = rim_of(k);
+            spots[k].0.iter().find_map(|q| {
+                let p = surf.eval(q.x, q.y);
+                // (How far the sheet's fit has the point off the body it touches.)
+                let own = instant(fi, q).map_or(0.0, |t| self.own_at(t, &p));
+                self.witness_in(&p, &facing(fi, q), 0.25 * clear(&rim, &p), own, steps)
+                    .map(|w| (w, *q))
+            })
+        };
         let mut told = Counted {
-            low: witnessed.iter().map(|w| w.map(|(w, _)| w.low())).collect(),
-            by: witnessed
-                .iter()
-                .map(|w| w.map_or(By::Nothing, |(w, _)| By::Witness(w)))
-                .collect(),
+            low: vec![None; made.len()],
+            by: vec![By::Nothing; made.len()],
             ..Counted::default()
         };
+        // The pieces within the sweep for certain, with no walk: those the body's mesh holds a point of deeper than the sheet's fit and the mesh's error at a
+        // sample of the motion (`lean/Sweep/Prune.lean`, `HeldDeeper.of_standIn`,
+        // `subset_buried_of_heldDeeper`): all about that point is in the sweep, so the piece
+        // bounds nothing there, and no piece is the boundary in part.
+        // (As deep as a point is taken to be within the body about its own instant:
+        // [`Env::sunk_when`].)
+        let deep = self.slack + 2.0 * tol::REL_CONFUSION * self.size;
+        let within: Vec<bool> = (0..made.len())
+            .into_par_iter()
+            .map(|k| {
+                let surf = &shell.faces[made[k].0].surf;
+                spots[k].0.iter().any(|q| {
+                    let p = surf.eval(q.x, q.y);
+                    self.held_deeper(&p, deep, None, true).0.is_some()
+                })
+            })
+            .collect();
+        for k in (0..made.len()).filter(|&k| within[k]) {
+            told.low[k] = Some(1);
+            told.by[k] = By::Within;
+        }
+        // A piece one of whose points is within the sweep and another on its boundary is cut
+        // by a crossing that was not traced (`lean/Sweep/Trim.lean`, `bare_all_or_none`: a
+        // piece between the creases is bare all over or nowhere).
         if both {
-            let across: Vec<(bool, bool, bool)> = made
-                .par_iter()
-                .zip(&witnessed)
-                .filter_map(|((fi, ..), w)| {
-                    let (w, q) = w.as_ref()?;
-                    let p = shell.faces[*fi].surf.eval(q.x, q.y);
-                    let within = self.count_within(&p, &facing(*fi, q), w.off);
-                    let more = if w.open {
-                        Some(w.count + 1)
-                    } else {
-                        w.count.checked_sub(1)
-                    };
-                    Some((
-                        within.is_some(),
-                        within.is_some() && within != more,
-                        open(*fi, q).is_some_and(|o| o != w.open),
+            let split: Vec<String> = (0..made.len())
+                .into_par_iter()
+                .filter(|&k| within[k] && !alone[k])
+                .filter_map(|k| {
+                    let fi = made[k].0;
+                    let surf = &shell.faces[fi].surf;
+                    let rim = rim_of(k);
+                    let (mut held, mut bare) = (None, None);
+                    for q in &spots[k].0 {
+                        let p = surf.eval(q.x, q.y);
+                        if let Some(at) = self.held_deeper(&p, deep, None, true).0 {
+                            held = held.or(Some((p, *q, at)));
+                            continue;
+                        }
+                        let own = instant(fi, q).map_or(0.0, |t| self.own_at(t, &p));
+                        let w = self.witness(&p, &facing(fi, q), 0.25 * clear(&rim, &p), own);
+                        if let Some(w) = w.filter(|w| w.low() == 0) {
+                            bare = bare.or(Some((p, *q, w.off)));
+                        }
+                    }
+                    let ((h, hq, at), (b, bq, off)) = (held?, bare?);
+                    Some(format!(
+                        "    piece {k} of cell {fi} is not cut whole: held at {:.4?} (uv {:.5?}, t {:.5}), bare at {:.4?} (uv {:.5?}, t {:.5?}, off {off:.2e})",
+                        h.coords.as_slice(),
+                        hq.coords.as_slice(),
+                        at as f64 / (self.places.len() - 1) as f64,
+                        b.coords.as_slice(),
+                        bq.coords.as_slice(),
+                        instant(fi, &bq),
                     ))
                 })
                 .collect();
-            told.rule = [
-                across.iter().filter(|a| a.0).count(),
-                across.iter().filter(|a| a.1).count(),
-            ];
-            told.unlike = across.iter().filter(|a| a.2).count();
+            if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                eprintln!(
+                    "  crossings: {} pieces not cut whole, a crossing missing in each",
+                    split.len()
+                );
+                for l in &split {
+                    eprintln!("{l}");
+                }
+            }
+        }
+        // (`CADRS_SWEEP_CELL=<n>`: how each of that cell's pieces was told within the sweep.)
+        let shown = std::env::var("CADRS_SWEEP_CELL")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok());
+        for k in (0..made.len()).filter(|&k| shown == Some(made[k].0)) {
+            let surf = &shell.faces[made[k].0].surf;
+            let at: Vec<String> = spots[k]
+                .0
+                .iter()
+                .map(|q| {
+                    let p = surf.eval(q.x, q.y);
+                    format!(
+                        "{:.4?} (uv {:.5?}) held at sample {:?} of {}",
+                        p.coords.as_slice(),
+                        q.coords.as_slice(),
+                        self.held_deeper(&p, deep, None, true).0,
+                        self.places.len()
+                    )
+                })
+                .collect();
+            let edges: Vec<usize> = made[k].1.iter().flatten().map(|a| a.edge).collect();
+            eprintln!(
+                "    piece {k} of cell {}: alone {}, edges {edges:?}, {at:?}",
+                made[k].0, alone[k]
+            );
         }
         // Each edge's pieces, as many times as they run along it.
         let mut uses: HashMap<usize, Vec<(usize, &Arc)>> = HashMap::new();
@@ -305,15 +387,144 @@ impl Env<'_> {
             .iter()
             .map(|l| l.as_ref().map_or(Vec::new(), |l| l.clone()))
             .collect();
+        // The pieces are witnessed a few at a time, the widest first, and the counts carried
+        // across the edges after each few: a piece the pieces beside it tell is not walked
+        // to (`lean/Sweep/Exec/About.lean`, `spread_sound`: a count carried from true ones
+        // is the true one). No two of a few share an edge that says, so none of them is
+        // told by another of them.
+        let mut beside: Vec<Vec<usize>> = vec![Vec::new(); made.len()];
+        for l in &about {
+            for r in l {
+                beside[r.0].extend(l.iter().map(|o| o.0).filter(|&o| o != r.0));
+            }
+        }
+        let mut order: Vec<usize> = (0..made.len()).collect();
+        order.sort_by(|&a, &z| spots[z].1.total_cmp(&spots[a].1).then(a.cmp(&z)));
+        let mut witnessed: Vec<Option<(Witness, P2)>> = vec![None; made.len()];
+        let mut torn: std::collections::BTreeSet<(usize, usize, usize)> = Default::default();
+        // By short walks first, and longer ones for the pieces still not told
+        // ([`Env::lengths`]): a walk that rides the body's boundary is long, and the piece
+        // it is for is most often told by a piece beside it.
+        for steps in Self::lengths() {
+            let mut tried = vec![false; made.len()];
+            loop {
+                let mut held = vec![false; made.len()];
+                let mut few = Vec::new();
+                for &k in &order {
+                    if tried[k] || held[k] || alone[k] || told.low[k].is_some() {
+                        continue;
+                    }
+                    few.push(k);
+                    for &j in &beside[k] {
+                        held[j] = true;
+                    }
+                }
+                if few.is_empty() {
+                    break;
+                }
+                let got: Vec<Option<(Witness, P2)>> =
+                    few.par_iter().map(|&k| witness_of(k, steps)).collect();
+                for (&k, w) in few.iter().zip(got) {
+                    tried[k] = true;
+                    if let Some((w, _)) = &w {
+                        told.low[k] = Some(w.low());
+                        told.by[k] = By::Witness(*w);
+                    }
+                    witnessed[k] = w;
+                }
+                let by = &mut told.by;
+                let (low, tears) =
+                    proved::spread(&about, std::mem::take(&mut told.low), &mut |j, k| {
+                        by[j] = By::Beside(k);
+                    });
+                told.low = low;
+                torn.extend(tears.into_iter().map(|(i, a, z)| (uses[i].0, a, z)));
+            }
+        }
+        // Across an edge that does not say by its pieces' lie (they touch there, or one folds
+        // back on the other), by their number: those on the boundary are even in number about
+        // any edge (`lean/Sweep/Parity.lean`, `boundary_iff_odd_others`), so of a piece not
+        // told and others that all are, it is on the boundary where an odd number of them is.
+        // Not across an edge with a cell of one piece alone, whose other was left out.
+        loop {
+            let mut more: std::collections::BTreeMap<usize, (u32, usize)> = Default::default();
+            for ((_, us), _) in uses.iter().zip(&lows).filter(|(_, l)| l.is_err()) {
+                // (A crossing only one cell is cut along parts nothing of the other's.)
+                if us.iter().all(|u| made[u.0].0 == made[us[0].0].0) {
+                    continue;
+                }
+                let mut unsaid = us.iter().filter(|u| told.low[u.0].is_none());
+                if let (Some(&(k, _)), None) = (unsaid.next(), unsaid.next()) {
+                    let others = us.iter().filter(|u| told.low[u.0] == Some(0));
+                    let odd = others.clone().count() % 2 == 1;
+                    let by = others
+                        .map(|u| u.0)
+                        .chain(us.iter().map(|u| u.0).filter(|&o| o != k));
+                    if let Some(by) = by.into_iter().next() {
+                        more.entry(k).or_insert((u32::from(!odd), by));
+                    }
+                }
+            }
+            if more.is_empty() {
+                break;
+            }
+            for (k, (low, from)) in more {
+                told.low[k] = Some(low as _);
+                told.by[k] = By::Beside(from);
+            }
+            let by = &mut told.by;
+            let (low, tears) =
+                proved::spread(&about, std::mem::take(&mut told.low), &mut |j, k| {
+                    by[j] = By::Beside(k);
+                });
+            told.low = low;
+            torn.extend(tears.into_iter().map(|(i, a, z)| (uses[i].0, a, z)));
+        }
+        // The pieces alone beside a contact left out that no piece beside them has told. What
+        // makes one within the sweep holds as far as the next crossing from that edge, and the
+        // contact left out may be covered by less than the sheets' fit, its crossing too near
+        // the edge to be found: the count carried from the pieces beside goes before it. But
+        // it goes before a witness of the piece's own: in a strip as narrow as that a count of
+        // none an offset away says no more than that it is held no deeper than the offset.
+        for k in (0..made.len()).filter(|&k| alone[k]) {
+            if told.low[k].is_some() {
+                continue;
+            }
+            told.low[k] = Some(1);
+            told.by[k] = By::Within;
+        }
         let by = &mut told.by;
-        let (low, torn) = proved::spread(&about, std::mem::take(&mut told.low), &mut |j, k| {
+        let (low, tears) = proved::spread(&about, std::mem::take(&mut told.low), &mut |j, k| {
             by[j] = By::Beside(k);
         });
         told.low = low;
-        let torn: std::collections::BTreeSet<(usize, usize, usize)> = torn
-            .into_iter()
-            .map(|(i, a, z)| (uses[i].0, a, z))
-            .collect();
+        torn.extend(tears.into_iter().map(|(i, a, z)| (uses[i].0, a, z)));
+        if both {
+            let across: Vec<(bool, bool, bool)> = made
+                .par_iter()
+                .zip(&witnessed)
+                .filter_map(|((fi, ..), w)| {
+                    let (w, q) = w.as_ref()?;
+                    let p = shell.faces[*fi].surf.eval(q.x, q.y);
+                    let within = self.count_within(&p, &facing(*fi, q), w.off);
+                    let more = if w.open {
+                        Some(w.count + 1)
+                    } else {
+                        w.count.checked_sub(1)
+                    };
+                    Some((
+                        within.is_some(),
+                        within.is_some() && within != more,
+                        open(*fi, q).is_some_and(|o| o != w.open),
+                    ))
+                })
+                .collect();
+            told.rule = [
+                across.iter().filter(|a| a.0).count(),
+                across.iter().filter(|a| a.1).count(),
+            ];
+            told.unlike = across.iter().filter(|a| a.2).count();
+        }
         told.inner = lows
             .iter()
             .flatten()

@@ -39,6 +39,90 @@ pub struct Swept {
 }
 
 impl Swept {
+    /// (For the sweep's replay: all of it but the motion's steps.)
+    pub(super) fn write(&self, w: &mut super::bodyio::W) {
+        let ((a, b), (c, d)) = self.over;
+        w.fs(&[a, b, c, d, self.fit]);
+        w.u8(self.seed.is_some() as u8);
+        if let Some(s) = &self.seed {
+            w.surface(s);
+        }
+        match &self.of {
+            Of::Edge(c) => {
+                w.u8(0);
+                w.curve(c);
+            }
+            Of::Face(c) => {
+                w.u8(1);
+                w.surface(&c.surf);
+                w.u8(c.sense as u8);
+                w.u8(c.by_u as u8);
+                w.fs(&[c.lo.x, c.lo.y, c.span.x, c.span.y, c.reach.0, c.reach.1]);
+                w.u32(c.seeds.len());
+                for s in &c.seeds {
+                    w.u8(s.is_some() as u8);
+                    w.f(s.unwrap_or(0.0));
+                }
+                w.u32(c.slopes.len());
+                for s in &c.slopes {
+                    w.fs(s);
+                }
+                w.u32(c.have.len());
+                for (q, x) in &c.have {
+                    w.fs(&[q.x, q.y, *x]);
+                }
+            }
+        }
+    }
+
+    pub(super) fn read(
+        r: &mut super::bodyio::Rd,
+        steps: &Arc<[RigidStep]>,
+    ) -> Result<Self, String> {
+        let over = ((r.f()?, r.f()?), (r.f()?, r.f()?));
+        let fit = r.f()?;
+        let seed = if r.bool()? { Some(r.surface()?) } else { None };
+        let of = if r.bool()? {
+            let surf = r.surface()?;
+            let (sense, by_u) = (r.bool()?, r.bool()?);
+            let (lo, span) = (P2::new(r.f()?, r.f()?), V2::new(r.f()?, r.f()?));
+            let reach = (r.f()?, r.f()?);
+            let seeds = (0..r.u32()?)
+                .map(|_| {
+                    let is = r.bool()?;
+                    let x = r.f()?;
+                    Ok(is.then_some(x))
+                })
+                .collect::<Result<_, String>>()?;
+            let slopes = (0..r.u32()?)
+                .map(|_| Ok([r.f()?, r.f()?]))
+                .collect::<Result<_, String>>()?;
+            let have = (0..r.u32()?)
+                .map(|_| Ok((P2::new(r.f()?, r.f()?), r.f()?)))
+                .collect::<Result<_, String>>()?;
+            Of::Face(Box::new(Chart {
+                surf,
+                sense,
+                by_u,
+                lo,
+                span,
+                seeds,
+                slopes,
+                have,
+                reach,
+            }))
+        } else {
+            Of::Edge(r.curve()?)
+        };
+        Ok(Self {
+            steps: steps.clone(),
+            of,
+            over,
+            fit,
+            seed,
+        })
+    }
+
     /// The path of `edge` under `steps` over a box of (s, t), its B-spline within `fit`.
     pub(crate) fn edge(
         steps: &Arc<[RigidStep]>,
@@ -250,6 +334,19 @@ impl Swept {
         self.over
     }
 
+    /// The u it has points over: its box's, and of an edge on a spline no further than the
+    /// spline goes (past its ends its polynomials run anywhere).
+    pub(crate) fn u_range(&self) -> (f64, f64) {
+        let (a, z) = self.over.0;
+        match &self.of {
+            Of::Edge(Curve::Nurbs(n)) => {
+                let (lo, hi) = n.range();
+                (a.max(lo), z.min(hi))
+            }
+            _ => (a, z),
+        }
+    }
+
     /// A box that holds the surface over `u` by `t`: its points on a grid, grown by twice how
     /// far it bulges between them by their second differences.
     pub fn bbox(&self, u: (f64, f64), t: (f64, f64)) -> Bbox {
@@ -328,6 +425,12 @@ impl Swept {
             (&knots, &[]),
             fit,
         )
+    }
+
+    /// The B-spline a face's contact was first given, within [`Swept::fit`] of it over the
+    /// cell it was made for.
+    pub(crate) fn first_spline(&self) -> Option<&Surface> {
+        self.seed.as_ref()
     }
 
     /// How near its B-spline keeps to it.

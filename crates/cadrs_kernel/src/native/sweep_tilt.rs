@@ -45,6 +45,58 @@ pub(crate) struct Tilt {
 }
 
 impl Tilt {
+    /// (For [`super::replay`].)
+    pub(crate) fn write(&self, w: &mut crate::native::bodyio::W) {
+        w.u32(self.face);
+        w.v(&self.origin);
+        for v in self.axes.iter().chain(&self.duals) {
+            w.v(v);
+        }
+        w.fs(&[self.lo.x, self.lo.y, self.span.x, self.span.y, self.least]);
+        w.u8(self.kept.map_or(0, |k| k as u8 + 1));
+        w.u32(self.heights.len());
+        for h in &self.heights {
+            w.u8(h.is_some() as u8);
+            w.f(h.unwrap_or(0.0));
+        }
+        w.u32(self.seeds.len());
+        for (q, h) in &self.seeds {
+            w.fs(&[q.x, q.y, *h]);
+        }
+    }
+
+    pub(crate) fn read(r: &mut crate::native::bodyio::Rd) -> Result<Self, String> {
+        let face = r.u32()?;
+        let origin = r.v()?;
+        let axes = [r.v()?, r.v()?, r.v()?];
+        let duals = [r.v()?, r.v()?, r.v()?];
+        let (lo, span) = (P2::new(r.f()?, r.f()?), V2::new(r.f()?, r.f()?));
+        let least = r.f()?;
+        let kept = (r.u8()? as usize).checked_sub(1);
+        let heights = (0..r.u32()?)
+            .map(|_| {
+                let is = r.bool()?;
+                let h = r.f()?;
+                Ok(is.then_some(h))
+            })
+            .collect::<Result<_, String>>()?;
+        let seeds = (0..r.u32()?)
+            .map(|_| Ok((P2::new(r.f()?, r.f()?), r.f()?)))
+            .collect::<Result<_, String>>()?;
+        Ok(Self {
+            face,
+            origin,
+            axes,
+            duals,
+            lo,
+            span,
+            heights,
+            seeds,
+            kept,
+            least,
+        })
+    }
+
     /// The face's (u, v) and the instant at parameters q and height h.
     pub(crate) fn at(&self, q: P2, h: f64) -> (P2, f64) {
         let x = self.origin + self.axes[0] * q.x + self.axes[1] * q.y + self.axes[2] * h;

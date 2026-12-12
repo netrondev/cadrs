@@ -28,6 +28,8 @@ mod cross;
 pub(crate) mod keep;
 #[path = "sweep_proved.rs"]
 pub(crate) mod proved;
+#[path = "sweep_replay.rs"]
+mod replay;
 #[path = "sweep_spans.rs"]
 mod spans;
 #[path = "sweep_trim.rs"]
@@ -64,12 +66,14 @@ fn spent(k: usize, since: web_time::Instant) {
 /// what [`Env`]'s polygons keep to their loops.
 const RIM: f64 = 0.002;
 
-/// The faces about a vertex in their tangent planes there: the body near it, to first order.
+/// The faces about a vertex in their tangent planes there: which of them a point near it is
+/// by. (How far off that one the point is its own surface says: [`Env::height`].)
 #[derive(Default)]
 struct Fan {
     /// Each face's outward normal, the way out of the vertex along the edge its loop leaves
-    /// by, and the angle from there across the face to the edge its loop comes in by.
-    sectors: Vec<(V3, V3, f64)>,
+    /// by, the angle from there across the face to the edge its loop comes in by, and the
+    /// face with the vertex in its (u, v).
+    sectors: Vec<(V3, V3, f64, (usize, P2))>,
     /// Each edge's way out of the vertex, the edge and its parameter there.
     rays: Vec<(V3, usize, f64)>,
     /// The normals summed, each by its angle: the side of a point nearest the vertex itself
@@ -81,7 +85,7 @@ struct Fan {
 /// Every vertex's [`Fan`].
 fn fans(b: &Body) -> Vec<Fan> {
     let mut fans: Vec<Fan> = (0..b.verts.len()).map(|_| Fan::default()).collect();
-    for f in &b.faces {
+    for (fi, f) in b.faces.iter().enumerate() {
         for l in &f.loops {
             for (i, c) in l.iter().enumerate() {
                 let prev = &l[(i + l.len() - 1) % l.len()];
@@ -107,7 +111,7 @@ fn fans(b: &Body) -> Vec<Fan> {
                 let angle = out.cross(&back).dot(&n).atan2(out.dot(&back));
                 let angle = if angle <= 0.0 { angle + TAU } else { angle };
                 let fan = &mut fans[v];
-                fan.sectors.push((n, out, angle));
+                fan.sectors.push((n, out, angle, (fi, P2::new(q.x, q.y))));
                 fan.rays.push((out, c.edge, s));
                 fan.apex += n * angle;
             }
@@ -144,8 +148,14 @@ pub(crate) struct Env<'a> {
         Vec<contact::LeadArc>,
         Vec<contact::TimeLink>,
     )>,
+    /// Each edge's [`Env::shut`], once asked for.
+    shut_made: std::sync::OnceLock<Vec<bool>>,
     /// The cuts of the faces' contacts found so far.
     cuts_made: contact::cut::CutsMade,
+    /// How many cells the last contact set is without for another reason than being within
+    /// the sweep: refused, of no extent, or a hole shut. Where there are none, an edge of the
+    /// set with one cell is beside a contact the sweep covers.
+    pub(super) unburied: std::sync::atomic::AtomicUsize,
     /// The faces' sheets fitted so far ([`contact::Fits`]).
     fits: contact::Fits,
     /// The box of each face's loops in its (u, v); None of a face with none.
@@ -196,8 +206,10 @@ impl<'a> Env<'a> {
             places,
             edge_faces: b.edge_faces(),
             edges_made: Default::default(),
+            shut_made: Default::default(),
             fits: Default::default(),
             cuts_made: Default::default(),
+            unburied: Default::default(),
             uv_boxes: polys
                 .iter()
                 .map(|polys| {
@@ -535,7 +547,8 @@ impl<'a> Env<'a> {
         }
         const SLOTS: usize = 64;
         let bits = t.to_bits();
-        let slot = (bits.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - SLOTS.trailing_zeros())) as usize;
+        let slot =
+            (bits.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - SLOTS.trailing_zeros())) as usize;
         KEPT.with_borrow_mut(|kept| {
             if kept.is_empty() {
                 // (No envelope has the name 0.)
@@ -1077,9 +1090,29 @@ impl<'a> Env<'a> {
         best
     }
 
-    /// How far a point `off` from the edge's point at s is from the wedge of its two faces'
-    /// tangent planes there: its distance out of it, negative within it.
-    fn wedge(&self, edge: usize, s: f64, off: &V3) -> Option<f64> {
+    /// How far p is out of a face's own surface, `uv` a point of it beside p. `flat` is how
+    /// far it is out of the tangent plane there, which is off a curved face by the square of
+    /// the way to p over twice its radius: at a fillet's edge more than the slack within a
+    /// thousandth of a millimetre, and a crease of the sweep beside that edge was told held
+    /// within the body.
+    fn height(&self, face: usize, uv: &P2, p: &P3, flat: f64) -> f64 {
+        let surf = &self.b.faces[face].surf;
+        if matches!(surf, crate::native::Surface::Plane { .. }) {
+            return flat;
+        }
+        let (u, v) = surf.project(p, Some((uv.x, uv.y)));
+        let off = p - surf.eval(u, v);
+        if off.norm() <= (p - surf.eval(uv.x, uv.y)).norm() {
+            off.dot(&self.out(face, P2::new(u, v)))
+        } else {
+            flat
+        }
+    }
+
+    /// How far p, `off` from the edge's point at s, is out of the body by the edge's two
+    /// faces, negative within it: which of them it is by from their tangent planes there,
+    /// how far off it from the face itself.
+    fn wedge(&self, edge: usize, s: f64, off: &V3, p: &P3) -> Option<f64> {
         let along = self.b.edges[edge].curve.d1(s).1.try_normalize(tol::TINY)?;
         let mut sides = self.edge_faces[edge].iter().filter_map(|&f| {
             let o = self.b.faces[f]
@@ -1088,16 +1121,15 @@ impl<'a> Env<'a> {
                 .flatten()
                 .find(|o| o.edge == edge)?;
             let q = o.pc.point(s);
-            Some((self.out(f, P2::new(q.x, q.y)), o.fwd))
+            let q = P2::new(q.x, q.y);
+            Some((self.out(f, q), o.fwd, (f, q)))
         });
-        let ((na, fwd), (nb, _)) = (sides.next()?, sides.next()?);
+        let ((na, fwd, at_a), (nb, _, at_b)) = (sides.next()?, sides.next()?);
         // (As `fillet::edge_convexity`: negative where the edge is convex.)
         let (first, second) = if fwd { (na, nb) } else { (nb, na) };
         let turn = (-second.cross(&along)).dot(&first);
-        let (a, z) = (off.dot(&na), off.dot(&nb));
-        if turn.abs() <= tol::ANGULAR {
-            return Some(0.5 * (a + z));
-        }
+        let a = self.height(at_a.0, &at_a.1, p, off.dot(&na));
+        let z = self.height(at_b.0, &at_b.1, p, off.dot(&nb));
         // Whether the point is over each face (on its side of the edge), and how far it is
         // from the edge's line: its distance where it is over neither.
         let way = if fwd { along } else { -along };
@@ -1106,43 +1138,48 @@ impl<'a> Env<'a> {
             off.dot(&nb.cross(&way)) <= 0.0,
         ];
         let ridge = (off - along * off.dot(&along)).norm();
-        Some(if turn < 0.0 {
-            match (a, z) {
-                _ if a <= 0.0 && z <= 0.0 => a.max(z),
-                _ if a > 0.0 && over[0] => a,
-                _ if z > 0.0 && over[1] => z,
-                _ => ridge,
-            }
-        } else if a > 0.0 && z > 0.0 {
-            a.min(z)
-        } else {
-            // (Within a hollow edge's body: under the nearer face it is under, or by the
-            // edge where it is under neither.)
-            let under = [(a, over[0]), (z, over[1])]
+        // Over one face only, by that one: the other's surface goes on past the edge where the
+        // face does not, and of two that barely turn there may come to either side of a point
+        // of this one. Two planes say the same as both did (`lean/Sweep/Wedge.lean`,
+        // `convex_over_one`, `hollow_over_one`); do not ask the other: a point on a face
+        // beside a barely hollow edge was told as deep in the body as it is from the edge.
+        Some(match over {
+            [true, false] => a,
+            [false, true] => z,
+            // (Smooth there.)
+            _ if turn.abs() <= tol::ANGULAR => 0.5 * (a + z),
+            [false, false] => ridge.copysign(turn) * -1.0,
+            [true, true] if turn < 0.0 => a.max(z),
+            // (In a hollow edge's nook, or under the nearer face it is under.)
+            [true, true] if a > 0.0 && z > 0.0 => a.min(z),
+            [true, true] => [a, z]
                 .into_iter()
-                .filter(|(far, over)| *far <= 0.0 && *over)
-                .map(|(far, _)| -far)
-                .fold(f64::INFINITY, f64::min);
-            -(if under.is_finite() { under } else { ridge })
+                .filter(|far| *far <= 0.0)
+                .fold(f64::NEG_INFINITY, f64::max),
         })
     }
 
-    /// How far a point `off` from vertex `v` is out of the body by its faces' tangent planes
-    /// there: by the nearest of those faces, of their edges' lines and of the vertex itself.
-    fn about_vertex(&self, v: usize, off: &V3) -> Option<f64> {
+    /// How far p is out of the body by the faces about vertex `v`: by the nearest of those
+    /// faces, of their edges' lines and of the vertex itself, which of them it is from the
+    /// tangent planes there.
+    fn about_vertex(&self, v: usize, p: &P3) -> Option<f64> {
+        let off = &(p - self.b.verts[v].p);
         let fan = &self.fans[v];
         if fan.sectors.is_empty() {
             return None;
         }
         let far = off.norm();
         let mut best = (far, far.copysign(off.dot(&fan.apex)));
-        for (n, out, angle) in &fan.sectors {
+        for (n, out, angle, (face, uv)) in &fan.sectors {
             let height = off.dot(n);
             let foot = off - n * height;
             let turn = out.cross(&foot).dot(n).atan2(out.dot(&foot));
             let turn = if turn < 0.0 { turn + TAU } else { turn };
-            if turn <= *angle && height.abs() < best.0 {
-                best = (height.abs(), height);
+            if turn <= *angle {
+                let height = self.height(*face, uv, p, height);
+                if height.abs() < best.0 {
+                    best = (height.abs(), height);
+                }
             }
         }
         for (way, edge, s) in &fan.rays {
@@ -1150,7 +1187,7 @@ impl<'a> Env<'a> {
             let apart = (off - way * along).norm();
             if along > 0.0
                 && apart < best.0
-                && let Some(out) = self.wedge(*edge, *s, off)
+                && let Some(out) = self.wedge(*edge, *s, off, p)
             {
                 best = (apart, out);
             }
@@ -1169,6 +1206,57 @@ impl<'a> Env<'a> {
         self.domains[face].contains(&self.b.faces[face].surf, &self.polys[face], u, v, strict)
     }
 
+    /// A face's surface's nearest point to p, which the body's mesh has `far` away: found
+    /// from the foot this thread found last on that face, where that is as near as the mesh
+    /// says the surface is (a point walked through the body's frame moves little between
+    /// two asks, and a search from nowhere costs ten times one from beside the answer);
+    /// from nowhere otherwise.
+    fn foot_near(&self, face: usize, p: &P3, far: f64) -> (f64, f64) {
+        thread_local! {
+            static LAST: std::cell::Cell<(u64, usize, f64, f64)> =
+                const { std::cell::Cell::new((0, usize::MAX, 0.0, 0.0)) };
+        }
+        let surf = &self.b.faces[face].surf;
+        let (name, of, u, v) = LAST.get();
+        let near = (name == self.name && of == face)
+            .then(|| surf.project(p, Some((u, v))))
+            .filter(|&(u, v)| (p - surf.eval(u, v)).norm() <= far.abs() + self.defl);
+        let (u, v) = near.unwrap_or_else(|| surf.project(p, None));
+        LAST.set((self.name, face, u, v));
+        (u, v)
+    }
+
+    /// What [`Env::outside`] goes by at w, for the debug lines.
+    pub(super) fn outside_by(&self, t: f64, w: &P3, face: usize) -> String {
+        let p = Self::seat(&self.motion.place(t), w);
+        let (d, near, rim) = self.md.nearest(&p);
+        let of = |f: usize| {
+            let surf = &self.b.faces[f].surf;
+            let (u, v) = surf.project(&p, None);
+            let out = self.out(f, P2::new(u, v));
+            let edge = self.b.faces[f]
+                .loops
+                .iter()
+                .flatten()
+                .map(|c| {
+                    let e = &self.b.edges[c.edge];
+                    let s = e.curve.closest(&p, e.t[0], e.t[1]);
+                    ((e.curve.point(s) - p).norm(), c.edge)
+                })
+                .min_by(|a, z| a.0.total_cmp(&z.0));
+            format!(
+                "face {f}: {:.2e} off, within {}, its nearest edge {edge:.3?}, facing {out:.5?}",
+                (p - surf.eval(u, v)).dot(&out),
+                self.within_face(f, u, v)
+            )
+        };
+        format!(
+            "mesh {d:.2e} of face {near}, rim {rim:.2e}; {}; {}",
+            of(near as usize),
+            of(face)
+        )
+    }
+
     /// How far w lies outside the body at t (negative inside): by its mesh's distance, or
     /// within the mesh's error of its boundary by the nearest face's own surface.
     fn outside(&self, t: f64, w: &P3) -> f64 {
@@ -1182,14 +1270,14 @@ impl<'a> Env<'a> {
         if rim.is_infinite() {
             // (The nearest triangle touches no edge: the point is over its face's inside.)
             let surf = &self.b.faces[face].surf;
-            let (u, v) = surf.project(&p, None);
+            let (u, v) = self.foot_near(face, &p, d);
             return (p - surf.eval(u, v)).dot(&self.out(face, P2::new(u, v)));
         }
         // (The mesh's nearest face is not always the body's near an edge: of that face and
         // those across its edges that pass here, the nearest whose foot is within it.)
         let at = |face: usize| {
             let surf = &self.b.faces[face].surf;
-            let (u, v) = surf.project(&p, None);
+            let (u, v) = self.foot_near(face, &p, d);
             let out = self.out(face, P2::new(u, v));
             let off = p - surf.eval(u, v);
             let signed = off.dot(&out);
@@ -1230,8 +1318,8 @@ impl<'a> Env<'a> {
                     e.v.iter()
                         .copied()
                         .find(|&v| (self.b.verts[v].p - foot).norm() <= reach)
-                        .and_then(|v| self.about_vertex(v, &(p - self.b.verts[v].p)))
-                        .or_else(|| self.wedge(c.edge, s, &(p - foot)));
+                        .and_then(|v| self.about_vertex(v, &p))
+                        .or_else(|| self.wedge(c.edge, s, &(p - foot), &p));
                 if let Some(out) = out {
                     ridge = Some((apart, out));
                 }
@@ -1354,47 +1442,33 @@ impl<'a> Env<'a> {
         (None, least.1)
     }
 
-    /// [`Env::sunk`] and the sample of the motion it is deepest at. `first` is asked
-    /// first: what the mesh holds there deeper than four times its error is deep enough,
-    /// and need not be the deepest.
-    pub(super) fn sunk_from(
-        &self,
-        w: &P3,
-        owns: &[f64],
-        first: Option<usize>,
-    ) -> (f64, Option<usize>) {
-        let dt = 1.0 / SAMPLES as f64;
-        if let Some(k) = first.filter(|&k| k < self.places.len()) {
-            let d = self.md.distance(&Self::seat(&self.places[k], w));
-            if d < -4.0 * self.defl {
-                return (-d - self.defl, Some(k));
+    /// [`Env::sunk`] and the instant it is deepest at. `first` is asked first: one instant
+    /// that holds w is enough, how deep it does so there is deep enough, and the rest of the
+    /// motion is not looked through. (By the same limits as [`Env::sunk_when`]'s.)
+    pub(super) fn sunk_from(&self, w: &P3, owns: &[f64], first: Option<f64>) -> (f64, Option<f64>) {
+        if let Some(t) = first {
+            let f = self.outside(t, w);
+            if f < -4.0 * self.defl {
+                return (-f - self.defl, Some(t));
             }
-            // (Nearer than the mesh's error the faces themselves say, away from the
-            // instants the body touches w at.)
-            let t = k as f64 * dt;
-            if d < 2.0 * self.defl && owns.iter().all(|o| (t - o).abs() > 4.0 * dt) {
-                let f = self.outside(t, w);
-                if f < -self.slack {
-                    return (-f, Some(k));
+            if f < self.held_from(t, owns) {
+                return (-f, Some(t));
+            }
+            if f < 2.0 * self.defl {
+                let (f, at) = self.least_about(w, t, f);
+                if f < self.held_from(at, owns) {
+                    return (-f, Some(at));
                 }
             }
         }
-        let (deep, at) = self.sunk_when(w, owns);
-        let sample = |t: f64| ((t * SAMPLES as f64).round() as usize).min(self.places.len() - 1);
-        (deep, at.map(sample))
+        self.sunk_when(w, owns)
     }
 
     /// [`Env::sunk`] and the instant it is deepest at.
     fn sunk_when(&self, w: &P3, owns: &[f64]) -> (f64, Option<f64>) {
-        let deep = -self.slack;
         let dt = 1.0 / SAMPLES as f64;
         let reach = 4.0 * self.defl;
         let dips = self.dips_in(w, reach, &self.scan(w, reach, None));
-        let own_deep = -(self.slack + 2.0 * tol::REL_CONFUSION * self.size);
-        let deep_at = |t: f64| match owns.iter().any(|o| (t - o).abs() <= 4.0 * dt) {
-            true => own_deep,
-            false => deep,
-        };
         // (Deeper than the mesh's error the mesh says how deep.)
         let by_mesh = dips
             .iter()
@@ -1418,34 +1492,55 @@ impl<'a> Env<'a> {
         let mut most = (0.0f64, None);
         for i in (0..near.len()).filter(|&i| lowest(i)) {
             let (t, first) = near[i];
-            // The least of the faces' own distance about the mesh's dip: by a parabola
-            // through three instants, four times over.
-            let (lo, hi) = ((t - dt).max(0.0), (t + dt).min(1.0));
-            let (mut h, mut at, mut f0) = (0.5 * dt, t, first);
-            for _ in 0..4 {
-                let (a, z) = ((at - h).max(lo), (at + h).min(hi));
-                let (fa, fz) = (self.outside(a, w), self.outside(z, w));
-                let (da, dz) = (a - at, z - at);
-                let mut next = if fa < fz { a } else { z };
-                if da < 0.0 && dz > 0.0 {
-                    let (sa, sz) = ((fa - f0) / da, (fz - f0) / dz);
-                    let curve = (sz - sa) / (dz - da);
-                    if curve > 0.0 {
-                        next = (at + 0.5 * da - 0.5 * sa / curve).clamp(lo, hi);
-                    }
-                }
-                let fn_ = self.outside(next, w);
-                (f0, at) = [(fa, a), (f0, at), (fz, z), (fn_, next)]
-                    .into_iter()
-                    .min_by(|p, q| p.0.total_cmp(&q.0))
-                    .unwrap_or((f0, at));
-                h *= 0.25;
-            }
-            if f0 < deep_at(at) && -f0 > most.0 {
+            let (f0, at) = self.least_about(w, t, first);
+            if f0 < self.held_from(at, owns) && -f0 > most.0 {
                 most = (-f0, Some(at));
             }
         }
         most
+    }
+
+    /// How far out of the body at t a point is told to be held by it, the body touching it at
+    /// `owns`: the slack, and about those instants the sheet's fit as well.
+    fn held_from(&self, t: f64, owns: &[f64]) -> f64 {
+        let dt = 1.0 / SAMPLES as f64;
+        let own = owns.iter().any(|o| (t - o).abs() <= 4.0 * dt);
+        -(self.slack
+            + if own {
+                2.0 * tol::REL_CONFUSION * self.size
+            } else {
+                0.0
+            })
+    }
+
+    /// How far w is out of the body where that is least about t, `first` at t, and the
+    /// instant.
+    fn least_about(&self, w: &P3, t: f64, first: f64) -> (f64, f64) {
+        let dt = 1.0 / SAMPLES as f64;
+        // The least of the faces' own distance about t: by a parabola
+        // through three instants, four times over.
+        let (lo, hi) = ((t - dt).max(0.0), (t + dt).min(1.0));
+        let (mut h, mut at, mut f0) = (0.5 * dt, t, first);
+        for _ in 0..4 {
+            let (a, z) = ((at - h).max(lo), (at + h).min(hi));
+            let (fa, fz) = (self.outside(a, w), self.outside(z, w));
+            let (da, dz) = (a - at, z - at);
+            let mut next = if fa < fz { a } else { z };
+            if da < 0.0 && dz > 0.0 {
+                let (sa, sz) = ((fa - f0) / da, (fz - f0) / dz);
+                let curve = (sz - sa) / (dz - da);
+                if curve > 0.0 {
+                    next = (at + 0.5 * da - 0.5 * sa / curve).clamp(lo, hi);
+                }
+            }
+            let fn_ = self.outside(next, w);
+            (f0, at) = [(fa, a), (f0, at), (fz, z), (fn_, next)]
+                .into_iter()
+                .min_by(|p, q| p.0.total_cmp(&q.0))
+                .unwrap_or((f0, at));
+            h *= 0.25;
+        }
+        (f0, at)
     }
 
     fn buried_under_(&self, w: &P3, under: Option<(&[f64], f64, f64)>, own: Option<f64>) -> bool {
@@ -3264,6 +3359,20 @@ fn swept_exact_(
     told: &mut Option<keep::Counted>,
 ) -> Swept {
     let motion = Motion::Steps(steps);
+    let kept = std::env::var("CADRS_SWEEP_REPLAY").ok();
+    if let Some(before) = kept.as_ref().and_then(|f| replay::Before::read(f, steps)) {
+        let replay::Before {
+            cut,
+            from,
+            shell,
+            own,
+            unburied,
+        } = before?;
+        let env = Env::new(&cut, &motion).ok_or("the body's mesh doesn't close")?;
+        env.unburied
+            .store(unburied, std::sync::atomic::Ordering::Relaxed);
+        return env.from_contact(b, &from, &shell, &own, both, told);
+    }
     let (cut, from) = conditioned(b);
     let env = Env::new(&cut, &motion).ok_or("the body's mesh doesn't close")?;
     let first = env.contact_first()?;
@@ -3280,76 +3389,103 @@ fn swept_exact_(
         }
         None => (&env, &from, env.contact_after(first)?),
     };
-    let (mut solid, cells, counted) = env.cut_by_crossings(&shell, &own, both)?;
-    *told = Some(counted);
-    let made = env.ends_whole(b, from, &own, &cells, &mut solid);
-    if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
-        let (made, kept) = super::sweep_tube::jets_kept();
-        eprintln!("  the motion's place asked of the sheets: {made} made, {kept} kept");
-    }
-    // (`CADRS_SWEEP_BAND=<mm>`: the kept faces held against the sweep by a grid of that
-    // step, [`Env::band`]: the faces off its boundary, and the boundary no face lies on with
-    // the cells of the contact set that pass there.)
-    if let Some(cell) = std::env::var("CADRS_SWEEP_BAND")
-        .ok()
-        .and_then(|v| v.parse::<f64>().ok())
-    {
-        env.held_against_band(cell, &shell, &own, &solid);
-    }
-    let fitted = splined(&mut solid);
-    // (`CADRS_SWEEP_KEPT=<file>`: the kept faces as an open shell in a STEP file, checked or
-    // not, to look at what does not close; less those a reader refuses for their size, as
-    // two of the boat's with an edge fitted through a point that is no number.)
-    if let Ok(file) = std::env::var("CADRS_SWEEP_KEPT") {
-        let mut kept = solid.clone();
-        kept.solids.clear();
-        let far = |p: P3| !p.iter().all(|x| x.abs() <= tol::SIZE);
-        let far_edge = |e: &super::topo::Edge| match &e.curve {
-            super::curve::Curve::Nurbs(n) => n.cps.iter().any(|h| far(super::nurbs::dehom(h))),
-            c => far(c.point(e.t[0])) || far(c.point(e.t[1])),
+    if let Some(file) = &kept {
+        let before = replay::Before {
+            cut: env.b.clone(),
+            from: from.clone(),
+            shell,
+            own,
+            unburied: env.unburied.load(std::sync::atomic::Ordering::Relaxed),
         };
-        let faces: Vec<usize> = (0..kept.faces.len())
-            .filter(|&f| {
-                let f = &kept.faces[f];
-                let far_surf = matches!(
-                    &f.surf,
-                    super::surface::Surface::Nurbs(n)
-                        if n.cps.iter().flatten().any(|h| far(super::nurbs::dehom(h)))
-                );
-                !far_surf
-                    && !f
-                        .loops
-                        .iter()
-                        .flatten()
-                        .any(|c| far_edge(&kept.edges[c.edge]))
-            })
-            .collect();
-        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
-            eprintln!(
-                "  kept faces written to {file}: {} of {}",
-                faces.len(),
-                kept.faces.len()
-            );
-        }
-        kept.shells = vec![super::topo::Shell {
-            faces,
-            closed: false,
-        }];
-        // (`CADRS_SWEEP_COLOURS=<step file>`: each kept face in the colour that file gives
-        // the body's face that made it.)
-        let colours: Vec<Option<super::step::Rgba>> = std::env::var("CADRS_SWEEP_COLOURS")
-            .ok()
-            .map(|from| {
-                let of = colours_from(&from, b);
-                made.iter().map(|&f| of.get(f).copied().flatten()).collect()
-            })
-            .unwrap_or_default();
-        let step = super::step::write_colored("swept", &[(&kept, "swept")], &[&colours], &[]);
-        let _ = std::fs::write(&file, step);
+        before.write(file)?;
+        return env.from_contact(b, from, &before.shell, &before.own, both, told);
     }
-    fitted?;
-    env.is_sweep(&solid)?;
-    Ok((solid, made))
+    env.from_contact(b, from, &shell, &own, both, told)
+}
+
+impl Env<'_> {
+    /// The swept solid from its contact set.
+    fn from_contact(
+        &self,
+        b: &Body,
+        from: &[(usize, usize)],
+        shell: &Body,
+        own: &[contact::Own],
+        both: bool,
+        told: &mut Option<keep::Counted>,
+    ) -> Swept {
+        let env = self;
+        let (mut solid, cells, counted) = env.cut_by_crossings(shell, own, both)?;
+        *told = Some(counted);
+        let made = env.ends_whole(b, from, own, &cells, &mut solid);
+        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+            let (made, kept) = super::sweep_tube::jets_kept();
+            eprintln!("  the motion's place asked of the sheets: {made} made, {kept} kept");
+        }
+        // (`CADRS_SWEEP_BAND=<mm>`: the kept faces held against the sweep by a grid of that
+        // step, [`Env::band`]: the faces off its boundary, and the boundary no face lies on with
+        // the cells of the contact set that pass there.)
+        if let Some(cell) = std::env::var("CADRS_SWEEP_BAND")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+        {
+            env.held_against_band(cell, &shell, &own, &solid);
+        }
+        let fitted = splined(&mut solid);
+        // (`CADRS_SWEEP_KEPT=<file>`: the kept faces as an open shell in a STEP file, checked or
+        // not, to look at what does not close; less those a reader refuses for their size, as
+        // two of the boat's with an edge fitted through a point that is no number.)
+        if let Ok(file) = std::env::var("CADRS_SWEEP_KEPT") {
+            let mut kept = solid.clone();
+            kept.solids.clear();
+            let far = |p: P3| !p.iter().all(|x| x.abs() <= tol::SIZE);
+            let far_edge = |e: &super::topo::Edge| match &e.curve {
+                super::curve::Curve::Nurbs(n) => n.cps.iter().any(|h| far(super::nurbs::dehom(h))),
+                c => far(c.point(e.t[0])) || far(c.point(e.t[1])),
+            };
+            let faces: Vec<usize> = (0..kept.faces.len())
+                .filter(|&f| {
+                    let f = &kept.faces[f];
+                    let far_surf = matches!(
+                        &f.surf,
+                        super::surface::Surface::Nurbs(n)
+                            if n.cps.iter().flatten().any(|h| far(super::nurbs::dehom(h)))
+                    );
+                    !far_surf
+                        && !f
+                            .loops
+                            .iter()
+                            .flatten()
+                            .any(|c| far_edge(&kept.edges[c.edge]))
+                })
+                .collect();
+            if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                eprintln!(
+                    "  kept faces written to {file}: {} of {}",
+                    faces.len(),
+                    kept.faces.len()
+                );
+            }
+            kept.shells = vec![super::topo::Shell {
+                faces,
+                closed: false,
+            }];
+            // (`CADRS_SWEEP_COLOURS=<step file>`: each kept face in the colour that file gives
+            // the body's face that made it.)
+            let colours: Vec<Option<super::step::Rgba>> = std::env::var("CADRS_SWEEP_COLOURS")
+                .ok()
+                .map(|from| {
+                    let of = colours_from(&from, b);
+                    made.iter().map(|&f| of.get(f).copied().flatten()).collect()
+                })
+                .unwrap_or_default();
+            let step = super::step::write_colored("swept", &[(&kept, "swept")], &[&colours], &[]);
+            let _ = std::fs::write(&file, step);
+        }
+        fitted?;
+        env.is_sweep(&solid)?;
+        Ok((solid, made))
+    }
 }
 
 /// (`CADRS_SWEEP_COLOURS`: the colour a STEP file gives each face of `b`, by the file's face
@@ -3610,10 +3746,13 @@ fn splined(solid: &mut Body) -> Result<(), String> {
             let (lo, hi) = uvs.fold((first, first), |(lo, hi), q| (lo.inf(&q), hi.sup(&q)));
             // (Past the face by a fiftieth of its extent, within the sheet's own box: a
             // curve in (u, v) bulges between the points it is looked at.)
-            let ((u0, u1), (v0, v1)) = sheet.param_box();
+            let ((u0, u1), (v0, v1)) = (sheet.u_range(), sheet.param_box().1);
             let pad = (hi - lo) * 0.02;
             let u = ((lo.x - pad.x).max(u0), (hi.x + pad.x).min(u1));
             let v = ((lo.y - pad.y).max(v0), (hi.y + pad.y).min(v1));
+            // (Where that fits none, the B-spline the contact was first given: within the
+            // fit of it all over its cell, so over the face. The sheet's own points may be
+            // another contact's there: the boat has two that jump half a metre.)
             // (At [`LOOSE`] fits, then thinned by [`THIN`] more: the fit adds sites by whole
             // rows and columns where any point of them misses, more than most of the face
             // needs.)
@@ -3621,7 +3760,8 @@ fn splined(solid: &mut Body) -> Result<(), String> {
                 i,
                 sheet
                     .fitted(u, v, LOOSE * sheet.fit())
-                    .map(|s| Surface::Nurbs(std::sync::Arc::new(s.thinned(THIN * sheet.fit())))),
+                    .map(|s| Surface::Nurbs(std::sync::Arc::new(s.thinned(THIN * sheet.fit()))))
+                    .or_else(|| sheet.first_spline().cloned()),
             ))
         })
         .collect();
@@ -3633,7 +3773,14 @@ fn splined(solid: &mut Body) -> Result<(), String> {
             let e = &solid.edges[c.edge];
             if !e.degenerate {
                 let stray = super::topo::pcurve_gap(e, &c.pc, &solid.faces[i].surf);
+                let ends = super::topo::pcurve_ends(e, &c.pc, &solid.faces[i].surf);
+                let v = e.v;
                 solid.edges[c.edge].tol = e.tol.max(stray);
+                // (And its ends' tolerances what the curves miss them by.)
+                for (p, v) in ends.iter().zip(v) {
+                    let vert = &mut solid.verts[v];
+                    vert.tol = vert.tol.max((p - vert.p).norm());
+                }
             }
         }
     }
