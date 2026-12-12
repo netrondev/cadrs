@@ -56,6 +56,8 @@ cadrs_mcp.workspace = true
 # Updates from GitHub releases (`update`).
 ureq.workspace = true
 tar.workspace = true
+# The adapter's kind (`gpu_trouble`): Bevy re-exports the adapter's info without it.
+wgpu.workspace = true
 
 [dev-dependencies]
 # The network button's icons exist (`network`).

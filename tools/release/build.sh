@@ -29,6 +29,10 @@ echo "cadrs v$version"
 # the app takes more than 28 GB of memory.
 export CARGO_INCREMENTAL=0
 export CARGO_PROFILE_RELEASE_LTO=thin
+# What the app says it was built from (crates/cadrs/build.rs), found here: git in the container
+# doesn't trust a folder it doesn't own.
+export CADRS_BUILD_COMMIT="$(git rev-parse HEAD)"
+export CADRS_BUILD_BRANCH="$(git symbolic-ref --short -q HEAD || git describe --tags --exact-match 2>/dev/null || true)"
 
 if ! docker image inspect "$image" >/dev/null 2>&1; then
     docker build -t "$image" --build-arg "TOOLCHAIN=$toolchain" tools/release
@@ -52,6 +56,7 @@ docker run --rm \
     -e RUSTFLAGS= \
     -e CARGO_INCREMENTAL=0 \
     -e CARGO_PROFILE_RELEASE_LTO=thin \
+    -e CADRS_BUILD_COMMIT -e CADRS_BUILD_BRANCH \
     -e RUSTUP_TOOLCHAIN="$toolchain" \
     "$image" cargo build --release --locked -p cadrs
 

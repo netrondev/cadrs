@@ -53,6 +53,7 @@ pub mod input;
 pub mod jog_slider;
 pub mod list;
 pub mod menu;
+pub mod message_box;
 pub mod name_popup;
 pub mod node_graph;
 pub mod path_field;

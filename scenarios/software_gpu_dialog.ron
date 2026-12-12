@@ -1,0 +1,18 @@
+// Issue #687: a start on a software renderer (no driver for the graphics card). 01 The No
+// graphics card driver dialog such a start shows (here opened by a step: scenarios draw in
+// software on purpose): what cadrs is drawing with and what to do. OK closes it.
+Scenario(
+    start: Some("landing"),
+    steps: [
+        WaitFor("app-menu"),
+        Custom("software-gpu-dialog"),
+        WaitFor("software-gpu-dialog"),
+        ExpectText("software-gpu-dialog", "Microsoft Basic Render Driver"),
+        ExpectText("software-gpu-dialog", "Install the current driver"),
+        Wait(3),
+        Screenshot("01-no-graphics-card-driver"),
+        Click(ui("software-gpu-ok")),
+        Wait(3),
+        ExpectValue("ui-named software-gpu-dialog", 0),
+    ],
+)

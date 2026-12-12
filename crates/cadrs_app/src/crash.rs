@@ -35,7 +35,6 @@ use cadrs_ui::{Button, Dialog};
 
 /// The page where people report problems.
 const NEW_ISSUE: &str = "https://github.com/netrondev/cadrs/issues/new";
-const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct CrashPlugin;
 
@@ -107,7 +106,10 @@ pub fn open_sample(world: &mut World) {
         world,
         Report {
             dir,
-            text: format!("cadrs: {VERSION}\nGPU: Sample GPU (Vulkan)\n\n{summary}\n"),
+            text: format!(
+                "cadrs: {}\nGPU: Sample GPU (Vulkan)\n\n{summary}\n",
+                crate::build_info::version()
+            ),
             summary,
             crashed: true,
             document: Some((
@@ -139,7 +141,8 @@ fn issue_title(r: Option<&Report>) -> String {
 fn issue_body(r: Option<&Report>) -> String {
     let mut b = String::from("**What happened, and what were you doing?**\n\n\n\n");
     b.push_str(&format!(
-        "**cadrs** {VERSION} on {} {}\n",
+        "**cadrs** {} on {} {}\n",
+        crate::build_info::version(),
         std::env::consts::OS,
         std::env::consts::ARCH
     ));
@@ -546,7 +549,7 @@ mod native {
             }),
         );
         let context = Context {
-            version: VERSION.into(),
+            version: crate::build_info::version(),
             started: now.format("%Y-%m-%d %H:%M:%S %z").to_string(),
             renderer: renderer.unwrap_or_default().into(),
             starting: true,

@@ -3335,3 +3335,10 @@ fn scenario_public_link() {
 fn scenario_public_documents_phone() {
     run_scenario("public_documents_phone");
 }
+
+// Issue 687: the dialog of a start on a software renderer names it and says what to do.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_software_gpu_dialog() {
+    run_scenario("software_gpu_dialog");
+}

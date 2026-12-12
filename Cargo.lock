@@ -2771,6 +2771,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "web-time",
+ "wgpu",
  "winit",
  "zip",
 ]

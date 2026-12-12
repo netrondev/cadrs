@@ -32,6 +32,8 @@
 //!   six base features in their closed "Base Features" folder, Aluminum - 380 on the part.
 //! - `crash-dialog`: opens the *cadrs closed unexpectedly* dialog (issue #319, [`crate::crash`])
 //!   on a sample report (scenarios keep no crash reports of their own).
+//! - `software-gpu-dialog`: opens the *No graphics card driver* dialog (issue #687,
+//!   [`crate::gpu_trouble`]), which a start on a software renderer shows.
 //! - `drawing-bracket`: builds the drawing-view bracket (P3C.2, [`cadrs_core::samples::drawing_bracket`]:
 //!   a plate with four holes and rounded corners and an upright with a hole) in the active Part
 //!   Studio; its part is "Bracket".
@@ -1359,6 +1361,11 @@ fn run_script_commands(
             }
             (Some("crash-dialog"), None) => {
                 commands.queue(crate::crash::open_sample);
+            }
+            (Some("software-gpu-dialog"), None) => {
+                commands.queue(|world: &mut World| {
+                    crate::gpu_trouble::open_software_dialog(world, "Microsoft Basic Render Driver")
+                });
             }
             (Some("drawing-bracket"), None) => {
                 commands.queue(drawing_bracket);

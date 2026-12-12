@@ -1,0 +1,91 @@
+name: Update Website
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One build at a time, and a running one finishes (see above).
+concurrency:
+  group: pages-deploy
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the site
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 180
+    env:
+      CARGO_BUILD_JOBS: 12
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold -Zshare-generics=y
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          clean: false
+
+      - name: Empty site folder
+        run: rm -rf _site
+
+      - name: Build folder
+        run: echo "CARGO_TARGET_DIR=$HOME/ci-target/pages" >> "$GITHUB_ENV"
+
+      - name: Rust toolchain
+        run: flock ~/.rustup/ci-install.lock rustup toolchain install && rustc -V
+
+      - name: wasm-bindgen version
+        id: wasm-bindgen
+        run: echo "version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"/\1/p}' Cargo.lock)" >> "$GITHUB_OUTPUT"
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+
+      - name: Build
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+        run: tools/web/build.sh _site/app
+
+      - name: Front page
+        run: |
+          python3 site/rankings.py || echo "::warning::rankings not fetched: the repository's copy is shown"
+          python3 site/build.py _site
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: mdbook@0.5.4
+
+      - name: Documentation
+        run: mdbook build docs --dest-dir "$PWD/_site/docs"
+
+      - name: Not found
+        run: |
+          set -euo pipefail
+          test -f _site/index.html
+          test -f _site/de/index.html
+          test -f _site/app/index.html
+          test -f _site/docs/index.html
+          # A path there is no page for: to the front page.
+          printf '%s\n' '<!doctype html><meta charset="utf-8"><title>cadrs</title><link rel="canonical" href="https://cadrs.net/"><script>location.replace("/")</script><noscript><meta http-equiv="refresh" content="0; url=/"></noscript><a href="/">cadrs</a>' > _site/404.html
+          ls -la _site
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

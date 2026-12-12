@@ -34,7 +34,8 @@
 //!   thread (`perf record -t <pid>`) hold all their systems, each under its own name.
 //! - `CADRS_CRASH=panic|abort`: crashes 30 frames after a document opens, with a panic or an abort (what a
 //!   crash outside Rust looks like: no panic hook runs), to try the crash reports
-//!   ([`crate::crash`]).
+//!   ([`crate::crash`]). `CADRS_CRASH=gpu-memory|render-panic` (a person's runs): 120 frames
+//!   in, the renderer runs out of memory, or only panics ([`crate::gpu_trouble`]).
 
 use web_time::Instant;
 
@@ -61,6 +62,7 @@ impl Plugin for DebugToolsPlugin {
                     if *frames == 30 {
                         match how.as_str() {
                             "abort" => std::process::abort(),
+                            "gpu-memory" | "render-panic" => {}
                             _ => panic!("CADRS_CRASH: a crash to try the crash reports"),
                         }
                     }

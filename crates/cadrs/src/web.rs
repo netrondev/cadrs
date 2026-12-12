@@ -31,6 +31,7 @@ const MACHINES: &str = "/cadrs/machines";
 const DOWNLOADS: &str = "/Downloads";
 
 pub fn run() -> AppExit {
+    cadrs_app::build_info::set(env!("CADRS_BUILD_BRANCH"), env!("CADRS_BUILD_COMMIT"));
     cadrs_app::register_kernel_tasks();
     let mut app = App::new();
     // A page times its systems when built with the `profiler` feature, which tools/web/build.sh

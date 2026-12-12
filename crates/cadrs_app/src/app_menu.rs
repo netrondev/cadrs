@@ -100,10 +100,13 @@ fn app_entries() -> Vec<MenuEntry> {
             .icon("report-problem")
             .into(),
         MenuEntry::Separator,
-        MenuItem::new("app-version", concat!("cadrs v", env!("CARGO_PKG_VERSION")))
-            .icon("info")
-            .disabled(true)
-            .into(),
+        MenuItem::new(
+            "app-version",
+            format!("cadrs v{}", crate::build_info::version()),
+        )
+        .icon("info")
+        .disabled(true)
+        .into(),
     ]
 }
 

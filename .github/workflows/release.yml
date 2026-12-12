@@ -36,6 +36,10 @@ env:
   # on the Linux runner, a build from nothing: thin peaks at 10.8 GB and takes an hour, half of
   # it the link; rustc's default (no LTO across crates) peaks at 12 GB and takes 54 minutes.
   CARGO_PROFILE_RELEASE_LTO: thin
+  # What the app says it was built from (crates/cadrs/build.rs): the commit, and the tag being
+  # released, or for "Only build" the branch it was run on.
+  CADRS_BUILD_COMMIT: ${{ github.sha }}
+  CADRS_BUILD_BRANCH: ${{ (inputs.dry_run && github.ref_name) || inputs.tag || github.ref_name }}
 
 jobs:
   # On Ubuntu 22.04, so the binary needs only glibc 2.35, on the nightly pinned in
