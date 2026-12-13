@@ -1517,6 +1517,17 @@ impl<'a> Env<'a> {
         most
     }
 
+    /// How far out of the body w is when it is least so: below zero where an instant holds
+    /// it, and no less than a few of the mesh's errors where it comes no nearer.
+    pub(super) fn least_out(&self, w: &P3) -> f64 {
+        let reach = 4.0 * self.defl;
+        self.dips_in(w, reach, &self.scan(w, reach, None))
+            .into_iter()
+            .filter(|d| d.0 <= 2.0 * self.defl)
+            .map(|(_, t)| self.least_about(w, t, self.outside(t, w)).0)
+            .fold(self.defl, f64::min)
+    }
+
     /// How far out of the body at t a point is told to be held by it, the body touching it at
     /// `owns`: the slack, and about those instants the sheet's fit as well.
     fn held_from(&self, t: f64, owns: &[f64]) -> f64 {

@@ -6,11 +6,15 @@
 //! rings, and one face with a ring's edges the other way round closes it
 //! (`lean/Sweep/Ring.lean`, `closed_across`).
 //!
-//! Such a face is taken only where it is shown to be the sweep's boundary within the vertices'
-//! tolerance: the ring's edges lie on its surface to that, and all over it a point that far
-//! out of it is in the body at no instant and a point that far into it is in the body at one,
-//! so that the boundary passes between the two (`swept_frontier_near`). A ring about a piece
-//! truly missing shows no such thing and stays open.
+//! Such a face is taken only where it is the sweep's boundary within the vertices' tolerance:
+//! the ring's edges lie on its surface to that, and a point that far out of it is in the body
+//! at no instant and one as far into it is in the body at one, so that the boundary passes
+//! between the two (`swept_frontier_near`). That is asked at points all over it, between every
+//! two of its outline's; from one to the next it is not proved. A ring about a piece truly
+//! missing fails it and stays open.
+//!
+//! A ring whose two sides lie on one another all along has nothing between them: they are one
+//! run of edges, made twice ([`zip_rings`]).
 
 use super::super::curve::Curve;
 use super::super::nurbs::{NurbsCurve, NurbsSurface, hom};
@@ -199,6 +203,169 @@ fn crosses_itself(outline: &[P2]) -> bool {
     })
 }
 
+/// Joins the two sides of each ring of open edges that lies within `near` of itself all along,
+/// from one of its vertices to another: each side's vertices split the other, and what is
+/// then between the same two is one edge. What the two had open is open no more
+/// (`lean/Sweep/Fold.lean`, `shared_gone`), and nothing moves by more than `near`.
+pub(super) fn zip_rings(b: &mut Body, near: f64) {
+    use super::super::surfacing::split_edge_at;
+    let found = rings(b);
+    let mut zipped = 0;
+    for ring in &found {
+        let Some((i, j)) = folded(b, ring, near) else {
+            continue;
+        };
+        let first: Vec<Side> = ring[i..j].to_vec();
+        let second: Vec<Side> = [&ring[j..], &ring[..i]].concat();
+        // Each side as edges from the ring's one end to the other, split where the other side
+        // has a vertex.
+        let inner = |b: &Body, side: &[Side]| -> Vec<usize> {
+            side.iter()
+                .skip(1)
+                .map(|&(e, fwd)| b.edges[e].v[usize::from(!fwd)])
+                .collect()
+        };
+        let mut sides = [
+            first.iter().map(|s| s.0).collect::<Vec<_>>(),
+            second.iter().map(|s| s.0).collect::<Vec<_>>(),
+        ];
+        let corners = [inner(b, &first), inner(b, &second)];
+        let mut merged: Vec<(usize, usize)> = Vec::new();
+        for k in 0..2 {
+            for &v in &corners[k] {
+                if merged.iter().any(|m| m.0 == v || m.1 == v) {
+                    continue;
+                }
+                let p = b.verts[v].p;
+                let beside = corners[1 - k]
+                    .iter()
+                    .copied()
+                    .filter(|w| !merged.iter().any(|m| m.0 == *w || m.1 == *w))
+                    .map(|w| (w, (b.verts[w].p - p).norm()))
+                    .filter(|w| w.1 <= near)
+                    .min_by(|a, z| a.1.total_cmp(&z.1));
+                if let Some((w, _)) = beside {
+                    merged.push((v, w));
+                    continue;
+                }
+                let on = sides[1 - k]
+                    .iter()
+                    .map(|&e| {
+                        let ed = &b.edges[e];
+                        let t = ed.curve.closest(&p, ed.t[0], ed.t[1]);
+                        (e, t, (ed.curve.point(t) - p).norm())
+                    })
+                    .min_by(|a, z| a.2.total_cmp(&z.2));
+                let Some((e, t, far)) = on else { continue };
+                if t <= b.edges[e].t[0] || t >= b.edges[e].t[1] {
+                    continue;
+                }
+                split_edge_at(b, e, t, v);
+                sides[1 - k].push(b.edges.len() - 1);
+                b.verts[v].tol = b.verts[v].tol.max(far);
+            }
+        }
+        for &(v, w) in &merged {
+            let far = (b.verts[v].p - b.verts[w].p).norm();
+            b.verts[v].tol = b.verts[v].tol.max(far + b.verts[w].tol);
+            for e in &mut b.edges {
+                for x in &mut e.v {
+                    if *x == w {
+                        *x = v;
+                    }
+                }
+            }
+        }
+        for &e in &sides[1] {
+            let v = b.edges[e].v;
+            let twin = sides[0].iter().copied().find(|&o| {
+                let w = b.edges[o].v;
+                w == v || w == [v[1], v[0]]
+            });
+            if let Some(o) = twin {
+                one_edge(b, e, o, near);
+                zipped += 1;
+            }
+        }
+    }
+    if crate::native::env_flag!("CADRS_SWEEP_DEBUG") && !found.is_empty() {
+        eprintln!("  rings: {zipped} edges joined with the one they lie on");
+    }
+}
+
+/// Where a ring turns back on itself: its two vertices (as places in it) between which its
+/// two sides lie within `near` of one another all along, the nearest such.
+fn folded(b: &Body, ring: &[Side], near: f64) -> Option<(usize, usize)> {
+    let n = ring.len();
+    let on = |p: &P3, side: &[Side]| {
+        side.iter()
+            .map(|&(e, _)| {
+                let e = &b.edges[e];
+                (e.curve.point(e.curve.closest(p, e.t[0], e.t[1])) - p).norm()
+            })
+            .fold(f64::INFINITY, f64::min)
+    };
+    let drawn = drawn(b, ring);
+    let off = |i: usize, j: usize| {
+        let (first, second): (Vec<usize>, Vec<usize>) = (0..n).partition(|k| (i..j).contains(k));
+        let at = |ks: &[usize]| ks.iter().map(|&k| ring[k]).collect::<Vec<_>>();
+        let far = |ks: &[usize], to: &[Side]| {
+            ks.iter()
+                .flat_map(|&k| &drawn[k])
+                .map(|(_, p)| on(p, to))
+                .fold(0.0, f64::max)
+        };
+        far(&first, &at(&second)).max(far(&second, &at(&first)))
+    };
+    (0..n)
+        .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
+        .map(|(i, j)| (i, j, off(i, j)))
+        .filter(|x| x.2 <= near)
+        .min_by(|a, z| a.2.total_cmp(&z.2))
+        .map(|x| (x.0, x.1))
+}
+
+/// Edge `o` in the place of `e` in every face, the two between the same vertices.
+fn one_edge(b: &mut Body, e: usize, o: usize, near: f64) {
+    let turned = b.edges[e].v != b.edges[o].v || {
+        // (Both ends one vertex: by which way they run.)
+        let (a, z) = (&b.edges[e], &b.edges[o]);
+        let way = |x: &super::super::topo::Edge| {
+            x.curve.point(x.t[0] + 0.25 * (x.t[1] - x.t[0]))
+                - x.curve.point(x.t[0] + 0.75 * (x.t[1] - x.t[0]))
+        };
+        a.v[0] == a.v[1] && way(a).dot(&way(z)) < 0.0
+    };
+    let (was, is) = (b.edges[e].clone(), b.edges[o].clone());
+    for f in &mut b.faces {
+        for c in f.loops.iter_mut().flatten().filter(|c| c.edge == e) {
+            let ts: Vec<f64> = (0..=PARTS)
+                .map(|k| is.t[0] + (is.t[1] - is.t[0]) * k as f64 / PARTS as f64)
+                .collect();
+            let uv: Vec<P3> = ts
+                .iter()
+                .enumerate()
+                .map(|(k, &t)| {
+                    // (Its ends are the old ones', where the curves beside it end.)
+                    let s = match k {
+                        0 => was.t[usize::from(turned)],
+                        PARTS => was.t[usize::from(!turned)],
+                        _ => was.curve.closest(&is.curve.point(t), was.t[0], was.t[1]),
+                    };
+                    let q = c.pc.point(s);
+                    P3::new(q.x, q.y, 0.0)
+                })
+                .collect();
+            let pc = contact::curve_on(&f.surf, &is.curve, &ts, uv, 0.25 * near, true);
+            *c = Coedge {
+                edge: o,
+                fwd: c.fwd != turned,
+                pc: Curve::Nurbs(Arc::new(pc)),
+            };
+        }
+    }
+}
+
 impl Env<'_> {
     /// A face for each ring of open edges that one is shown to close within `near` of the
     /// sweep's boundary; each with a face of `b` beside it.
@@ -314,10 +481,10 @@ impl Env<'_> {
         for q in &seen {
             let out = surf.normal(q.x, q.y) * if sense { near } else { -near };
             let p = surf.eval(q.x, q.y);
-            let (over, under) = (self.sunk(&(p + out), &[]), self.sunk(&(p - out), &[]));
-            if over > 0.0 || under <= 0.0 {
+            let (over, under) = (self.least_out(&(p + out)), self.sunk(&(p - out), &[]));
+            if over <= 0.0 || under <= 0.0 {
                 return Err(format!(
-                    "at [{:.4}, {:.4}, {:.4}] the sweep's boundary is not beside it: {near:.2e} out of it held {over:.2e} deep, as far into it {under:.2e} ({off:.2e} off it)",
+                    "at [{:.4}, {:.4}, {:.4}] the sweep's boundary is not beside it: {near:.2e} out of it {over:.2e} out of the body, as far into it held {under:.2e} deep ({off:.2e} off it)",
                     p.x, p.y, p.z
                 ));
             }
