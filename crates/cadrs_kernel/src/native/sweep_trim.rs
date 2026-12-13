@@ -2559,7 +2559,7 @@ impl Env<'_> {
                                             // the two cells' fits leave open (a fit over the
                                             // sine of the angle the sheets cross at), this
                                             // one ends at that node.
-                                            if let At::Edge(e, _) = at
+                                            if let At::Edge(e, s) = at
                                                 && let Some(&beyond) =
                                                     edge_faces[e].iter().find(|&&f| f != x)
                                                 && let Some(c) = shell.faces[x]
@@ -2578,7 +2578,23 @@ impl Env<'_> {
                                                 let slack = (vtol
                                                     + 2.0 * (fit + close) / sin.max(tol::TINY))
                                                 .min(0.25 * h);
-                                                let met = on_face[beyond]
+                                                // (An edge the two share is come to from as far off as it
+                                                // is told from: the place along it is as much less sure as
+                                                // the crossing runs along it, and the crossing that ends
+                                                // there is the two cells' own, found from another start.)
+                                                let shared = beyond == y && x != y;
+                                                let slack = if shared {
+                                                    let to = shell.edges[e].curve.d1(s).1;
+                                                    let sin = to
+                                                        .try_normalize(tol::TINY)
+                                                        .map_or(1.0, |t| t.cross(&dir).norm());
+                                                    slack
+                                                        .max(4.0 * vtol / sin.max(tol::TINY))
+                                                        .min(0.25 * h)
+                                                } else {
+                                                    slack
+                                                };
+                                                let met = on_face[if shared { x } else { beyond }]
                                                     .iter()
                                                     .filter(|&&(t, slot)| {
                                                         traces[t].f[1 - slot] == y
