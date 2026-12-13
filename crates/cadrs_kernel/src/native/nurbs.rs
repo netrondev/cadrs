@@ -3286,13 +3286,24 @@ impl NurbsSurface {
             of(du).flat_map(|p| of(dv).map(move |q| (p, q))).collect();
         degrees.sort_by_key(|(p, q)| ((p + 1) * (q + 1), *p));
         degrees.dedup();
+        // (Cubic first: what it takes leaves the others less to try. The lower ones are soon
+        // told, being never cut; the higher are not tried where a cubic takes more than four
+        // patches of them.)
+        let cubic = (du.min(3), dv.min(3));
+        degrees.retain(|d| *d != cubic);
+        degrees.insert(0, cubic);
         let (mut most, mut best) = (most, None);
+        let mut higher = true;
         'degrees: for (pu, pv) in degrees {
+            if !higher && (pu > 3 || pv > 3) {
+                continue;
+            }
             let (mut cu, mut cv) = (vec![bu[0], bu[bu.len() - 1]], vec![bv[0], bv[bv.len() - 1]]);
             loop {
                 let (k, l) = (clamped(pu, &bu, &cu), clamped(pv, &bv, &cv));
                 let (a, b) = (k.len() - pu - 1, l.len() - pv - 1);
                 if a * b >= most {
+                    higher &= (pu, pv) != cubic || most <= 4 * (du + 1) * (dv + 1);
                     continue 'degrees;
                 }
                 let new = {

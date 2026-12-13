@@ -3795,10 +3795,12 @@ enum Laid {
     Cut(super::heal_split::Dir, f64, Box<[Laid; 2]>),
 }
 
-/// A face on more control points than this is tried as tiles of fewer.
-const TILE: usize = 900;
+/// No tile of a face takes more control points than this.
+const TILE: usize = 400;
 /// What a cut adds to a file, in control points: an edge, its two ends and a face.
-const CUT: usize = 24;
+const CUT: usize = 48;
+/// A face on this many control points or fewer is not cut: there is little to gain.
+const WHOLE: usize = 5 * CUT;
 
 /// A face's outline in its surface's (u, v), each curve in as many pieces as keep them near
 /// it, and how far it bulges past them.
@@ -3872,37 +3874,27 @@ fn laid(
     let all = n.refitted(tol);
     let most = all.cps.len() * all.cps[0].len();
     let (loops, bulge) = outline(f, edges);
-    if let Some(one) = n.refitted_over(&loops, bulge, tol, most.min(TILE)) {
-        return Laid::One(one);
-    }
-    let spent = std::sync::atomic::AtomicUsize::new(0);
-    (most > TILE)
-        .then(|| tiles(n, &loops, bulge, tol, &spent, most, 0))
-        .flatten()
-        .unwrap_or(Laid::One(all))
+    tiles(n, &loops, bulge, tol, most, 0).map_or(Laid::One(all), |(_, laid)| laid)
 }
 
-/// The tiles of a face of outline `loops`, halved until each takes [`TILE`] points at most;
-/// none where they come to `most` together.
+/// A face of outline `loops` in the fewest control points found, under `most`, and their
+/// number: whole, or halved and each half the same again.
 fn tiles(
     n: &super::nurbs::NurbsSurface,
     loops: &[Vec<P2>],
     bulge: V2,
     tol: f64,
-    spent: &std::sync::atomic::AtomicUsize,
     most: usize,
     deep: u32,
-) -> Option<Laid> {
+) -> Option<(usize, Laid)> {
     use super::heal_split::Dir;
-    use std::sync::atomic::Ordering;
-    // (No more halvings than would make pieces enough to spend it all.)
-    if spent.load(Ordering::Relaxed) >= most || (CUT << deep) > most {
-        return None;
-    }
-    if let Some(one) = n.refitted_over(loops, bulge, tol, TILE) {
-        let size = one.cps.len() * one.cps[0].len() + CUT;
-        let before = spent.fetch_add(size, Ordering::Relaxed);
-        return (before + size < most).then_some(Laid::One(one));
+    /// How often a face is halved: where it bends most its tiles are this much shorter.
+    const DEEP: u32 = 14;
+    let whole = n.refitted_over(loops, bulge, tol, most.min(TILE));
+    let mut found = whole.map(|one| (one.cps.len() * one.cps[0].len(), Laid::One(one)));
+    let least = found.as_ref().map_or(most, |f| f.0);
+    if least <= WHOLE || deep == DEEP {
+        return found;
     }
     let (lo, hi) = loops.iter().flatten().fold(
         (
@@ -3911,18 +3903,35 @@ fn tiles(
         ),
         |(lo, hi), q| (lo.inf(q), hi.sup(q)),
     );
-    // Halved the way that has more of the surface's knots, at the middle one: they are
-    // closest where it bends.
-    let within = |k: &[f64], lo: f64, hi: f64| {
-        let mut k: Vec<f64> = k.iter().copied().filter(|x| *x > lo && *x < hi).collect();
+    // Halved the way its fit is the finer, or the surface itself where there is none, at the
+    // middle one of the surface's knots, which are closest where it bends; at the middle
+    // where it has none within.
+    let within = |d: usize| -> Vec<f64> {
+        let knots = if d == 0 { &n.ku } else { &n.kv };
+        let mut k: Vec<f64> = knots
+            .iter()
+            .copied()
+            .filter(|x| *x > lo[d] && *x < hi[d])
+            .collect();
         k.dedup();
         k
     };
-    let (ku, kv) = (within(&n.ku, lo.x, hi.x), within(&n.kv, lo.y, hi.y));
-    let (dir, d, at) = if ku.len() >= kv.len() {
-        (Dir::U, 0, *ku.get(ku.len() / 2)?)
-    } else {
-        (Dir::V, 1, kv[kv.len() / 2])
+    let knots = [within(0), within(1)];
+    let fine = match &found {
+        Some((_, Laid::One(one))) => [one.cps.len(), one.cps[0].len()],
+        _ => [knots[0].len(), knots[1].len()],
+    };
+    let part = |d: usize| {
+        let k = if d == 0 { &n.ku } else { &n.kv };
+        (hi[d] - lo[d]) / (k[k.len() - 1] - k[0])
+    };
+    let mut d = usize::from(fine[1] > fine[0] || (fine[1] == fine[0] && part(1) > part(0)));
+    if knots[d].is_empty() && !knots[1 - d].is_empty() {
+        d = 1 - d;
+    }
+    let at = match knots[d].len() {
+        0 => 0.5 * (lo[d] + hi[d]),
+        k => knots[d][k / 2],
     };
     let half = |low: bool| -> Vec<Vec<P2>> {
         let on = |p: &P2| if low { p[d] <= at } else { p[d] >= at };
@@ -3945,16 +3954,19 @@ fn tiles(
             .filter(|l| l.len() > 2)
             .collect()
     };
-    let side = |low: bool| {
-        let got = tiles(n, &half(low), bulge, tol, spent, most, deep + 1);
-        if got.is_none() {
-            // (Either half given up, the other is of no use.)
-            spent.fetch_add(most, Ordering::Relaxed);
-        }
-        got
-    };
-    let (a, b) = rayon::join(|| side(true), || side(false));
-    Some(Laid::Cut(dir, at, Box::new([a?, b?])))
+    // (Each half within what the whole takes, less the cut and the half before it.)
+    let cut = (|| {
+        let low = tiles(n, &half(true), bulge, tol, least - CUT, deep + 1)?;
+        let left = least.checked_sub(CUT + low.0)?;
+        let high = tiles(n, &half(false), bulge, tol, left, deep + 1)?;
+        let dir = if d == 0 { Dir::U } else { Dir::V };
+        let size = low.0 + high.0 + CUT;
+        Some((size, Laid::Cut(dir, at, Box::new([low.1, high.1]))))
+    })();
+    if cut.as_ref().is_some_and(|c| c.0 < least) {
+        found = cut;
+    }
+    found
 }
 
 /// Face `i` cut as `laid` says, its surface the B-spline `n` until then: each face it becomes
@@ -4066,6 +4078,7 @@ fn splined(solid: &mut Body, on_fit: &[bool], made: &mut Vec<usize>) -> Result<(
             }
         })
         .collect();
+    let told = began.elapsed().as_secs_f64();
     let mut fits: Vec<(usize, Option<Surface>)> = Vec::with_capacity(found.len());
     for (i, one, cut, source) in found {
         let (Some(cut), Some((n, tol))) = (cut, source) else {
@@ -4081,6 +4094,7 @@ fn splined(solid: &mut Body, on_fit: &[bool], made: &mut Vec<usize>) -> Result<(
         let tile = |(i, n)| (i, Some(Surface::Nurbs(std::sync::Arc::new(n))));
         fits.extend(tiles.into_iter().map(tile));
     }
+    let cut = began.elapsed().as_secs_f64();
     let n = fits.len();
     // Control points to the decimal step under a sixty-fourth of the fit: a surface or a curve
     // moves no farther than they do (`net_move_le`), and a file has no digits to keep past it.
@@ -4122,45 +4136,61 @@ fn splined(solid: &mut Body, on_fit: &[bool], made: &mut Vec<usize>) -> Result<(
                 e.tol += moved + 1.0 / k;
             });
     }
+    let joined = began.elapsed().as_secs_f64();
+    let mut on = vec![false; solid.faces.len()];
     for (i, fit) in fits {
         solid.faces[i].surf = fit.ok_or_else(|| format!("face {i}'s sheet has no B-spline"))?;
         if let Surface::Nurbs(n) = &mut solid.faces[i].surf {
             let n = std::sync::Arc::make_mut(n);
             n.cps.iter_mut().flatten().for_each(short);
         }
-        // An edge's tolerance covers its faces' curves along it, on the B-spline too.
-        for c in solid.faces[i].loops.iter().flatten() {
-            let e = &solid.edges[c.edge];
-            if !e.degenerate {
-                let surf = &solid.faces[i].surf;
-                // (How far a B-spline is off what it was fitted to rises and falls in each of
-                // its spans: looked at in each, not only about the worst of a few points.)
-                let spans = match surf {
-                    Surface::Nurbs(n) => n.ku.len() + n.kv.len(),
-                    _ => 0,
-                };
-                let stray = (0..=2 * spans)
-                    .map(|k| {
-                        let t = e.t[0] + (e.t[1] - e.t[0]) * k as f64 / (2 * spans).max(1) as f64;
-                        let q = c.pc.point(t);
-                        (surf.eval(q.x, q.y) - e.curve.point(t)).norm()
-                    })
-                    .fold(super::topo::pcurve_gap_sampled(e, &c.pc, surf), f64::max)
-                    .max(super::topo::pcurve_gap(e, &c.pc, surf));
-                let ends = super::topo::pcurve_ends(e, &c.pc, &solid.faces[i].surf);
-                let v = e.v;
-                solid.edges[c.edge].tol = e.tol.max(stray);
-                // (And its ends' tolerances what the curves miss them by.)
-                for (p, v) in ends.iter().zip(v) {
-                    let vert = &mut solid.verts[v];
-                    vert.tol = vert.tol.max((p - vert.p).norm());
-                }
-            }
+        on[i] = true;
+    }
+    // An edge's tolerance covers its faces' curves along it, on the B-spline too; and its
+    // ends' tolerances what the curves miss them by: the face's, and the edge's own, which
+    // along a cut is the face's and not the corner's.
+    let strays: Vec<(usize, f64, [f64; 2])> = solid
+        .faces
+        .par_iter()
+        .zip(&on)
+        .filter(|(_, on)| **on)
+        .flat_map_iter(|(f, _)| f.loops.iter().flatten().map(move |c| (f, c)))
+        .filter(|(_, c)| !solid.edges[c.edge].degenerate)
+        .map(|(f, c)| {
+            let (e, surf) = (&solid.edges[c.edge], &f.surf);
+            // (How far a B-spline is off what it was fitted to rises and falls in each of
+            // its spans: looked at in each, not only about the worst of a few points.)
+            let spans = match surf {
+                Surface::Nurbs(n) => n.ku.len() + n.kv.len(),
+                _ => 0,
+            };
+            let stray = (0..=2 * spans)
+                .map(|k| {
+                    let t = e.t[0] + (e.t[1] - e.t[0]) * k as f64 / (2 * spans).max(1) as f64;
+                    let q = c.pc.point(t);
+                    (surf.eval(q.x, q.y) - e.curve.point(t)).norm()
+                })
+                .fold(super::topo::pcurve_gap_sampled(e, &c.pc, surf), f64::max)
+                .max(super::topo::pcurve_gap(e, &c.pc, surf));
+            let ends = super::topo::pcurve_ends(e, &c.pc, surf);
+            let off = [0, 1].map(|k| {
+                let v = solid.verts[e.v[k]].p;
+                (ends[k] - v).norm().max((e.point(e.t[k]) - v).norm())
+            });
+            (c.edge, stray, off)
+        })
+        .collect();
+    for (e, stray, off) in strays {
+        let e = &mut solid.edges[e];
+        e.tol = e.tol.max(stray);
+        for (v, off) in e.v.into_iter().zip(off) {
+            let v = &mut solid.verts[v];
+            v.tol = v.tol.max(off);
         }
     }
     if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
         eprintln!(
-            "  the solid's {n} faces on sheets fitted in {:.1} s",
+            "  the solid's {n} faces on sheets fitted in {:.1} s ({told:.1} s to fit, cut up by {cut:.1} s, edges by {joined:.1} s)",
             began.elapsed().as_secs_f64()
         );
     }
