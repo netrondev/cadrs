@@ -94,6 +94,8 @@ type About = Result<(f64, Vec<(usize, i64)>), Mute>;
 enum Mute {
     Loose,
     Touching,
+    /// Of a stretch a third cell holds: that cell's own crossings were not traced there.
+    Held,
 }
 
 /// The pieces about an edge, each with how far its low count is above that of the wedge
@@ -124,7 +126,9 @@ fn about(rays: &[(usize, V3, V3)], along: &V3) -> About {
 }
 
 impl Env<'_> {
-    /// Each piece's count on its low side ([`Counted`]): `edges` are the pieces' edges,
+    /// Each piece's count on its low side ([`Counted`]): `edges` are the pieces' edges, those
+    /// of `held_edges` carrying no count from piece to piece (fewer edges that say leave
+    /// every count said a true one: `lean/Sweep/Exec/About.lean`, `spread_sound`),
     /// `facing` the way out of the body that made a cell at a point of it, `instant` when
     /// the body touches that point and `open` whether the cell's contact is open there
     /// (None where that is not known). The pieces `alone` along an edge whose other cell is
@@ -136,6 +140,7 @@ impl Env<'_> {
         &self,
         shell: &Body,
         edges: &[Edge],
+        held_edges: &std::collections::HashSet<usize>,
         made: &[Made],
         facing: &(dyn Fn(usize, &P2) -> V3 + Sync),
         instant: &(dyn Fn(usize, &P2) -> Option<f64> + Sync),
@@ -315,6 +320,9 @@ impl Env<'_> {
         let lows: Vec<Result<Vec<(usize, i64)>, Mute>> = uses
             .par_iter()
             .map(|(e, us)| {
+                if held_edges.contains(e) {
+                    return Err(Mute::Held);
+                }
                 // (A crossing only one cell is cut along parts nothing of the other's.)
                 let one_cell = us.iter().all(|u| made[u.0].0 == made[us[0].0].0);
                 if one_cell && us.iter().any(|u| u.1.cut) {
@@ -464,7 +472,11 @@ impl Env<'_> {
         // Not across an edge with a cell of one piece alone, whose other was left out.
         loop {
             let mut more: std::collections::BTreeMap<usize, (u32, usize)> = Default::default();
-            for ((_, us), _) in uses.iter().zip(&lows).filter(|(_, l)| l.is_err()) {
+            for ((_, us), _) in uses
+                .iter()
+                .zip(&lows)
+                .filter(|(_, l)| matches!(l, Err(m) if !matches!(m, Mute::Held)))
+            {
                 // (A crossing only one cell is cut along parts nothing of the other's.)
                 if us.iter().all(|u| made[u.0].0 == made[us[0].0].0) {
                     continue;

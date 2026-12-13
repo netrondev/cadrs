@@ -21,3 +21,5 @@ public import Sweep.Wedge
 public import Sweep.Refit
 public import Sweep.Knots
 public import Sweep.Ring
+public import Sweep.Ray
+public import Sweep.Tip

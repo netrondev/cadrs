@@ -414,10 +414,25 @@ impl Env<'_> {
             .flat_map(|s| s[..PARTS].iter().map(|q| q.1))
             .collect();
         let mut why = Vec::new();
-        for (name, surf) in [
-            ("a plane", plane(&points)),
+        // (Where the sweep's boundary bulges from the ring's own plane by a little more than
+        // `near`, the last instants before the motion's end having reached past a step of the
+        // body: a plane half that off the ring lies within `near` of both, by the same test.)
+        let flat = plane(&points);
+        let moved = |by: f64| {
+            let surf = flat.as_ref()?;
+            let (u, v) = surf.project(&points[0], None);
+            Some(surf.transformed(&Affine {
+                m: nalgebra::Matrix3::identity(),
+                t: surf.normal(u, v) * by,
+            }))
+        };
+        let candidates = [
+            ("a plane", flat.clone()),
             ("drawn out", drawn_out(&sides)),
-        ] {
+            ("a plane half as far off", moved(0.5 * near)),
+            ("a plane half as far off the other way", moved(-0.5 * near)),
+        ];
+        for (name, surf) in candidates {
             let made = surf
                 .ok_or_else(|| "none".to_string())
                 .and_then(|surf| self.ring_face(b, ring, &sides, surf, near));
@@ -478,10 +493,45 @@ impl Env<'_> {
         if seen.is_empty() {
             return Err("no point within the ring".into());
         }
+        // The outward normals of the faces about it, at their edges' middles, and all of them
+        // as one.
+        let mut about: Vec<V3> = Vec::new();
+        for f in &b.faces {
+            for c in f.loops.iter().flatten() {
+                if ring.iter().any(|s| s.0 == c.edge) {
+                    let t = b.edges[c.edge].t;
+                    let q = c.pc.point(0.5 * (t[0] + t[1]));
+                    about.push(f.surf.normal(q.x, q.y) * if f.sense { 1.0 } else { -1.0 });
+                }
+            }
+        }
+        about.push(about.iter().sum());
         for q in &seen {
             let out = surf.normal(q.x, q.y) * if sense { near } else { -near };
             let p = surf.eval(q.x, q.y);
-            let (over, under) = (self.least_out(&(p + out)), self.sunk(&(p - out), &[]));
+            // (Straight in or out beside a corner of the ring runs along just under the face
+            // next to it, 3e-6 mm deep on a step 8e-4 mm wide. Any two points as near, one
+            // held and one bare, do as well (`swept_frontier_near` asks no more of them): in
+            // or out from both faces.)
+            let ways = || {
+                about
+                    .iter()
+                    .filter_map(|n| n.try_normalize(tol::TINY))
+                    .filter_map(|n| (n + out / near).try_normalize(tol::TINY))
+                    .map(|n| n * near)
+            };
+            let mut over = self.least_out(&(p + out));
+            if over <= 0.0 {
+                over = ways()
+                    .map(|n| self.least_out(&(p + n)))
+                    .fold(over, f64::max);
+            }
+            let mut under = self.sunk(&(p - out), &[]);
+            if over > 0.0 && under <= 0.0 {
+                under = ways()
+                    .map(|n| self.sunk(&(p - n), &[]))
+                    .fold(under, f64::max);
+            }
             if over <= 0.0 || under <= 0.0 {
                 return Err(format!(
                     "at [{:.4}, {:.4}, {:.4}] the sweep's boundary is not beside it: {near:.2e} out of it {over:.2e} out of the body, as far into it held {under:.2e} deep ({off:.2e} off it)",

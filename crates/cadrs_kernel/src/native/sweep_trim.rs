@@ -1618,7 +1618,16 @@ impl Env<'_> {
             let corner = corner_of(y, v)?;
             let (sy, p) = (&shell.faces[y].surf, shell.verts[v].p);
             let (u, w) = sy.project(&p, Some((q.x, q.y)));
-            ((sy.eval(u, w) - p).norm() <= vtol).then_some(corner)
+            // (And at the corner, not only at the same point: where the sheet folds between the
+            // two it passes the vertex twice, and 0.05 mm of it lay between the crossing's
+            // place and the corner it was ended at.)
+            let between = |k: usize| {
+                let s = k as f64 / 8.0;
+                sy.eval(u + (corner.0 - u) * s, w + (corner.1 - w) * s)
+            };
+            (0..8)
+                .all(|k| (between(k) - p).norm() <= vtol)
+                .then_some(corner)
         };
         // A crossing's end where it leaves face x (y the other): on x's boundary.
         let leave = |x: usize,
@@ -1644,7 +1653,7 @@ impl Env<'_> {
             let reach = near.first()?.0.max(h) * 4.0;
             // (In a narrow face the nearest edge may be one it runs beside: of the edges
             // near, the one the other surface meets nearest.)
-            let met = near
+            let found: Vec<_> = near
                 .iter()
                 .take_while(|n| n.0 <= reach)
                 .filter_map(|&(d, c, mut s)| {
@@ -1755,7 +1764,23 @@ impl Env<'_> {
                         && (far <= reach || comes()))
                     .then_some((far, c, s, q))
                 })
-                .min_by(|a, z| a.0.total_cmp(&z.0));
+                .collect();
+            // (An edge met past its own end is not met there: of two as near as the vertices
+            // are told, the one met within its extent is the one left by. At a corner a cell's
+            // two edges were met 3e-6 mm apart, the nearer 7e-3 mm past its end.)
+            let nearest = |of: &dyn Fn(&&(f64, &Coedge, f64, P2)) -> bool| {
+                (found.iter())
+                    .filter(of)
+                    .min_by(|a, z| a.0.total_cmp(&z.0))
+                    .copied()
+            };
+            let met = nearest(&|_| true).map(|first| {
+                nearest(&|m| {
+                    let t = shell.edges[m.1.edge].t;
+                    m.0 <= first.0 + vtol && m.2 >= t[0] && m.2 <= t[1]
+                })
+                .unwrap_or(first)
+            });
             if shown == Some(x) || shown == Some(y) {
                 eprintln!(
                     "      out of cell {x} by {y} at {p:.4?}: its edges near {:.6?}, met {:.6?}",
@@ -1845,8 +1870,12 @@ impl Env<'_> {
                     let p = shell.verts[e.v[k]].p;
                     // (The other cell's own corner there, where it has one: beside a fold
                     // of its sheet the nearest point of it may be on the other layer.)
-                    let (u, v) = corner_on(y, e.v[k], &q)
-                        .unwrap_or_else(|| sy.project(&p, Some((q.x, q.y))));
+                    // (Once it ends there, whichever layer its own place was on: its cut is
+                    // joined to the cell's boundary at that corner.)
+                    let foot = sy.project(&p, Some((q.x, q.y)));
+                    let (u, v) = corner_of(y, e.v[k])
+                        .filter(|_| (sy.eval(foot.0, foot.1) - p).norm() <= vtol)
+                        .unwrap_or(foot);
                     return Some((p, At::Vertex(e.v[k]), P2::new(on.x, on.y), P2::new(u, v)));
                 }
             }
@@ -4125,6 +4154,8 @@ impl Env<'_> {
         }
         // The crossings' stretches the body holds within itself: no cuts.
         let mut drowned = 0;
+        // The edges of stretches held by a third cell: they part their cells and tell nothing.
+        let mut held_edges: std::collections::HashSet<usize> = Default::default();
         // Each crossing's stretches between its nodes, with how deep the body holds each at its
         // middle: of one crossing nothing another's has to wait for.
         type Stretch = (Vec<(P2, P2, P3)>, [usize; 2], Option<f64>);
@@ -4261,6 +4292,49 @@ impl Env<'_> {
             known.push(this);
             false
         };
+        // A stretch held by less than the vertices' tolerance still parts a cell where, left
+        // out, the cuts at both its ends would stop in the open: each piece is kept or dropped
+        // by its own count. (0.07 mm of a crossing 3 mm long, 1.5e-5 deep by a third cell beside
+        // it: without it nothing of the crossing parted the sheet.)
+        let bears: std::collections::HashSet<(usize, [usize; 2])> = {
+            let mut meets: HashMap<(usize, usize), usize> = HashMap::new();
+            for (ti, list) in &all {
+                for (_, ends, sunk) in list {
+                    if sunk.is_none_or(|d| d <= 0.0) {
+                        for cell in traces[*ti].f {
+                            for n in ends {
+                                *meets.entry((cell, *n)).or_default() += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            let on_rim = |cell: usize, n: usize| match nodes[n].1 {
+                At::Edge(e, _) => face_edges[cell].contains(&e),
+                At::Vertex(v) => (face_edges[cell].iter()).any(|&e| shell.edges[e].v.contains(&v)),
+                At::Free => false,
+            };
+            let mut list = std::collections::HashSet::new();
+            for (ti, stretches) in &all {
+                let f = traces[*ti].f;
+                for (run, ends, sunk) in stretches {
+                    let shallow = sunk.is_some_and(|d| d > 0.0 && d <= vtol)
+                        && run
+                            .iter()
+                            .all(|r| sunk_at(f[0], f[1], &r.0, &r.1, &r.2) <= vtol);
+                    let loose = |cell: usize| {
+                        ends[0] != ends[1]
+                            && ends
+                                .iter()
+                                .all(|&n| !on_rim(cell, n) && meets.get(&(cell, n)) == Some(&1))
+                    };
+                    if shallow && f.iter().any(|&cell| loose(cell)) {
+                        list.insert((*ti, *ends));
+                    }
+                }
+            }
+            list
+        };
         for (ti, stretches) in all {
             let tr = &traces[ti];
             for (mut run, ends, sunk) in stretches {
@@ -4291,7 +4365,8 @@ impl Env<'_> {
                         }
                     }
                 }
-                if sunk.is_some_and(|d| d > 0.0) {
+                let held = sunk.is_some_and(|d| d > 0.0);
+                if held && !bears.contains(&(ti, ends)) {
                     drowned += 1;
                     continue;
                 }
@@ -4413,6 +4488,9 @@ impl Env<'_> {
                         });
                         out.edges.len() - 1
                     });
+                    if held {
+                        held_edges.insert(edge);
+                    }
                     let on_nodes = if (nodes[ends[0]].0 - shell.verts[ed.v[0]].p).norm()
                         <= (nodes[ends[1]].0 - shell.verts[ed.v[0]].p).norm()
                     {
@@ -4514,6 +4592,9 @@ impl Env<'_> {
                     });
                 if let Some((edge, on_nodes, ps, ats)) = one {
                     shared += 1;
+                    if !held {
+                        held_edges.remove(edge);
+                    }
                     if debug {
                         eprintln!(
                             "    trace {ti} of cells {:?}: its stretch {ends:?} is edge {edge}, of other cells",
@@ -4555,6 +4636,9 @@ impl Env<'_> {
                     continue;
                 }
                 let v = ends.map(|n| verts.node(&mut out, shell, &nodes, n, vtol));
+                if held {
+                    held_edges.insert(out.edges.len());
+                }
                 laid.entry(key)
                     .or_default()
                     .push((out.edges.len(), ends, pts.clone(), at.clone()));
@@ -5140,7 +5224,15 @@ impl Env<'_> {
             eprintln!("  crossings: {n} pieces alone beside contacts left out, within the sweep");
         }
         let counted = self.counted(
-            shell, &out.edges, &made, &facing, &instant, &open_at, &alone, both,
+            shell,
+            &out.edges,
+            &held_edges,
+            &made,
+            &facing,
+            &instant,
+            &open_at,
+            &alone,
+            both,
         );
         let keep: Vec<bool> = counted.low.iter().map(|l| *l == Some(0)).collect();
         if debug {
