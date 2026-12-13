@@ -374,6 +374,16 @@ impl Env<'_> {
                 }
                 match best {
                     Some(Ok((gap, _))) if gap < tol::TANGENT => Err(Mute::Touching),
+                    // (One piece at two counts has none: a crossing beside the edge is
+                    // missing or there twice, and the edge tells nothing
+                    // (`lean/Sweep/Exec/About.lean`, `one_piece_one_low`).)
+                    Some(Ok((_, lows)))
+                        if lows
+                            .iter()
+                            .any(|a| lows.iter().any(|z| a.0 == z.0 && a.1 != z.1)) =>
+                    {
+                        Err(Mute::Loose)
+                    }
                     Some(Ok((_, lows))) => Ok(lows),
                     Some(Err(mute)) => Err(mute),
                     None => Err(Mute::Loose),

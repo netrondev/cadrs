@@ -2173,11 +2173,43 @@ impl Env<'_> {
                             // (Of two edges' sweeps only a corner straight ahead, as nearly
                             // as a step counts for straight: the band's crossing left a
                             // rim 6° off its line to the corner 0.34 mm along that rim.)
+                            // (Nor one the crossing passes outside the cells: followed on
+                            // towards it, it is past an edge of one of them before. Two
+                            // sheets no two ways apart there cross along one curve, and
+                            // that cell was cut by it twice, to the corner and to the edge.)
+                            let past = |to: &V3| {
+                                (1..4).any(|k| {
+                                    let len = to.norm() * 0.25 * k as f64;
+                                    let on = step_of(sf, &qf, &dir).zip(step_of(sg, &qg, &dir));
+                                    on.and_then(|(df, dg)| {
+                                        let (mut nq, mut ng) = (qf + df * len, qg + dg * len);
+                                        let np = onto(sf, sg, &mut nq, &mut ng, close)?;
+                                        ((np - (p + dir * len)).norm() <= 0.25 * len)
+                                            .then_some((nq, ng, np))
+                                    })
+                                    .is_some_and(
+                                        |(nq, ng, np)| {
+                                            [(fa, nq), (g, ng)].into_iter().any(|(x, q)| {
+                                                !within(&polys[x], &q)
+                                                    && face_edges[x].iter().all(|&e| {
+                                                        let e = &shell.edges[e];
+                                                        let s =
+                                                            e.curve.closest(&np, e.t[0], e.t[1]);
+                                                        e.degenerate
+                                                            || (e.curve.point(s) - np).norm()
+                                                                > 4.0 * vtol
+                                                    })
+                                            })
+                                        },
+                                    )
+                                })
+                            };
                             pinch = touch.iter().copied().find(|t| {
                                 let to = shell.verts[t.0].p - p;
                                 to.norm() <= 1.5 * h
                                     && to.dot(&dir) > 0.0
                                     && (one_edge || to.cross(&dir).norm() <= 0.02 * to.norm())
+                                    && !past(&to)
                             });
                             if pinch.is_some() {
                                 break;
@@ -4411,10 +4443,30 @@ impl Env<'_> {
                     for k in 0..2 {
                         if !anchored.contains(&c.v[k]) && uses[&c.v[k]] == 1 {
                             let n = from.2[k];
+                            let by = (face_edges[fi].iter())
+                                .filter(|&&e| !shell.edges[e].degenerate)
+                                .map(|&e| {
+                                    let x = &shell.edges[e];
+                                    let s = x.curve.closest(&nodes[n].0, x.t[0], x.t[1]);
+                                    (e, (x.curve.point(s) - nodes[n].0).norm())
+                                })
+                                .min_by(|a, z| a.1.total_cmp(&z.1))
+                                .unwrap_or((usize::MAX, f64::INFINITY));
                             eprintln!(
-                                "    cell {fi}: a cut of {:.3} ends loose at node {n} {:?}{}",
+                                "    cell {fi}: a cut of {:.3} with cells {:?} ends loose at node {n} {:?}, {:.2e} from the cell's edge {:?}{}",
                                 from.3[1] - from.3[0],
+                                traces
+                                    .iter()
+                                    .filter(|t| {
+                                        t.f.contains(&fi)
+                                            && (t.ends.contains(&n)
+                                                || t.cuts.iter().any(|c| merged[c.2] == n))
+                                    })
+                                    .map(|t| t.f[usize::from(t.f[0] == fi)])
+                                    .collect::<Vec<_>>(),
                                 nodes[n].1,
+                                by.1,
+                                by.0,
                                 match nodes[n].1 {
                                     At::Edge(e, _) => format!(
                                         ", {:.2e} and {:.2e} from its ends (h {h:.2e}, vtol {vtol:.2e}), an edge of cells {:?}",
