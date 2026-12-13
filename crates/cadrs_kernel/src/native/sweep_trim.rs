@@ -3823,9 +3823,11 @@ impl Env<'_> {
                         if off > 0.5 * h {
                             continue;
                         }
-                        // (A node a quarter step from the crossing's end is that end.)
+                        // (A node at the crossing's end is that end: within a vertex's reach,
+                        // as the crossing is told to pass it as nearly. By a quarter step one
+                        // 0.07 mm long was cut nowhere.)
                         let ended =
-                            (t.p[0] - n).norm().min((t.p[t.p.len() - 1] - n).norm()) <= 0.25 * h;
+                            (t.p[0] - n).norm().min((t.p[t.p.len() - 1] - n).norm()) <= 4.0 * vtol;
                         if debug {
                             eprintln!(
                                 "    crossing of cells {:?} passes node {id} on edge {e} where that of {pair:?} ends: {:.3e} and {:.3e} from its ends, {off:.3e} off its chord, {left:.3e} off it (h {h:.3e}, vtol {vtol:.3e})",
