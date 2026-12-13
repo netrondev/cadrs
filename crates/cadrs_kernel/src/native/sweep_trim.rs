@@ -1526,10 +1526,13 @@ impl Env<'_> {
         // The nodes: where they are and on what.
         let mut nodes: Vec<(P3, At)> = Vec::new();
         // Where along an edge that two cells share and touch along a crossing of theirs comes
-        // to it, nearest p: where one folds back under the other (a face's contact and that
-        // face at the motion's end, at the point its contact stops being touched and starts
-        // being entered) or stops bending away from it.
-        let parting = |x: usize, y: usize, c: &Coedge, p: &P3| -> Option<f64> {
+        // to it: where one folds back under the other (a face's contact and that face at the
+        // motion's end, at the point its contact stops being touched and starts being entered)
+        // or stops bending away from it. Of several within a step of p, the one it is headed
+        // for: two faces that join smoothly but bend differently fold at two points of their
+        // edge, and a crossing that stopped 0.15 mm short of its own was sent to the other,
+        // 0.01 mm off and 0.3 rad aside, and found again from another start was a second one.
+        let parting = |x: usize, y: usize, c: &Coedge, p: &P3, dir: &V3| -> Option<f64> {
             let e = &shell.edges[c.edge];
             let cy = shell.faces[y]
                 .loops
@@ -1583,11 +1586,21 @@ impl Env<'_> {
                     }
                     Some(0.5 * (lo + hi))
                 })
-                .min_by(|a, z| {
-                    (e.curve.point(*a) - p)
-                        .norm()
-                        .total_cmp(&(e.curve.point(*z) - p).norm())
+                .map(|s| {
+                    let to = e.curve.point(s) - p;
+                    let far = to.norm();
+                    // (Past a step the nearest; at p itself no direction tells.)
+                    let aside = if far <= 4.0 * vtol {
+                        0.0
+                    } else if far <= h {
+                        1.0 - to.dot(dir) / far
+                    } else {
+                        2.0
+                    };
+                    (aside, far, s)
                 })
+                .min_by(|a, z| a.0.total_cmp(&z.0).then(a.1.total_cmp(&z.1)))
+                .map(|b| b.2)
         };
         // A cell's corner at a vertex, in its parameters.
         let corner_of = |y: usize, v: usize| -> Option<(f64, f64)> {
@@ -1646,7 +1659,7 @@ impl Env<'_> {
                         let at = if d <= 4.0 * vtol {
                             Some((d, s))
                         } else {
-                            parting(x, y, c, p).map(|s| ((e.curve.point(s) - p).norm(), s))
+                            parting(x, y, c, p, dir).map(|s| ((e.curve.point(s) - p).norm(), s))
                         };
                         if let Some((d, s)) = at {
                             // (By the other cell's own curve along the edge: where its
@@ -2266,6 +2279,15 @@ impl Env<'_> {
                             (None, Some(d)) if way > 0.0 && !crossing => d,
                             _ => continue,
                         };
+                        // (Which way along the two normals' cross product it goes. That is
+                        // nowhere zero on it but where the two sheets touch, so it keeps to
+                        // one side of the way (`lean/Sweep/Follow.lean`, `way_kept`), however
+                        // sharply the crossing turns: by the nearer to the last step's it
+                        // was sent back from a turn of 108° within 0.02 mm. A sheet with
+                        // itself has its two layers in either order, and goes by that.)
+                        let mut side = along(sf, sg, &qf, &qg)
+                            .filter(|_| fa != g)
+                            .map(|t| t.dot(&dir).signum());
                         let mut end = None;
                         let mut touching = 0;
                         let mut left = false;
@@ -2342,7 +2364,9 @@ impl Env<'_> {
                             // (A sheet's crossing with itself by steps as short as its two
                             // layers are near: a longer one is brought onto one point of
                             // the sheet, twice.)
-                            let least = if fa == g { 0.125 * vtol } else { 0.03 * h };
+                            // (And any crossing by steps as short as it turns in: to a few of the
+                            // vertices' tolerance, nearer than which two points are one.)
+                            let least = if fa == g { 0.125 * vtol } else { 4.0 * vtol };
                             for _ in 0..24 {
                                 if len < least {
                                     break;
@@ -2370,8 +2394,10 @@ impl Env<'_> {
                                     && (np - p).norm() <= 2.0 * len
                                     && (np - p).dot(&dir) > 0.0
                                     && aimed.is_none_or(|a| (np - a).norm() <= 0.25 * len)
-                                    && along(sf, sg, &nf_, &ng)
-                                        .is_none_or(|t| t.dot(&dir).abs() >= 0.5)
+                                    && along(sf, sg, &nf_, &ng).is_none_or(|t| match side {
+                                        Some(side) => side * t.dot(&dir) >= 0.5,
+                                        None => t.dot(&dir).abs() >= 0.5,
+                                    })
                                     // (Nor onto one point of a sheet, twice.)
                                     && !(fa == g && same(sf, &nf_, &ng, close))
                                     // (Nor onto a layer that has folded in: its crossing
@@ -2678,7 +2704,14 @@ impl Env<'_> {
                             // (Where the faces touch the crossing has no direction of
                             // its own: the one it came by carries it a few steps.)
                             if let Some(t) = along(sf, sg, &nq, &ng) {
-                                let next = if t.dot(&dir) < 0.0 { -t } else { t };
+                                let next = match side {
+                                    Some(side) => t * side,
+                                    None if t.dot(&dir) < 0.0 => -t,
+                                    None => t,
+                                };
+                                if fa != g {
+                                    side = Some(next.dot(&t).signum());
+                                }
                                 let turn = next.cross(&dir).norm();
                                 stride = if turn <= 0.02 {
                                     (1.5 * len).min(longest)
@@ -2692,6 +2725,7 @@ impl Env<'_> {
                             } else {
                                 stride = h;
                                 dir = (np - p).normalize();
+                                side = None;
                                 touching += 1;
                                 if touching > TOUCHING {
                                     break;
