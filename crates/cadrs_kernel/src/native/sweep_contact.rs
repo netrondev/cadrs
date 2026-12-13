@@ -128,6 +128,10 @@ pub(super) fn curve_on(
     // sought from it and, where that is past `within`, the foot sought from nowhere. (From a
     // guess that has run off the foot found is another branch's: a boat's cell was bounded
     // by a curve 32 mm off its edge.)
+    let apart = at
+        .windows(2)
+        .map(|w| (curve.point(w[1]) - curve.point(w[0])).norm())
+        .fold(0.0, f64::max);
     let foot = |from: P3, p: &P3| -> (P3, f64) {
         let off = |q: &P3| (surf.eval(q.x, q.y) - p).norm();
         let mut best = (from, off(&from));
@@ -139,8 +143,12 @@ pub(super) fn curve_on(
             let q = P3::new(u, v, 0.0);
             let far = off(&q);
             // (NaN: a guess that is no number is farther than any. From nowhere, clearly
-            // nearer: on a closed surface the same foot a period away is as near.)
-            if far < nearer * best.1 || best.1.is_nan() {
+            // nearer: on a closed surface the same foot a period away is as near. And where
+            // that is not on the surface either, only from a guess farther off than the points
+            // given are apart: a curve along a folded sheet's corner, a little off it, went
+            // over to the sheet's other layer for its being 4e-4 nearer.)
+            let off_too = hint.is_none() && far > within && best.1 <= apart;
+            if (far < nearer * best.1 && !off_too) || best.1.is_nan() {
                 best = (q, far);
             }
         }

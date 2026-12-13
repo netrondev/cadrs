@@ -1736,6 +1736,20 @@ impl Env<'_> {
                             )
                             .0 <= vtol
                     };
+                    if shown == Some(x) || shown == Some(y) {
+                        let (py, ..) = sy.d1(q.x, q.y);
+                        eprintln!(
+                            "        edge {} of {x}: met {met} at {s:.6} of {:.6?}, {:.2e} off cell {y} at ({:.6} {:.6}) from ({:.6} {:.6}), box {:.5?}, {far:.2e} on",
+                            c.edge,
+                            e.t,
+                            (out - py).norm(),
+                            q.x,
+                            q.y,
+                            qy.x,
+                            qy.y,
+                            sy.param_box()
+                        );
+                    }
                     (met && s >= e.t[0] - 0.001 * span
                         && s <= e.t[1] + 0.001 * span
                         && (far <= reach || comes()))
@@ -1842,6 +1856,84 @@ impl Env<'_> {
             }
             let on = c.pc.point(s);
             Some((at, At::Edge(c.edge, s), P2::new(on.x, on.y), q))
+        };
+        // Where the crossing of cells f and g that sets out from `p` (at `q` in each) the way
+        // `dir` ends, where it is shorter than a step: the nearest other point within a step
+        // at which an edge of either meets the other within it, the straight way there in f's
+        // parameters within the slack of both sheets (`lean/Sweep/Fold.lean`, `bridge_near`:
+        // as near the crossing as the body is told). True where the edge is f's.
+        type Exit = (P3, At, P2, P2);
+        let short_way = |f: usize,
+                         g: usize,
+                         p: &P3,
+                         q: [P2; 2],
+                         dir: &V3|
+         -> Option<(bool, Exit)> {
+            let mut best: Option<(f64, bool, Exit)> = None;
+            for (x, y, qx, qy, on_f) in [(f, g, q[0], q[1], true), (g, f, q[1], q[0], false)] {
+                let (sx, sy) = (&shell.faces[x].surf, &shell.faces[y].surf);
+                for c in shell.faces[x].loops.iter().flatten() {
+                    let e = &shell.edges[c.edge];
+                    if e.degenerate || face_edges[y].contains(&c.edge) {
+                        continue;
+                    }
+                    let (mut s, mut to) = (e.curve.closest(p, e.t[0], e.t[1]), qy);
+                    if (e.curve.point(s) - p).norm() > h {
+                        continue;
+                    }
+                    let mut met = false;
+                    for _ in 0..24 {
+                        let (pc, dc) = e.curve.d1(s);
+                        let (py, yu, yv) = sy.d1(to.x, to.y);
+                        let r = pc - py;
+                        if r.norm() <= close {
+                            met = true;
+                            break;
+                        }
+                        let j = nalgebra::Matrix3::from_columns(&[dc, -yu, -yv]);
+                        let Some(j) = j.try_inverse() else { break };
+                        let step = j * r;
+                        s -= step[0];
+                        to -= V2::new(step[1], step[2]);
+                    }
+                    let at = e.curve.point(s);
+                    let far = (at - p).norm();
+                    if !met
+                        || s < e.t[0]
+                        || s > e.t[1]
+                        || far <= vtol
+                        || far > h
+                        || (at - p).dot(dir) <= 0.0
+                        || !within(&polys[y], &to)
+                        || best.as_ref().is_some_and(|b| b.0 <= far)
+                    {
+                        continue;
+                    }
+                    let on = c.pc.point(s);
+                    let on = P2::new(on.x, on.y);
+                    let straight = (0..=8).all(|k| {
+                        let w = k as f64 / 8.0;
+                        let (a, z) = (qx + (on - qx) * w, qy + (to - qy) * w);
+                        let a = sx.eval(a.x, a.y);
+                        let (u, v) = sy.project(&a, Some((z.x, z.y)));
+                        let inner = (1..8).contains(&k);
+                        (sy.eval(u, v) - a).norm() <= self.slack
+                            && (!inner
+                                || within(&polys[x], &(qx + (on - qx) * w))
+                                    && within(&polys[y], &P2::new(u, v)))
+                    });
+                    if shown == Some(f) || shown == Some(g) {
+                        eprintln!(
+                            "      cells {f} and {g}: from {p:.5?} no step on, and edge {} of {x} meets {y} {far:.2e} on at {at:.5?}; straight there {straight}",
+                            c.edge
+                        );
+                    }
+                    if straight {
+                        best = Some((far, on_f, (at, At::Edge(c.edge, s), on, to)));
+                    }
+                }
+            }
+            best.map(|b| (b.1, b.2))
         };
         // (`CADRS_SWEEP_DEBUG`: the cells whose outline is open at a corner, one edge's end
         // another vertex than the next one's start.)
@@ -2552,7 +2644,21 @@ impl Env<'_> {
                                 // ends there. One was sent back to the edge it came in by.)
                                 let come =
                                     |e: &(P3, At, P2, P2)| fell.is_none() || (e.0 - np).norm() <= h;
-                                end = leave(x, y, &np, qx, qy, &dir).filter(come).map(|(mut p, mut at, mut qx, mut qy)| {
+                                // (Straight back where it set out from: the crossing is shorter
+                                // than a step, and ends where either's boundary next meets
+                                // the other.)
+                                let mut gone = leave(x, y, &np, qx, qy, &dir).filter(come);
+                                let (mut first, mut x, mut y) = (first, x, y);
+                                let stuck = run.is_empty() && fa != g;
+                                if stuck
+                                    && gone.as_ref().is_some_and(|e| (e.0 - p0).norm() <= vtol)
+                                    && let Some((on_f, e)) = short_way(fa, g, &p0, [qf0, qg0], &dir)
+                                {
+                                    first = on_f;
+                                    (x, y) = if on_f { (fa, g) } else { (g, fa) };
+                                    gone = Some(e);
+                                }
+                                end = gone.map(|(mut p, mut at, mut qx, mut qy)| {
                                             // A crossing passes an edge at one point. Where
                                             // the cell beyond's crossing with the other cell
                                             // already ends on this edge, no farther off than
@@ -3578,6 +3684,22 @@ impl Env<'_> {
                             }
                             None => node_at(&mut nodes, vtol, p, At::Free),
                         };
+                        if [fi, g, hh].iter().any(|&f| shown == Some(f)) {
+                            eprintln!(
+                                "      cells {:?} at a point: found {p:.5?} ({:.2e} from where their chords cross), taken to node {id} {:?} {:.5?}, {:.2e} off; crossings {ta} {:?} {:.6?} and {tz} {:?} {:.6?}, ends {:?} {:?}",
+                                [fi, g, hh],
+                                (p - about).norm(),
+                                nodes[id].1,
+                                nodes[id].0,
+                                (nodes[id].0 - p).norm(),
+                                traces[ta].f,
+                                [traces[ta].q[sa][i], traces[ta].q[sa][i + 1]],
+                                traces[tz].f,
+                                [traces[tz].q[sz][j], traces[tz].q[sz][j + 1]],
+                                traces[ta].ends,
+                                traces[tz].ends
+                            );
+                        }
                         let p = nodes[id].0;
                         triples += 1;
                         let mut put = |t: usize, k: usize, s: f64, qs: [P2; 2]| {
