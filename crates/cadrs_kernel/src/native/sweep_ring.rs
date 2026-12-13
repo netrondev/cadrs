@@ -186,12 +186,13 @@ fn all_over(outline: &[P2]) -> Vec<P2> {
     out
 }
 
-/// Whether an outline crosses itself.
-fn crosses_itself(outline: &[P2]) -> bool {
+/// Two pieces of an outline that cross one another, by their first points' places.
+fn crosses_itself(outline: &[P2]) -> Option<(usize, usize)> {
     let n = outline.len();
     let side = |a: &P2, b: &P2, c: &P2| (b - a).perp(&(c - a));
-    (0..n).any(|i| {
-        (i + 2..n).filter(|j| (j + 1) % n != i).any(|j| {
+    (0..n).find_map(|i| {
+        let mut others = (i + 2..n).filter(|j| (j + 1) % n != i);
+        let j = others.find(|&j| {
             let (a, b, c, d) = (
                 &outline[i],
                 &outline[(i + 1) % n],
@@ -199,8 +200,172 @@ fn crosses_itself(outline: &[P2]) -> bool {
                 &outline[(j + 1) % n],
             );
             side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0
-        })
+        });
+        j.map(|j| (i, j))
     })
+}
+
+/// Splits each ring of open edges that crosses itself where it does: the two edges that cross
+/// get vertices they share at the ends of the stretch they lie within half of `near` of one
+/// another about the crossing, and the one ring is one on either side of that stretch and one
+/// that lies on itself between, for [`zip_rings`]. No edge moves, and an edge in parts between
+/// the same faces bounds what it did whole (`lean/Sweep/Ring.lean`, `closed_split`). (Rings
+/// that lie on themselves all along are left whole.)
+pub(super) fn uncross_rings(b: &mut Body, near: f64) {
+    use super::super::surfacing::split_edge_at;
+    let mut split = 0;
+    // (One crossing a ring each time round.)
+    for _ in 0..PARTS {
+        let mut found: Vec<(usize, usize, Vec<Meeting>)> = Vec::new();
+        for ring in &rings(b) {
+            if folded(b, ring, near).is_some() {
+                continue;
+            }
+            let Some((e, o, ends)) = crossing(b, ring, near) else {
+                continue;
+            };
+            let taken = |x: usize| found.iter().any(|f| f.0 == x || f.1 == x);
+            if !taken(e) && !taken(o) {
+                found.push((e, o, ends));
+            }
+        }
+        if found.is_empty() {
+            break;
+        }
+        for (e, o, ends) in found {
+            let tol = b.edges[e].tol.max(b.edges[o].tol);
+            // (The parts an edge is in so far, each by its number.)
+            let mut parts = [vec![e], vec![o]];
+            for m in ends {
+                let v = m.at.unwrap_or_else(|| {
+                    let mid = nalgebra::center(
+                        &b.edges[e].curve.point(m.t[0]),
+                        &b.edges[o].curve.point(m.t[1]),
+                    );
+                    b.add_vertex(mid)
+                });
+                for k in 0..2 {
+                    let of =
+                        |b: &Body, x: usize| b.edges[x].t[0] < m.t[k] && m.t[k] < b.edges[x].t[1];
+                    let off = (b.edges[parts[k][0]].curve.point(m.t[k]) - b.verts[v].p).norm();
+                    b.verts[v].tol = b.verts[v].tol.max(tol).max(off);
+                    if let Some(x) = parts[k].iter().copied().find(|&x| of(b, x)) {
+                        split_edge_at(b, x, m.t[k], v);
+                        parts[k].push(b.edges.len() - 1);
+                    }
+                }
+            }
+            split += 1;
+        }
+    }
+    if split > 0 && crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+        eprintln!("  rings: {split} split where they cross themselves");
+    }
+}
+
+/// An end of the stretch two edges run together: their parameters there, and the vertex of
+/// one of them it is at, if it is.
+struct Meeting {
+    t: [f64; 2],
+    at: Option<usize>,
+}
+
+/// Where two edges of a ring cross, seen on a surface the ring lies within `near` of: the two
+/// edges and the ends of the stretch about the crossing they lie together along, less an end
+/// that is a vertex of both.
+fn crossing(b: &Body, ring: &[Side], near: f64) -> Option<(usize, usize, Vec<Meeting>)> {
+    let sides = drawn(b, ring);
+    let points: Vec<P3> = sides
+        .iter()
+        .flat_map(|s| s[..PARTS].iter().map(|q| q.1))
+        .collect();
+    let seen = |surf: Surface| -> Option<(usize, usize)> {
+        let mut hint = None;
+        let mut outline = Vec::with_capacity(points.len());
+        for p in &points {
+            let (u, v) = surf.project(p, hint);
+            hint = Some((u, v));
+            let off = (surf.eval(u, v) - p).norm();
+            if off.is_nan() || off > near {
+                return None;
+            }
+            outline.push(P2::new(u, v));
+        }
+        crosses_itself(&outline)
+    };
+    let (i, j) = [plane(&points), drawn_out(&sides)]
+        .into_iter()
+        .flatten()
+        .find_map(seen)?;
+    let (e, o) = (ring[i / PARTS].0, ring[j / PARTS].0);
+    if e == o {
+        return None;
+    }
+    let (first, second) = (&b.edges[e], &b.edges[o]);
+    let across = |t: f64| {
+        let p = first.curve.point(t);
+        let s = second.curve.closest(&p, second.t[0], second.t[1]);
+        (s, (second.curve.point(s) - p).norm())
+    };
+    // (From the pieces that cross, each edge's point nearest the other's in turn.)
+    let mut t = sides[i / PARTS][i % PARTS].0;
+    for _ in 0..4 * PARTS {
+        let p = second.curve.point(across(t).0);
+        t = first.curve.closest(&p, first.t[0], first.t[1]);
+    }
+    let together = 0.5 * near;
+    if across(t).1 > together {
+        return None;
+    }
+    let mut ends = Vec::new();
+    for k in 0..2 {
+        // The first place from the crossing to the edge's end they are apart, or that end.
+        let end = first.t[k];
+        let at = |w: f64| t + (end - t) * w;
+        let n = PARTS * PARTS;
+        let apart = (1..=n).find(|&m| across(at(m as f64 / n as f64)).1 > together);
+        let w = match apart {
+            None => 1.0,
+            Some(m) => {
+                let (mut lo, mut hi) = ((m - 1) as f64 / n as f64, m as f64 / n as f64);
+                for _ in 0..PARTS {
+                    let mid = 0.5 * (lo + hi);
+                    if across(at(mid)).1 > together {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                lo
+            }
+        };
+        let (s, _) = across(at(w));
+        let p = first.curve.point(at(w));
+        // (A vertex of either within `near` of that place is the end.)
+        let close = |v: usize| (b.verts[v].p - p).norm() <= near;
+        let mine = close(first.v[k]).then_some(first.v[k]);
+        let theirs = second.v.into_iter().find(|&v| close(v));
+        match (mine, theirs) {
+            (Some(a), Some(z)) if a == z => {}
+            (Some(_), Some(_)) => return None,
+            (Some(a), None) => ends.push(Meeting {
+                t: [end, s],
+                at: Some(a),
+            }),
+            (None, Some(z)) => {
+                let m = usize::from(second.v[1] == z);
+                ends.push(Meeting {
+                    t: [at(w), second.t[m]],
+                    at: Some(z),
+                });
+            }
+            (None, None) => ends.push(Meeting {
+                t: [at(w), s],
+                at: None,
+            }),
+        }
+    }
+    (!ends.is_empty()).then_some((e, o, ends))
 }
 
 /// Joins the two sides of each ring of open edges that lies within `near` of itself all along,
@@ -208,13 +373,20 @@ fn crosses_itself(outline: &[P2]) -> bool {
 /// then between the same two is one edge. What the two had open is open no more
 /// (`lean/Sweep/Fold.lean`, `shared_gone`), and nothing moves by more than `near`.
 pub(super) fn zip_rings(b: &mut Body, near: f64) {
+    let found: Vec<(Vec<Side>, (usize, usize))> = rings(b)
+        .into_iter()
+        .filter_map(|ring| folded(b, &ring, near).map(|at| (ring, at)))
+        .collect();
+    zip(b, &found, near);
+}
+
+/// Joins the two sides of each of `found`, a ring and the two of its vertices its sides run
+/// between: the second side's edges become the first's.
+fn zip(b: &mut Body, found: &[(Vec<Side>, (usize, usize))], near: f64) {
     use super::super::surfacing::split_edge_at;
-    let found = rings(b);
     let mut zipped = 0;
-    for ring in &found {
-        let Some((i, j)) = folded(b, ring, near) else {
-            continue;
-        };
+    for (ring, (i, j)) in found {
+        let (i, j) = (*i, *j);
         let first: Vec<Side> = ring[i..j].to_vec();
         let second: Vec<Side> = [&ring[j..], &ring[..i]].concat();
         // Each side as edges from the ring's one end to the other, split where the other side
@@ -427,6 +599,83 @@ impl Env<'_> {
         made.into_iter().flatten().collect()
     }
 
+    /// Closes the rings left about a stretch two sheets lie on one another: run the other way
+    /// round, such a ring has the sweep's boundary within `near` of it all over as a hole's
+    /// has, and that twice. One sheet ends there where the other does, along the edges of the
+    /// one side, where those lie within `near` of the sheets of the other
+    /// (`lean/Sweep/Fold.lean`, `shared_gone`).
+    pub(super) fn zip_overlaps(&self, b: &mut Body, near: f64) {
+        let debug = crate::native::env_flag!("CADRS_SWEEP_DEBUG");
+        let mut found = Vec::new();
+        for ring in rings(b) {
+            let sides = drawn(b, &ring);
+            let points: Vec<P3> = sides
+                .iter()
+                .flat_map(|s| s[..PARTS].iter().map(|q| q.1))
+                .collect();
+            let twice: Vec<Result<Face, String>> = [plane(&points), drawn_out(&sides)]
+                .into_iter()
+                .flatten()
+                .map(|surf| self.ring_face(b, &ring, &sides, surf, near, true))
+                .collect();
+            if twice.iter().all(Result::is_err) {
+                if debug {
+                    let why: Vec<String> = twice.into_iter().filter_map(Result::err).collect();
+                    eprintln!(
+                        "    ring of {} edges is no overlap: {}",
+                        ring.len(),
+                        why.join("; ")
+                    );
+                }
+                continue;
+            }
+            // How far the points of one side are off the sheets that end along the other.
+            let n = ring.len();
+            let off = |from: &[usize], to: &[usize]| {
+                let sheets: Vec<&Face> = b
+                    .faces
+                    .iter()
+                    .filter(|f| {
+                        let mut cs = f.loops.iter().flatten();
+                        cs.any(|c| to.iter().any(|&k| ring[k].0 == c.edge))
+                    })
+                    .collect();
+                from.iter()
+                    .flat_map(|&k| &sides[k])
+                    .map(|(_, p)| {
+                        sheets
+                            .iter()
+                            .map(|f| {
+                                let (u, v) = f.surf.project(p, None);
+                                (f.surf.eval(u, v) - p).norm()
+                            })
+                            .fold(0.0, f64::max)
+                    })
+                    .fold(0.0, f64::max)
+            };
+            let best = (0..n)
+                .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
+                .map(|(i, j)| {
+                    let (first, second): (Vec<usize>, Vec<usize>) =
+                        (0..n).partition(|k| (i..j).contains(k));
+                    ((i, j), off(&first, &second))
+                })
+                .min_by(|a, z| a.1.total_cmp(&z.1));
+            if let Some((at, off)) = best {
+                if debug {
+                    eprintln!(
+                        "    ring of {} edges is an overlap, one side {off:.2e} off the sheets of the other",
+                        ring.len()
+                    );
+                }
+                if off <= near {
+                    found.push((ring, at));
+                }
+            }
+        }
+        zip(b, &found, near);
+    }
+
     /// The face across one ring, or why there is none.
     fn across(&self, b: &Body, ring: &[Side], near: f64) -> Result<(Face, usize), String> {
         let sides = drawn(b, ring);
@@ -456,7 +705,7 @@ impl Env<'_> {
         for (name, surf) in candidates {
             let made = surf
                 .ok_or_else(|| "none".to_string())
-                .and_then(|surf| self.ring_face(b, ring, &sides, surf, near));
+                .and_then(|surf| self.ring_face(b, ring, &sides, surf, near, false));
             match made {
                 Ok(face) => {
                     let beside = b
@@ -472,7 +721,8 @@ impl Env<'_> {
         Err(why.join("; "))
     }
 
-    /// The ring's face on `surf`, where it is shown to be one.
+    /// The ring's face on `surf`, where it is shown to be one; or, with `turned`, where its
+    /// other side is shown to face out of the sweep.
     fn ring_face(
         &self,
         b: &Body,
@@ -480,6 +730,7 @@ impl Env<'_> {
         sides: &[Vec<(f64, P3)>],
         surf: Surface,
         near: f64,
+        turned: bool,
     ) -> Result<Face, String> {
         let mut off = 0.0f64;
         let on: Vec<Vec<P2>> = sides
@@ -500,8 +751,13 @@ impl Env<'_> {
             return Err(format!("the ring is {off:.2e} off it"));
         }
         let outline: Vec<P2> = on.iter().flat_map(|s| s[..PARTS].iter().copied()).collect();
-        if crosses_itself(&outline) {
-            return Err(format!("the ring crosses itself ({off:.2e} off it)"));
+        if let Some((i, j)) = crosses_itself(&outline) {
+            let at = |k: usize| (k / PARTS, (k % PARTS) as f64 / PARTS as f64);
+            return Err(format!(
+                "the ring crosses itself ({off:.2e} off it), its sides at {:?} and {:?} along",
+                at(i),
+                at(j)
+            ));
         }
         let area: f64 = outline
             .iter()
@@ -528,7 +784,7 @@ impl Env<'_> {
         }
         about.push(about.iter().sum());
         for q in &seen {
-            let out = surf.normal(q.x, q.y) * if sense { near } else { -near };
+            let out = surf.normal(q.x, q.y) * if sense != turned { near } else { -near };
             let p = surf.eval(q.x, q.y);
             // (Straight in or out beside a corner of the ring runs along just under the face
             // next to it, 3e-6 mm deep on a step 8e-4 mm wide. Any two points as near, one

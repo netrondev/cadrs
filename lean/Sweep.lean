@@ -23,3 +23,4 @@ public import Sweep.Knots
 public import Sweep.Ring
 public import Sweep.Ray
 public import Sweep.Tip
+public import Sweep.Corner

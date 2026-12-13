@@ -128,7 +128,10 @@ fn about(rays: &[(usize, V3, V3)], along: &V3) -> About {
 impl Env<'_> {
     /// Each piece's count on its low side ([`Counted`]): `edges` are the pieces' edges, those
     /// of `held_edges` carrying no count from piece to piece (fewer edges that say leave
-    /// every count said a true one: `lean/Sweep/Exec/About.lean`, `spread_sound`),
+    /// every count said a true one: `lean/Sweep/Exec/About.lean`, `spread_sound`), those of
+    /// `laid_parts` none by how the pieces lie about them (such an edge is as far off one of
+    /// the sheets as a vertex reaches, and two sheets a thousandth of a radian apart there
+    /// change sides within that), only by the pieces' number,
     /// `facing` the way out of the body that made a cell at a point of it, `instant` when
     /// the body touches that point and `open` whether the cell's contact is open there
     /// (None where that is not known). The pieces `alone` along an edge whose other cell is
@@ -141,6 +144,7 @@ impl Env<'_> {
         shell: &Body,
         edges: &[Edge],
         held_edges: &std::collections::HashSet<usize>,
+        laid_parts: &std::collections::HashSet<usize>,
         made: &[Made],
         facing: &(dyn Fn(usize, &P2) -> V3 + Sync),
         instant: &(dyn Fn(usize, &P2) -> Option<f64> + Sync),
@@ -322,6 +326,9 @@ impl Env<'_> {
             .map(|(e, us)| {
                 if held_edges.contains(e) {
                     return Err(Mute::Held);
+                }
+                if laid_parts.contains(e) {
+                    return Err(Mute::Touching);
                 }
                 // (A crossing only one cell is cut along parts nothing of the other's.)
                 let one_cell = us.iter().all(|u| made[u.0].0 == made[us[0].0].0);

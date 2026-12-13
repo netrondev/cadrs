@@ -28,6 +28,26 @@ theorem closed_across {Piece Edge G : Type*} [AddCommGroup G] [DecidableEq Piece
   unfold boundary at *
   rw [sum_insert ha, h, neg_add_cancel]
 
+/-- **An edge in two parts leaves the shell closed.** The edges `Edge'` are the old ones with
+each in its parts (`whole` takes a part to the edge it is of), and every piece runs along a
+part as it did along the whole: nothing open before is open after, and the other way round. -/
+theorem closed_split {Piece Edge Edge' G : Type*} [AddCommGroup G]
+    {d : Piece → Edge → G} {s : Finset Piece} {whole : Edge' → Edge}
+    (hw : Function.Surjective whole) :
+    boundary (fun p e => d p (whole e)) s = 0 ↔ boundary d s = 0 := by
+  have key : boundary (fun p e => d p (whole e)) s = boundary d s ∘ whole := by
+    funext e
+    simp [boundary, Finset.sum_apply]
+  rw [key]
+  constructor
+  · intro h
+    funext e
+    obtain ⟨e', rfl⟩ := hw e
+    exact congrFun h e'
+  · intro h
+    rw [h]
+    rfl
+
 /-- **The boundary passes between a point in and a point out.** -/
 theorem frontier_near_of_between {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
     {S : Set E} {p a b : E} {r : ℝ} (ha : a ∈ S) (hb : b ∉ S) (hpa : dist a p ≤ r)

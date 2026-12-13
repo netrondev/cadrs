@@ -121,6 +121,18 @@ pub(super) fn curve_on(
     within: f64,
     pinned: bool,
 ) -> super::super::nurbs::NurbsCurve {
+    curve_held(surf, curve, at, uv, within, [pinned; 2])
+}
+
+/// [`curve_on`] with each end pinned or not.
+fn curve_held(
+    surf: &super::super::surface::Surface,
+    curve: &super::super::curve::Curve,
+    at: &[f64],
+    uv: Vec<P3>,
+    within: f64,
+    pinned: [bool; 2],
+) -> super::super::nurbs::NurbsCurve {
     use super::super::nurbs::NurbsCurve;
     let through =
         |uv: &[P3], at: &[f64]| NurbsCurve::interpolate(uv, at, 3.min(uv.len() - 1), None, None);
@@ -176,10 +188,12 @@ pub(super) fn curve_on(
         .into_iter()
         .zip(at)
         .enumerate()
-        .map(|(k, (q, &t))| match pinned && (k == 0 || k == last) {
-            true => q,
-            false => foot(q, &curve.point(t)).0,
-        })
+        .map(
+            |(k, (q, &t))| match k == 0 && pinned[0] || k == last && pinned[1] {
+                true => q,
+                false => foot(q, &curve.point(t)).0,
+            },
+        )
         .collect();
     let (mut at, mut uv) = (at.to_vec(), uv);
     // How far the surface is from the curve at each foot found: between two of them the
@@ -1320,6 +1334,9 @@ pub(crate) struct LeadArc {
     pub source: (usize, usize),
 }
 
+/// How far past its outline a contact's sheet is fitted, by the outline's span.
+const OUTLINE_PAD: f64 = 0.01;
+
 impl Env<'_> {
     /// Every face's contact curves on its edges, from the edges' loops.
     pub(crate) fn lead_arcs(&self, loops: &[EdgeLoop]) -> Vec<LeadArc> {
@@ -1360,6 +1377,195 @@ impl Env<'_> {
             }
         }
         out
+    }
+
+    /// The curves that run through a corner of the body at one pass of the contact, ended at
+    /// one instant. Each edge finds its own from the normals of its faces there, and where
+    /// three faces all but smooth across their edges meet, those part: by 1e-6 of the boat's
+    /// tumble, 4.5e-4 mm of the corner's path, and the boundary of each contact there ran out
+    /// to the one, back to the other, and over its own cut. The instant taken is the one of
+    /// theirs that leaves the sheets the least, and only where none of them leaves the sheets
+    /// it parts by more than their fit: those are all but one sheet there, and where on it
+    /// they meet is theirs to say. What was an outline run to and fro is one point.
+    fn one_instant(&self, loops: &mut [EdgeLoop], arcs: &mut [LeadArc]) {
+        let fit = tol::REL_CONFUSION * self.size;
+        let near = tol::REL_POINT * self.size;
+        // (As far as the faces' cycles join two curves' ends by.)
+        let window = 100.0 * tol::DIFF_STEP;
+        let mut at: std::collections::BTreeMap<usize, Vec<(usize, usize, f64)>> =
+            Default::default();
+        for (i, a) in arcs.iter().enumerate() {
+            for (k, end) in a.ends.iter().enumerate() {
+                if let ArcEnd::Vertex(v, t) = *end
+                    && t > tol::DIFF_STEP
+                    && t < 1.0 - tol::DIFF_STEP
+                {
+                    at.entry(v).or_default().push((i, k, t));
+                }
+            }
+        }
+        // How far the body's corner at `t` is off the sheets of the faces the curve ended
+        // there parts. It touches each at that face's own instant; between the two it goes
+        // in or out by no more than its rate times the time between
+        // (`lean/Sweep/Corner.lean`, `off_sheet_le`), however far it goes along the sheet.
+        let off = |a: &LeadArc, k: usize, t: f64| -> f64 {
+            let s = a.pts[if k == 0 { 0 } else { a.pts.len() - 1 }].x;
+            let faces = &self.edge_faces[a.edge];
+            (0..faces.len())
+                .filter(|&i| a.faces.contains(&faces[i]))
+                .map(|i| {
+                    let ArcEnd::Vertex(_, own) = a.ends[k] else {
+                        return f64::INFINITY;
+                    };
+                    let rate = |t: f64| self.edge_lead(a.edge, i, s, t).abs();
+                    rate(t).max(rate(own)) * (t - own).abs()
+                })
+                .fold(0.0, f64::max)
+        };
+        // Whether the corner's path beside the curve in its edge's loop still runs the same
+        // way with the curve ended at `t`.
+        let room = |loops: &[EdgeLoop], a: &LeadArc, k: usize, t: f64| -> bool {
+            let (li, m) = a.source;
+            let around = &loops[li].arcs;
+            let n = around.len();
+            let pts = &around[if k == 0 { (m + n - 1) % n } else { (m + 1) % n }].pts;
+            let ArcEnd::Vertex(_, own) = a.ends[k] else {
+                return false;
+            };
+            let at = if k == 0 { 0 } else { pts.len() - 1 };
+            pts.len() < 2 || (pts[at].y - t) * (pts[at].y - own) > 0.0
+        };
+        let (mut joined, mut apart) = (0, 0);
+        for (v, ends) in at {
+            let place = |t: f64| self.world(&self.b.verts[v].p, t);
+            let mut left = ends;
+            while let Some(first) = left.pop() {
+                // Those of one pass: each with a face of another's, at about its instant.
+                let mut pass = vec![first];
+                while let Some(m) = left.iter().position(|x| {
+                    pass.iter().any(|y| {
+                        (x.2 - y.2).abs() <= window
+                            && arcs[x.0].faces.iter().any(|f| arcs[y.0].faces.contains(f))
+                    })
+                }) {
+                    pass.push(left.swap_remove(m));
+                }
+                let spread = pass
+                    .iter()
+                    .flat_map(|x| pass.iter().map(move |y| (x.2, y.2)))
+                    .map(|(a, z)| (place(a) - place(z)).norm())
+                    .fold(0.0, f64::max);
+                // (As one already; or a face whose contact comes to the corner twice.)
+                let twice =
+                    |f: &usize| pass.iter().filter(|x| arcs[x.0].faces.contains(f)).count() > 2;
+                if spread <= near || pass.iter().any(|x| arcs[x.0].faces.iter().any(twice)) {
+                    continue;
+                }
+                // (Moved by more of a curve than a sheet is fitted past its outline, the
+                // corner may lie where a sheet beside it has no contact: one of the boat's,
+                // moved by half of a curve 0.03 mm long, had none to fit.)
+                let long = |a: &LeadArc| -> f64 {
+                    let c = &self.b.edges[a.edge].curve;
+                    let ps: Vec<P3> = a
+                        .pts
+                        .iter()
+                        .map(|q| self.world(&c.point(q.x), q.y))
+                        .collect();
+                    ps.windows(2).map(|w| (w[1] - w[0]).norm()).sum()
+                };
+                if pass.iter().any(|x| spread > OUTLINE_PAD * long(&arcs[x.0])) {
+                    apart += 1;
+                    continue;
+                }
+                let best = pass
+                    .iter()
+                    .filter(|x| pass.iter().all(|&(i, k, _)| room(loops, &arcs[i], k, x.2)))
+                    .map(|x| {
+                        let worst = pass
+                            .iter()
+                            .map(|&(i, k, _)| off(&arcs[i], k, x.2))
+                            .fold(0.0, f64::max);
+                        (worst, x.2)
+                    })
+                    .min_by(|a, z| a.0.total_cmp(&z.0));
+                let Some((worst, t)) = best.filter(|b| b.0 <= fit) else {
+                    apart += 1;
+                    if crate::native::env_flag!("CADRS_SWEEP_LINKS") {
+                        let each: Vec<String> = pass
+                            .iter()
+                            .map(|&(i, k, t)| {
+                                let a = &arcs[i];
+                                let off: Vec<String> = pass
+                                    .iter()
+                                    .map(|x| format!("{:.1e}", off(a, k, x.2)))
+                                    .collect();
+                                format!("{:?} {:?} {t:.9} {off:?}", a.edge, a.faces)
+                            })
+                            .collect();
+                        eprintln!(
+                            "    corner {v}: {} curves' ends {spread:.2e} apart left, {:.2e} off at best: {each:?}",
+                            pass.len(),
+                            best.map_or(f64::INFINITY, |b| b.0)
+                        );
+                    }
+                    continue;
+                };
+                joined += 1;
+                if crate::native::env_flag!("CADRS_SWEEP_LINKS") {
+                    eprintln!(
+                        "    corner {v}: {} curves' ends {spread:.2e} apart put at {t:.9}, {worst:.2e} off the sheets",
+                        pass.len()
+                    );
+                }
+                let w = place(t);
+                for (i, k, was) in pass {
+                    if was == t {
+                        continue;
+                    }
+                    let a = &mut arcs[i];
+                    let c = &self.b.edges[a.edge].curve;
+                    let gap = (place(was) - w).norm();
+                    if k == 0 {
+                        a.pts.reverse();
+                    }
+                    // (What of it lies beyond the new end is left out.)
+                    let end = a.pts.pop().unwrap();
+                    while a.pts.len() > 1
+                        && (self
+                            .world(&c.point(a.pts[a.pts.len() - 1].x), a.pts[a.pts.len() - 1].y)
+                            - w)
+                            .norm()
+                            <= 4.0 * gap
+                    {
+                        a.pts.pop();
+                    }
+                    a.pts.push(P2::new(end.x, t));
+                    if k == 0 {
+                        a.pts.reverse();
+                    }
+                    a.ends[k] = ArcEnd::Vertex(v, t);
+                    // Its edge's loop has it so, and the corner's path there from it on.
+                    let (li, m) = a.source;
+                    let around = &mut loops[li].arcs;
+                    around[m].pts = a.pts.clone();
+                    let n = around.len();
+                    let beside = &mut around[if k == 0 { (m + n - 1) % n } else { (m + 1) % n }];
+                    let q = if k == 0 {
+                        beside.pts.last_mut()
+                    } else {
+                        beside.pts.first_mut()
+                    };
+                    if let Some(q) = q {
+                        q.y = t;
+                    }
+                }
+            }
+        }
+        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") && joined + apart > 0 {
+            eprintln!(
+                "  contact set: {joined} corners' curves ended at one instant, those of {apart} left at their own"
+            );
+        }
     }
 
     /// The contact set's cells from the body alone, listed (`CADRS_SWEEP_CONTACT=1`).
@@ -3202,6 +3408,19 @@ impl Env<'_> {
             Some((line, len))
         };
         let length = |t: f64| row(t).map_or(0.0, |r| r.1[r.1.len() - 1]);
+        // (Joined with no contact between, the sides meet at one corner, found on each at an
+        // instant of its own: the tip is at the one with less contact left. 1.7e-7 before it
+        // a contact was still 8.7e-5 long, no tip, and its cell was open there.)
+        let span = [0, 1].map(|k| {
+            let end = |side: &[(usize, P2, f64)]| side[if k == 0 { 0 } else { side.len() - 1 }].2;
+            let (a, z) = (end(&sides[0]), end(&sides[1]));
+            let joined = [foot, head][k].is_none() && (a - z).abs() <= slack;
+            match joined && a != z {
+                true if length(a) < length(z) => a,
+                true => z,
+                false => span[k],
+            }
+        });
         // (At the span's first or last instant the sides may meet: a tip, the sheet's pole.)
         let poles = span.map(|t| length(t) <= tol::REL_POINT * self.size);
         // (A tip where the contact leaves the face along an edge has its length the root of
@@ -3582,9 +3801,10 @@ impl Env<'_> {
         let (loops, arcs, links) = self
             .edges_made
             .get_or_init(|| {
-                let loops = self.edges_loops();
+                let mut loops = self.edges_loops();
                 stage("the edges' regions");
-                let arcs = self.lead_arcs(&loops);
+                let mut arcs = self.lead_arcs(&loops);
+                self.one_instant(&mut loops, &mut arcs);
                 let links = self.time_links(&arcs);
                 stage("the contacts at the motion's ends");
                 (loops, arcs, links)
@@ -4069,7 +4289,7 @@ impl Env<'_> {
                             empty.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             return Ok(None);
                         }
-                        let pad = (hi - lo) * 0.01;
+                        let pad = (hi - lo) * OUTLINE_PAD;
                         let seed = Maker::Edge {
                             edge: l.edge,
                             s: lo.x,
@@ -4327,7 +4547,7 @@ impl Env<'_> {
                             for p in &ring {
                                 (lo, hi) = (lo.inf(p), hi.sup(p));
                             }
-                            let pad = (hi - lo) * 0.01;
+                            let pad = (hi - lo) * OUTLINE_PAD;
                             // The sheet's box: the cell's and a little more, but not past
                             // an end of the face's own surface along the chart's first
                             // parameter (or both, over the face). Do not pad past it: a
@@ -5446,6 +5666,14 @@ impl Env<'_> {
                         u.fwd = !u.fwd;
                     }
                 }
+                // (An end at the sheet's tip stays there, on the tip's own edge. The runs meet
+                // there within `join` only: sought from a curve's end 4.4e-5 off the tip the
+                // foot was beside it, 0.15 of the sheet along, and the cell was not closed.)
+                let tips: Vec<P2> = ring
+                    .iter()
+                    .filter(|u| out.edges[u.curve].degenerate)
+                    .flat_map(|u| [u.uv[0], u.uv[u.uv.len() - 1]])
+                    .collect();
                 loops.push(
                     ring.into_iter()
                         .map(|u| {
@@ -5467,7 +5695,11 @@ impl Env<'_> {
                                         None,
                                     )
                                 } else {
-                                    curve_on(&surf, &e.curve, at, uv, fit, false)
+                                    {
+                                        let held = [uv[0], uv[uv.len() - 1]]
+                                            .map(|q| tips.iter().any(|p| p.x == q.x && p.y == q.y));
+                                        curve_held(&surf, &e.curve, at, uv, fit, held)
+                                    }
                                 })),
                             }
                         })
