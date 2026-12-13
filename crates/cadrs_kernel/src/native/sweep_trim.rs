@@ -3041,6 +3041,37 @@ impl Env<'_> {
                         all.extend(ways[1].0.iter().rev().copied());
                         all.push((qf0, qg0, p0));
                         all.extend(ways[0].0.iter().copied());
+                        // A way that comes at once to an edge behind its start, where the
+                        // other way goes: the start lies past that edge, within the cell's
+                        // polygon of chords only, and the crossing begins at the edge. (Kept,
+                        // the start had it run out of the cell and back.)
+                        for back in [false, true] {
+                            let (one, other) = (&ways[back as usize].0, &ways[!back as usize].0);
+                            let ([e], Some(to)) = (one.as_slice(), other.first()) else {
+                                continue;
+                            };
+                            if (e.2 - p0).dot(&(to.2 - p0)) <= 0.0 || (e.2 - p0).norm() <= vtol {
+                                continue;
+                            }
+                            // (The points from the start on that lie before the edge.)
+                            let before = other[..other.len() - 1]
+                                .windows(1)
+                                .zip(&other[1..])
+                                .take_while(|(a, z)| (e.2 - a[0].2).dot(&(z.2 - a[0].2)) > 0.0)
+                                .count();
+                            // (Both ways' ends on one side: the nearer is the one behind.)
+                            let single = other.len() == 1;
+                            if single && (e.2 - p0).norm() > (to.2 - p0).norm() {
+                                continue;
+                            }
+                            all = std::iter::once(*e)
+                                .chain(other[before..].iter().copied())
+                                .collect();
+                            if !back {
+                                all.reverse();
+                            }
+                            break;
+                        }
                         [ways[1].1, ways[0].1]
                     } else {
                         all.push((qf0, qg0, p0));
