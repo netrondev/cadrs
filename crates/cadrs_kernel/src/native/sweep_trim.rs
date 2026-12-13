@@ -1883,6 +1883,25 @@ impl Env<'_> {
                 vert_edges.entry(v).or_default().push(e);
             }
         }
+        // Whether p, at q in a cell, is at its edge e: within the vertices' tolerance of it in
+        // space, and on the layer of the cell's sheet that the edge is on. (A sheet that crosses
+        // itself at its own edge has another layer there: the crossing with that one goes on
+        // into the cell beyond the edge, and passed for the edge the two cells share.)
+        let at_edge = |face: usize, e: usize, q: &P2, p: &P3| {
+            let ed = &shell.edges[e];
+            if ed.degenerate {
+                return false;
+            }
+            let s = ed.curve.closest(p, ed.t[0], ed.t[1]);
+            (ed.curve.point(s) - p).norm() <= 4.0 * vtol
+                && (shell.faces[face].loops.iter().flatten())
+                    .filter(|c| c.edge == e)
+                    .any(|c| {
+                        let on = c.pc.point(s);
+                        let on = P2::new(on.x, on.y);
+                        one(&shell.faces[face].surf, q, &on, p, 8.0 * vtol)
+                    })
+        };
         // The edges already taken for a cut of a cell they lie in.
         let mut laid: std::collections::HashSet<(usize, usize)> = Default::default();
         let mut traces: Vec<Trace> = Vec::new();
@@ -1894,6 +1913,80 @@ impl Env<'_> {
         let (mut seeds, mut lost, mut open, mut sunken) = (0, 0, 0, 0);
         let mut hugging = 0;
         let mut jobs_why: std::collections::BTreeMap<&str, usize> = Default::default();
+        // An edge from a corner a crossing ends at that lies in the other cell is a cut of it: a
+        // contact folded back over its neighbour lies in it, and the cell beyond the fold
+        // starts along that edge.
+        type Taken = std::collections::HashSet<(usize, usize)>;
+        let lay = |&(v, y, qy): &(usize, usize, P2),
+                   laid: &mut Taken,
+                   nodes: &mut Vec<(P3, At)>,
+                   on_face: &mut Vec<Vec<(usize, usize)>>,
+                   traces: &mut Vec<Trace>| {
+            let sy = &shell.faces[y].surf;
+            for &e in vert_edges.get(&v).into_iter().flatten() {
+                let ed = &shell.edges[e];
+                if face_edges[y].contains(&e) || !laid.insert((e, y)) {
+                    continue;
+                }
+                let Some((n, c)) = edge_faces[e].iter().find_map(|&n| {
+                    let c = shell.faces[n]
+                        .loops
+                        .iter()
+                        .flatten()
+                        .find(|c| c.edge == e)?;
+                    (n != y).then_some((n, c))
+                }) else {
+                    continue;
+                };
+                let from_start = ed.v[0] == v;
+                let mut hint = (qy.x, qy.y);
+                let run: Vec<(P2, P2, P3)> = (0..=16)
+                    .map(|k| {
+                        let k = if from_start { k } else { 16 - k };
+                        let t = ed.t[0] + (ed.t[1] - ed.t[0]) * k as f64 / 16.0;
+                        let (p, on) = (ed.curve.point(t), c.pc.point(t));
+                        hint = sy.project(&p, Some(hint));
+                        (P2::new(on.x, on.y), P2::new(hint.0, hint.1), p)
+                    })
+                    .collect();
+                let lies = run
+                    .iter()
+                    .all(|r| (sy.eval(r.1.x, r.1.y) - r.2).norm() <= 4.0 * vtol)
+                    && run[1..3].iter().all(|r| within(&polys[y], &r.1));
+                if !lies {
+                    continue;
+                }
+                let ends = [
+                    node_at(nodes, vtol, run[0].2, At::Vertex(v)),
+                    node_at(
+                        nodes,
+                        vtol,
+                        run[16].2,
+                        At::Vertex(ed.v[from_start as usize]),
+                    ),
+                ];
+                if shown == Some(n) || shown == Some(y) {
+                    eprintln!(
+                        "    edge {e} of cell {n} lies in cell {y} from vertex {v}: a cut of it"
+                    );
+                }
+                on_face[n].push((traces.len(), 0));
+                on_face[y].push((traces.len(), 1));
+                traces.push(Trace {
+                    f: [n, y],
+                    q: [
+                        run.iter().map(|r| r.0).collect(),
+                        run.iter().map(|r| r.1).collect(),
+                    ],
+                    p: run.iter().map(|r| r.2).collect(),
+                    ends,
+                    cuts: Vec::new(),
+                    dead: false,
+                });
+            }
+        };
+        // The corners a crossing ends at that the body holds.
+        let mut held_corners: Vec<(usize, usize, P2)> = Vec::new();
         let mut short = 0;
         let mut folds_seen = 0;
         let why = std::cell::RefCell::new(std::collections::BTreeMap::<&str, usize>::new());
@@ -2026,11 +2119,7 @@ impl Env<'_> {
                         false => face_edges[fa]
                             .iter()
                             .filter(|e| face_edges[g].contains(e))
-                            .any(|&e| {
-                                let e = &shell.edges[e];
-                                let s = e.curve.closest(&p0, e.t[0], e.t[1]);
-                                (e.curve.point(s) - p0).norm() <= 4.0 * vtol
-                            }),
+                            .any(|&e| at_edge(fa, e, &qf0, &p0) && at_edge(g, e, &qg0, &p0)),
                     };
                     if shown == Some(fa) || shown == Some(g) {
                         eprintln!(
@@ -2520,6 +2609,11 @@ impl Env<'_> {
                                             // (On past a corner: any of the cells round it
                                             // that the other cell crosses there.)
                                             if let At::Vertex(v) = at
+                                                && !crease
+                                            {
+                                                held_corners.push((v, y, qy));
+                                            }
+                                            if let At::Vertex(v) = at
                                                 && crease
                                             {
                                                 corners.push((v, y, qy));
@@ -2857,72 +2951,8 @@ impl Env<'_> {
                         }
                         ways.push((run, at));
                     }
-                    // An edge from such a corner that lies in the other cell is a cut of it: a
-                    // contact folded back over its neighbour lies in it, and the cell beyond
-                    // the fold starts along that edge.
-                    for (v, y, qy) in corners {
-                        let sy = &shell.faces[y].surf;
-                        for &e in vert_edges.get(&v).into_iter().flatten() {
-                            let ed = &shell.edges[e];
-                            if face_edges[y].contains(&e) || !laid.insert((e, y)) {
-                                continue;
-                            }
-                            let Some((n, c)) = edge_faces[e].iter().find_map(|&n| {
-                                let c = shell.faces[n]
-                                    .loops
-                                    .iter()
-                                    .flatten()
-                                    .find(|c| c.edge == e)?;
-                                (n != y).then_some((n, c))
-                            }) else {
-                                continue;
-                            };
-                            let from_start = ed.v[0] == v;
-                            let mut hint = (qy.x, qy.y);
-                            let run: Vec<(P2, P2, P3)> = (0..=16)
-                                .map(|k| {
-                                    let k = if from_start { k } else { 16 - k };
-                                    let t = ed.t[0] + (ed.t[1] - ed.t[0]) * k as f64 / 16.0;
-                                    let (p, on) = (ed.curve.point(t), c.pc.point(t));
-                                    hint = sy.project(&p, Some(hint));
-                                    (P2::new(on.x, on.y), P2::new(hint.0, hint.1), p)
-                                })
-                                .collect();
-                            let lies = run
-                                .iter()
-                                .all(|r| (sy.eval(r.1.x, r.1.y) - r.2).norm() <= 4.0 * vtol)
-                                && run[1..3].iter().all(|r| within(&polys[y], &r.1));
-                            if !lies {
-                                continue;
-                            }
-                            let ends = [
-                                node_at(&mut nodes, vtol, run[0].2, At::Vertex(v)),
-                                node_at(
-                                    &mut nodes,
-                                    vtol,
-                                    run[16].2,
-                                    At::Vertex(ed.v[from_start as usize]),
-                                ),
-                            ];
-                            if shown == Some(n) || shown == Some(y) {
-                                eprintln!(
-                                    "    edge {e} of cell {n} lies in cell {y} from vertex {v}: a cut of it"
-                                );
-                            }
-                            on_face[n].push((traces.len(), 0));
-                            on_face[y].push((traces.len(), 1));
-                            traces.push(Trace {
-                                f: [n, y],
-                                q: [
-                                    run.iter().map(|r| r.0).collect(),
-                                    run.iter().map(|r| r.1).collect(),
-                                ],
-                                p: run.iter().map(|r| r.2).collect(),
-                                ends,
-                                cuts: Vec::new(),
-                                dead: false,
-                            });
-                        }
+                    for at in corners {
+                        lay(&at, &mut laid, &mut nodes, &mut on_face, &mut traces);
                     }
                     if ways.is_empty() {
                         *jobs_why.entry("touching at the start").or_default() += 1;
@@ -2988,7 +3018,7 @@ impl Env<'_> {
                     // edges run together, no crossing.)
                     // (Counting no point at an end: a crossing of 0.004 mm from one
                     // cell's edge to the other's had its start for its one point between.)
-                    let hugs = |face: usize| {
+                    let hugs = |face: usize, q: &dyn Fn(&(P2, P2, P3)) -> P2| {
                         let ends = [all[0].2, all[all.len() - 1].2];
                         let inner: Vec<_> = all[1..all.len() - 1]
                             .iter()
@@ -2997,22 +3027,17 @@ impl Env<'_> {
                         // (All of it, its ends too: one that came in from 0.02 mm within a
                         // cell and then ran along the edge the two share was none by most
                         // of its points, and the cell was not parted there.)
-                        let on = |p: &P3| {
-                            face_edges[face].iter().any(|&e| {
-                                let e = &shell.edges[e];
-                                !e.degenerate && {
-                                    let s = e.curve.closest(p, e.t[0], e.t[1]);
-                                    (e.curve.point(s) - p).norm() <= 4.0 * vtol
-                                }
+                        !inner.is_empty()
+                            && all.iter().all(|a| {
+                                let mut edges = face_edges[face].iter();
+                                edges.any(|&e| at_edge(face, e, &q(a), &a.2))
                             })
-                        };
-                        !inner.is_empty() && all.iter().all(|a| on(&a.2))
                     };
                     // (Kept either way, so that it is not traced again.) Not of a sheet with
                     // itself: in space one layer's track by its own edge says nothing of the
                     // other's, and where the sheet is all but folded a track far from the
                     // cell's edge in its parameters lies within the tolerance of it.
-                    let mut dead = fa != g && hugs(fa) && hugs(g);
+                    let mut dead = fa != g && hugs(fa, &|a| a.0) && hugs(g, &|a| a.1);
                     if dead {
                         hugging += 1;
                     }
@@ -3128,6 +3153,28 @@ impl Env<'_> {
                     );
                 }
             }
+        }
+        // From a corner the body holds too: each stretch of a cut is asked whether the body holds
+        // it, and one held by a thousandth has its edge bare beyond. After all the crossings,
+        // and of no cell whose own with the other ends there: that runs beside its edge.
+        held_corners.sort_by_key(|c| (c.0, c.1));
+        held_corners.dedup_by_key(|c| (c.0, c.1));
+        for at in &held_corners {
+            let p = shell.verts[at.0].p;
+            for &e in vert_edges.get(&at.0).into_iter().flatten() {
+                let crossed = edge_faces[e].iter().any(|&n| {
+                    on_face[n].iter().any(|&(t, slot)| {
+                        let tr: &Trace = &traces[t];
+                        tr.f[1 - slot] == at.1
+                            && !tr.dead
+                            && tr.ends.iter().any(|&z| (nodes[z].0 - p).norm() <= vtol)
+                    })
+                });
+                if crossed {
+                    laid.insert((e, at.1));
+                }
+            }
+            lay(at, &mut laid, &mut nodes, &mut on_face, &mut traces);
         }
         if debug {
             eprintln!(
