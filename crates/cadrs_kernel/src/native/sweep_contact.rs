@@ -132,6 +132,12 @@ pub(super) fn curve_on(
         .windows(2)
         .map(|w| (curve.point(w[1]) - curve.point(w[0])).norm())
         .fold(0.0, f64::max);
+    let ((u0, u1), (v0, v1)) = surf.param_box();
+    let moved = |p: &P3, from: &P3| {
+        let (u, v) = ((p.x - from.x) / (u1 - u0), (p.y - from.y) / (v1 - v0));
+        u.abs().max(v.abs())
+    };
+    let step = (uv.windows(2).map(|w| moved(&w[1], &w[0]))).fold(0.0, f64::max);
     let foot = |from: P3, p: &P3| -> (P3, f64) {
         let off = |q: &P3| (surf.eval(q.x, q.y) - p).norm();
         let mut best = (from, off(&from));
@@ -149,7 +155,17 @@ pub(super) fn curve_on(
             // over to the sheet's other layer for its being 4e-4 nearer.)
             let off_too = hint.is_none() && far > within && best.1 <= apart;
             if (far < nearer * best.1 && !off_too) || best.1.is_nan() {
-                best = (q, far);
+                // (At a sheet's tip one parameter says nothing, and the foot found may have any
+                // of it: a curve 2e-8 past `within` there was begun on the tip's other side.
+                // So of a foot farther off in the parameters than the points given are from
+                // each other, one parameter kept, where that is as near as is asked.)
+                best = [P3::new(from.x, q.y, 0.0), P3::new(q.x, from.y, 0.0)]
+                    .into_iter()
+                    .filter(|p| moved(&q, &from) > step && moved(p, &from) <= step)
+                    .map(|p| (p, off(&p)))
+                    .filter(|p| p.1 <= within)
+                    .min_by(|a, z| a.1.total_cmp(&z.1))
+                    .unwrap_or((q, far));
             }
         }
         best
