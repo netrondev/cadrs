@@ -1790,7 +1790,9 @@ impl Env<'_> {
                 let reach = if both { 0.25 * h } else { reach };
                 // (From as far as a step where the crossing is headed for it.)
                 let to = shell.verts[e.v[k]].p - at;
-                let headed = both && to.norm() <= h && to.dot(dir).abs() >= 0.98 * to.norm();
+                // (As nearly as a step counts for straight: 7° off it a crossing was sent
+                // 0.29 mm past the edge it went on over.)
+                let headed = both && to.norm() <= h && to.cross(dir).norm() <= 0.02 * to.norm();
                 if past || headed || to.norm() <= reach {
                     let on = c.pc.point(e.t[k]);
                     let p = shell.verts[e.v[k]].p;
