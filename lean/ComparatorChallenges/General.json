@@ -1,0 +1,20 @@
+{
+  "challenge_module": "ComparatorChallenges.General",
+  "solution_module": "BRep.General",
+  "theorem_names": [
+    "BRep.faceAt_mem_keptFaces_iff",
+    "BRep.faceAt_mem_keptFaces_iff_step",
+    "BRep.solid_isBRep",
+    "BRep.solid_isBRep_merged",
+    "BRep.boolean_isBRep",
+    "BRep.sweepSheets_subset",
+    "BRep.exists_envelope_charts",
+    "BRep.sweep_isBRep_general"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "challenge_module": "ComparatorChallenges.ExecAlone",
+  "solution_module": "BRep.Exec.Alone",
+  "theorem_names": [
+    "BRep.Exec.crowded_mono",
+    "BRep.Exec.alone_eq_none",
+    "BRep.Exec.turns_prefix",
+    "BRep.Exec.walkAlone_eq"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

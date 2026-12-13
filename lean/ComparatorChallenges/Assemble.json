@@ -1,0 +1,27 @@
+{
+  "challenge_module": "ComparatorChallenges.Assemble",
+  "solution_module": "BRep.Assemble",
+  "theorem_names": [
+    "BRep.Face.inner_subset_points",
+    "BRep.IsBRep.points_subset",
+    "BRep.IsBRep.disjoint_inner_points",
+    "BRep.IsBRep.existsUnique_face",
+    "BRep.frontier_subset_closure_sdiff_of_null",
+    "BRep.mem_iff_of_clear",
+    "BRep.frequently_probes_iff_of_clear",
+    "BRep.Arrangement.pointsOut",
+    "BRep.Arrangement.isOpen_uncut",
+    "BRep.Arrangement.isBRep",
+    "BRep.Arrangement.kept_iff_probes",
+    "BRep.Arrangement.isBRep_probes",
+    "BRep.Arrangement.isBRep_steps",
+    "BRep.Arrangement.exists_clear_step",
+    "BRep.sweep_isBRep"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "challenge_module": "ComparatorChallenges.Contact",
+  "solution_module": "BRep.Contact",
+  "theorem_names": [
+    "BRep.sweptI_eq_swept",
+    "BRep.continuous_onInterval",
+    "BRep.isClosed_sweptI",
+    "BRep.frontier_sweptI_nonneg",
+    "BRep.frontier_sweptI_exists_zero",
+    "BRep.deriv_nonneg_of_min_right",
+    "BRep.deriv_nonpos_of_min_left",
+    "BRep.eventually_neg_left_of_deriv_pos",
+    "BRep.eventually_neg_right_of_deriv_neg",
+    "BRep.deriv_eq_zero_of_nonneg",
+    "BRep.deriv_nonneg_of_nonneg_start",
+    "BRep.deriv_nonpos_of_nonneg_end",
+    "BRep.deriv2_nonneg_of_nonneg",
+    "BRep.contactAt_of_nonneg",
+    "BRep.shell_subset_contactSet",
+    "BRep.crease_subset_crossingSet",
+    "BRep.contact_interior",
+    "BRep.contact_start",
+    "BRep.contact_end",
+    "BRep.frontier_sweptI_subset_contactSet",
+    "BRep.exposure_nonneg",
+    "BRep.notMem_sweptI_iff",
+    "BRep.contact_convex_edge",
+    "BRep.contact_concave_edge"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}
