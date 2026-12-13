@@ -2547,7 +2547,12 @@ impl Env<'_> {
                                 } else {
                                     (g, fa, ng, nq)
                                 };
-                                end = leave(x, y, &np, qx, qy, &dir).map(|(mut p, mut at, mut qx, mut qy)| {
+                                // (With no point of both a step on, only an edge within that
+                                // step is one it has come to: else it has come to a fold, and
+                                // ends there. One was sent back to the edge it came in by.)
+                                let come =
+                                    |e: &(P3, At, P2, P2)| fell.is_none() || (e.0 - np).norm() <= h;
+                                end = leave(x, y, &np, qx, qy, &dir).filter(come).map(|(mut p, mut at, mut qx, mut qy)| {
                                             // A crossing passes an edge at one point. Where
                                             // the cell beyond's crossing with the other cell
                                             // already ends on this edge, no farther off than
