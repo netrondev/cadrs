@@ -376,6 +376,7 @@ pub(crate) fn run(world: &mut World, call: &Call) -> Result<Value, String> {
         Call::ListEdges(p) => list_edges(world, p.part_studio.as_deref()),
         Call::ListVertices(p) => list_vertices(world, p.part_studio.as_deref()),
         Call::GetSelection => get_selection(world),
+        Call::GetCamera => get_camera(world),
         Call::Undo => {
             let mut d = doc_mut(world)?;
             let what = d.undo().ok_or("nothing to undo")?;
@@ -1393,30 +1394,65 @@ fn turn_view(world: &mut World, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Points the view from `c.eye` at `c.target`, framed at the target.
+/// How wide the view is at the target of an orthographic camera, beside the eye's distance: as
+/// a 50 degree lens would see it.
+const ORTHO_WIDTH: f32 = 0.93;
+
+/// The 3D view's width in logical pixels.
+fn view_width(world: &World) -> f32 {
+    let rect = world.resource::<crate::viewport::ViewportRect>().0;
+    rect.size().x.max(1.0)
+}
+
+/// Where the view's camera is: `camera` as [`aim_camera`] takes it, and what it shows.
+fn get_camera(world: &mut World) -> Result<Value, String> {
+    let width = view_width(world);
+    let rect = world.resource::<crate::viewport::ViewportRect>().0;
+    let v = world.resource::<crate::viewport::ViewportView>().view;
+    let dist = if v.perspective {
+        v.eye_distance()
+    } else {
+        v.scale * width / ORTHO_WIDTH
+    };
+    let eye = v.focus + v.back() * dist;
+    Ok(json!({
+        "camera": {
+            "eye": eye.to_array(),
+            "target": v.focus.to_array(),
+            "up": v.up().to_array(),
+            "perspective": v.perspective,
+        },
+        "looks_along": (-v.back()).to_array(),
+        "mm_per_px": v.scale,
+        "azimuth_deg": v.azimuth,
+        "elevation_deg": v.elevation,
+        "roll_deg": v.roll,
+        "view_rect_px": { "x": rect.min.x, "y": rect.min.y, "w": rect.width(), "h": rect.height() },
+    }))
+}
+
+/// Points the view from `c.eye` at `c.target`, framed at the target, `c.up` up on the screen.
 fn aim_camera(world: &mut World, c: &tools::ShotCamera) -> Result<(), String> {
     let (eye, target) = (Vec3::from(c.eye), Vec3::from(c.target));
     let d = eye - target;
     let dist = d.length();
-    if !dist.is_finite() || dist < 1.0 {
-        return Err("the eye must be at least 1 mm from the target".into());
+    if !dist.is_finite() || dist < 0.01 {
+        return Err("the eye must be at least 0.01 mm from the target".into());
     }
     let back = d / dist;
-    let width = world
-        .resource::<crate::viewport::ViewportRect>()
-        .0
-        .size()
-        .x
-        .max(1.0);
+    let width = view_width(world);
+    if let Some(perspective) = c.perspective {
+        crate::view_options::set_perspective(world, perspective);
+    }
     let mut view = world.resource_mut::<crate::viewport::ViewportView>();
-    // In perspective the eye sits FOCAL_PX x scale in front of the focus; in orthographic the
+    // In perspective the eye sits focal x scale in front of the focus; in orthographic the
     // viewport spans what a 50 degree lens would see at the target.
     let scale = if view.view.perspective {
-        dist / crate::camera::FOCAL_PX
+        dist / view.target().focal
     } else {
-        dist * 0.93 / width
+        dist * ORTHO_WIDTH / width
     };
-    let to = crate::camera::ViewState {
+    let mut to = crate::camera::ViewState {
         azimuth: back.x.atan2(-back.y).to_degrees(),
         elevation: back.z.clamp(-1.0, 1.0).asin().to_degrees(),
         roll: 0.0,
@@ -1424,6 +1460,12 @@ fn aim_camera(world: &mut World, c: &tools::ShotCamera) -> Result<(), String> {
         scale,
         ..view.target()
     };
+    if let Some(up) = c.up {
+        let right = Vec3::from(up).cross(back).try_normalize();
+        let right = right.ok_or("up must not point along the line of sight")?;
+        let frame = Mat3::from_cols(right, back.cross(right), back);
+        to = to.with_rotation(Quat::from_mat3(&frame));
+    }
     view.animate_to(to);
     Ok(())
 }
@@ -1474,6 +1516,7 @@ fn capture(world: &mut World, req: cadrs_mcp::Request, max: u32, busy: Option<St
         req.reply(Err("cadrs has no window to capture".into()));
         return;
     };
+    let camera = get_camera(world).ok();
     // The observer may run more than once in principle; the request is answered once.
     let req = std::sync::Mutex::new(Some(req));
     world
@@ -1502,6 +1545,9 @@ fn capture(world: &mut World, req: cadrs_mcp::Request, max: u32, busy: Option<St
             );
             if let Some(why) = &busy {
                 caption += &format!(" Taken while cadrs was still busy ({why}).");
+            }
+            if let Some(camera) = &camera {
+                caption += &format!(" Its camera: {camera}");
             }
             let mut png = Vec::new();
             match img
@@ -4226,6 +4272,55 @@ mod tests {
         // Base 2232 × 6 + 1872 × 4, upright 1836.9 × 8, boss 690.3 × 5, gusset 418 × 10.
         let volume = part.mass.as_ref().expect("mass").volume;
         assert!((volume - 43206.8).abs() < 5.0, "volume {volume}");
+    }
+
+    /// get_camera: what it gives, given back to screenshot's camera, is the same view: tilted,
+    /// from below, straight down, orthographic and in perspective (through a walk's lens too).
+    #[test]
+    fn the_camera_read_back_is_the_same_view() {
+        use crate::camera::{FOCAL_PX, ViewState};
+        use crate::viewport::{ViewportRect, ViewportView};
+        let mut world = World::new();
+        world.insert_resource(ViewportRect(Rect::new(215.0, 130.0, 1660.0, 930.0)));
+        for (azimuth, elevation, roll) in [
+            (30.0, 30.0, 0.0),
+            (72.0, -61.0, 38.0),
+            (-140.0, 12.0, -120.0),
+            (25.0, 90.0, 0.0),
+        ] {
+            for (perspective, focal) in [(false, FOCAL_PX), (true, FOCAL_PX), (true, 900.0)] {
+                let was = ViewState {
+                    azimuth,
+                    elevation,
+                    roll,
+                    focus: Vec3::new(120.0, 44.0, 31.0),
+                    scale: 0.07,
+                    perspective,
+                    focal,
+                    ..Default::default()
+                };
+                let mut view = ViewportView::default();
+                view.view = was;
+                view.animate_to(was);
+                world.insert_resource(view);
+                let told = get_camera(&mut world).unwrap();
+                let camera: tools::ShotCamera =
+                    serde_json::from_value(told["camera"].clone()).unwrap();
+                // (Switched to the other projection and turned away meanwhile.)
+                let mut view = ViewportView::default();
+                view.view.perspective = !perspective;
+                view.view.focal = focal;
+                world.insert_resource(view);
+                aim_camera(&mut world, &camera).unwrap();
+                let is = world.resource::<ViewportView>().target();
+                assert_eq!(is.perspective, perspective);
+                for at in [Vec3::ZERO, Vec3::X * 50.0, Vec3::Y * 50.0, Vec3::Z * 50.0] {
+                    let p = was.focus + at;
+                    let off = (is.project(p) - was.project(p)).length();
+                    assert!(off < 0.1, "{was:?}: {at} drawn {off} px away, by {is:?}");
+                }
+            }
+        }
     }
 
     /// get_selection (issue #177): the picks in order, faces and edges with the refs list_faces
