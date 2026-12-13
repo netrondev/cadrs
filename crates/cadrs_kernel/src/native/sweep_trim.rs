@@ -5874,6 +5874,17 @@ impl Env<'_> {
                 e.tol = e.tol.max(stray);
             }
         }
+        // (And a vertex's its edges' ends: two found within `vtol` of one another are one
+        // vertex, at the one's place.)
+        let ends: Vec<(usize, f64)> = (out.edges.iter().filter(|e| !e.degenerate))
+            .flat_map(|e| {
+                [0, 1].map(|k| (e.v[k], (e.curve.point(e.t[k]) - out.verts[e.v[k]].p).norm()))
+            })
+            .filter(|end| end.1 <= vtol)
+            .collect();
+        for (v, off) in ends {
+            out.verts[v].tol = out.verts[v].tol.max(off);
+        }
         let mut used = vec![0usize; out.edges.len()];
         for c in out.faces.iter().flat_map(|f| f.loops.iter().flatten()) {
             used[c.edge] += 1;

@@ -4207,18 +4207,50 @@ impl Env<'_> {
         if let Some(problem) = problems.first() {
             if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
                 eprintln!("  the solid has {} problems:", problems.len());
-                for p in problems.iter().take(12) {
+                for p in problems.iter().take(40) {
                     eprintln!("    {p}");
                 }
-                // (The first problem's face, where it names one: its loops' edges.)
-                let named = problem
-                    .strip_prefix("face ")
-                    .and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next())
-                    .and_then(|n| n.parse::<usize>().ok())
-                    .filter(|&i| i < solid.faces.len());
-                if let Some(i) = named {
+                // (Every face a problem names, and those of every edge one names: its loops'
+                // edges, each with the face across it.)
+                let mut uses: std::collections::HashMap<usize, Vec<usize>> = Default::default();
+                for (i, f) in solid.faces.iter().enumerate() {
+                    for c in f.loops.iter().flatten() {
+                        uses.entry(c.edge).or_default().push(i);
+                    }
+                }
+                let number = |p: &str, of: &str| {
+                    p.strip_prefix(of)
+                        .and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next())
+                        .and_then(|n| n.parse::<usize>().ok())
+                };
+                let mut named: Vec<usize> = Vec::new();
+                for p in problems.iter().take(40) {
+                    named.extend(number(p, "face "));
+                    if let Some(e) = number(p, "edge ") {
+                        eprintln!(
+                            "      edge {e}: of faces {:?}, from {:.6?} to {:.6?}, its vertices at {:.6?} {:.6?} of tolerance {:.2e} {:.2e}, its own {:.2e}",
+                            uses.get(&e),
+                            solid.edges[e].curve.point(solid.edges[e].t[0]),
+                            solid.edges[e].curve.point(solid.edges[e].t[1]),
+                            solid.verts[solid.edges[e].v[0]].p,
+                            solid.verts[solid.edges[e].v[1]].p,
+                            solid.verts[solid.edges[e].v[0]].tol,
+                            solid.verts[solid.edges[e].v[1]].tol,
+                            solid.edges[e].tol
+                        );
+                    }
+                }
+                named.sort_unstable();
+                named.dedup();
+                for i in named.into_iter().filter(|&i| i < solid.faces.len()) {
+                    eprintln!(
+                        "      face {i}: {:?}, sense {}, over {:?}",
+                        solid.faces[i].surf.kind(),
+                        solid.faces[i].sense,
+                        solid.faces[i].surf.param_box()
+                    );
                     for (li, l) in solid.faces[i].loops.iter().enumerate() {
-                        for c in l {
+                        for (k, c) in l.iter().enumerate() {
                             let e = &solid.edges[c.edge];
                             let (a, z) = if c.fwd {
                                 (e.t[0], e.t[1])
@@ -4228,8 +4260,12 @@ impl Env<'_> {
                             let (qa, qm, qz) =
                                 (c.pc.point(a), c.pc.point(0.5 * (a + z)), c.pc.point(z));
                             eprintln!(
-                                "      face {i} loop {li}: edge {} from ({:.6}, {:.6}) by ({:.6}, {:.6}) to ({:.6}, {:.6}), {:.4?} to {:.4?}, tolerance {:.2e}",
+                                "      face {i} loop {li} {k}: edge {} with {:?} from ({:.6}, {:.6}) by ({:.6}, {:.6}) to ({:.6}, {:.6}), {:.4?} to {:.4?}, tolerance {:.2e}",
                                 c.edge,
+                                uses[&c.edge]
+                                    .iter()
+                                    .filter(|g| **g != i)
+                                    .collect::<Vec<_>>(),
                                 qa.x,
                                 qa.y,
                                 qm.x,
