@@ -2303,6 +2303,45 @@ fn area_of(ring: &[P2]) -> f64 {
         .sum()
 }
 
+/// A hole's boundary run the other way to the outline it is in. A boundary is followed from
+/// whichever of its curves comes first, the way that one is run, and a cut that joins the two
+/// leaves the hole on the outline's other side only where they run opposite ways
+/// (`lean/Sweep/Tip.lean`, `sewn_leaves_out`). Told where the contact is seen to lie flat: over
+/// (u, v), (u, t) or (v, t), the first in which the outline does not lap over itself and the
+/// hole is within it. As it was where none is.
+pub(super) fn against(outline: &[FaceRun], mut hole: Vec<FaceRun>) -> Vec<FaceRun> {
+    let ring = |run: &[FaceRun]| -> Vec<(P2, f64)> {
+        run.iter()
+            .flat_map(|r| {
+                let n = r.2.len();
+                (0..n).map(move |k| r.2[if r.1 { k } else { n - 1 - k }])
+            })
+            .collect()
+    };
+    let (about, held) = (ring(outline), ring(&hole));
+    let charts: [fn(&(P2, f64)) -> P2; 3] =
+        [|q| q.0, |q| P2::new(q.0.x, q.1), |q| P2::new(q.0.y, q.1)];
+    let alike = charts.iter().find_map(|chart| {
+        let (o, h): (Vec<P2>, Vec<P2>) = (
+            about.iter().map(chart).collect(),
+            held.iter().map(chart).collect(),
+        );
+        let first = *o.first()?;
+        let (lo, hi) = (o.iter()).fold((first, first), |(lo, hi), p| (lo.inf(p), hi.sup(p)));
+        ((hi - lo).amin() > 0.0
+            && Outline::of(&o, lo, hi).is_some()
+            && h.iter().all(|q| inside(&o, *q)))
+        .then(|| (area_of(&o) > 0.0) == (area_of(&h) > 0.0))
+    });
+    if alike == Some(true) {
+        hole.reverse();
+        for r in &mut hole {
+            r.1 = !r.1;
+        }
+    }
+    hole
+}
+
 /// Whether a ring goes about a point an odd number of times.
 fn inside(ring: &[P2], q: P2) -> bool {
     let mut odd = false;
@@ -3831,7 +3870,7 @@ impl Env<'_> {
             for (k, run) in runs.iter().enumerate().filter(|r| within[r.0].is_none()) {
                 let holes: Vec<Vec<FaceRun>> = (0..runs.len())
                     .filter(|&h| within[h] == Some(k) && !shut[h])
-                    .map(|h| runs[h].clone())
+                    .map(|h| against(run, runs[h].clone()))
                     .collect();
                 // The contact cut where its boundary turns back: each cut makes two of a
                 // boundary, or one of the boundary and a hole it reaches.

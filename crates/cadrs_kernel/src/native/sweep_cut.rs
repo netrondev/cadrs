@@ -92,6 +92,18 @@ fn run_ends(r: &FaceRun) -> ((P2, f64), (P2, f64)) {
     if r.1 { (a, z) } else { (z, a) }
 }
 
+/// The way a run goes off from its first point (`first`) or its last, the way it is run, in
+/// the face's (u, v) and t.
+fn way_off(r: &FaceRun, first: bool) -> Option<V3> {
+    let of = |q: &(P2, f64)| V3::new(q.0.x, q.0.y, q.1);
+    let off = |a: V3, z: V3| (z - a).try_normalize(tol::TINY);
+    let n = r.2.len();
+    match first == r.1 {
+        true => (1..n).find_map(|k| off(of(&r.2[0]), of(&r.2[k]))),
+        false => (1..n).find_map(|k| off(of(&r.2[n - 1]), of(&r.2[n - 1 - k]))),
+    }
+}
+
 /// Where a point is a joint of the cycles' runs: (cycle, the run it ends).
 fn joints(cycles: &[Vec<FaceRun>], at: (P2, f64)) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
@@ -164,10 +176,39 @@ pub(super) fn cut_cycles(
         let n = cycle.len();
         (1..=n).map(|k| cycle[(j + k) % n].clone()).collect()
     };
-    let same = from.iter().find_map(|&(c, p)| {
-        to.iter()
-            .find(|&&(d, q)| d == c && q != p)
-            .map(|&(_, q)| (c, p, q))
+    // Of one cycle's joints at an end of the cut, the one the cut leaves by: a hole joined to
+    // the outline at its tip has the outline pass the tip twice, and the cut that goes on
+    // across lies on the side of the hole's nearer way off (`lean/Sweep/Tip.lean`,
+    // `nearer_side`). By the other the two parts were sewn crosswise, the hole's whole
+    // boundary to the part under it.
+    let nearest = |at: &[(usize, usize)], c: usize, leg: Option<V3>| -> Vec<usize> {
+        let mut of: Vec<([f64; 2], usize)> = (at.iter())
+            .filter(|j| j.0 == c)
+            .map(|&(_, j)| {
+                let n = cycles[c].len();
+                let ways = [
+                    way_off(&cycles[c][j], false),
+                    way_off(&cycles[c][(j + 1) % n], true),
+                ];
+                let mut near = ways.map(|w| match (w, leg) {
+                    (Some(w), Some(leg)) => w.dot(&leg),
+                    _ => -1.0,
+                });
+                near.sort_by(|a, z| z.total_cmp(a));
+                (near, j)
+            })
+            .collect();
+        of.sort_by(|a, z| (z.0[0].total_cmp(&a.0[0])).then(z.0[1].total_cmp(&a.0[1])));
+        of.into_iter().map(|j| j.1).collect()
+    };
+    let (leaves, comes) = (
+        there.first().and_then(|r| way_off(r, true)),
+        there.last().and_then(|r| way_off(r, false)),
+    );
+    let same = from.iter().find_map(|&(c, _)| {
+        let (ps, qs) = (nearest(&from, c, leaves), nearest(&to, c, comes));
+        ps.iter()
+            .find_map(|&p| qs.iter().find(|&&q| q != p).map(|&q| (c, p, q)))
     });
     if let Some((c, p, q)) = same {
         let n = cycles[c].len();
@@ -1407,5 +1448,77 @@ mod tests {
         assert_eq!(cut(0.0), (true, 2));
         assert_eq!(cut(0.005), (true, 2));
         assert_eq!(cut(0.1), (false, 1));
+    }
+
+    /// A ring (a square with a diamond's hole) cut at the hole's lowest point and at its
+    /// highest, to the left and to the right: the part under the hole, the part over it and
+    /// the two beside it, whichever way each boundary was followed (the hole then turned
+    /// against the outline) and whatever the order of the cuts.
+    #[test]
+    fn a_ring_is_cut_in_four_at_its_holes_tips() {
+        let at = |u: f64, t: f64| (P2::new(u, 0.0), t);
+        let outline = [
+            (0.0, 0.0),
+            (4.0, 0.0),
+            (4.0, 1.0),
+            (4.0, 3.0),
+            (4.0, 4.0),
+            (0.0, 4.0),
+            (0.0, 3.0),
+            (0.0, 1.0),
+        ];
+        let hole = [(2.0, 1.0), (1.0, 2.0), (2.0, 3.0), (3.0, 2.0)];
+        let cycle = |of: &[(f64, f64)], from: usize, turned: bool| -> Vec<FaceRun> {
+            let n = of.len();
+            let mut runs: Vec<FaceRun> = (0..n)
+                .map(|k| {
+                    let (a, z) = (of[k], of[(k + 1) % n]);
+                    let pts = vec![at(a.0, a.1), at(z.0, z.1)];
+                    (from + k, !turned, pts, Some((0, Vec::new())))
+                })
+                .collect();
+            if turned {
+                runs.reverse();
+            }
+            runs
+        };
+        let holes: std::collections::HashSet<usize> = (10..14).collect();
+        let cuts = [(0.0, 1.0), (4.0, 1.0), (0.0, 3.0), (4.0, 3.0)];
+        for (turned, hole_turned) in [(false, false), (true, true), (false, true), (true, false)] {
+            for order in [[0, 1, 2, 3], [1, 0, 3, 2], [3, 2, 1, 0], [0, 2, 1, 3]] {
+                let about = cycle(&outline, 0, turned);
+                let held = super::super::contact::against(&about, cycle(&hole, 10, hole_turned));
+                let mut cycles = vec![about, held];
+                for k in order {
+                    let (u, t) = cuts[k];
+                    let legs = [(20 + k, vec![at(2.0, t), at(u, t)])];
+                    assert!(
+                        cut_cycles(&mut cycles, &legs, &holes),
+                        "cut {k} of {order:?}"
+                    );
+                }
+                let mut parts: Vec<(Vec<usize>, f64, f64)> = cycles
+                    .iter()
+                    .map(|c| {
+                        let mut of: Vec<usize> = c.iter().map(|r| r.0).collect();
+                        of.sort_unstable();
+                        let ts = || c.iter().flat_map(|r| r.2.iter().map(|q| q.1));
+                        let lo = ts().fold(f64::INFINITY, f64::min);
+                        (of, lo, ts().fold(f64::NEG_INFINITY, f64::max))
+                    })
+                    .collect();
+                parts.sort_by(|a, z| a.0.cmp(&z.0));
+                assert_eq!(
+                    parts,
+                    [
+                        (vec![0, 1, 7, 20, 21], 0.0, 1.0),
+                        (vec![2, 12, 13, 21, 23], 1.0, 3.0),
+                        (vec![3, 4, 5, 22, 23], 3.0, 4.0),
+                        (vec![6, 10, 11, 20, 22], 1.0, 3.0),
+                    ],
+                    "turned {turned}, the hole {hole_turned}, {order:?}"
+                );
+            }
+        }
     }
 }

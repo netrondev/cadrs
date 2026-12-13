@@ -373,6 +373,27 @@ impl Env<'_> {
         use rayon::prelude::*;
         let debug = crate::native::env_flag!("CADRS_SWEEP_DEBUG");
         let rings = rings(b);
+        if debug {
+            // (Open edges that no ring runs through: a walk along them does not come back to
+            // where it began, one of their faces running its edge the wrong way.)
+            let mut uses = vec![0usize; b.edges.len()];
+            for c in b.faces.iter().flat_map(|f| f.loops.iter().flatten()) {
+                uses[c.edge] += 1;
+            }
+            let rung: std::collections::HashSet<usize> =
+                rings.iter().flatten().map(|s| s.0).collect();
+            let loose: Vec<usize> = (0..uses.len())
+                .filter(|&e| !matches!(uses[e], 0 | 2) && !b.edges[e].degenerate)
+                .filter(|e| !rung.contains(e))
+                .collect();
+            if !loose.is_empty() {
+                eprintln!(
+                    "  rings: {} open edges are in no ring, the first {:?}",
+                    loose.len(),
+                    &loose[..loose.len().min(12)]
+                );
+            }
+        }
         let made: Vec<Result<(Face, usize), String>> = rings
             .par_iter()
             .map(|ring| self.across(b, ring, near))

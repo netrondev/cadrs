@@ -36,4 +36,12 @@ theorem nearer_side {a₁ a₂ b₁ b₂ : ℝ} (ha : a₁ ^ 2 + a₂ ^ 2 = 1) (
       have : b₂ ≤ a₂ := by nlinarith
       nlinarith [mul_le_mul (neg_le_neg h) this hb₂ (neg_nonneg.mpr hb₁)]
 
+/-- **A hole is sewn in only where it runs against its outline.** How often a boundary turns
+about a point adds up over its curves. A cut that joins a hole to its outline is run there and
+back, so the one boundary that makes turns about a point of the hole as often as the outline
+(`o`, once, either way) and the hole (`h`) together: not at all, as a point left out must be,
+exactly where the hole runs the other way. Run the same way it is taken in twice over. -/
+theorem sewn_leaves_out {o h cut : ℤ} : o + cut + h + -cut = 0 ↔ h = -o := by
+  constructor <;> intro e <;> linarith
+
 end Sweep.Tip
