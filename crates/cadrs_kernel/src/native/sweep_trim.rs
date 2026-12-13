@@ -1820,7 +1820,27 @@ impl Env<'_> {
                 // (As nearly as a step counts for straight: 7° off it a crossing was sent
                 // 0.29 mm past the edge it went on over.)
                 let headed = both && to.norm() <= h && to.cross(dir).norm() <= 0.02 * to.norm();
-                if past || headed || to.norm() <= reach {
+                // (Not to a corner off the other cell's sheet, nor, from a point within that
+                // cell, to one outside it: the crossing goes on there, over an edge of that
+                // cell's it would have missed.)
+                let held = || {
+                    let p = shell.verts[e.v[k]].p;
+                    let (u, v) = sy.project(&p, Some((q.x, q.y)));
+                    let outside = || {
+                        !face_edges[y].iter().any(|&o| {
+                            let o = &shell.edges[o];
+                            !o.degenerate
+                                && (o.curve.point(o.curve.closest(&p, o.t[0], o.t[1])) - p).norm()
+                                    <= vtol
+                        })
+                    };
+                    x == y
+                        || (sy.eval(u, v) - p).norm() <= vtol
+                            && (!within(&polys[y], &q)
+                                || within(&polys[y], &P2::new(u, v))
+                                || !outside())
+                };
+                if past || headed || (to.norm() <= reach && (to.norm() <= vtol || held())) {
                     let on = c.pc.point(e.t[k]);
                     let p = shell.verts[e.v[k]].p;
                     // (The other cell's own corner there, where it has one: beside a fold
@@ -4321,8 +4341,22 @@ impl Env<'_> {
                 }
                 // A crossing along an edge of one of its faces is that edge, a cut of the
                 // other face only.
+                // (From corner to corner of it: a node beside one is it only where no other
+                // crossing goes on from there, which would be left loose.)
+                let alone = |n: usize| {
+                    let others = traces.iter().enumerate().filter(|&(tz, t)| {
+                        tz != ti
+                            && !t.dead
+                            && (t.ends.iter().any(|&z| merged[z] == n)
+                                || t.cuts.iter().any(|c| merged[c.2] == n))
+                    });
+                    others.count() == 0
+                };
                 let lies_on = (0..2).find_map(|slot| {
-                    let (pa, pz) = (nodes[ends[0]].0, nodes[ends[1]].0);
+                    let near = |n: usize, v: usize| {
+                        matches!(nodes[n].1, At::Vertex(x) if x == v)
+                            || ((nodes[n].0 - shell.verts[v].p).norm() <= 4.0 * vtol && alone(n))
+                    };
                     let mid = run[run.len() / 2].2;
                     face_edges[tr.f[slot]]
                         .iter()
@@ -4331,9 +4365,8 @@ impl Env<'_> {
                             let ed = &shell.edges[e];
                             !ed.degenerate
                                 && {
-                                    let (va, vz) = (shell.verts[ed.v[0]].p, shell.verts[ed.v[1]].p);
-                                    let near = |p: P3, q: P3| (p - q).norm() <= 4.0 * vtol;
-                                    (near(pa, va) && near(pz, vz)) || (near(pa, vz) && near(pz, va))
+                                    let ([a, z], [va, vz]) = (ends, ed.v);
+                                    (near(a, va) && near(z, vz)) || (near(a, vz) && near(z, va))
                                 }
                                 && on_edge[e].is_empty()
                                 && {
