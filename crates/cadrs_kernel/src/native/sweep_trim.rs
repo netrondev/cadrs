@@ -1729,6 +1729,16 @@ impl Env<'_> {
                     .then_some((far, c, s, q))
                 })
                 .min_by(|a, z| a.0.total_cmp(&z.0));
+            if shown == Some(x) || shown == Some(y) {
+                eprintln!(
+                    "      out of cell {x} by {y} at {p:.4?}: its edges near {:.6?}, met {:.6?}",
+                    near.iter()
+                        .take(4)
+                        .map(|n| (n.0, n.1.edge, face_edges[y].contains(&n.1.edge)))
+                        .collect::<Vec<_>>(),
+                    met.as_ref().map(|m| (m.0, m.1.edge, m.2, m.3))
+                );
+            }
             let Some((_, c, s, q)) = met else {
                 // (Where the two surfaces touch at a corner of both cells no edge meets
                 // the other surface by the solve: the crossing ends at that corner.)
@@ -1766,11 +1776,17 @@ impl Env<'_> {
             if along(&shell.faces[x].surf, sy, &P2::new(on.x, on.y), &q).is_none() {
                 reach = 0.25 * h;
             }
+            // (An edge the two cells share has both its ends for corners of both: that says
+            // nothing of where on it they come together, and the crossing ends where it does.)
+            let shared = x != y && face_edges[y].contains(&c.edge);
+            if shared {
+                reach = 4.0 * vtol;
+            }
             for k in 0..2 {
                 let past = if k == 0 { s <= e.t[0] } else { s >= e.t[1] };
                 // (A corner of the other cell too is a point of both surfaces: the
                 // crossing that leaves beside it runs through it.)
-                let both = corner_on(y, e.v[k], &q).is_some();
+                let both = !shared && corner_on(y, e.v[k], &q).is_some();
                 let reach = if both { 0.25 * h } else { reach };
                 // (From as far as a step where the crossing is headed for it.)
                 let to = shell.verts[e.v[k]].p - at;
