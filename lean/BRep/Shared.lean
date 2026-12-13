@@ -1,6 +1,4 @@
-import Mathlib.Topology.Connected.Clopen
-import Mathlib.Topology.MetricSpace.Thickening
-import Mathlib.Algebra.BigOperators.Group.Finset.Basic
+import Mathlib
 
 /-!
 # Two cuts that lie along each other

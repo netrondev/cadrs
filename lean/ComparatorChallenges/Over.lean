@@ -32,6 +32,7 @@ theorem patch_norm_le {ι κ : Type*} (s : Finset ι) (r : Finset κ) (N : ι �
     ‖∑ i ∈ s, N i • ∑ k ∈ r, M k • c i k‖ ≤ e := by
   sorry
 
+omit [NormedSpace ℝ E] in
 /-- **Only the patches the face meets count.** The face `F` is covered by boxes `B j`, `j ∈ J`;
 on each the old surface `S` less the new `T` is bounded by `e`. Then no point of the face has
 moved by more than `e`, whatever the two do elsewhere. -/

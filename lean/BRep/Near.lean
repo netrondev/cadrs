@@ -1,5 +1,4 @@
-import Mathlib.Analysis.InnerProductSpace.Basic
-import Mathlib.Analysis.Calculus.Deriv.MeanValue
+import Mathlib
 
 /-!
 # How far apart two faces' contacts are along an almost smooth edge

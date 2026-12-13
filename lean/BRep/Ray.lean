@@ -58,12 +58,12 @@ theorem turns_of_poles {ι κ : Type*} (s : Finset ι) (r : Finset κ) (w : ι �
     exact sum_congr rfl fun i _ => sum_congr rfl fun j _ => by ring
   obtain ⟨i, hi, wi⟩ : ∃ i ∈ s, 0 < w i := by
     by_contra c
-    push_neg at c
+    push Not at c
     have := sum_nonpos c
     linarith
   obtain ⟨j, hj, xj⟩ : ∃ j ∈ r, 0 < x j := by
     by_contra c
-    push_neg at c
+    push Not at c
     have := sum_nonpos c
     linarith
   rw [e]

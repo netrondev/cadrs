@@ -22,11 +22,13 @@ variable {E T : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
 /-- The points the body holds at some instant. -/
 def sweptBy (g : T → E → ℝ) : Set E := {x | ∃ t, g t x ≤ 0}
 
+omit [NormedSpace ℝ E] in
 /-- **Out by `c` at every instant**, so is all nearer than `c`. -/
 theorem bare_about {g : T → E → ℝ} (hg : ∀ t x y, |g t x - g t y| ≤ ‖x - y‖) {b x : E} {c : ℝ}
     (hb : ∀ t, c ≤ g t b) (hx : ‖x - b‖ < c) : x ∉ sweptBy g := by
   sorry
 
+omit [NormedSpace ℝ E] in
 /-- **In by `d` at one instant**, so is all no farther than `d`. -/
 theorem held_about {g : T → E → ℝ} (hg : ∀ t x y, |g t x - g t y| ≤ ‖x - y‖) {a x : E} {d : ℝ}
     {t : T} (ha : g t a ≤ -d) (hx : ‖x - a‖ ≤ d) : x ∈ sweptBy g := by
