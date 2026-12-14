@@ -387,6 +387,7 @@ fn draws(tool: SketchTool) -> bool {
             | T::Circle
             | T::ThreePointCircle
             | T::Ellipse
+            | T::EllipseAxes
             | T::Arc
             | T::TangentArc
             | T::CenterArc
@@ -585,10 +586,11 @@ pub enum DrawState {
         p2: Option<SVec2>,
     },
     /// An ellipse (S8): its center, then the end of its major axis, then the cursor sets the
-    /// minor radius.
+    /// minor radius. With `axes` (Ellipse with axes, #791) its axes are drawn too.
     Ellipse {
         center: SVec2,
         major: Option<SVec2>,
+        axes: bool,
     },
     /// A polygon (S7.2): its center, then the size point (with where it was clicked on
     /// screen); moving up or right from there adds sides, down or left removes them, and a
@@ -995,6 +997,7 @@ pub fn places_points(tool: SketchTool) -> bool {
             | SketchTool::Circle
             | SketchTool::ThreePointCircle
             | SketchTool::Ellipse
+            | SketchTool::EllipseAxes
             | SketchTool::Arc
             | SketchTool::TangentArc
             | SketchTool::CenterArc
@@ -1030,6 +1033,7 @@ pub fn tool_context(state: DrawState, draw: &SketchDraw, suppress: bool) -> Tool
         DrawState::Ellipse {
             center,
             major: None,
+            ..
         } => (Some(center), false),
         DrawState::Bezier { pts, n } => (Some(pts[(n as usize).clamp(1, 3) - 1]), false),
         DrawState::Polygon {
@@ -1909,9 +1913,10 @@ fn begin(
         SketchTool::MidpointLine => DrawState::MidLine { mid: p },
         SketchTool::AlignedRectangle => DrawState::AlignedRect { p0: p, p1: None },
         SketchTool::ThreePointCircle => DrawState::Circle3 { p1: p, p2: None },
-        SketchTool::Ellipse => DrawState::Ellipse {
+        SketchTool::Ellipse | SketchTool::EllipseAxes => DrawState::Ellipse {
             center: p,
             major: None,
+            axes: tool == SketchTool::EllipseAxes,
         },
         SketchTool::Bezier => DrawState::Bezier { pts: [p; 3], n: 1 },
         SketchTool::Polygon | SketchTool::CircumscribedPolygon => DrawState::Polygon {
@@ -2533,6 +2538,7 @@ fn complete(
         DrawState::Ellipse {
             center,
             major: None,
+            axes,
         } => {
             if center.distance(p) < tiny {
                 return;
@@ -2540,11 +2546,13 @@ fn complete(
             draw.state = DrawState::Ellipse {
                 center,
                 major: Some(p),
+                axes,
             };
         }
         DrawState::Ellipse {
             center,
             major: Some(major),
+            axes,
         } => {
             let minor = ellipse_minor(center, major, p);
             if minor < tiny {
@@ -2560,6 +2568,7 @@ fn complete(
                     major,
                     minor,
                     construction,
+                    axes,
                 },
                 specs,
             );
@@ -4384,6 +4393,7 @@ mod tests {
             major: SVec2::new(30.0, 0.0),
             minor: 10.0,
             construction: false,
+            axes: false,
         }
         .apply(&mut s)
         .unwrap();

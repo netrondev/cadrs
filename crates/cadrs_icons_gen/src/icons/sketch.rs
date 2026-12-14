@@ -38,6 +38,12 @@ pub fn icons() -> Vec<Def> {
             three_point_circle,
         ),
         def("ellipse", Sketch, "Ellipse", ellipse_tool),
+        def(
+            "ellipse-axes",
+            Sketch,
+            "Ellipse with axes",
+            ellipse_axes_tool,
+        ),
         def("three-point-arc", Sketch, "3 point arc", three_point_arc),
         def("tangent-arc", Sketch, "Tangent arc", tangent_arc),
         def("center-arc", Sketch, "Center point arc", center_arc),
@@ -250,6 +256,20 @@ fn ellipse_tool() -> Vec<String> {
         ellipse_rot(c.0, c.1, rx, ry, FILL, REGION, rot),
         seg(c, ma, CON),
         seg(c, mi, CON),
+        dots(&[c, ma, mi])
+    ]
+}
+
+fn ellipse_axes_tool() -> Vec<String> {
+    // The Ellipse's clicks, with what it adds: both axes as construction lines, each running
+    // end to end across the ellipse (the plain Ellipse shows only its two radii).
+    let (c, rx, ry, rot) = ((12.0, 12.0), 9.3, 5.6, -30.0);
+    let (ma, mb) = (on(c, rx, rot), on(c, rx, rot + 180.0));
+    let (mi, mj) = (on(c, ry, rot - 90.0), on(c, ry, rot + 90.0));
+    els![
+        ellipse_rot(c.0, c.1, rx, ry, FILL, REGION, rot),
+        seg(mb, ma, CON),
+        seg(mj, mi, CON),
         dots(&[c, ma, mi])
     ]
 }

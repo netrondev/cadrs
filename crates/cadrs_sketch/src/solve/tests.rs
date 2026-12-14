@@ -1248,6 +1248,7 @@ fn a_line_tangent_to_an_ellipse() {
         major: v(30.0, 0.0),
         minor: 10.0,
         construction: false,
+        axes: false,
     }
     .apply(&mut s)
     .unwrap();
@@ -1736,6 +1737,7 @@ fn a_drag_the_constraints_cant_reach_follows_as_near_as_they_let_it() {
         major: v(0.0, top),
         minor: 65.0,
         construction: true,
+        axes: false,
     }
     .apply(&mut s)
     .unwrap();

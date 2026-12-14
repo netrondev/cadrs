@@ -1466,6 +1466,7 @@ mod tests {
             major: Vec2::new(0.0, 12.0),
             minor: 10.0,
             construction: false,
+            axes: false,
         }
         .apply(&mut s)
         .unwrap();
@@ -1511,6 +1512,7 @@ mod tests {
             major: Vec2::new(0.0, 12.0),
             minor: 10.0,
             construction: false,
+            axes: false,
         }
         .apply(&mut s)
         .unwrap();

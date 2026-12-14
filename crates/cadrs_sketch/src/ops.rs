@@ -180,12 +180,16 @@ pub enum SketchOp {
     /// and the curves that share it each get a point of their own there, free to come apart
     /// (see [`Sketch::split_point`]).
     SplitPoint { point: PointId },
-    /// An ellipse (S8): its center, the end of its major axis and its minor radius.
+    /// An ellipse (S8): its center, the end of its major axis and its minor radius. With
+    /// `axes` (#791), its major and minor axes too, as construction lines held to it (see
+    /// [`crate::entity::ellipse_axes`]); off when not given, so edits recorded before it load.
     AddEllipse {
         center: Vec2,
         major: Vec2,
         minor: f64,
         construction: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        axes: bool,
     },
     /// Part of an ellipse: its center, the end of its major axis, its minor radius, and the
     /// arc from `start` counter-clockwise to `end` (both on the ellipse; ends placed on existing
@@ -1112,13 +1116,14 @@ impl SketchOp {
                 major,
                 minor,
                 construction,
+                axes,
             } => {
                 if center.distance(*major) <= 1e-9 || !minor.is_finite() || *minor <= 1e-9 {
                     return Err("an ellipse needs two radii".into());
                 }
                 let c = s.ensure_point(*center);
                 let m = s.add_point(*major);
-                s.curves.insert(Curve {
+                let e = s.curves.insert(Curve {
                     kind: CurveKind::Ellipse {
                         center: c,
                         major: m,
@@ -1126,6 +1131,9 @@ impl SketchOp {
                     },
                     construction: *construction,
                 });
+                if *axes {
+                    crate::entity::ellipse_axes(s, e)?;
+                }
                 Ok(())
             }
             SketchOp::AddBezier {

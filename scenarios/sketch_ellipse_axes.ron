@@ -1,0 +1,38 @@
+// #791: Circle ▾ → Ellipse with axes. The same three clicks as the Ellipse (the center, the major
+// axis end, the minor extent); the preview shows the two axes dashed across it. Placed, the
+// ellipse has its major and minor axes as construction lines held to it, and the quick boxes size
+// it as before (90 by 40): the axes follow. An axis is an ordinary line: selected and made
+// Horizontal (H), it turns the ellipse level.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Click(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Click(ui("feature-top")),
+        Key("N"),
+        Hover(ui("sketch-circle-caret")),
+        WaitFor("sketch-variant-ellipse-axes"),
+        Click(ui("sketch-variant-ellipse-axes")),
+        ClickWorld(0, 0),
+        ClickWorld(38, 12),
+        MoveWorld(15, 20),
+        MoveWorld(8, 22),
+        Wait(3),
+        Screenshot("01-preview-with-axes"),
+        ClickWorld(8, 22),
+        Type("90"),
+        Key("Enter"),
+        Type("40"),
+        Key("Enter"),
+        Key("Escape"),
+        Hover(world(110.5, -81.8)),
+        Wait(3),
+        Screenshot("02-placed-with-axes"),
+        ClickWorld(-19.06, -6.02),
+        Key("H"),
+        Hover(world(110.5, -81.8)),
+        Wait(3),
+        Screenshot("03-major-axis-horizontal"),
+    ],
+)

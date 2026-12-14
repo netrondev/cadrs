@@ -282,6 +282,7 @@ fn build(doc: &mut Document, history: &mut History) -> (ElementId, FeatureId) {
             major: Vec2::new(130.0, 0.0),
             minor: 10.0,
             construction: false,
+            axes: false,
         }),
     );
     check(

@@ -70,7 +70,8 @@ The sketch toolbar's tools are grouped under buttons; a button with ▾ holds re
 | **Aligned rectangle** | The first side, then the width. Snapped to a point, the far side stays on it. |
 | **Center point circle** (<kbd>C</kbd>) | The centre, then a point on the circle. |
 | **3 point circle** | Three points on the circle. |
-| **Ellipse** | Under the Circle button. |
+| **Ellipse** | Under the Circle button. The centre, the end of the major axis, then the minor radius. |
+| **Ellipse with axes** | Under the Circle button. Drawn as the Ellipse, and adds its major and minor axes as construction lines, held to the ellipse: they move with it, and you can dimension or constrain them (an axis parallel to an edge, the length of an axis) or use one as a mirror line. Deleting the ellipse keeps its axes. |
 | **3 point arc** (<kbd>A</kbd>) | Start, end, then a point on the arc. |
 | **Tangent arc** | Click the end of a line or arc, then the arc's end. |
 | **Center point arc** | The centre, then the arc's ends. |
