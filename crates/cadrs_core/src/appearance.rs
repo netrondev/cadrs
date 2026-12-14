@@ -163,9 +163,15 @@ pub fn palette(n: u32) -> Appearance {
     PALETTE[(n % PALETTE.len() as u32) as usize]
 }
 
-/// The hues [`distinct`] leaves out (degrees): the selection's amber (`warm` in the app's
-/// `parts`), so no part looks selected.
-pub const DISTINCT_SKIPPED_HUES: std::ops::Range<f32> = 15.0..65.0;
+/// The hues [`distinct`] leaves out (degrees): the selection's amber (15° to 65°, `warm` in
+/// the app's `parts`) and a margin for the rounding to 8 bits, so no part looks selected.
+pub const DISTINCT_SKIPPED_HUES: std::ops::Range<f32> = 13.0..67.0;
+
+/// How many colours [`distinct`] has before it starts again. Up to 23 the colours stay apart
+/// two by two, and the last is as far from the first as neighbours are; a few more would bring
+/// two close (the golden ratio's steps come back near a hue every 21 and 34). A cycle also
+/// lets a big assembly's instances of one part share a mesh for each colour.
+pub const DISTINCT_COUNT: u32 = 23;
 
 /// The saturation and value of [`distinct`]'s colours: soft, pale and strong. All light
 /// enough for black edges to read.
@@ -175,13 +181,14 @@ const DISTINCT_TONES: [(f32, f32); 3] = [(0.5, 0.95), (0.35, 0.95), (0.6, 0.9)];
 /// differently is on (issue #788): a temporary look that is never stored.
 ///
 /// The hues step round the colour circle (less the amber of [`DISTINCT_SKIPPED_HUES`]) by the
-/// golden ratio, from blue, so each colour is far from the ones just before it and the
-/// sequence never cycles as [`PALETTE`]'s eight do. The tone ([`DISTINCT_TONES`]) steps by
-/// √2, out of step with the hues, so two colours whose hues come close mostly differ in tone
-/// (a tone that went in turn would repeat with the hues every 21 colours). Opaque.
+/// golden ratio, from blue, so each colour is far from the ones just before it. The tone
+/// ([`DISTINCT_TONES`]) steps by √2, out of step with the hues, so two colours whose hues come
+/// close differ in tone (a tone that went in turn would repeat with the hues every 21
+/// colours). [`DISTINCT_COUNT`] colours, nearly three times [`PALETTE`]'s eight, then again
+/// from the first. Opaque.
 pub fn distinct(n: u32) -> Appearance {
     const HUE_STEP: f64 = 0.618_033_988_749_894_8; // 1/φ
-    let n = n as f64;
+    let n = (n % DISTINCT_COUNT) as f64;
     let span = 360.0 - (DISTINCT_SKIPPED_HUES.end - DISTINCT_SKIPPED_HUES.start);
     let t = (0.5 + n * HUE_STEP).fract() as f32;
     let hue = (DISTINCT_SKIPPED_HUES.end + t * span).rem_euclid(360.0);
@@ -329,7 +336,8 @@ mod tests {
 
     #[test]
     fn distinct_colours_stay_apart() {
-        let colours: Vec<Appearance> = (0..24).map(distinct).collect();
+        let n = DISTINCT_COUNT as usize;
+        let colours: Vec<Appearance> = (0..DISTINCT_COUNT).map(distinct).collect();
         let gap = |a: &Appearance, b: &Appearance| {
             a.rgb
                 .iter()
@@ -341,20 +349,21 @@ mod tests {
         for (i, a) in colours.iter().enumerate() {
             assert!(a.is_opaque(), "{i}: {a:?}");
             let [h, s, v] = a.hsv();
-            assert!(!DISTINCT_SKIPPED_HUES.contains(&h), "{i}: amber hue {h}");
+            assert!(!(15.0..=65.0).contains(&h), "{i}: amber hue {h}");
             assert!(s >= 0.3 && v >= 0.9, "{i}: too grey or dark {a:?}");
-            // Neighbours in the list (parts made or placed one after another) differ most.
-            if i > 0 {
-                let d = gap(&colours[i - 1], a);
-                assert!(d > 120.0, "{} and {i} only {d} apart", i - 1);
-            }
-            // Three times the palette's eight, no two alike.
+            // Neighbours (parts made or placed one after another) differ most, the last and
+            // the first too, where the colours start again.
+            let d = gap(a, &colours[(i + 1) % n]);
+            assert!(d > 120.0, "{i} and the next only {d} apart");
             for (j, b) in colours.iter().enumerate().take(i) {
                 let d = gap(a, b);
                 assert!(d > 25.0, "{j} and {i} only {d} apart");
             }
         }
-        assert_eq!(distinct(5), distinct(5));
+        assert_eq!(distinct(DISTINCT_COUNT), colours[0]);
+        assert_eq!(distinct(DISTINCT_COUNT + 4), colours[4]);
+        // The first is a mid blue.
+        assert_eq!(colours[0].hex(), "#79A1F2");
     }
 
     #[test]

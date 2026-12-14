@@ -166,7 +166,11 @@ pub fn distinct_colours(world: &World) -> bool {
     world
         .get_resource::<ActiveDocument>()
         .and_then(|d| d.active)
-        .is_some_and(|el| world.resource::<DistinctColours>().0.contains(&el))
+        .is_some_and(|el| {
+            world
+                .get_resource::<DistinctColours>()
+                .is_some_and(|t| t.0.contains(&el))
+        })
 }
 
 /// Turns Colour parts differently on or off in the active tab.
@@ -1205,6 +1209,37 @@ mod tests {
         assert!(!tabs.on(None, ActiveKind::PartStudio));
         set_distinct_colours(&mut world, false);
         assert!(!distinct_colours(&world));
+    }
+
+    /// Issue #788: the part cache follows the tab shown: coloured apart in the tab that has it
+    /// on, not in another tab or a Drawing.
+    #[test]
+    fn the_part_cache_follows_the_tabs_colour_parts_differently() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.init_resource::<DistinctColours>();
+        world.init_resource::<PartCache>();
+        world.insert_resource(ActiveKind::Assembly);
+        let doc = ActiveDocument::new(cadrs_core::Document::new("Colours"));
+        let a = doc.doc.elements[0].id;
+        world.insert_resource(doc);
+        let sync = |world: &mut World| {
+            world.run_system_once(sync_distinct_colours).unwrap();
+            world.resource::<PartCache>().distinct
+        };
+        assert!(!sync(&mut world));
+        set_distinct_colours(&mut world, true);
+        let generation = world.resource::<PartCache>().generation;
+        assert!(sync(&mut world));
+        assert!(world.resource::<PartCache>().generation > generation);
+        world.insert_resource(ActiveKind::Drawing);
+        assert!(!sync(&mut world));
+        world.insert_resource(ActiveKind::PartStudio);
+        assert!(sync(&mut world));
+        world.resource_mut::<ActiveDocument>().active = Some(ElementId::new());
+        assert!(!sync(&mut world));
+        world.resource_mut::<ActiveDocument>().active = Some(a);
+        assert!(sync(&mut world));
     }
 
     /// Issue #97: Zoom to selection makes the selection the orbit pivot: a drag turns about

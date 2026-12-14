@@ -1863,7 +1863,7 @@ fn sync_cap_meshes(
             continue;
         }
         // (In its part's colour of its own while Colour parts differently is on.)
-        let base = match cache.place_of(cap.part).filter(|_| cache.distinct) {
+        let base = match cache.distinct_number(cap.part).filter(|_| cache.distinct) {
             Some(n) => cache.distinct_base(n, p, &cache.props),
             None => {
                 crate::parts::FaceBase::of(cadrs_core::appearance::part_appearance(p, &cache.props))

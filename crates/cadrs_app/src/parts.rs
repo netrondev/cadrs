@@ -1319,7 +1319,9 @@ impl PartCache {
     /// True if the part is coloured as its seed is and by nothing of its own: no settings,
     /// no tint, not see-through, no appearance being tried, not coloured apart
     /// ([`Self::distinct`]). The parts of one seed that are have one look ([`Self::bases`] the
-    /// same for each, but for their palette colour).
+    /// same for each, but for their palette colour). (Coloured apart, a seed's placements
+    /// still share a mesh for each colour they take: there are
+    /// [`cadrs_core::appearance::DISTINCT_COUNT`] at most.)
     pub(crate) fn plain_look(&self, part: &Part) -> bool {
         !self.distinct
             && part.source.is_none()
@@ -1840,12 +1842,38 @@ impl PartCache {
         }
     }
 
-    /// The colour of the `n`-th part while Colour parts differently is on: the `n`-th of
-    /// [`cadrs_core::appearance::distinct`], as opaque as the part's own appearance (`props`
-    /// its settings) and see-through if it was made transparent, so a see-through part stays
-    /// one to look and to pick through. `n` is the part's place in [`Self::parts`] (an
-    /// assembly's instance or a Part Studio's part each have one), so hiding or showing a part
-    /// leaves the others' colours as they are.
+    /// Which of [`cadrs_core::appearance::distinct`]'s colours a part of [`Self::parts`] takes
+    /// while Colour parts differently is on: a big assembly's group parts
+    /// ([`Self::groups`]) are numbered first, group by group, then the parts by their place in
+    /// the list (a Part Studio's parts, an assembly's instances; hidden ones count too, so
+    /// hiding or showing one leaves the others' colours). A part of a group's placement that
+    /// is drawn on its own ([`Self::group_apart`]: under the pointer, selected, dragged)
+    /// keeps its group part's colour, and as those come after the others in the list, they
+    /// don't renumber them. Adding or deleting a part does renumber the parts after it.
+    pub fn distinct_number(&self, id: PartId) -> Option<usize> {
+        let mut first = 0;
+        for (gi, g) in self.groups.iter().enumerate() {
+            let n = g.parts.len() as u32;
+            // (A placement's parts are its top instance's view parts `first + j + 1`.)
+            let apart = self.group_apart.get(gi).into_iter().flatten();
+            let j = apart.find_map(|pi| {
+                let p = g.places.get(*pi as usize)?;
+                let k = id.index.checked_sub(1)?;
+                (p.top().0 == id.feature.0 && k >= p.first && k < p.first + n)
+                    .then(|| (k - p.first) as usize)
+            });
+            if let Some(j) = j {
+                return Some(first + j);
+            }
+            first += n as usize;
+        }
+        self.place_of(id).map(|at| first + at)
+    }
+
+    /// The colour of the `n`-th part ([`Self::distinct_number`]) while Colour parts
+    /// differently is on: the `n`-th of [`cadrs_core::appearance::distinct`], as opaque as the
+    /// part's own appearance (`props` its settings) and see-through if it was made
+    /// transparent, so a see-through part stays one to look and to pick through.
     pub fn distinct_base(
         &self,
         n: usize,
@@ -1957,7 +1985,8 @@ impl PartCache {
     /// joins (else the next palette colour), as the part it becomes. A tinted part (P3B.9)
     /// keeps its tint; otherwise, while Colour parts differently is on, every face takes the
     /// part's colour of its own ([`Self::distinct_base`]), whatever the face, feature or part
-    /// appearances say.
+    /// appearances say, the Edit appearance dialog's live colour too (it shows once the toggle
+    /// is off).
     pub fn bases(&self, part: &Part) -> Vec<FaceBase> {
         if self.tool.iter().any(|t| t.id == part.id) {
             let joined = self
@@ -1979,7 +2008,7 @@ impl PartCache {
             return vec![FaceBase { alpha, ..*t }; part.solid.names().faces.len()];
         }
         if self.distinct
-            && let Some(n) = self.place_of(part.id)
+            && let Some(n) = self.distinct_number(part.id)
         {
             let base = self.distinct_base(n, part, self.props_for(part));
             return vec![base; part.solid.names().faces.len()];
@@ -8288,6 +8317,10 @@ mod tests {
             radius: 10.0,
             construction: false,
         };
+        // No colour is the selection's amber, which a selected part would hardly change.
+        for n in 0..cadrs_core::appearance::DISTINCT_COUNT {
+            assert!(!warm(FaceBase::of(distinct(n))), "{n}");
+        }
         let parts = extruded(circle, &[10.0, 20.0, 30.0]);
         let (grey, red) = (Appearance::rgb(120, 120, 120), Appearance::rgb(200, 0, 0));
         // All three the same grey, the first with a red face of its own, the second's feature
@@ -8345,6 +8378,70 @@ mod tests {
         let generation = cache.generation;
         cache.set_distinct(false);
         assert_eq!(cache.generation, generation);
+    }
+
+    /// Issue #788: in a big assembly drawn in groups, the groups' parts take the first colours
+    /// and the loose parts the next; a placement drawn on its own (under the pointer) keeps its
+    /// group part's colours and moves no other part's.
+    #[test]
+    fn colour_numbers_hold_while_a_group_placement_comes_apart() {
+        use cadrs_core::assembly::structure::GroupPlace;
+        use cadrs_core::assembly::{InstanceId, Pose};
+        use std::sync::Arc;
+        let circle = cadrs_sketch::SketchOp::AddCircle {
+            center: cadrs_sketch::Vec2::new(0.0, 0.0),
+            radius: 10.0,
+            construction: false,
+        };
+        let parts = extruded(circle, &[10.0, 20.0, 30.0]);
+        let place = |top: InstanceId| GroupPlace {
+            path: vec![top],
+            pose: Pose::IDENTITY,
+            in_top: Pose::IDENTITY,
+            in_child: None,
+            base: false,
+            hidden: false,
+            fixed: false,
+            first: 0,
+        };
+        let (one, two) = (InstanceId::new(), InstanceId::new());
+        // A group of two parts placed twice, and a loose part.
+        let group = DrawGroup {
+            element: ElementId::new(),
+            parts: Arc::new(parts[..2].to_vec()),
+            props: Arc::default(),
+            bounds: None,
+            places: Arc::new(vec![place(one), place(two)]),
+            extent: None,
+        };
+        let loose = parts[2].clone();
+        let mut cache = PartCache {
+            parts: vec![loose.clone()].into(),
+            groups: Arc::new(vec![group]),
+            ..Default::default()
+        };
+        assert_eq!(cache.distinct_number(loose.id), Some(2));
+        // The second placement under the pointer: its parts drawn on their own, after the rest.
+        let apart: Vec<Part> = (0..2)
+            .map(|j| Part {
+                id: place(two).view_part(j),
+                ..parts[j].clone()
+            })
+            .collect();
+        for p in &apart {
+            cache.parts.push(p.clone());
+        }
+        cache.group_apart = Arc::new(vec![HashSet::from([1])]);
+        assert_eq!(cache.distinct_number(loose.id), Some(2));
+        assert_eq!(cache.distinct_number(apart[0].id), Some(0));
+        assert_eq!(cache.distinct_number(apart[1].id), Some(1));
+        // The other placement is drawn by the group alone: none of its parts is in the list.
+        assert_eq!(cache.distinct_number(place(one).view_part(0)), None);
+        cache.set_distinct(true);
+        assert_eq!(
+            cache.bases(&apart[1])[0].rgb,
+            FaceBase::of(cadrs_core::appearance::distinct(1)).rgb
+        );
     }
 
     /// Issue 400: the parts a pick can land on are those near the pointer, found once for

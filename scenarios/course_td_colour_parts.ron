@@ -2,16 +2,17 @@
 // all one grey (`fixtures/colour_parts_standin.cadrs`: three instances of one Block and a Plate
 // from another Part Studio, both parts with the same grey appearance, as imported parts often
 // are), every step through the UI:
-// 01 the assembly as it is: four instances, one grey (one colour drawn, no undo step).
+// 01 the assembly as it is: four instances, one grey (one colour drawn, no undo step, nothing
+//    unsaved).
 // 02 the View options menu, Colour parts differently under the pointer, unchecked.
 // 03 checked: each instance in a colour of its own, the three Blocks too (four colours), and
-//    still no undo step: the document is not changed.
+//    still no undo step and nothing unsaved: the document is not changed.
 // 04 the menu again: Colour parts differently checked.
 // 05 Zebra stripes on (Analysis tools): the analysis colours the faces, over the parts'
 //    colours; 06 Zebra stripes off: the parts' own colours again.
-// 07 the Block Part Studio's tab: the toggle is per tab, so its part shows its grey.
+// 07 the Block Part Studio's tab: the toggle is per tab, off here, so its part shows its grey.
 // 08 back in the assembly, still coloured; then unchecked: the grey again, one colour, no undo
-//    step.
+//    step, nothing unsaved.
 Scenario(
     start: Some("document"),
     steps: [
@@ -21,6 +22,7 @@ Scenario(
         Key("F"),
         ExpectValue("part-colours", 1),
         ExpectValue("undo-steps", 0),
+        ExpectValue("document-unsaved", 0),
         Hover(ui("render-mode")),
         Wait(3),
         Screenshot("01-assembly-one-grey"),
@@ -30,8 +32,10 @@ Scenario(
         Wait(12),
         Screenshot("02-view-menu"),
         Click(ui("view-distinct-colours")),
+        ExpectValue("colour-parts-differently", 1),
         ExpectValue("part-colours", 4),
         ExpectValue("undo-steps", 0),
+        ExpectValue("document-unsaved", 0),
         Hover(ui("render-mode")),
         Wait(3),
         Screenshot("03-colour-parts-differently"),
@@ -55,17 +59,21 @@ Scenario(
         Screenshot("06-zebra-off"),
         Click(ui("tab-block")),
         Key("F"),
+        ExpectValue("colour-parts-differently", 0),
         ExpectValue("part-colours", 1),
         Hover(ui("render-mode")),
         Wait(3),
         Screenshot("07-block-tab-own-grey"),
         Click(ui("tab-blocks-assembly")),
+        ExpectValue("colour-parts-differently", 1),
         ExpectValue("part-colours", 4),
         Click(ui("render-mode")),
         WaitFor("view-menu"),
         Click(ui("view-distinct-colours")),
+        ExpectValue("colour-parts-differently", 0),
         ExpectValue("part-colours", 1),
         ExpectValue("undo-steps", 0),
+        ExpectValue("document-unsaved", 0),
         Hover(ui("render-mode")),
         Wait(3),
         Screenshot("08-off-grey-again"),

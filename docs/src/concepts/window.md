@@ -345,9 +345,10 @@ the standard views, the camera and the shading.
 - **Colour parts differently** draws each part of a Part Studio, or each instance of an
   assembly, in a colour of its own while it is checked, whatever appearances the parts and
   their faces have. It tells apart parts that are all one colour, such as imported parts or
-  several instances of one part. Nothing in the document changes and there is nothing to undo:
-  uncheck it and the parts show their own appearances again. While a Draft analysis, Curvature
-  or Zebra stripes is on, that analysis colours the faces instead.
+  several instances of one part. Nothing in the document changes and there is nothing to
+  undo: uncheck it and the parts show their own appearances again. There are 23 colours, so
+  in a larger model a colour comes round again. See-through parts stay see-through, and while
+  a Draft analysis, Curvature or Zebra stripes is on, that analysis colours the faces instead.
 - **Section view…** cuts the model by a plane.
 
 The shading and Colour parts differently are kept for each tab on its own. In walk mode <kbd>W</kbd> and <kbd>S</kbd> walk
