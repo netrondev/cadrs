@@ -70,6 +70,7 @@ pub enum Call {
     ListFaces(PartStudio),
     ListEdges(PartStudio),
     ListVertices(PartStudio),
+    ClassifyPoints(ClassifyPoints),
     GetSelection,
     Undo,
     CreateVersion(CreateVersion),
@@ -1190,6 +1191,24 @@ impl Cadrs {
         Parameters(p): Parameters<PartStudio>,
     ) -> Result<CallToolResult, ErrorData> {
         self.call(Call::ListVertices(p)).await
+    }
+
+    #[tool(
+        description = "Whether each point is inside a solid part, outside it or on its boundary \
+        (\"inside\", \"outside\", \"on\"), in the order given, tested against the part's exact \
+        faces (not its display mesh) at the kernel's tolerance of 1e-6 mm, so a point on a \
+        cylinder's wall is \"on\". Points are in the Part Studio's coordinates (mm), 1 to 256 a \
+        call. A point \"on\" the part comes with the face it is on (\"face\": its ref as \
+        list_faces gives it) and the face's outward unit normal there (\"normal\"); on an edge \
+        or a vertex, the first such face in list_faces order, and \"faces\" lists every face \
+        that meets there with its normal. Read only. Surfaces and parts with no exact body (a \
+        derived board's components) are refused."
+    )]
+    async fn classify_points(
+        &self,
+        Parameters(p): Parameters<ClassifyPoints>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(Call::ClassifyPoints(p)).await
     }
 
     #[tool(description = "Undo the open document's last change.")]

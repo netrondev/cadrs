@@ -3419,6 +3419,38 @@ impl Kernel for NativeKernel {
         })
     }
 
+    fn classify_faces(
+        &self,
+        body: BodyId,
+        points: &[Point3<f64>],
+        tol: f64,
+    ) -> Result<Vec<(PointClass, Vec<FaceId>)>> {
+        let e = self.entry(body)?;
+        // An affine map of another body has its faces in the same order: classified against
+        // that body as in `classify_many`.
+        let (from, back, tol) = match e.affine_of.get() {
+            Some((from, back, stretch)) => (&**from, Some(back), tol * stretch),
+            None => (&*e, None, tol),
+        };
+        let c = classify::Classifier::new(&from.body, from.polys());
+        Ok(points
+            .iter()
+            .map(|p| {
+                let p = back.map_or(*p, |b| b.point(p));
+                let class = c.classify(&p, tol);
+                let faces = if class == PointClass::OnBoundary {
+                    c.boundary_faces(&p, tol)
+                        .into_iter()
+                        .map(|f| FaceId(f as u64))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                (class, faces)
+            })
+            .collect())
+    }
+
     fn release(&mut self, body: BodyId) {
         self.bodies.remove(&body.0);
         self.colors.remove(&body.0);

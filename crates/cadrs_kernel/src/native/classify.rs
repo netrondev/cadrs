@@ -2103,26 +2103,49 @@ impl<'a> Classifier<'a> {
             self.tree.query(&at.grow(tol))
         };
         near.sort_unstable();
-        for fi in near {
-            let f = &self.body.faces[fi];
-            if !self.boxes[fi].grow(tol).contains(p) {
-                continue;
-            }
-            let (u, v) = self.project(fi, p, tol);
-            if (f.surf.eval(u, v) - p).norm() <= tol {
-                let polys = self.face(fi);
-                for uv in polys.candidates(&f.surf, u, v) {
-                    if polys.in_face(&f.surf, uv, tol) != InFace::Outside {
-                        return crate::PointClass::OnBoundary;
-                    }
-                }
-            }
+        if near.into_iter().any(|fi| self.holds(fi, p, tol)) {
+            return crate::PointClass::OnBoundary;
         }
         if self.parity_inside(p) {
             crate::PointClass::Inside
         } else {
             crate::PointClass::Outside
         }
+    }
+
+    /// The faces that hold `p` within `tol`, in the body's face order: one for a point inside a
+    /// face, the faces meeting there for a point on an edge or a vertex, none off the boundary.
+    /// A point [`Self::classify`] finds [`crate::PointClass::OnBoundary`] has at least one.
+    pub fn boundary_faces(&self, p: &P3, tol: f64) -> Vec<usize> {
+        let tol = tol.max(tol::ROUNDOFF);
+        if !self.hold.grow(tol).contains(p) {
+            return Vec::new();
+        }
+        let mut at = Bbox::empty();
+        at.add(p);
+        let mut near = self.tree.query(&at.grow(tol));
+        near.sort_unstable();
+        near.dedup();
+        near.retain(|&fi| self.holds(fi, p, tol));
+        near
+    }
+
+    /// Whether face `fi` holds `p`: the point within `tol` of its surface, over the face's
+    /// trimmed region (its boundary included).
+    fn holds(&self, fi: usize, p: &P3, tol: f64) -> bool {
+        let f = &self.body.faces[fi];
+        if !self.boxes[fi].grow(tol).contains(p) {
+            return false;
+        }
+        let (u, v) = self.project(fi, p, tol);
+        if (f.surf.eval(u, v) - p).norm() > tol {
+            return false;
+        }
+        let polys = self.face(fi);
+        polys
+            .candidates(&f.surf, u, v)
+            .into_iter()
+            .any(|uv| polys.in_face(&f.surf, uv, tol) != InFace::Outside)
     }
 
     /// Ray parity, by the majority of a few rays (two that agree, else the first side to
@@ -2569,5 +2592,126 @@ mod ruled_ray_tests {
         for (p, q) in x.iter().zip(&y) {
             assert!((p - q).abs() < 1e-9, "{x:?} {y:?}");
         }
+    }
+
+    /// A 20 x 10 x 5 block (`Kernel::classify_faces`): no face for a point inside or outside,
+    /// one for a point on a face (with an outward normal), two on an edge and three at a
+    /// corner, in face order.
+    #[test]
+    fn faces_holding_points_of_a_block() {
+        use crate::native::NativeKernel;
+        use crate::{FaceId, Kernel, PointClass, Primitive};
+        use nalgebra::{Point3, Vector3};
+        let mut k = NativeKernel::new();
+        let block = k
+            .primitive(&Primitive::block(
+                Point3::origin(),
+                Point3::new(20.0, 10.0, 5.0),
+            ))
+            .unwrap()
+            .first()
+            .unwrap();
+        let points = [
+            Point3::new(10.0, 5.0, 2.5),
+            Point3::new(10.0, 5.0, 5.0),
+            Point3::new(30.0, 5.0, 2.5),
+            Point3::new(10.0, 10.0, 5.0),
+            Point3::new(20.0, 10.0, 5.0),
+            // Within the tolerance of the top face, outside the body.
+            Point3::new(10.0, 5.0, 5.0 + 5e-7),
+        ];
+        let c = k.classify_faces(block, &points, 1e-6).unwrap();
+        let classes: Vec<PointClass> = c.iter().map(|(p, _)| *p).collect();
+        assert_eq!(
+            classes,
+            k.classify_many(block, &points, 1e-6).unwrap(),
+            "the classes are classify_many's"
+        );
+        let counts: Vec<usize> = c.iter().map(|(_, f)| f.len()).collect();
+        assert_eq!(counts, [0, 1, 0, 2, 3, 1]);
+        for (_, faces) in &c {
+            assert!(faces.windows(2).all(|w| w[0] < w[1]), "{faces:?}");
+        }
+        let top: FaceId = c[1].1[0];
+        assert_eq!(c[5].1, [top]);
+        assert!(c[3].1.contains(&top) && c[4].1.contains(&top));
+        let n = k.face_normals_at(block, top, &[points[1]]).unwrap()[0];
+        assert!((n - Vector3::z()).norm() < 1e-9, "{n:?}");
+    }
+
+    /// A point on a cylinder's wall is on its cylindrical face, whose normal there points away
+    /// from the axis; one on a ball is on its one face.
+    #[test]
+    fn faces_holding_points_of_a_cylinder_and_a_ball() {
+        use crate::native::NativeKernel;
+        use crate::{Kernel, PointClass, Primitive, SurfaceKind};
+        use nalgebra::{Point3, Vector3};
+        let mut k = NativeKernel::new();
+        let rod = k
+            .primitive(&Primitive::cylinder(
+                Point3::origin(),
+                Vector3::z(),
+                4.0,
+                10.0,
+            ))
+            .unwrap()
+            .first()
+            .unwrap();
+        let a = 0.7f64;
+        let wall = Point3::new(4.0 * a.cos(), 4.0 * a.sin(), 3.0);
+        let c = k.classify_faces(rod, &[wall], 1e-6).unwrap();
+        let [(PointClass::OnBoundary, faces)] = c.as_slice() else {
+            panic!("{c:?}");
+        };
+        let [face] = faces.as_slice() else {
+            panic!("{faces:?}");
+        };
+        let info = k.faces(rod).unwrap();
+        assert_eq!(info[face.0 as usize].kind, SurfaceKind::Cylinder);
+        let n = k.face_normals_at(rod, *face, &[wall]).unwrap()[0];
+        let radial = Vector3::new(a.cos(), a.sin(), 0.0);
+        assert!((n - radial).norm() < 1e-9, "{n:?}");
+
+        let ball = k
+            .primitive(&Primitive::ball(Point3::new(0.0, 0.0, 20.0), 3.0))
+            .unwrap()
+            .first()
+            .unwrap();
+        let on = Point3::new(0.0, 3.0, 20.0);
+        let c = k.classify_faces(ball, &[on], 1e-6).unwrap();
+        assert_eq!(c[0].0, PointClass::OnBoundary);
+        assert_eq!(c[0].1.len(), 1, "{c:?}");
+    }
+
+    /// A moved body's faces are found as the body's own: the moved top face for a point on it.
+    #[test]
+    fn faces_holding_points_of_a_moved_body() {
+        use crate::native::NativeKernel;
+        use crate::{Kernel, PointClass, Primitive};
+        use nalgebra::{Isometry3, Point3, Vector3};
+        let mut k = NativeKernel::new();
+        let block = k
+            .primitive(&Primitive::block(
+                Point3::origin(),
+                Point3::new(20.0, 10.0, 5.0),
+            ))
+            .unwrap()
+            .first()
+            .unwrap();
+        let top = k
+            .classify_faces(block, &[Point3::new(10.0, 5.0, 5.0)], 1e-6)
+            .unwrap()[0]
+            .1
+            .clone();
+        let turn = Isometry3::new(
+            Vector3::new(100.0, 0.0, 0.0),
+            Vector3::x() * std::f64::consts::FRAC_PI_2,
+        );
+        let moved = k.transform(block, &turn).unwrap().bodies[0];
+        let at = turn * Point3::new(10.0, 5.0, 5.0);
+        let c = k.classify_faces(moved, &[at], 1e-6).unwrap();
+        assert_eq!(c[0], (PointClass::OnBoundary, top));
+        let n = k.face_normals_at(moved, c[0].1[0], &[at]).unwrap()[0];
+        assert!((n - turn * Vector3::z()).norm() < 1e-9, "{n:?}");
     }
 }

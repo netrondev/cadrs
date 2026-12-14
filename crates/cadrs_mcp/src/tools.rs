@@ -579,6 +579,18 @@ pub struct PartStudio {
     pub part_studio: Option<String>,
 }
 
+/// Points to classify against a part (issue #787).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ClassifyPoints {
+    /// The part's name ("Part 1"), as get_document lists it: a solid part.
+    pub part: String,
+    /// The points, 1 to 256, in the Part Studio's coordinates (mm): [[x, y, z], ...].
+    pub points: Vec<[f64; 3]>,
+    /// The Part Studio tab's name; omitted: the active tab.
+    #[serde(default)]
+    pub part_studio: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ImportStep {
     /// The STEP file's path on this computer.
