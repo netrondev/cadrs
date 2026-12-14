@@ -2024,8 +2024,8 @@ mod tests {
         let a = solve::analyze(&s);
         assert_eq!(a.dof, 5);
         assert!(a.redundant.is_empty() && !a.has_conflicts());
-        // Not filled: the ellipse is still one region.
-        assert_eq!(region::regions(&s).len(), 2);
+        // Construction lines don't split it: the ellipse is still one region.
+        assert_eq!(region::regions(&s).len(), 1);
     }
 
     #[test]
