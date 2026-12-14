@@ -6,7 +6,7 @@
 //    in a toast); 450 typed as its value: refused ("length: 450 mm is above its maximum,
 //    400 mm"), the field back at 100 mm, the block 10 mm deep.
 // 02 250 typed: taken. Allowed values "100, 250, 400": the value is a dropdown in the table and
-//    in the feature list's Configurations block, opened on 400 mm.
+//    in the feature list's Configurations block, opened (250 mm ticked).
 // 03 400 mm picked: the configuration shown is 400 mm in both, the block 40 mm deep.
 Scenario(
     start: Some("document"),

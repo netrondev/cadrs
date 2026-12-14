@@ -1697,10 +1697,12 @@ fn commit_text(world: &mut World, element: ElementId, role: ConfigRole, value: S
         }
         // A Value's value (the configuration shown).
         ConfigRole::Value(input) => {
-            let Some((kind, now)) = config_of(world, element).and_then(|(c, _)| {
+            let Some((kind, now, this)) = config_of(world, element).and_then(|(c, _)| {
                 let i = c.input(input)?;
                 match (&i.kind, i.resolve_value(c.active.get(input))) {
-                    (InputKind::Value { kind, .. }, cfg::Resolved::Number(x)) => Some((*kind, x)),
+                    (InputKind::Value { kind, .. }, cfg::Resolved::Number(x)) => {
+                        Some((*kind, x, i.clone()))
+                    }
                     _ => None,
                 }
             }) else {
@@ -1713,7 +1715,11 @@ fn commit_text(world: &mut World, element: ElementId, role: ConfigRole, value: S
                 return;
             }
             match units.eval(&value, kind.quantity()) {
-                Ok(v) => show_value(world, element, input, cfg::InputValue::Number(v)),
+                // (Typed as a limit is shown, it is that limit: [`ConfigInput::snap_to_limit`].)
+                Ok(v) => {
+                    let v = this.snap_to_limit(v, &units);
+                    show_value(world, element, input, cfg::InputValue::Number(v));
+                }
                 Err(err) => {
                     toast(world, err.to_string());
                     refused(world);

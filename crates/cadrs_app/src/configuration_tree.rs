@@ -243,7 +243,8 @@ fn input_row(
                 row.spawn((
                     ConfigRole::Value(input.id),
                     TextInput::new(format!("feature-config-{k}-value"))
-                        .value(units.with_unit(x, kind.quantity()))
+                        // (A Number unrounded, as the table shows it.)
+                        .value(config_table::limit_text(units, *kind, x))
                         .width(Val::Percent(100.0))
                         .height(22.0)
                         .select_all_on_focus()

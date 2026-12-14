@@ -526,7 +526,7 @@ impl ConfigInput {
     }
 
     /// [`ConfigInput::check_value`], a Value's limits named in `units` ("17.7 in is above its
-    /// maximum, 15.748 in").
+    /// maximum, 15.74803 in").
     pub fn check_value_in(&self, value: &InputValue, units: Option<&Units>) -> Result<(), String> {
         match (&self.kind, value) {
             (InputKind::List { rows, .. }, InputValue::Row(r)) => rows
@@ -549,11 +549,14 @@ impl ConfigInput {
         self.check_number_in(x, None)
     }
 
-    /// [`ConfigInput::check_number`], the message in `units` (else mm and degrees).
+    /// [`ConfigInput::check_number`], the message in `units` (else mm and degrees). With
+    /// units, a value that reads as a limit does in them is that limit
+    /// ([`ConfigInput::snap_to_limit`]).
     pub fn check_number_in(&self, x: f64, units: Option<&Units>) -> Result<(), String> {
         let InputKind::Value { kind, allowed, .. } = &self.kind else {
             return Ok(());
         };
+        let x = units.map_or(x, |u| self.snap_to_limit(x, u));
         let show = |v: f64| kind.show_in(v, units);
         self.check_range(x, units)?;
         if !allowed.is_empty() && !allowed.iter().any(|a| same_limit_value(*a, x)) {
@@ -599,10 +602,34 @@ impl ConfigInput {
         Ok(())
     }
 
+    /// `x`, or the limit or allowed value it reads as in `units` (#850): a value typed as a
+    /// limit is shown ("5.90551 in", 5 decimals) reads back a hair off it (149.99995 mm for a
+    /// 150 mm minimum), and is meant as that limit, not refused against it.
+    pub fn snap_to_limit(&self, x: f64, units: &Units) -> f64 {
+        let InputKind::Value {
+            kind,
+            min,
+            max,
+            allowed,
+            ..
+        } = &self.kind
+        else {
+            return x;
+        };
+        let shown = kind.show_in(x, Some(units));
+        min.iter()
+            .chain(max)
+            .chain(allowed)
+            .copied()
+            .find(|v| kind.show_in(*v, Some(units)) == shown)
+            .unwrap_or(x)
+    }
+
     /// The value nearest `x` that a Value input may take (#850): `x` brought within its minimum
     /// and maximum, then the nearest of its allowed values when it has any. Where a value set
-    /// before the limits (an assembly instance's, a parent table's) resolves to, and what the
-    /// limits typed in the table move the default and the value shown to.
+    /// before the limits (an assembly instance's) resolves to, and what the limits typed in the
+    /// table move the default and the value shown to. (An assembly table's cell or an instance
+    /// input's expression for this input isn't checked when typed: it is clamped here too.)
     pub fn fit(&self, x: f64) -> f64 {
         let InputKind::Value {
             min, max, allowed, ..
@@ -643,7 +670,7 @@ impl ConfigInput {
         }
         for (k, a) in allowed.iter().enumerate() {
             if let Err(e) = self.check_range(*a, None) {
-                return Some(e);
+                return Some(format!("an allowed value: {e}"));
             }
             if allowed[..k].iter().any(|b| same_limit_value(*a, *b)) {
                 return Some(format!("{}: an allowed value is listed twice", self.name));
@@ -798,7 +825,7 @@ impl ValueKind {
         self.show_in(v, None)
     }
 
-    /// [`ValueKind::show`] with lengths in `units` when given ("15.748 in").
+    /// [`ValueKind::show`] with lengths in `units` when given ("15.74803 in").
     pub fn show_in(self, v: f64, units: Option<&Units>) -> String {
         match (self, units) {
             (ValueKind::Length, Some(u)) => u.with_unit(v, Quantity::Length),
@@ -2651,9 +2678,11 @@ impl Command for EditConfiguration {
         // them ([`ConfigInput::fit`]), as typing them in the table means.
         for k in 0..configuration.inputs.len() {
             let input = &configuration.inputs[k];
+            // (A new input's limits and default are as given: a default outside them is
+            // refused, not moved.)
             let changed = old
                 .input(input.id)
-                .is_none_or(|before| input.limits_changed(before));
+                .is_some_and(|before| input.limits_changed(before));
             if !changed {
                 continue;
             }

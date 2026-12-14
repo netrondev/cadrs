@@ -687,8 +687,8 @@ fn a_checkboxs_variable_is_removed_and_given_back() {
 }
 
 /// #850: a Length input "len" limited to 100–400 mm: a value outside the range is refused and
-/// the configuration shown doesn't change; limits that would leave the value shown or the
-/// default outside them are refused too.
+/// the configuration shown doesn't change; limits that make no sense are refused, and limits
+/// the value shown or the default fall outside bring them to the nearest value they allow.
 #[test]
 fn a_value_outside_its_limits_leaves_the_configuration_unchanged() {
     let mut t = T::new();
@@ -825,6 +825,20 @@ fn limits_of_angles_numbers_and_negative_ranges() {
     let inch = cadrs_sketch::units::Units::new(cadrs_sketch::units::LengthUnit::Inch, 3);
     let err = len.check_number_in(304.8, Some(&inch)).unwrap_err();
     assert!(err.contains("12 in is above its maximum, 10 in"), "{err}");
+    // A limit typed as it is shown is that limit: 150 mm reads "5.90551 in", which converts
+    // back to 149.99995 mm, a hair under it, and isn't refused against it.
+    let inch5 = cadrs_sketch::units::Units::new(cadrs_sketch::units::LengthUnit::Inch, 5);
+    if let InputKind::Value { min, max, .. } = &mut len.kind {
+        (*min, *max) = (Some(150.0), None);
+    }
+    let shown = inch5.with_unit(150.0, Quantity::Length);
+    let typed = inch5.eval(&shown, Quantity::Length).unwrap();
+    assert!(
+        typed < 150.0 && len.check_number(typed).is_err(),
+        "{shown} {typed}"
+    );
+    assert!(len.check_number_in(typed, Some(&inch5)).is_ok());
+    assert_eq!(len.snap_to_limit(typed, &inch5), 150.0);
 }
 
 /// #850: old documents (no limits) load, and an input without limits saves none.
@@ -851,6 +865,31 @@ fn limits_are_optional_in_saved_documents() {
     }
     let back: ConfigInput = ron::from_str(&ron::to_string(&limited).unwrap()).unwrap();
     assert_eq!(back, limited);
+}
+
+/// #850: a new input's default outside its own limits is refused, not moved (only limits
+/// changed on an input already there move its default).
+#[test]
+fn a_new_inputs_default_outside_its_limits_is_refused() {
+    let mut t = T::new();
+    let mut len = ConfigInput::value("len", ValueKind::Length, 50.0);
+    if let InputKind::Value { min, .. } = &mut len.kind {
+        *min = Some(100.0);
+    }
+    let mut c = t.config().clone();
+    c.inputs.push(len);
+    let err =
+        t.h.execute(
+            &mut t.d,
+            &EditConfiguration {
+                element: t.ps,
+                configuration: c,
+                label: "Add input".into(),
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("(the default)"), "{err}");
 }
 
 /// #850: an assembly instance's configuration is held to the same limits.
@@ -900,6 +939,25 @@ fn an_instances_configuration_is_held_to_the_limits() {
         )
     };
     set(&mut t, 300.0).unwrap();
+    // Inserted with an out-of-range value: refused.
+    let mut values = ConfigValues::default();
+    values.set(id, InputValue::Number(500.0));
+    let mut bad = Instance::new(InstanceId::new(), source, Pose::IDENTITY);
+    bad.configuration = Some(InstanceConfiguration {
+        studio: t.ps,
+        values,
+    });
+    let err =
+        t.h.execute(
+            &mut t.d,
+            &crate::assembly::commands::InsertInstance {
+                element: t.asm,
+                instance: bad,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("above its maximum"), "{err}");
     let err = set(&mut t, 500.0).unwrap_err().to_string();
     assert!(err.contains("500 mm is above its maximum, 400 mm"), "{err}");
     let held =
