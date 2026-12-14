@@ -400,6 +400,38 @@ impl Command for SetInstancesHidden {
     }
 }
 
+/// Disables or enables instances (#843: Disable / Enable in the instance menu, the MCP tool
+/// `set_instances`): see [`Instance::disabled`](super::Instance::disabled).
+#[derive(Debug, Clone)]
+pub struct SetInstancesDisabled {
+    pub element: ElementId,
+    pub instances: Vec<InstanceId>,
+    pub disabled: bool,
+}
+
+impl Command for SetInstancesDisabled {
+    fn label(&self) -> String {
+        if self.disabled {
+            "Disable instances".into()
+        } else {
+            "Enable instances".into()
+        }
+    }
+    fn scope(&self) -> Scope {
+        Scope::Element(self.element)
+    }
+    fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
+        let asm = assembly_mut(doc, self.element)?;
+        check_placed(asm, &self.instances)?;
+        for i in &mut asm.instances {
+            if self.instances.contains(&i.id) {
+                i.disabled = self.disabled;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Fixes or unfixes instances (A3.7).
 #[derive(Debug, Clone)]
 pub struct SetInstancesFixed {

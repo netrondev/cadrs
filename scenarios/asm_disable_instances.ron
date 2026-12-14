@@ -1,0 +1,59 @@
+// #843: Disable / Enable on the Ex2 end state (`fixtures/pneumatic_cylinder_ex2.cadrs`:
+// "Cylinder assembly", the clear Barrel round the Piston & Rod).
+// 01 a click on the cylinder's axis, half way up: the clear Barrel takes it (its face selected),
+//    though the rod is what shows through it.
+// 02 the Barrel and the Top Cap selected in the Instances list, right-click: Disable (its
+//    tooltip) beside Make transparent….
+// 03 disabled: both drawn see-through, a marker on their rows.
+// 04 the same click: it goes through the Barrel to the Piston & Rod.
+// 05 a click on the Top Cap where nothing enabled is behind it: the Top Cap, as usual.
+// 06 right-click the Barrel's row: Enable; 07 chosen: the Barrel drawn and picked as before.
+Scenario(
+    start: Some("document"),
+    steps: [
+        Custom("fixture pneumatic_cylinder_ex2"),
+        Click(ui("tab-cylinder-assembly")),
+        Custom("view 30 20 0 0 90 0.4"),
+        Wait(3),
+        Click(xyz(0, 0, 101.6)),
+        Hover(ui("tab-cylinder-assembly")),
+        Wait(3),
+        Screenshot("01-clear-barrel-takes-the-click"),
+        Key("Escape"),
+        Click(ui("instance-row-1")),
+        Click(ui("instance-row-4")),
+        RightClick(ui("instance-row-4")),
+        WaitFor("asm-disable"),
+        Hover(ui("asm-disable")),
+        Wait(3),
+        Screenshot("02-disable-in-the-instance-menu"),
+        Click(ui("asm-disable")),
+        Key("Escape"),
+        WaitFor("instance-row-1-disabled"),
+        WaitFor("instance-row-4-disabled"),
+        Hover(ui("instance-row-4-disabled")),
+        Wait(3),
+        Screenshot("03-disabled-see-through"),
+        Click(xyz(0, 0, 101.6)),
+        Hover(ui("tab-cylinder-assembly")),
+        Wait(3),
+        Screenshot("04-click-goes-through-to-the-rod"),
+        Key("Escape"),
+        Click(xyz(28, 28, 165.1)),
+        Hover(ui("tab-cylinder-assembly")),
+        Wait(3),
+        Screenshot("05-nothing-behind-picks-the-top-cap"),
+        Key("Escape"),
+        RightClick(ui("instance-row-1")),
+        WaitFor("asm-enable"),
+        Hover(ui("asm-enable")),
+        Wait(3),
+        Screenshot("06-enable"),
+        Click(ui("asm-enable")),
+        Key("Escape"),
+        Click(xyz(0, 0, 101.6)),
+        Hover(ui("tab-cylinder-assembly")),
+        Wait(3),
+        Screenshot("07-enabled-barrel-takes-the-click-again"),
+    ],
+)

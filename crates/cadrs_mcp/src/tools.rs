@@ -1135,7 +1135,7 @@ pub struct DeleteInstances {
     pub instances: Vec<String>,
 }
 
-/// Fixes, frees, hides or shows instances of an assembly.
+/// Fixes, frees, hides or shows, disables or enables instances of an assembly.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct SetInstances {
     /// The Assembly tab's name; omitted: the active tab.
@@ -1149,6 +1149,10 @@ pub struct SetInstances {
     /// Hidden; omitted: as they are.
     #[serde(default)]
     pub hidden: Option<bool>,
+    /// Disabled: drawn see-through, and a click on one of their faces picks the enabled part
+    /// behind; they still count in mates, mass and the Bill of Materials. Omitted: as they are.
+    #[serde(default)]
+    pub disabled: Option<bool>,
 }
 
 /// Mate features of an assembly, by name.

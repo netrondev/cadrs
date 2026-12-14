@@ -702,6 +702,74 @@ fn top_level_row_totals() {
     assert!((whole - sum).abs() < 1e-9);
 }
 
+/// #843: a disabled instance is only drawn see-through and clicked through: it stays in the
+/// BOM and in the mass, its subassembly's parts are disabled with it, the state is saved with
+/// the document, and it is undone.
+#[test]
+fn disabled_instances_still_count() {
+    use cadrs_core::assembly::commands::SetInstancesDisabled;
+    use cadrs_core::assembly::structure::occurrences;
+    let mut fx = Fx::new();
+    let mut s = fx.settings();
+    s.top_level_row = true;
+    s.columns.push(BomColumn::Property(PropertyKey::Mass));
+    fx.set(s);
+    let mass = |fx: &Fx| {
+        let asm = PropertyOwner::Assembly {
+            element: ex2::ASSEMBLY,
+        };
+        properties::mass(&fx.doc, asm, &mut |e| {
+            Some(cadrs_core::rebuild::build(fx.doc.element(e)?.features()))
+        })
+        .unwrap()
+    };
+    let (b0, m0) = (fx.bom(&all()), mass(&fx));
+    let before = fx.doc.clone();
+    fx.run(&SetInstancesDisabled {
+        element: ex2::ASSEMBLY,
+        instances: vec![ex2::BARREL, ex3::REAR_SUB],
+        disabled: true,
+    });
+    assert_eq!(fx.bom(&all()), b0, "the BOM is the same");
+    assert!((mass(&fx) - m0).abs() < 1e-9, "the mass is the same");
+    let model = fx
+        .doc
+        .element(ex2::ASSEMBLY)
+        .unwrap()
+        .assembly_model()
+        .unwrap();
+    assert!(model.instance(ex2::BARREL).unwrap().disabled);
+    // The subassembly's parts are disabled with it; the others are not.
+    let occ = occurrences(&fx.doc, model);
+    let (inside, rest): (Vec<_>, Vec<_>) = occ.iter().partition(|o| o.top == ex3::REAR_SUB);
+    assert!(!inside.is_empty() && inside.iter().all(|o| o.disabled));
+    assert!(rest.iter().all(|o| o.disabled == (o.top == ex2::BARREL)));
+    // Saved and loaded again.
+    let barrel = model.instance(ex2::BARREL).unwrap();
+    let saved = ron::to_string(barrel).unwrap();
+    assert!(saved.contains("disabled:true"), "{saved}");
+    let loaded: cadrs_core::assembly::Instance = ron::from_str(&saved).unwrap();
+    assert_eq!(&loaded, barrel);
+    // Undone.
+    fx.h.undo(&mut fx.doc);
+    assert_eq!(fx.doc, before);
+    // Enabled again: nothing of it is written.
+    fx.h.redo(&mut fx.doc);
+    fx.run(&SetInstancesDisabled {
+        element: ex2::ASSEMBLY,
+        instances: vec![ex2::BARREL, ex3::REAR_SUB],
+        disabled: false,
+    });
+    let model = fx
+        .doc
+        .element(ex2::ASSEMBLY)
+        .unwrap()
+        .assembly_model()
+        .unwrap();
+    let saved = ron::to_string(model.instance(ex2::BARREL).unwrap()).unwrap();
+    assert!(!saved.contains("disabled"), "{saved}");
+}
+
 /// A20.3: double-clicking a header sorts; the order otherwise follows the Instances list.
 #[test]
 fn sorting_by_a_column() {

@@ -1305,6 +1305,13 @@ pub fn update_assembly_parts(
     if cache.assembly_progress != progress {
         cache.assembly_progress = progress;
     }
+    // #843: the parts of disabled instances, drawn see-through and clicked through.
+    cache.set_disabled(
+        occ.iter()
+            .filter(|o| o.disabled)
+            .map(|o| o.view_part)
+            .collect(),
+    );
     let occ = Arc::new(occ);
     let build_ptrs: Vec<usize> = srcs.iter().map(|s| s.1).collect();
     let key: AssemblyKey = (el.id, occ.clone(), srcs, view.instances.clone());

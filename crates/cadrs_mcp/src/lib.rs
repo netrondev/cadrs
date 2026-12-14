@@ -733,8 +733,10 @@ impl Cadrs {
     }
 
     #[tool(
-        description = "Fix or free instances of an assembly (fixed: the solver keeps them put), and hide or \
-        show them. One undo step. Returns the assembly as get_assembly does."
+        description = "Fix or free instances of an assembly (fixed: the solver keeps them put), hide or \
+        show them, and disable or enable them (disabled: drawn see-through, face clicks pass to the \
+        parts behind; still counted in mates, mass and the BOM). One undo step. Returns the assembly \
+        as get_assembly does."
     )]
     async fn set_instances(
         &self,

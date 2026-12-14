@@ -72,6 +72,9 @@ pub struct Occurrence {
     /// Its placement in the coordinates of `child` (identity for a part instance).
     pub in_child: Pose,
     pub hidden: bool,
+    /// Drawn see-through and clicked through ([`Instance::disabled`]): its own instance's, or
+    /// a subassembly's it is in.
+    pub disabled: bool,
     /// `top` is fixed.
     pub fixed: bool,
     /// Its instance in the subassembly's tab (`child`) is fixed there: the subassembly's base.
@@ -104,6 +107,7 @@ fn own_occurrences(doc: &Document, inst: &Instance, out: &mut Vec<Occurrence>) {
             in_child: Pose::IDENTITY,
             appearance: inst.appearance,
             hidden: inst.hidden,
+            disabled: inst.disabled,
             fixed: inst.fixed,
             base: false,
             // (A part the studio builds is itself in the view.)
@@ -124,6 +128,7 @@ fn own_occurrences(doc: &Document, inst: &Instance, out: &mut Vec<Occurrence>) {
                     in_child: Pose::IDENTITY,
                     appearance: inst.appearance,
                     hidden: inst.hidden,
+                    disabled: inst.disabled,
                     fixed: inst.fixed,
                     base: false,
                     view_part: PartId::new(FeatureId(inst.id.0), k as u32 + 1),
@@ -325,6 +330,7 @@ fn occurrences_at(doc: &Document, asm: &Assembly, depth: usize) -> Vec<Occurrenc
                         in_child: o.in_top,
                         appearance: inst.appearance.or(o.appearance),
                         hidden: inst.hidden || o.hidden,
+                        disabled: inst.disabled || o.disabled,
                         fixed: inst.fixed,
                         base: c.fixed,
                         view_part: PartId::new(FeatureId(inst.id.0), k as u32 + 1),
@@ -379,6 +385,8 @@ pub struct GroupPlace {
     /// For one placed inside another subassembly: the next instance down is fixed there.
     pub base: bool,
     pub hidden: bool,
+    /// [`Occurrence::disabled`], for each of its occurrences.
+    pub disabled: bool,
     /// The top-level instance is fixed.
     pub fixed: bool,
     /// Its first occurrence's place among the top-level instance's (the `k - 1` of its view
@@ -423,6 +431,7 @@ impl Group {
                     },
                     appearance: o.appearance,
                     hidden: place.hidden || o.hidden,
+                    disabled: place.disabled || o.disabled,
                     fixed: place.fixed,
                     base: if deep { place.base } else { o.fixed },
                     view_part: place.view_part(j),
@@ -579,6 +588,7 @@ fn layout_at(
                         in_child: None,
                         base: false,
                         hidden: inst.hidden,
+                        disabled: inst.disabled,
                         fixed: inst.fixed,
                         first: 0,
                     },
@@ -621,6 +631,7 @@ fn layout_at(
                     in_child: o.in_top,
                     appearance: inst.appearance.or(o.appearance),
                     hidden: inst.hidden || o.hidden,
+                    disabled: inst.disabled || o.disabled,
                     fixed: inst.fixed,
                     base: fixed_there,
                     view_part: PartId::new(FeatureId(inst.id.0), k as u32 + 1),
@@ -647,6 +658,7 @@ fn layout_at(
                         in_child: Some(p.in_top),
                         base: fixed_there,
                         hidden: inst.hidden || p.hidden,
+                        disabled: inst.disabled || p.disabled,
                         fixed: inst.fixed,
                         first: k as u32,
                     },
@@ -798,6 +810,7 @@ fn solver_model_at(doc: &Document, asm: &Assembly, depth: usize) -> Assembly {
             );
             i.index = o.index;
             i.hidden = o.hidden;
+            i.disabled = o.disabled;
             i.fixed = o.fixed && (o.top == o.id || base(o.top).contains(&o.id));
             i
         })

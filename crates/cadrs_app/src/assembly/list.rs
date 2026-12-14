@@ -233,6 +233,8 @@ pub(crate) enum RowSpec {
         fixed: bool,
         dof: u32,
         suppressed: bool,
+        /// Disabled (#843): drawn see-through and clicked through.
+        disabled: bool,
         /// A subassembly: open, flexible.
         sub: Option<(bool, bool)>,
         folder: Option<FeatureId>,
@@ -508,6 +510,7 @@ fn rows(
         fixed: i.fixed,
         dof: dof_of(i),
         suppressed: i.suppressed,
+        disabled: i.disabled,
         sub: i
             .source
             .is_assembly()
@@ -922,6 +925,7 @@ fn rebuild_instance_rows(
                     fixed,
                     dof,
                     suppressed,
+                    disabled,
                     sub,
                     folder,
                     standard,
@@ -941,6 +945,7 @@ fn rebuild_instance_rows(
                         fixed: *fixed,
                         dof: *dof,
                         suppressed: *suppressed,
+                        disabled: *disabled,
                         sub: *sub,
                         folder: *folder,
                         standard: *standard,
@@ -1129,6 +1134,7 @@ struct InstanceRowSpec<'a> {
     fixed: bool,
     dof: u32,
     suppressed: bool,
+    disabled: bool,
     sub: Option<(bool, bool)>,
     folder: Option<FeatureId>,
     standard: bool,
@@ -1149,6 +1155,7 @@ fn spawn_instance_row(c: &mut ChildSpawnerCommands, t: &Theme, spec: &InstanceRo
         fixed,
         dof,
         suppressed,
+        disabled,
         sub,
         folder,
         standard,
@@ -1278,6 +1285,22 @@ fn spawn_instance_row(c: &mut ChildSpawnerCommands, t: &Theme, spec: &InstanceRo
                     },
                 ),
                 Tooltip::new(tr_with("asm-list-follows-position", &[("name", pos)])),
+            ));
+        }
+        // #843: disabled, drawn see-through and clicked through.
+        if disabled {
+            r.spawn((
+                Name::new(format!("{row_name}-disabled")),
+                cadrs_ui::icon::icon_in(
+                    "appearance",
+                    14.0,
+                    HIDDEN_FG,
+                    Node {
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                ),
+                Tooltip::new(tr("asm-list-disabled")),
             ));
         }
         if let Some((state_icon, suffix, tip)) = state {
