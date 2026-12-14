@@ -2847,7 +2847,8 @@ fn dim_text_width(text: &str) -> f64 {
 /// label): the value is centered on the cursor, on the dimension line (`screens/16a`), except
 /// that it never covers an arrowhead or an extension line. There it moves along the line to
 /// the nearer clear place: inside, short of the arrowhead, or outside, past the extension line.
-/// Angles, radii and diameters are left alone.
+/// Angles, radii, diameters and an arc's length and angle (drawn round its centre) are left
+/// alone.
 pub(crate) fn clear_of_arrows(
     s: &Sketch,
     map: &ScreenMap,
@@ -2858,7 +2859,11 @@ pub(crate) fn clear_of_arrows(
     use cadrs_sketch::dimension::{LayoutStyle, layout};
     if matches!(
         d.kind,
-        K::Angle { .. } | K::Radius { .. } | K::Diameter { .. }
+        K::Angle { .. }
+            | K::Radius { .. }
+            | K::Diameter { .. }
+            | K::ArcLength { .. }
+            | K::ArcAngle { .. }
     ) {
         return d;
     }

@@ -53,7 +53,7 @@ def arc_band(cx, cy, r_out, r_in, a0, a1, steps=24):
     return outer + inner
 
 
-arc = glyph([arc_band(500, 60, 450, 340, 155, 25)])
+arc = glyph([arc_band(500, 200, 500, 390, 150, 30)])
 empty = TTGlyphPen(None).glyph()
 
 order = [".notdef", "space", "counterbore", "countersink", "depth", "arc"]

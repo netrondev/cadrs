@@ -676,7 +676,12 @@ pub fn propose_at(
         _ => return None,
     };
     let value = measure(s, kind)?;
-    if value.is_nan() || value <= 1e-9 {
+    // Not one of nothing, nor one with a value it may not have: an arc whose ends meet sweeps
+    // a whole turn, which no arc angle is (#799).
+    if value.is_nan()
+        || value <= 1e-9
+        || crate::ops::check_value(&Dimension::new(kind, value, 0.0), value).is_err()
+    {
         return None;
     }
     let mut d = Dimension::new(kind, value, 0.0);
@@ -1805,6 +1810,17 @@ mod tests {
         // Any other point: still the distance to the arc.
         let d = propose(&s, &[e, p(other)], cursor).unwrap();
         assert!(matches!(d.kind, DimensionKind::PointCircle { .. }));
+
+        // An arc whose ends meet (a whole turn) has no angle to give.
+        let whole = s.curves.insert(crate::Curve {
+            kind: CurveKind::Arc {
+                center,
+                start,
+                end: start,
+            },
+            construction: false,
+        });
+        assert!(propose(&s, &[SketchEntity::Curve(whole), p(center)], cursor).is_none());
     }
 
     #[test]

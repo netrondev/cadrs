@@ -238,8 +238,9 @@ pointer; click to place it. What it measures depends on the picks:
 - a point and a line: the perpendicular distance;
 - two lines: the angle between them, the quadrant you place the label in choosing which angle;
 - a circle: its diameter; an arc: its radius;
-- an arc and one of its end points: its length, measured along the arc and shown as `⌒47.12`;
-- an arc and its centre point: the angle it sweeps about the centre, up to 360°, without drawing
+- an arc and one of its end points: its length, measured along the arc and shown as `⌒47.124`
+  (before, this gave the distance to the far side of the arc's circle);
+- an arc and its centre point: the angle it sweeps about the centre, less than 360°, without drawing
   radius lines to its ends;
 - a circle or arc with another piece of geometry: the distance to its near or far side, by which
   side of the circle you clicked;

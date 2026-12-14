@@ -25,10 +25,10 @@ Scenario(
         // The arc and its centre: the angle.
         ClickWorld(35, 70),
         ClickWorld(35, 40),
-        MoveWorld(54, 59),
+        MoveWorld(60, 65),
         Wait(2),
         Screenshot("01-arc-angle-follows-cursor"),
-        ClickWorld(54, 59),
+        ClickWorld(60, 65),
         Type("240"),
         Key("Enter"),
         Wait(2),

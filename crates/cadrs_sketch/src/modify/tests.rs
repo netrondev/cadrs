@@ -224,6 +224,41 @@ fn trim_arc_between_crossings() {
 }
 
 #[test]
+fn trimming_or_splitting_an_arc_drops_its_length_and_angle() {
+    // #799: held, they would pull the trimmed arc back to its old extent. Its radius stays.
+    let dims = |s: &mut Sketch, a: CurveId| {
+        for kind in [
+            DimensionKind::ArcLength { curve: a },
+            DimensionKind::ArcAngle { curve: a },
+            DimensionKind::Radius { curve: a },
+        ] {
+            let value = crate::dimension::measure(s, kind).unwrap();
+            s.dimensions.insert(Dimension::new(kind, value, 15.0));
+        }
+    };
+    let kinds =
+        |s: &Sketch| -> Vec<DimensionKind> { s.dimensions.values().map(|d| d.kind).collect() };
+    let mut s = Sketch::new();
+    let a = arc(&mut s, v(0.0, 0.0), v(10.0, 0.0), v(-10.0, 0.0));
+    line(&mut s, v(0.0, -5.0), v(0.0, 20.0));
+    dims(&mut s, a);
+    trim_op(&mut s, a, v(-8.0, 6.0));
+    assert_eq!(kinds(&s), [DimensionKind::Radius { curve: a }]);
+    assert!(solve::conflicts(&s).is_empty());
+
+    let mut s = Sketch::new();
+    let a = arc(&mut s, v(0.0, 0.0), v(10.0, 0.0), v(-10.0, 0.0));
+    dims(&mut s, a);
+    SketchOp::Split {
+        curve: a,
+        at: vec![v(0.0, 10.0)],
+    }
+    .apply(&mut s)
+    .unwrap();
+    assert_eq!(kinds(&s), [DimensionKind::Radius { curve: a }]);
+}
+
+#[test]
 fn trim_keeps_and_drops_constraints() {
     let (mut s, h, v1, _) = crossed_line();
     let right = s.point_at(v(100.0, 0.0), 1e-9).unwrap();

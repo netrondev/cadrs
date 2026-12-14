@@ -431,10 +431,13 @@ impl SketchOp {
             .collect();
         let edited = (!changed.is_empty()).then(|| s.clone());
         swing_angles(s, &changed);
-        // An angle turned far goes round in steps, as a hinge would, what hangs on it following.
+        // An angle turned far goes round in steps, as a hinge would, what hangs on it following;
+        // so does an arc's end (#799), rather than cutting back across its start.
         let far = changed.iter().any(|(k, old, new)| {
-            matches!(s.dimensions[*k].kind, crate::DimensionKind::Angle { .. })
-                && (new - old).abs() > FAR_TURN
+            matches!(
+                s.dimensions[*k].kind,
+                crate::DimensionKind::Angle { .. } | crate::DimensionKind::ArcAngle { .. }
+            ) && (new - old).abs() > FAR_TURN
         });
         let mut report = self.solve(s);
         if let Some(edited) = edited
@@ -911,6 +914,15 @@ impl SketchOp {
                 radii,
             } => {
                 check_value(dimension, dimension.value)?;
+                if let crate::DimensionKind::ArcLength { curve }
+                | crate::DimensionKind::ArcAngle { curve } = dimension.kind
+                    && !matches!(
+                        s.curves.get(curve).map(|c| c.kind),
+                        Some(CurveKind::Arc { .. })
+                    )
+                {
+                    return Err("an arc's length or angle needs an arc".into());
+                }
                 move_points(s, moves);
                 set_radii(s, radii);
                 let existing = s
@@ -1739,6 +1751,83 @@ mod tests {
         let length = Dimension::new(DimensionKind::ArcLength { curve: c }, 10.0, 0.0);
         assert!(check_value(&length, 1000.0).is_ok());
         assert!(check_value(&length, -1.0).is_err());
+        // Only an arc has them (MCP's set_dimension could name a circle).
+        let mut s = Sketch::new();
+        SketchOp::AddCircle {
+            center: Vec2::ZERO,
+            radius: 5.0,
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let circle = s.curves.keys().next().unwrap();
+        let err = SketchOp::SetDimension {
+            dimension: Dimension::new(DimensionKind::ArcLength { curve: circle }, 10.0, 0.0),
+            moves: vec![],
+            radii: vec![],
+        }
+        .apply(&mut s);
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn an_arc_angle_set_far_goes_round_the_long_way() {
+        // #799: a quarter arc of R10 round the origin, its start held at (10, 0) and a line
+        // hanging off its end. Set to 300°, the end goes on round anticlockwise (in steps, as
+        // an angle's hinge does) rather than back across the start, and the line follows it.
+        let mut s = Sketch::new();
+        SketchOp::AddArc {
+            center: Vec2::ZERO,
+            start: Vec2::new(10.0, 0.0),
+            end: Vec2::new(0.0, 10.0),
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let (arc, CurveKind::Arc { center, start, end }) =
+            s.curves.iter().map(|(k, c)| (k, c.kind)).next().unwrap()
+        else {
+            unreachable!()
+        };
+        let free = s.add_point(Vec2::new(0.0, 25.0));
+        s.curves.insert(Curve {
+            kind: CurveKind::Line { a: end, b: free },
+            construction: false,
+        });
+        for c in [
+            ConstraintOf::Coincident(PointRef::Point(center), PointRef::Origin),
+            ConstraintOf::FixPoint(PointRef::Point(start)),
+        ] {
+            s.constraints.insert(c);
+        }
+        let set = |s: &mut Sketch, kind, value| {
+            SketchOp::SetDimension {
+                dimension: Dimension::new(kind, value, 20.0),
+                moves: vec![],
+                radii: vec![],
+            }
+            .apply(s)
+            .unwrap();
+        };
+        set(&mut s, DimensionKind::Radius { curve: arc }, 10.0);
+        set(&mut s, DimensionKind::ArcAngle { curve: arc }, 90.0);
+        let id = s
+            .dimensions
+            .iter()
+            .find(|(_, d)| matches!(d.kind, DimensionKind::ArcAngle { .. }))
+            .unwrap()
+            .0;
+        SketchOp::SetDimensionValue { id, value: 300.0 }
+            .apply(&mut s)
+            .unwrap();
+        let g = s.arc_geom(arc).unwrap();
+        assert!((g.sweep.to_degrees() - 300.0).abs() < 1e-6, "{g:?}");
+        assert!(
+            s.pos(end)
+                .distance(Vec2::from_angle(300f64.to_radians()) * 10.0)
+                < 1e-6
+        );
+        assert!(crate::solve::conflicts(&s).is_empty());
     }
 
     #[test]

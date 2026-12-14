@@ -319,7 +319,12 @@ fn arc_angle_and_length_hold_short_and_long_arcs() {
         assert_eq!(analyze(&s).dof, 0);
 
         // The length in place of the angle: the end moves along the circle to it.
-        let angle_dim = s.dimensions.keys().last().unwrap();
+        let angle_dim = s
+            .dimensions
+            .iter()
+            .find(|(_, d)| matches!(d.kind, DimensionKind::ArcAngle { .. }))
+            .unwrap()
+            .0;
         s.dimensions.remove(angle_dim);
         set_dim(&mut s, DimensionKind::ArcLength { curve: a }, length);
         let g = s.arc_geom(a).unwrap();
@@ -327,6 +332,21 @@ fn arc_angle_and_length_hold_short_and_long_arcs() {
         assert!((g.radius - 10.0).abs() < 1e-6);
         assert_eq!(analyze(&s).dof, 0);
     }
+}
+
+#[test]
+fn an_arc_longer_than_its_circle_conflicts() {
+    // R10 held: no arc of it is 70 long (a whole turn is 62.8), past where its ends meet.
+    let mut s = Sketch::new();
+    let a = arc(&mut s, v(0.0, 0.0), v(10.0, 0.0), v(0.0, 10.0));
+    let CurveKind::Arc { center, start, .. } = s.curves[a].kind else {
+        unreachable!()
+    };
+    add(&mut s, ConstraintOf::Coincident(pref(center), PointRef::Origin));
+    add(&mut s, ConstraintOf::FixPoint(pref(start)));
+    set_dim(&mut s, DimensionKind::Radius { curve: a }, 10.0);
+    set_dim(&mut s, DimensionKind::ArcLength { curve: a }, 70.0);
+    assert!(!conflicts(&s).is_empty());
 }
 
 #[test]

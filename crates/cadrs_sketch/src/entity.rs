@@ -745,6 +745,8 @@ pub fn fillet(
     s.quiet.points.extend([p1, p2]);
     move_end(s, l1, corner, p1);
     move_end(s, l2, corner, p2);
+    crate::modify::drop_extent_dimensions(s, l1);
+    crate::modify::drop_extent_dimensions(s, l2);
     // Counter-clockwise, the short way round (toward the corner).
     let g = crate::ArcGeom::ccw(center, t1, t2);
     let (start, end) = if g.sweep <= PI { (p1, p2) } else { (p2, p1) };
@@ -1657,7 +1659,18 @@ mod tests {
             t1.distance(v(60.0 - k, 0.0)) < 1e-9 && t2.distance(v(60.0 - 0.8 * k, 4.0)) < 1e-9,
             "{t1:?} {t2:?}"
         );
+        // The arc's angle (#799) goes: the fillet moves its end.
+        s.dimensions.insert(Dimension::new(
+            DimensionKind::ArcAngle { curve: arc },
+            90.0,
+            25.0,
+        ));
         let f = fillet(&mut s, p, 5.0, None).unwrap();
+        assert!(
+            !s.dimensions
+                .values()
+                .any(|d| matches!(d.kind, DimensionKind::ArcAngle { .. }))
+        );
         crate::solve::solve(&mut s);
         assert!(crate::solve::conflicts(&s).is_empty());
         let g = s.arc_geom(f).unwrap();
