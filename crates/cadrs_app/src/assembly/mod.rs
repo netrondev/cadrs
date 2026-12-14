@@ -2225,7 +2225,8 @@ mod moved_tests {
                     nest: 20,
                     ..bench::Spec::flat(GROUP_FROM + 200)
                 },
-                bench::instance(2, true),
+                // (The third module: the top assembly's instances are numbered as parts'.)
+                bench::instance(2, false),
             ),
         ] {
             let mut doc = ActiveDocument::new(bench::document(spec));

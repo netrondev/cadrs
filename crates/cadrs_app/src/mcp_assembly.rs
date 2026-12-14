@@ -587,8 +587,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(undo_len(&w), n + 2);
-        assert_eq!(asm["instances"][0]["disabled"], true, "{asm}");
-        assert!(asm["instances"][1].get("disabled").is_none(), "{asm}");
+        let named = |asm: &Value, name: &str| {
+            asm["instances"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|i| i["name"] == name)
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(named(&asm, "Pedal <1>")["disabled"], true, "{asm}");
+        assert!(named(&asm, "Part 1 <1>").get("disabled").is_none(), "{asm}");
         let asm = set_instances(
             &mut w,
             &p(json!({
@@ -596,7 +605,7 @@ mod tests {
             })),
         )
         .unwrap();
-        assert!(asm["instances"][0].get("disabled").is_none(), "{asm}");
+        assert!(named(&asm, "Pedal <1>").get("disabled").is_none(), "{asm}");
         assert!(
             set_instances(
                 &mut w,
