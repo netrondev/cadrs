@@ -891,12 +891,34 @@ mod tests {
             &Default::default(),
             "B",
         );
-        // In file order, per part (also side by side, two parts with a hole and one without):
+        // A flange part way along an edge with Tear reliefs: two slits, no cut-outs.
+        let tear = Params {
+            bend_relief: cadrs_sheetmetal::BendRelief {
+                kind: cadrs_sheetmetal::BendReliefKind::Tear,
+                ..Default::default()
+            },
+            ..p
+        };
+        let t = flat_page(
+            &flatten(&samples::partial_flange(tear).unwrap()).parts[0],
+            &[],
+            &Default::default(),
+            "T",
+        );
+        let slits = read_dxf(&cadrs_drawing::dxf::write_dxf(&t)).unwrap();
+        assert_eq!(
+            slits.layers[..2],
+            ["TEAR_SLITS", "TEAR_SLITS"],
+            "{:?}",
+            slits.layers
+        );
+        // In file order, per part (also side by side: torn, two with a hole, one with neither):
         // no cut-out or slit after an outline entity of the same part, and the bend lines after
         // both.
         for (page, parts) in [
             (a.clone(), 1),
-            (side_by_side(&[a.clone(), a.clone(), b], "AAB"), 3),
+            (t.clone(), 1),
+            (side_by_side(&[t, a.clone(), a.clone(), b], "TAAB"), 4),
         ] {
             let back = read_dxf(&cadrs_drawing::dxf::write_dxf(&page)).unwrap();
             let rank = |l: &str| match l {
@@ -909,7 +931,7 @@ mod tests {
             // Rank goes down only where the next part starts.
             let restarts = ranks.windows(2).filter(|w| w[1] < w[0]).count();
             assert_eq!(restarts, parts - 1, "{:?}", back.layers);
-            assert_eq!(back.layers[0], "CUTOUTS");
+            assert_eq!(rank(&back.layers[0]), 0);
         }
     }
 
@@ -935,15 +957,39 @@ mod tests {
             assert!(back.entities.iter().any(
                 |e| matches!(e, Entity::Circle { radius, .. } if (radius * 25.4 - 5.0).abs() < 1e-9)
             ));
-            // Every line end, back in mm, where the millimetre file has it.
+            // Every entity, back in mm, where the millimetre file has it: line ends, arcs'
+            // and circles' centres and radii (the arcs' angles as they are).
+            let near = |x: f64, y: f64| (x * 25.4 - y).abs() < 1e-9;
+            let at = |p: &[f64; 2], q: &[f64; 2]| near(p[0], q[0]) && near(p[1], q[1]);
             for (e, f) in back.entities.iter().zip(&mm_back.entities) {
-                if let (Entity::Line { a, b }, Entity::Line { a: fa, b: fb }) = (e, f) {
-                    for (p, q) in [(a, fa), (b, fb)] {
-                        assert!(
-                            (p[0] * 25.4 - q[0]).abs() < 1e-9 && (p[1] * 25.4 - q[1]).abs() < 1e-9
-                        );
+                let same = match (e, f) {
+                    (Entity::Line { a, b }, Entity::Line { a: fa, b: fb }) => {
+                        at(a, fa) && at(b, fb)
                     }
-                }
+                    (
+                        Entity::Arc {
+                            center,
+                            radius,
+                            start,
+                            end,
+                        },
+                        Entity::Arc {
+                            center: fc,
+                            radius: fr,
+                            start: fs,
+                            end: fe,
+                        },
+                    ) => at(center, fc) && near(*radius, *fr) && start == fs && end == fe,
+                    (
+                        Entity::Circle { center, radius },
+                        Entity::Circle {
+                            center: fc,
+                            radius: fr,
+                        },
+                    ) => at(center, fc) && near(*radius, *fr),
+                    _ => false,
+                };
+                assert!(same, "{e:?} vs {f:?}");
             }
         }
     }

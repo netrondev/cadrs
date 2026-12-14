@@ -3,12 +3,13 @@
 //!
 //! **Writer** ([`write_dxf`]): one sheet per file, in millimetres (`$INSUNITS` 4) at paper size,
 //! so the file measures like the printed sheet; [`write_dxf_with`] writes it in inches instead
-//! ([`DxfWriteUnits`]) or with every entity on layer `0` ([`DxfOptions::single_layer`]). Every item goes to model space on a layer named
-//! for what it is (`BORDER`, `VISIBLE`, `HIDDEN`, `PHANTOM`, `ANNOTATION`, …, see
-//! [`crate::export::Layer`]): straight lines as LINE, circular edges as ARC and CIRCLE, other
-//! curves as LWPOLYLINE, sheet splines as SPLINE (with their fit points), texts as TEXT in the
-//! `INTER` style, arrowheads as SOLID. Hidden and phantom lines use the `HIDDEN` and `PHANTOM`
-//! linetypes (the dash patterns on paper, in mm). Shaded views and images are not written.
+//! ([`DxfWriteUnits`]) or with every entity on layer `0` ([`DxfOptions::single_layer`]). Every
+//! item goes to model space on a layer named for what it is (`BORDER`, `VISIBLE`, `HIDDEN`,
+//! `PHANTOM`, `ANNOTATION`, …, see [`crate::export::Layer`]): straight lines as LINE, circular
+//! edges as ARC and CIRCLE, other curves as LWPOLYLINE, sheet splines as SPLINE (with their fit
+//! points), texts as TEXT in the `INTER` style, arrowheads as SOLID. Hidden and phantom lines
+//! use the `HIDDEN` and `PHANTOM` linetypes (the dash patterns on paper, in mm). Shaded views
+//! and images are not written.
 //!
 //! **Reader** ([`read_dxf`]): LINE, ARC, CIRCLE, LWPOLYLINE (with bulges), POLYLINE/VERTEX,
 //! SPLINE, ELLIPSE, TEXT, MTEXT, SOLID and TRACE, and INSERT and DIMENSION (their blocks,
@@ -270,9 +271,9 @@ pub fn write_dxf_version(page: &Page, version: DxfVersion) -> String {
 /// The page with its lengths divided by `k` (millimetres to [`DxfWriteUnits`]): coordinates,
 /// radii, text heights and the paper size. Angles, knots and pen widths stay, and so do the
 /// lengths the writer doesn't write (pens' dash patterns, images).
-fn scaled(page: &Page, k: f64) -> Page {
+fn scaled(page: &Page, k: f64) -> std::borrow::Cow<'_, Page> {
     if k == 1.0 {
-        return page.clone();
+        return std::borrow::Cow::Borrowed(page);
     }
     let p = |q: &P2| [q[0] / k, q[1] / k];
     let ps = |v: &[P2]| v.iter().map(p).collect::<Vec<P2>>();
@@ -339,12 +340,12 @@ fn scaled(page: &Page, k: f64) -> Page {
             Item::Image(i) => Item::Image(i.clone()),
         })
         .collect();
-    Page {
+    std::borrow::Cow::Owned(Page {
         name: page.name.clone(),
         width: page.width / k,
         height: page.height / k,
         items,
-    }
+    })
 }
 
 /// Writes a page as an ASCII DXF with `opts`: its version, its unit (the page scaled from
@@ -352,7 +353,7 @@ fn scaled(page: &Page, k: f64) -> Page {
 pub fn write_dxf_with(page: &Page, opts: &DxfOptions) -> String {
     let version = opts.version;
     let unit = opts.units.mm();
-    let page = &scaled(page, unit);
+    let page = &*scaled(page, unit);
     let mut o = Out {
         s: String::new(),
         handle: 0x10,
@@ -1763,6 +1764,40 @@ mod tests {
                 .unwrap()
         };
         assert!(near(dash(&mm) / 25.4, dash(&text)));
+        // The extents, limits and view in inches too: the millimetre file's over 25.4.
+        let header = |t: &str, var: &str, code: &str| {
+            let at = t.find(&format!("  9\n{var}\n")).unwrap();
+            let rest = &t[at..];
+            let k = rest.find(&format!("\n{code}\n")).unwrap() + code.len() + 2;
+            rest[k..rest[k..].find('\n').unwrap() + k]
+                .parse::<f64>()
+                .unwrap()
+        };
+        for (var, code) in [
+            ("$EXTMAX", " 10"),
+            ("$EXTMAX", " 20"),
+            ("$LIMMAX", " 10"),
+            ("$LIMMAX", " 20"),
+        ] {
+            assert!(
+                near(header(&mm, var, code) / 25.4, header(&text, var, code)),
+                "{var}"
+            );
+        }
+        let vport = |t: &str, code: &str| {
+            let at = t.find("  2\n*Active\n").unwrap();
+            let rest = &t[at..];
+            let k = rest.find(&format!("\n{code}\n")).unwrap() + code.len() + 2;
+            rest[k..rest[k..].find('\n').unwrap() + k]
+                .parse::<f64>()
+                .unwrap()
+        };
+        for code in [" 12", " 22", " 14", " 40"] {
+            assert!(
+                near(vport(&mm, code) / 25.4, vport(&text, code)),
+                "VPORT {code}"
+            );
+        }
         // Millimetres: the page's numbers as they are, the header saying mm.
         assert!(mm.contains("  9\n$INSUNITS\n 70\n4\n"));
         assert!(mm.contains("  9\n$MEASUREMENT\n 70\n1\n"));
