@@ -2984,8 +2984,9 @@ fn find_arc(world: &World, arc: ArcGeom) -> Option<CurveId> {
 // ---------------------------------------------------------------------------------------------
 // Keys
 
-/// Delete / Backspace delete the selection; Ctrl+C / Ctrl+X copy or cut it (#804); Q toggles construction (of the selection, or for
-/// new geometry); Shift+A switches the line tool to a tangent arc; Space clears the selection.
+/// Delete / Backspace delete the selection; Ctrl+C / Ctrl+X copy or cut it (#804); Q toggles
+/// construction (of the selection, or for new geometry); Shift+A switches the line tool to a
+/// tangent arc; Space clears the selection.
 #[allow(clippy::too_many_arguments)]
 fn sketch_edit_keys(
     mut keys_in: MessageReader<KeyboardInput>,
