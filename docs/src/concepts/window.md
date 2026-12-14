@@ -238,7 +238,7 @@ plane's normal until you pick a plane, a flat face, a straight edge or a cylinde
 
 Right-click a part (in the view or the Parts list) and choose **Assign material…** to say what
 it is made of, or **Edit appearance…** to change its colour. A face's menu has **Add appearance
-to face**, and a feature's has **Add appearance to feature**.
+to face…**, and a feature's has **Add appearance to feature…**.
 
 - **Assign material**: the **Library** tab lists the bundled **Standard materials** and the
   document's own libraries; pick a material by name (type to search) and its properties show
@@ -263,6 +263,8 @@ to face**, and a feature's has **Add appearance to feature**.
   model**, **From material Steel** or **Default part color**. It follows what you do in the
   dialog: pick a colour and it names the part or face itself; press **Default** to take the
   appearance off and it names the colour the part or face goes back to, such as its material's.
+  ✓ with no colour picked leaves the appearance as it is, so a part keeps following its
+  material.
 
 ## Mass properties
 

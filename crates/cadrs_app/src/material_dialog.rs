@@ -836,7 +836,8 @@ fn material_dialog(t: &Theme, s: &MaterialSession, units: Units) -> impl Bundle 
                                 flex_direction: FlexDirection::Column,
                                 ..default()
                             })
-                            .with_child(field);
+                            // A colour, not a number: the wheel doesn't step it.
+                            .with_child((field, cadrs_ui::dialog_fields::NoWheelStep));
                             r.spawn((
                                 color_chip(s.custom.appearance, "material-custom-color-swatch"),
                                 CustomColorChip,
@@ -1109,5 +1110,18 @@ mod tests {
         let mut bars = world.query::<&cadrs_ui::scrollbar::SlimScrollbar>();
         assert!(bars.iter(&world).any(|b| b.target == list));
         assert_eq!(names(&s).len(), material::LIBRARY.len());
+        // #852: the Custom tab's colour is a hex code, not a number: the wheel doesn't step it.
+        let color = named(&mut world, "material-custom-color").expect("the colour field");
+        assert!(
+            world
+                .get::<cadrs_ui::dialog_fields::NoWheelStep>(color)
+                .is_some()
+        );
+        let density = named(&mut world, "material-custom-density").unwrap();
+        assert!(
+            world
+                .get::<cadrs_ui::dialog_fields::NoWheelStep>(density)
+                .is_none()
+        );
     }
 }

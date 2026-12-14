@@ -11,7 +11,8 @@
 // 07 ✓, then Part 2's top face's Add appearance to face…: "From material Brass"; the red swatch
 //    and ✓ give that face its own colour.
 // 08 Part 1's Edit appearance… again, Default: back to copper, "From material Copper"; ✓.
-// 09 Part 2's top face again: "Set on this face"; Default: "From material Brass".
+// 09 Part 2's top face again: "Set on this face"; Default: "From material Brass" (Esc then
+//    closes the dialog without applying it, so the face stays red).
 // 10 the material is still Copper (the appearance never changed it); Edit appearance… on Part 1
 //    and ✓ with nothing picked leaves it "From material Copper" (no appearance was set).
 Scenario(
@@ -110,8 +111,6 @@ Scenario(
         Wait(3),
         Screenshot("08-default-back-to-material"),
         Click(ui("appearance-dialog-accept")),
-        Hover(ui_at("viewport-area", 0.873, 0.943)),
-        Wait(3),
         Hover(ui_at("viewport-area", 0.873, 0.943)),
         RightClick(xyz(40, 10, 25)),
         WaitFor("viewport-face-appearance"),
