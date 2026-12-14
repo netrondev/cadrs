@@ -1,9 +1,10 @@
 // #851: Suppress with dependents, on the bracket stand-in (`bracket` set-up command; see
-// course_ps11_dependencies). Default geometry is closed so the whole list fits.
+// course_ps11_dependencies). Default geometry is closed and the Bosses folder opened, so the
+// whole list fits.
 // 01 Fillet 2 suppressed by itself (plain Suppress), then right-click Sketch 1: the menu's
 //    "Suppress with dependents" under Suppress.
-// 02 Sketch 1 suppressed with dependents: the plate (Extrude 1), the ten bosses in the closed
-//    Bosses folder (they join the plate) and Fillet 1 are suppressed with it, nothing is in
+// 02 Sketch 1 suppressed with dependents: the plate (Extrude 1), the ten bosses in the Bosses
+//    folder (they join the plate) and Fillet 1 are suppressed with it, nothing is in
 //    error; Fillet 2 stays suppressed. Only Sketch 2 shows in the view.
 // 03 right-click Sketch 1: "Unsuppress", "Unsuppress with dependents", "Unsuppress with all
 //    dependents".
@@ -23,6 +24,7 @@ Scenario(
         Key("Numpad0"),
         Key("F"),
         Click(ui_at("feature-default-geometry", 0.05, 0.5)),
+        Click(ui_at("feature-folder-bosses", 0.04, 0.5)),
         RightClick(ui("feature-fillet-2")),
         WaitFor("feature-context-menu"),
         Click(ui("feature-suppress")),
