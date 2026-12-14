@@ -6,9 +6,10 @@
 // 03 the pointer over the top right corner: its point shows (hovered), so it can be picked.
 // 04 the hidden corner dragged from (40, 25) to (50, 35): the rectangle follows (its right
 //    edge is checked to be within 1 mm of x = 50; the drag starts a few pixels in).
-// 05 Show regions off as well: the grey shading is gone; the curves, the dimension and the
-//    constraint glyphs are unchanged.
-// 06 both on again: the points and the shading are back.
+// 05 the top edge selected: its two ends show, the other points stay hidden.
+// 06 Show regions off as well (nothing selected): the grey shading is gone; the curves, the
+//    dimension and the constraint glyphs are unchanged.
+// 07 both on again: the points and the shading are back.
 Scenario(
     start: Some("document"),
     steps: [
@@ -50,14 +51,19 @@ Scenario(
         Hover(world(90, -60)),
         Wait(3),
         Screenshot("04-hidden-point-dragged"),
+        Click(world(0, 35)),
+        Hover(world(90, -60)),
+        Wait(3),
+        Screenshot("05-selected-line-shows-its-ends"),
+        Key("Escape"),
         Click(ui("sketch-show-regions")),
         Hover(world(90, -60)),
         Wait(3),
-        Screenshot("05-show-regions-off"),
+        Screenshot("06-show-regions-off"),
         Click(ui("sketch-show-points")),
         Click(ui("sketch-show-regions")),
         Hover(world(90, -60)),
         Wait(3),
-        Screenshot("06-both-on-again"),
+        Screenshot("07-both-on-again"),
     ],
 )
