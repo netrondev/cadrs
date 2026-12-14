@@ -1,6 +1,5 @@
 // #852: a material's default look and the step that decides a colour. One sketch with three
-// squares, one extrude: three parts (the kernel numbers them from the right-hand end: Part 1 at
-// the far right, Part 3 at the origin).
+// squares, one extrude: three parts (Part 1 at the origin, Part 3 at the far end).
 // 01 the parts in their palette colours.
 // 02 Part 1's Assign material…, Aluminum - 6061: its properties end with Color, a swatch and
 //    #D6DADE.
