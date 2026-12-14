@@ -1460,8 +1460,9 @@ shell-doc-remove-suppression-variable = Remove suppression variable
 shell-doc-suppress-by-configuration = Suppress by configuration…
 # Suppresses the feature and every feature that depends on it (built from it, directly or not).
 shell-doc-suppress-with-dependents = Suppress with dependents
-# Unsuppresses the feature, the suppressed features it needs, and the dependents that its
-# "Suppress with dependents" suppressed too; dependents suppressed on their own stay suppressed.
+# Unsuppresses the feature, the suppressed features it needs, and the dependents that their
+# "Suppress with dependents" suppressed too (from a dependent, that can be the whole tree that
+# was suppressed with it); dependents suppressed on their own stay suppressed.
 shell-doc-unsuppress-with-dependents = Unsuppress with dependents
 # As shell-doc-unsuppress-with-dependents, but brings back every suppressed dependent, also the ones
 # suppressed on their own.

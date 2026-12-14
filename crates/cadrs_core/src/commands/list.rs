@@ -19,8 +19,9 @@ pub struct SetSuppressed {
     /// ([`crate::feature_list::parent_map_with`]), from the caller's last build, so that an Add
     /// that found its part by itself follows the feature that made that part. `None`: the
     /// references alone ([`crate::feature_list::parent_map`]). A build knows nothing below the
-    /// rollback bar, so there an Add that found its part by itself is followed by its
-    /// references only.
+    /// rollback bar, nor about suppressed features, so there an Add that found its part by
+    /// itself is followed by its references only: unsuppressing brings back what the records
+    /// say, but a returning dependent whose implicit parent stays off isn't held back for it.
     pub parents: Option<crate::feature_list::ParentMap>,
 }
 
@@ -896,10 +897,10 @@ mod tests {
             Cascade::RestoreState,
         );
         let e = doc.element(el).unwrap();
-        let under_a = e.taken_along(ids.get("A")).len();
-        let under_d = e.taken_along(ids.get("D")).len();
-        assert_eq!(under_a + under_d, 1);
-        let (first, other) = if under_a == 1 { ("A", "D") } else { ("D", "A") };
+        // U's parents are [A, D], in its tools' order: A is found first.
+        assert_eq!(ids.names(e.taken_along(ids.get("A"))), ["U"]);
+        assert!(e.taken_along(ids.get("D")).is_empty());
+        let (first, other) = ("A", "D");
         set(
             &mut h,
             &mut doc,
