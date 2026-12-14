@@ -5,7 +5,7 @@
 // 02 Show points off: the point markers are gone; the curves, regions and dimension are not.
 // 03 the pointer over the top right corner: its point shows (hovered), so it can be picked.
 // 04 the hidden corner dragged from (40, 25) to (50, 35): the rectangle follows (its right
-//    edge at x = 50 is checked).
+//    edge is checked to be within 1 mm of x = 50; the drag starts a few pixels in).
 // 05 Show regions off as well: the grey shading is gone; the curves, the dimension and the
 //    constraint glyphs are unchanged.
 // 06 both on again: the points and the shading are back.
@@ -46,7 +46,7 @@ Scenario(
         Wait(3),
         Screenshot("03-hovered-point-still-shows"),
         DragWorld(40, 25, 50, 35),
-        ExpectNear("sketch-max-x", 50, 0.5),
+        ExpectNear("sketch-max-x", 50, 1),
         Hover(world(90, -60)),
         Wait(3),
         Screenshot("04-hidden-point-dragged"),
