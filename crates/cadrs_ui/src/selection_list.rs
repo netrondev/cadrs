@@ -868,6 +868,7 @@ fn show_replace_on_hover(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::icon::Icon;
 
     /// The rows' eyes ([`SelectionList::item_toggles`]): open on an item that is on, shut on
     /// one that is off (whose label is faint), each with its tooltip, and a click sends

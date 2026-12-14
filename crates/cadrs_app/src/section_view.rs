@@ -554,8 +554,12 @@ pub struct SectionClip {
     pending: Vec<(CapKey, cadrs_core::rebuild::PendingJob<PlaneCaps>)>,
     cache: Vec<(CapKey, Arc<PlaneCaps>)>,
     preview_cache: Vec<(CapKey, Arc<PlaneCaps>)>,
-    displayed: Option<(Vec<CapKey>, Cut, Vec<usize>, Vec<usize>)>,
+    displayed: Option<CapsShown>,
 }
+
+/// What the caps drawn were combined from: each plane's cap key, the cut, each plane's caps
+/// (by pointer) and the planes' places in the list (their hatch angles).
+type CapsShown = (Vec<CapKey>, Cut, Vec<usize>, Vec<usize>);
 
 /// One plane's caps as the kernel works them out, per part.
 type PlaneCaps = Vec<(PartId, Cap)>;
