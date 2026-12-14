@@ -25,6 +25,7 @@ use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInput};
 use bevy::prelude::*;
 use cadrs_core::commands::EditSketch;
+use cadrs_sketch::constraint::{ConstraintOf, CurveRef, PointRef};
 use cadrs_sketch::entity::{
     chamfer_geometry, corner_lines, curvature_corner, fillet_corner, fillet_geometry, max_fillet,
 };
@@ -256,13 +257,28 @@ fn shared_corner(s: &Sketch, l1: CurveId, l2: CurveId, chamfer: bool) -> Option<
         .find(|p| (*p == c || *p == d) && corner_ok(s, *p, chamfer))
 }
 
-/// The virtual sharp of the corner just made at `at`: `corner` itself, or for two lines the
-/// point now at `sharp`, where they met (`corner` is that point on the copy they were sized on).
-fn made_corner(s: &Sketch, at: CornerAt, corner: PointId, sharp: SVec2) -> PointId {
-    match at {
-        CornerAt::Point(_) => corner,
-        CornerAt::Lines(_) => s.point_at(sharp, 1e-6).unwrap_or(corner),
-    }
+/// Two lines that share no end brought to where they meet (#801), on a copy of the sketch:
+/// the copy and the corner, if a fillet (or, with `chamfer`, a chamfer) can go there.
+fn lines_corner(s: &Sketch, l1: CurveId, l2: CurveId, chamfer: bool) -> Option<(Sketch, PointId)> {
+    let mut t = s.clone();
+    let p = meet_lines(&mut t, l1, l2).ok()?;
+    corner_ok(&t, p, chamfer).then_some((t, p))
+}
+
+/// The virtual sharp of the corner just made at `at`: the point itself, or for two lines the
+/// point held on both (the fillet or chamfer keeps it there by a point-on-curve to each).
+fn made_corner(s: &Sketch, at: CornerAt) -> Option<PointId> {
+    let [l1, l2] = match at {
+        CornerAt::Point(p) => return Some(p),
+        CornerAt::Lines(l) => l,
+    };
+    let on = |l: CurveId| {
+        s.constraints.values().filter_map(move |c| match *c {
+            ConstraintOf::PointOnCurve(PointRef::Point(p), CurveRef::Curve(k)) if k == l => Some(p),
+            _ => None,
+        })
+    };
+    on(l1).find(|p| on(l2).any(|q| q == *p))
 }
 
 /// Runs `op` on the edited sketch and returns what it added: curves and dimensions.
@@ -347,8 +363,7 @@ fn make_corner(world: &mut World, at: CornerAt, kind: CornerKind, size: Option<f
         // A curvature-continuous corner takes a corner only.
         CornerAt::Lines(_) if kind == CornerKind::Curvature => return,
         CornerAt::Lines([l1, l2]) => {
-            let mut t = sk.clone();
-            let Ok(p) = meet_lines(&mut t, l1, l2) else {
+            let Some((t, p)) = lines_corner(sk, l1, l2, kind.lines_only()) else {
                 return;
             };
             (Some(t), p)
@@ -358,7 +373,6 @@ fn make_corner(world: &mut World, at: CornerAt, kind: CornerKind, size: Option<f
     if !corner_ok(sk, corner, kind.lines_only()) {
         return;
     }
-    let sharp = sk.pos(corner);
     if kind == CornerKind::Curvature {
         let [(_, a), (_, b)] = corner_lines(sk, corner).unwrap_or_default();
         let p = sk.pos(corner);
@@ -435,7 +449,7 @@ fn make_corner(world: &mut World, at: CornerAt, kind: CornerKind, size: Option<f
         let Some(sk) = world_sketch(world) else {
             return;
         };
-        let corner = made_corner(sk, at, corner, sharp);
+        let corner = made_corner(sk, at);
         let ext: Vec<CurveId> = curves
             .into_iter()
             .filter(|c| sk.curves[*c].construction)
@@ -447,7 +461,7 @@ fn make_corner(world: &mut World, at: CornerAt, kind: CornerKind, size: Option<f
                 t.first_chamfer = Some([ext[0], ext[1]]);
                 t.chamfer_dims = dims.clone();
             }
-            t.handle = Some(Handle::Chamfer {
+            t.handle = corner.map(|corner| Handle::Chamfer {
                 corner,
                 dims: dims.clone(),
             });
@@ -489,7 +503,7 @@ fn make_corner(world: &mut World, at: CornerAt, kind: CornerKind, size: Option<f
     let Some(sk) = world_sketch(world) else {
         return;
     };
-    let corner = made_corner(sk, at, corner, sharp);
+    let corner = made_corner(sk, at);
     let arc = curves.into_iter().find(|c| {
         matches!(
             sk.curves.get(*c).map(|c| c.kind),
@@ -508,7 +522,7 @@ fn make_corner(world: &mut World, at: CornerAt, kind: CornerKind, size: Option<f
         if t.first.is_none() {
             t.first = arc;
         }
-        if let (Some(arc), Some(dim)) = (arc, radius_dim) {
+        if let (Some(arc), Some(corner), Some(dim)) = (arc, corner, radius_dim) {
             t.handle = Some(Handle::Fillet { arc, corner, dim });
         }
     }
@@ -685,7 +699,7 @@ fn corner_pick(
                     None if kind != CornerKind::Curvature
                         && is_line(l)
                         && is_line(c)
-                        && meet_lines(&mut s.clone(), l, c).is_ok() =>
+                        && lines_corner(s, l, c, chamfer).is_some() =>
                     {
                         Some(CornerAt::Lines([l, c]))
                     }

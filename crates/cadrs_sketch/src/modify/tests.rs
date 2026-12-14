@@ -742,27 +742,101 @@ fn meet_lines_uses_an_end_already_at_the_crossing() {
 
 #[test]
 fn meet_lines_refusals() {
+    let kinds = |s: &Sketch| s.curves.values().map(|c| c.kind).collect::<Vec<_>>();
     let mut s = Sketch::new();
     let h = line(&mut s, v(0.0, 0.0), v(40.0, 0.0));
     let p = line(&mut s, v(0.0, 10.0), v(40.0, 10.0));
+    let on = line(&mut s, v(60.0, 0.0), v(90.0, 0.0));
+    // Off parallel by a hundred-millionth of a radian: they would meet 4000 km away.
+    let near = line(&mut s, v(0.0, -10.0), v(40.0, -10.0 + 4e-7));
     let a = arc(&mut s, v(80.0, 0.0), v(90.0, 0.0), v(70.0, 0.0));
     let t = s.clone();
-    assert_eq!(
-        meet_lines(&mut s, h, p),
-        Err("the lines are parallel".into())
-    );
-    assert!(meet_lines(&mut s, h, h).is_err());
-    assert!(meet_lines(&mut s, h, a).is_err());
-    let kinds = |s: &Sketch| s.curves.values().map(|c| c.kind).collect::<Vec<_>>();
+    let err = |s: &mut Sketch, x, y| meet_lines(s, x, y).unwrap_err();
+    assert_eq!(err(&mut s, h, p), "the lines are parallel");
+    assert_eq!(err(&mut s, h, on), "the lines lie on one line");
+    assert_eq!(err(&mut s, h, near), "the lines are parallel");
+    assert_eq!(err(&mut s, h, h), "a corner by its sides takes two lines");
+    assert_eq!(err(&mut s, h, a), "a corner by its sides takes two lines");
     assert_eq!(kinds(&s), kinds(&t));
+    assert_eq!(s.points.len(), t.points.len());
 
     // `h` would grow from (40, 0), where another line is joined: refused.
     let mut s = Sketch::new();
     let h = line(&mut s, v(0.0, 0.0), v(40.0, 0.0));
     line(&mut s, v(40.0, 0.0), v(40.0, -20.0));
     let w = line(&mut s, v(50.0, 10.0), v(50.0, 40.0));
+    let t = s.clone();
+    assert_eq!(err(&mut s, h, w), "the end is joined to another curve");
+    assert_eq!(kinds(&s), kinds(&t));
+
+    // Or where a dimension (or a constraint) holds it: refused, the dimension kept.
+    let mut s = Sketch::new();
+    let h = line(&mut s, v(0.0, 0.0), v(40.0, 0.0));
+    let w = line(&mut s, v(50.0, 10.0), v(50.0, 40.0));
+    let (a, b) = s.curve_ends(h).unwrap();
+    s.dimensions
+        .insert(Dimension::new(DimensionKind::Aligned { a, b }, 40.0, 5.0));
     assert_eq!(
-        meet_lines(&mut s, h, w),
-        Err("the end is joined to another curve".into())
+        err(&mut s, h, w),
+        "the end is held by a constraint or dimension"
     );
+    assert_eq!(s.dimensions.len(), 1);
+}
+
+#[test]
+fn meet_lines_keeps_what_still_holds() {
+    // A T as drawn: `w`'s foot held on `h` by a point-on-curve. `h` is cut at the foot, which
+    // becomes its end (the point-on-curve goes: the foot is its end now); both lines keep their
+    // Horizontal and Vertical.
+    let mut s = Sketch::new();
+    let h = line(&mut s, v(0.0, 0.0), v(100.0, 0.0));
+    let w = line(&mut s, v(30.0, 0.0), v(30.0, 20.0));
+    let foot = s.curve_ends(w).unwrap().0;
+    s.add_constraint(ConstraintOf::PointOnCurve(
+        PointRef::Point(foot),
+        CurveRef::Curve(h),
+    ));
+    s.add_constraint(ConstraintOf::Horizontal(Orient::Line(CurveRef::Curve(h))));
+    s.add_constraint(ConstraintOf::Vertical(Orient::Line(CurveRef::Curve(w))));
+    // A dimension on the end of `h` that stays, (100, 0), and one on the end cut off, (0, 0).
+    let (a, b) = s.curve_ends(h).unwrap();
+    let o = s.add_point(v(100.0, -10.0));
+    let kept = s.dimensions.insert(Dimension::new(
+        DimensionKind::Aligned { a: o, b },
+        10.0,
+        5.0,
+    ));
+    s.dimensions.insert(Dimension::new(
+        DimensionKind::Aligned { a: o, b: a },
+        100.5,
+        5.0,
+    ));
+    assert_eq!(meet_lines(&mut s, h, w), Ok(foot));
+    assert!(ends_are(&s, h, v(30.0, 0.0), v(100.0, 0.0)));
+    assert!(
+        !s.constraints
+            .values()
+            .any(|c| matches!(c, ConstraintOf::PointOnCurve(..)))
+    );
+    assert!(
+        s.constraints
+            .values()
+            .any(|c| matches!(c, ConstraintOf::Horizontal(_)))
+    );
+    assert!(
+        s.constraints
+            .values()
+            .any(|c| matches!(c, ConstraintOf::Vertical(_)))
+    );
+    // The cut-off end went with its piece, and its dimension with it, as a trim does.
+    assert!(!s.points.contains_key(a));
+    assert_eq!(s.dimensions.keys().collect::<Vec<_>>(), vec![kept]);
+    assert!(solve::conflicts(&s).is_empty());
+
+    // A point already at the crossing is the corner.
+    let mut s = Sketch::new();
+    let h = line(&mut s, v(0.0, 0.0), v(40.0, 0.0));
+    let w = line(&mut s, v(50.0, 10.0), v(50.0, 40.0));
+    let there = s.add_point(v(50.0, 0.0));
+    assert_eq!(meet_lines(&mut s, h, w), Ok(there));
 }

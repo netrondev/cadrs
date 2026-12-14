@@ -126,7 +126,7 @@ dimensions hold while you drag.
 
 | Tool | What it does |
 | --- | --- |
-| **Sketch fillet** (<kbd>Shift</kbd>+<kbd>F</kbd>) | Click a corner where two lines meet (or the two lines) and type the radius, or drag from the corner to size it. Further corners in the same use get fillets equal to the first. Two lines that don't touch can be picked too: a line that stops short of where they would meet is extended there, and a line that runs past it is cut there, losing its shorter piece, in the same undo step. Parallel lines are refused. |
+| **Sketch fillet** (<kbd>Shift</kbd>+<kbd>F</kbd>) | Click a corner where two lines meet (or the two lines) and type the radius, or drag from the corner to size it. Further corners in the same use get fillets equal to the first. Two lines that don't touch can be picked too: a line that stops short of where they would meet is extended there, and a line that runs past it is cut there, losing its shorter piece (whichever side you clicked), in the same undo step. Parallel lines are refused, and so is a line that would have to grow from an end joined to another curve or held by a constraint or dimension. |
 | **Sketch chamfer** | The same picks, two lines that don't touch included; two equal distances by default. |
 | **Trim** (<kbd>M</kbd>) | Click a curve to remove the piece between its nearest crossings, or the whole curve if nothing crosses it. Drag a trail across curves to trim every piece it crosses. |
 | **Extend** (<kbd>X</kbd>) | Click a line or arc near the end to grow, then click where it should end; it stops at the first curve in the way. |
@@ -245,8 +245,9 @@ pointer; click to place it. What it measures depends on the picks:
 
 A **Sketch fillet** or **Sketch chamfer** keeps the corner it took away as a small hollow point,
 the virtual sharp, where the two lines would still meet: pick it as a point to dimension to the
-corner. Two lines filleted or chamfered by picking both, without touching, get one too, where
-they now meet.
+corner. For two lines that never met, place a **Point** and make it **Coincident** with each
+line. Two lines filleted or chamfered by picking both, without touching, get one too, where they
+now meet.
 
 Once placed, the value box opens: type the value and press <kbd>Enter</kbd>, and the geometry
 moves to match. <kbd>Esc</kbd> keeps the measured value. Double-click a dimension's value to edit

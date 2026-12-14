@@ -2070,4 +2070,90 @@ mod tests {
         assert_eq!(s.line_length(lines[0]), Some(45.0));
         assert_eq!(t.line_length(lines[0]), Some(47.0));
     }
+
+    #[test]
+    fn corners_by_sides_link_to_the_first_of_the_use() {
+        // Two gap Ls: the second fillet is equal to the first, with no radius of its own.
+        let mut s = Sketch::new();
+        let a = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(40.0, 0.0)),
+            (v(50.0, 10.0), v(50.0, 40.0)),
+        );
+        let b = two_lines(
+            &mut s,
+            (v(0.0, 100.0), v(40.0, 100.0)),
+            (v(50.0, 110.0), v(50.0, 140.0)),
+        );
+        let corner = crate::modify::meet_lines(&mut s, a[0], a[1]).unwrap();
+        let arc = fillet(&mut s, corner, 5.0, None).unwrap();
+        SketchOp::FilletLines {
+            lines: b,
+            radius: 5.0,
+            equal_to: Some(arc),
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert_eq!(s.dimensions.len(), 1);
+        assert!(s.constraints.values().any(|c| matches!(
+            c,
+            ConstraintOf::Equal(CurveRef::Curve(k), _) if *k == arc
+        )));
+        let rid = s.dimensions.keys().next().unwrap();
+        SketchOp::SetDimensionValue {
+            id: rid,
+            value: 8.0,
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert_eq!(
+            s.curves
+                .keys()
+                .filter_map(|k| s.arc_geom(k))
+                .filter(|g| (g.radius - 8.0).abs() < 1e-6)
+                .count(),
+            2
+        );
+
+        // A chamfer 4 along the horizontal, 8 along the vertical, then a second one by its
+        // lines given vertical first: its distances still pair by direction (4 horizontal).
+        let mut s = Sketch::new();
+        let a = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(40.0, 0.0)),
+            (v(50.0, 10.0), v(50.0, 40.0)),
+        );
+        let b = two_lines(
+            &mut s,
+            (v(0.0, 100.0), v(40.0, 100.0)),
+            (v(50.0, 110.0), v(50.0, 140.0)),
+        );
+        let corner = crate::modify::meet_lines(&mut s, a[0], a[1]).unwrap();
+        let first = corner_lines(&s, corner).unwrap()[0].0;
+        let (d1, d2) = if first == a[0] {
+            (4.0, 8.0)
+        } else {
+            (8.0, 4.0)
+        };
+        let parts = chamfer(&mut s, corner, d1, d2, None).unwrap();
+        SketchOp::ChamferLines {
+            lines: [b[1], b[0]],
+            d1: s.line_length(parts.ext[0]).unwrap(),
+            d2: s.line_length(parts.ext[1]).unwrap(),
+            equal_to: Some(parts.ext),
+        }
+        .apply(&mut s)
+        .unwrap();
+        let sharp = s.point_at(v(50.0, 100.0), 1e-9).unwrap();
+        let back = |k: CurveId| {
+            let (p, q) = s.curve_ends(k).unwrap();
+            s.pos(p)
+                .distance(s.pos(sharp))
+                .min(s.pos(q).distance(s.pos(sharp)))
+        };
+        assert!((back(b[0]) - 4.0).abs() < 1e-9);
+        assert!((back(b[1]) - 8.0).abs() < 1e-9);
+        // Linked: no dimensions of its own.
+        assert_eq!(s.dimensions.len(), 2);
+    }
 }

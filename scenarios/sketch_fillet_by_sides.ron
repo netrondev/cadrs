@@ -51,6 +51,7 @@ Scenario(
         Click(ui("sketch-variant-chamfer")),
         ClickWorld(25, 10),
         ClickWorld(40, -10),
+        ExpectValue("sketch-curves", 8),
         Screenshot("05-cut-back-and-chamfered-distance-box"),
         Key("Enter"),
         Key("Enter"),

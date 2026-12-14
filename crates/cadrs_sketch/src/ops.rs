@@ -246,18 +246,22 @@ pub enum SketchOp {
         equal_to: Option<[CurveId; 2]>,
     },
     /// A sketch fillet given by its two sides (#801): two lines that need not share an end are
-    /// first brought to where they meet ([`crate::modify::meet_lines`]), then filleted there as
-    /// [`SketchOp::Fillet`] does, in one step.
+    /// first brought to where they meet (see [`crate::modify::meet_lines`]), then filleted
+    /// there as [`SketchOp::Fillet`] does, in one step.
     FilletLines {
+        /// The two lines (in either order).
         lines: [CurveId; 2],
         radius: f64,
+        /// The arc of a fillet made earlier in the same use: equal to it, with no radius
+        /// dimension of its own.
         equal_to: Option<CurveId>,
     },
-    /// A sketch chamfer given by its two sides (#801), as [`SketchOp::FilletLines`]: `d1` along
-    /// the first line from where they meet, `d2` along the second. Linked to an earlier chamfer
-    /// (`equal_to`), each distance goes along the edge running the same way as that chamfer's,
-    /// as for [`SketchOp::Chamfer`].
+    /// A sketch chamfer given by its two sides (#801), brought to where they meet as for
+    /// [`SketchOp::FilletLines`], then chamfered as [`SketchOp::Chamfer`] does.
     ChamferLines {
+        /// The two lines: `d1` runs along the first from where they meet, `d2` along the
+        /// second. Linked to an earlier chamfer (`equal_to`), each distance goes along the edge
+        /// running the same way as that chamfer's instead, as for [`SketchOp::Chamfer`].
         lines: [CurveId; 2],
         d1: f64,
         d2: f64,
