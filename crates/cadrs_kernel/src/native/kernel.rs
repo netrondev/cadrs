@@ -3430,7 +3430,7 @@ impl Kernel for NativeKernel {
         // that body as in `classify_many`.
         let (from, back, tol) = match e.affine_of.get() {
             Some((from, back, stretch)) => (&**from, Some(back), tol * stretch),
-            None => (&*e, None, tol),
+            None => (e, None, tol),
         };
         let c = classify::Classifier::new(&from.body, from.polys());
         Ok(points
