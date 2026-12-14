@@ -6,7 +6,7 @@
 // 01 The empty-space menu: Free instances, beside Check interference.
 // 02 The panel: the summary ("… free instances, 2 unseated fasteners"), the two screws with the
 //    red warning, 6 DOF and no mates, and the instances the cylinder's mates leave free.
-// 03 An unseated screw's row clicked: the screw selected and zoomed to.
+// 03 An unseated screw's row (Hex cap screw <5>) clicked: the screw selected and zoomed to.
 Scenario(
     start: Some("document"),
     steps: [
@@ -52,10 +52,13 @@ Scenario(
         Click(ui("asm-free-instances-all")),
         WaitFor("free-instances-dialog"),
         ExpectText("free-instances-status", "2 unseated fasteners"),
+        ExpectText("free-instance-row-6-dof", "6 DOF"),
+        ExpectText("free-instance-row-6-mates", "no mates"),
+        WaitFor("free-instance-row-6-unseated"),
         Hover(world(-120, -120)),
         Wait(3),
         Screenshot("02-free-instances-report"),
-        Click(ui("free-instance-row-1")),
+        Click(ui("free-instance-row-6")),
         Hover(world(-120, -120)),
         Wait(5),
         Screenshot("03-row-selects-and-zooms"),

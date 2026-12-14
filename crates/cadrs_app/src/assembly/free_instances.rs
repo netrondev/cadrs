@@ -55,6 +55,10 @@ pub struct FreeCheck {
     /// The assembly the report is for (counted again when it changes).
     model: Option<Assembly>,
     pub report: Option<FreeReport>,
+    /// When the document and the parts last changed, as of the last look: nothing is copied
+    /// or compared until one of them changes again (issue 400: a copy of the assembly on every
+    /// frame).
+    seen: Option<(u32, u32)>,
 }
 
 /// Opens the panel on `among` (every top-level instance when empty) of the assembly `element`.
@@ -64,15 +68,34 @@ pub fn open(world: &mut World, element: ElementId, among: Vec<InstanceId>) {
         among,
         model: None,
         report: None,
+        seen: None,
     });
 }
 
-/// Counts the degrees of freedom (the solver's, on the parts as built) when the assembly
-/// changed, and makes the report.
+/// Makes the report when the assembly changed: with the Instances list's counts of the
+/// degrees of freedom ([`super::mates_list::InstanceDofs`], the solver's) once they are for the
+/// assembly as it is; in an assembly too big for those to cover every instance, counted here.
 fn count_free(world: &mut World) {
     let Some(element) = world.get_resource::<FreeCheck>().map(|c| c.element) else {
         return;
     };
+    let seen = world
+        .get_resource_ref::<ActiveDocument>()
+        .map(|d| d.last_changed().get())
+        .zip(
+            world
+                .get_resource_ref::<PartCache>()
+                .map(|c| c.last_changed().get()),
+        )
+        .zip(
+            world
+                .get_resource_ref::<super::mates_list::InstanceDofs>()
+                .map(|d| d.last_changed().get()),
+        )
+        .map(|((d, p), n)| (d.max(n), p));
+    if seen.is_some() && world.resource::<FreeCheck>().seen == seen {
+        return;
+    }
     let Some(model) = world
         .get_resource::<ActiveDocument>()
         .filter(|d| d.active == Some(element))
@@ -81,6 +104,7 @@ fn count_free(world: &mut World) {
         return;
     };
     if world.resource::<FreeCheck>().model.as_ref() == Some(&model) {
+        world.resource_mut::<FreeCheck>().seen = seen;
         return;
     }
     // (Not built yet: looked at again next frame.)
@@ -91,6 +115,15 @@ fn count_free(world: &mut World) {
     let untied = model.mates.is_empty() && !model.instances.iter().any(|i| i.flexible);
     let dofs = if untied {
         HashMap::new()
+    } else if super::mates_list::counts_every_instance(&model) {
+        // The list's counts, once they are for this assembly (they follow within a frame).
+        let Some(d) = world
+            .resource::<super::mates_list::InstanceDofs>()
+            .complete_for(element, &model)
+        else {
+            return;
+        };
+        d.clone()
     } else {
         let Some((flat, solids)) = super::mate_dialog::model_and_solids(world) else {
             return;
@@ -108,6 +141,7 @@ fn count_free(world: &mut World) {
     let mut c = world.resource_mut::<FreeCheck>();
     c.report = Some(report);
     c.model = Some(model);
+    c.seen = seen;
 }
 
 #[derive(Component)]
