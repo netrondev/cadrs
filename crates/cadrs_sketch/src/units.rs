@@ -57,8 +57,8 @@ pub enum ParseError {
     Arguments(String),
     /// A function outside its domain (`sqrt` of a negative).
     Domain(String),
-    /// Feet and inches joined by a dash (`5'-3"`), which would read as 5 ft minus 3 in: feet
-    /// and inches are not one length yet (#848), so they are written as a sum.
+    /// Feet and inches written as one length (`5' 3"`, `5'-3"`, which would read as 5 ft minus
+    /// 3 in): not read yet (#848), so they are written as a sum. To go once they are.
     FeetAndInches,
 }
 
@@ -207,7 +207,7 @@ fn tokenize(text: &str) -> Result<Vec<Tok>, ParseError> {
             while j < chars.len() && chars[j].is_whitespace() {
                 j += 1;
             }
-            if matches!(c, '\'' | '′') && feet_dash_inches(&chars, i) {
+            if matches!(c, '\'' | '′') && feet_then_inches(&chars, i) {
                 return Err(ParseError::FeetAndInches);
             }
             let lower = word.to_ascii_lowercase();
@@ -249,14 +249,20 @@ fn tokenize(text: &str) -> Result<Vec<Tok>, ParseError> {
     Ok(out)
 }
 
-/// Whether the text after a foot mark (from `chars[i]`) is a dash and a number with the dash
-/// against either of them: `5'-3"`, `5' -3"` or `5'- 3"`, how US drawings write 5 ft 3 in.
-/// Until feet and inches read as one length (#848) these are refused rather than read as 5 ft
-/// minus 3 in; `5' - 3"`, spaced on both sides, is a subtraction.
-fn feet_dash_inches(chars: &[char], i: usize) -> bool {
+/// Whether the text after a foot mark (from `chars[i]`) goes on with the inches of the same
+/// length: a number (`5' 3"`, `5'3"`), or a dash and a number with the dash against either of
+/// them (`5'-3"`, `5' -3"`, `5'- 3"`, how US drawings write 5 ft 3 in). Until feet and inches
+/// read as one length (#848) these are refused with [`ParseError::FeetAndInches`]: a number
+/// can't follow a value anyway, and a dash would read as 5 ft minus 3 in. `5' - 3"`, spaced on
+/// both sides, is a subtraction.
+fn feet_then_inches(chars: &[char], i: usize) -> bool {
+    let number = |c: Option<&char>| c.is_some_and(|d| d.is_ascii_digit() || *d == '.');
     let mut j = i;
     while chars.get(j).is_some_and(|c| c.is_whitespace()) {
         j += 1;
+    }
+    if number(chars.get(j)) {
+        return true;
     }
     if !matches!(chars.get(j), Some('-' | '−')) {
         return false;
@@ -267,10 +273,7 @@ fn feet_dash_inches(chars: &[char], i: usize) -> bool {
         k += 1;
     }
     let spaced_after = k > j + 1;
-    chars
-        .get(k)
-        .is_some_and(|d| d.is_ascii_digit() || *d == '.')
-        && !(spaced_before && spaced_after)
+    number(chars.get(k)) && !(spaced_before && spaced_after)
 }
 
 /// A unit's factor to mm (a length) or degrees (an angle), and which it is. Names are read in
@@ -1082,7 +1085,15 @@ impl Parser<'_> {
             "sign" => {
                 let a = one(&args)?;
                 // (a NaN stays NaN, for the check of a finite result to refuse)
-                Ok(Val::plain(if a.v == 0.0 { 0.0 } else { a.v.signum() }))
+                // An overflow (or a NaN) is not a sign: NaN, for the check of a finite result to
+                // refuse.
+                Ok(Val::plain(if !a.v.is_finite() {
+                    f64::NAN
+                } else if a.v == 0.0 {
+                    0.0
+                } else {
+                    a.v.signum()
+                }))
             }
             // √(a² + b²) of two values of the same kind, without the overflow of squaring.
             "hypot" => {
@@ -1117,7 +1128,7 @@ impl Parser<'_> {
                 let q = a.v / b.v;
                 let r = a.v.rem_euclid(b.v);
                 // (`rem_euclid` can round up to |b| itself for a dividend just below a multiple.)
-                let r = if (q.round() != 0.0 && near_whole(q)) || r >= b.v.abs() {
+                let r = if near_whole(q) || r >= b.v.abs() {
                     0.0
                 } else {
                     r
@@ -1126,8 +1137,9 @@ impl Parser<'_> {
             }
             // A plain number, or a value to a multiple of the same kind: `round(1.26 in, 0.1 in)`
             // (rounding a length's millimetres would depend on the unit it was typed in). `trunc`
-            // rounds toward zero. A value within rounding of a multiple is that multiple, so
-            // `floor(3 in, 1 in)` is 3 in although 76.2 / 25.4 is 2.9999999999999996.
+            // rounds toward zero. A value within rounding of a whole multiple ([`near_whole`]) is
+            // that multiple, with a step or without: `floor(3 in, 1 in)` is 3 in although 3 in
+            // (76.19999999999999 mm) over 1 in is 2.9999999999999996, and `floor(0.3 / 0.1)` is 3.
             "floor" | "ceil" | "round" | "trunc" => {
                 let (a, step) = match args[..] {
                     [a] if a.is_plain() => (a, Val::plain(1.0)),
@@ -1180,14 +1192,19 @@ impl Parser<'_> {
                 if !inside && self.dry == 0 {
                     return Err(ParseError::Domain(name.to_string()));
                 }
-                Ok(Val::plain(match name {
+                let r = match name {
                     "sinh" => a.v.sinh(),
                     "cosh" => a.v.cosh(),
                     "tanh" => a.v.tanh(),
                     "asinh" => a.v.asinh(),
                     "acosh" => a.v.acosh(),
                     _ => a.v.atanh(),
-                }))
+                };
+                // (`sinh(1000)` overflows: out of range, not a division by zero)
+                if a.v.is_finite() && !r.is_finite() && self.dry == 0 {
+                    return Err(ParseError::Domain(name.to_string()));
+                }
+                Ok(Val::plain(r))
             }
             _ => {
                 // min, max
@@ -1306,13 +1323,16 @@ fn quarter_turn(name: &str, deg: f64) -> Quarter {
 }
 
 /// Whether `q` is a whole number up to the rounding of the division that made it: within 8
-/// units in the last place of `q`. 76.2 mm / 25.4 mm (3 in over 1 in) is 2.9999999999999996,
-/// which counts as 3. The tolerance is relative, so a large quotient with a real fraction
-/// (`mod(2 km, 3 um)`, 666666666.67) keeps it; above about 2^50 (1e15), where a float has no
-/// room left for a fraction, every quotient counts as whole.
+/// units in the last place of `q`. 3 in (76.19999999999999 mm) over 1 in is
+/// 2.9999999999999996, which counts as 3. The tolerance is relative, so a large quotient with a
+/// real fraction (`mod(2 km, 3 um)`, 666666666.67) keeps it. From 2^48 (2.8e14) on, 8 units in
+/// the last place reach 0.5 and would make every number whole, so there nothing is snapped.
 fn near_whole(q: f64) -> bool {
-    (q - q.round()).abs() <= 8.0 * f64::EPSILON * q.abs()
+    q.abs() < SNAP_LIMIT && (q - q.round()).abs() <= 8.0 * f64::EPSILON * q.abs()
 }
+
+/// 2^48: where [`near_whole`]'s tolerance reaches half a unit.
+const SNAP_LIMIT: f64 = 281_474_976_710_656.0;
 
 /// Evaluates a value typed for a quantity: millimetres for a length, degrees for an angle.
 pub fn eval(text: &str, q: Quantity) -> Result<f64, ParseError> {
@@ -1925,10 +1945,18 @@ mod tests {
         close(len("153/2'"), 76.5 * 304.8);
         // Feet and inches as one length are not read yet (#848): `5'-3"` would otherwise be
         // 5 ft minus 3 in, and `5' 3"` is two values side by side.
-        for t in ["5'-3\"", "5′−3\"", "5' -3\"", "5'- 3\"", "5'-.5\""] {
+        for t in [
+            "5'-3\"",
+            "5′−3\"",
+            "5' -3\"",
+            "5'- 3\"",
+            "5'-.5\"",
+            "5' 3\"",
+            "5'3\"",
+            "5' 3 1/2\"",
+        ] {
             assert_eq!(len(t), Err(ParseError::FeetAndInches), "{t}");
         }
-        assert_eq!(len("5' 3\""), Err(ParseError::Unexpected("3".into())));
         // A subtraction spelled out still is one.
         close(len("5' - 3\""), 5.0 * 304.8 - 3.0 * 25.4);
         // Unit names in any case.
@@ -1989,7 +2017,14 @@ mod tests {
         // A large quotient keeps its real remainder.
         close(e("mod(2 km, 3 um)"), 0.002);
         close(e("mod(1 km, 0.7 um)"), 0.0004);
-        close(n("mod(1e-12, 1)"), 1e-12);
+        assert_eq!(n("mod(1e-12, 1)"), Ok(1e-12));
+        // From 2^48 on nothing snaps: the remainder is the float's own.
+        let big = e("mod(1000 km, 3 nm)").unwrap();
+        assert!(big > 0.0 && big < 3e-6, "{big}");
+        assert_eq!(n("floor(281474976710656.5)"), Ok(281474976710656.0));
+        // Snapping applies without a step too.
+        close(n("floor(0.3 / 0.1)"), 3.0);
+        assert!(n("sign(exp(1000))").is_err());
         close(e("mod(-3 in, 1 in)"), 0.0);
         // `rem_euclid` rounds this one up to the divisor itself.
         close(n("mod(-1e-20, 1)"), 0.0);
@@ -2020,6 +2055,8 @@ mod tests {
         assert_eq!(n("COSH(0)"), Ok(1.0));
         // In a branch not taken, out of range is no error.
         close(n("0 ? acosh(0.5) : atanh(0.5)"), 0.5f64.atanh());
+        // An overflow is out of range.
+        assert_eq!(n("cosh(1000)"), Err(ParseError::Domain("cosh".into())));
     }
 
     #[test]

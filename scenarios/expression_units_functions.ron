@@ -3,7 +3,7 @@
 // 01 the new units and functions: #wire = 25 um (0.025 mm), #span = 12' (3657.6 mm),
 //    #pitch = 10 mil (0.254 mm), #diag = hypot(30 mm, 4 cm) (50 mm), #left = mod(-1 mm, 3 mm)
 //    (2 mm, never negative), #cut = trunc(-2.7) (-2), #dir = sign(-#span) (-1),
-//    #quarter = cos(90 deg) (0; exactness itself is pinned by unit tests, the display rounds),
+//    #quarter = sign(cos(90 deg)) (0: the cosine is exactly 0; the float's 6e-17 gave 1),
 //    #k = tanh(1) (0.761594).
 // 02 out of range: #bad = acosh(0.5) is red ("Value out of range for acosh"), as is
 //    #steep = tan(90 deg), which has no value (the float tangent gave 1.6e16).
@@ -46,7 +46,7 @@ Scenario(
         Key("Enter"),
         Type("quarter"),
         Key("Enter"),
-        Type("cos(90 deg)"),
+        Type("sign(cos(90 deg))"),
         Key("Enter"),
         Type("k"),
         Key("Enter"),
