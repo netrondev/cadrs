@@ -10,7 +10,10 @@
 //!   Tab commits a cell, Esc puts it back; each commit is one undo step, and every Part Studio
 //!   and Assembly naming the variable follows (Assemblies re-solved off the UI thread, their
 //!   placements joining the same step; a second edit of the definitions while that solve runs
-//!   waits for it, so each edit undoes with its own placements).
+//!   waits for it, so each edit undoes with its own placements). A new Name renames every use
+//!   with the row (issue #849, `cadrs_core::variable_rename`): the rows, the studios inserting
+//!   it, and the tabs' expressions and configuration cells, in the same step; a name already
+//!   taken, or already named where the variable is used, is refused with a toast.
 //! - **Adding a variable**: type a name in the last row (`variable-studio-new-name`, "Add
 //!   variable"; a name takes letters, digits and `_`); the new row is a Length of 0 in the
 //!   workspace unit and the caret moves to its Value. The Type cell (`-type`) is a menu:
@@ -48,6 +51,7 @@ use cadrs_core::ElementId;
 use cadrs_core::assembly::mate::MateFeature;
 use cadrs_core::assembly::{Assembly, InstanceId, Pose};
 use cadrs_core::rebuild::Build;
+use cadrs_core::variable_rename::{RenameVariable, VariableTarget};
 use cadrs_core::variable_studio::{self as vs, InsertedTable, SetVariableStudio, VariableStudio};
 use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::prelude::*;
@@ -1438,6 +1442,25 @@ fn edit(
     set_studio(world, id, s, label)
 }
 
+/// Renames a row's variable and every use of it, one undo step ([`RenameVariable`], issue
+/// #849): the rows that name it, the studios inserting it, the Part Studios' and Assemblies'
+/// expressions and configuration cells. A name in use is refused with a toast saying where.
+fn rename_row(world: &mut World, row: Uuid, from: &str, to: &str) {
+    let Some((element, _)) = active_studio(world) else {
+        return;
+    };
+    // The last edit's placements first, so they join that edit's step and not this one.
+    finish_studio_solve_now(world);
+    let rename = RenameVariable {
+        target: VariableTarget::StudioRow { element, row },
+        from: from.into(),
+        to: to.into(),
+    };
+    if let Err(e) = world.resource_mut::<ActiveDocument>().execute(&rename) {
+        linked::error_toast(world, e.to_string());
+    }
+}
+
 fn on_cell_commit(ev: On<GridCellCommit>, q: Query<&CellKey>, mut commands: Commands) {
     let Ok(key) = q.get(ev.entity).copied() else {
         return;
@@ -1477,14 +1500,9 @@ fn commit(world: &mut World, key: CellKey, text: String, enter: bool) {
             match key.col {
                 Col::Name => {
                     let name = text.trim_start_matches('#').trim().to_string();
-                    edit(world, &format!("Rename #{old} to #{name}"), |s, _| {
-                        let Some(r) = s.row_mut(id) else { return false };
-                        if r.var.name == name {
-                            return false;
-                        }
-                        r.var.name = name;
-                        true
-                    });
+                    if name != old {
+                        rename_row(world, id, &old, &name);
+                    }
                 }
                 Col::Value => {
                     edit(world, &format!("Edit #{old}"), |s, units| {

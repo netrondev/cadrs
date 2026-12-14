@@ -851,7 +851,8 @@ impl Cadrs {
         description = "Change a variable by name (one undo step): its expr (an expression, or a \
         number in its type's unit), type or description. In a Part Studio it is a Variable feature \
         (add_feature's \"Variable\" makes one); in a Variable Studio, a row of its table, added at \
-        the end if there is none of that name. Everything that uses it follows. Returns the tab's \
+        the end if there is none of that name. Everything that uses it follows. `new_name` renames \
+        it and rewrites every expression that uses it, in the same undo step. Returns the tab's \
         variables as get_variables does."
     )]
     async fn set_variable(

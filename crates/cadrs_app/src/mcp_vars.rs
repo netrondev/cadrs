@@ -1,6 +1,6 @@
 //! The MCP server's variable tools (#476): read a tab's variables (a Part Studio's Variable
 //! features and the Variable Studios' variables it can use, or a Variable Studio's table), set
-//! or delete one by name, and add a Variable Studio tab. Each change is one undo step of the
+//! (or rename, every use following, #849) or delete one by name, and add a Variable Studio tab. Each change is one undo step of the
 //! open document; Variable features are made with add_feature's "Variable".
 //!
 //! Also `set_threads_cosmetic` (#493): every Thread feature of a Part Studio cosmetic or
@@ -11,6 +11,7 @@ use cadrs_core::commands::{
     AddElement, DeleteFeature, NewElementKind, SetFeature, SetThreadsCosmetic,
 };
 use cadrs_core::document::{Element, ElementKind};
+use cadrs_core::variable_rename::{RenameVariable, VariableTarget};
 use cadrs_core::variable_studio::{self as vs, SetVariableStudio, StudioVariable};
 use cadrs_core::variables::{VariableFeature, VariableType};
 use cadrs_core::{ElementId, FeatureKind};
@@ -18,6 +19,7 @@ use cadrs_mcp::tools;
 use cadrs_sketch::units::Units;
 use serde_json::{Value, json};
 
+use crate::ActiveDocument;
 use crate::mcp::{doc, doc_mut};
 
 fn units(world: &World) -> Units {
@@ -171,12 +173,83 @@ fn changed(
 }
 
 /// set_variable: changes a variable by name. In a Part Studio, its Variable feature (made with
-/// add_feature); in a Variable Studio, its row, or a new row at the end if there is none.
+/// add_feature); in a Variable Studio, its row, or a new row at the end if there is none. With
+/// `new_name`, renamed first, every use following ([`RenameVariable`]); the rename and the
+/// other changes are one undo step, and a change refused takes the rename back.
 pub fn set_variable(world: &mut World, p: &tools::SetVariable) -> Result<Value, String> {
     let units = units(world);
     let name = bare(&p.name).to_string();
     let e = tab(world, p.tab.as_deref())?.clone();
+    let new_name = p
+        .new_name
+        .as_deref()
+        .map(bare)
+        .filter(|n| *n != name)
+        .map(str::to_string);
     let mut d = doc_mut(world)?;
+    let mark = d.history.undo_len();
+    if let Some(to) = &new_name {
+        rename(&mut d, &e, &name, to)?;
+    }
+    let current = new_name.clone().unwrap_or(name);
+    let edits = p.expr.is_some() || p.var_type.is_some() || p.description.is_some();
+    if edits || new_name.is_none() {
+        if let Err(err) = change(&mut d, e.id, &current, p, &units) {
+            if new_name.is_some() {
+                d.undo();
+                d.discard_since(mark);
+            }
+            return Err(err);
+        }
+        if new_name.is_some() {
+            d.squash_since(mark, format!("Set #{current}"));
+        }
+    }
+    let e = tab(world, Some(&e.name))?;
+    describe(world, e)
+}
+
+/// set_variable's `new_name`: the variable `#from` of the tab `e` renamed to `#to`.
+fn rename(d: &mut ActiveDocument, e: &Element, from: &str, to: &str) -> Result<(), String> {
+    let missing = || format!("{:?} has no variable #{from} to rename", e.name);
+    let target = match &e.kind {
+        ElementKind::PartStudio { .. } => VariableTarget::Feature {
+            element: e.id,
+            feature: e
+                .features()
+                .iter()
+                .find(|f| matches!(&f.kind, FeatureKind::Variable(v) if v.name == from))
+                .ok_or_else(missing)?
+                .id,
+        },
+        ElementKind::VariableStudio(s) => VariableTarget::StudioRow {
+            element: e.id,
+            row: s
+                .variables
+                .iter()
+                .find(|r| r.var.name == from)
+                .ok_or_else(missing)?
+                .id,
+        },
+        _ => return Err(format!("{:?} has no variables", e.name)),
+    };
+    d.execute(&RenameVariable {
+        target,
+        from: from.into(),
+        to: to.into(),
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// set_variable's changes but the name, to the variable `#name` of the tab `element`.
+fn change(
+    d: &mut ActiveDocument,
+    element: ElementId,
+    name: &str,
+    p: &tools::SetVariable,
+    units: &Units,
+) -> Result<(), String> {
+    let e = d.doc.element(element).ok_or("the tab is gone")?.clone();
     match &e.kind {
         ElementKind::PartStudio { .. } => {
             let f = e
@@ -192,7 +265,7 @@ pub fn set_variable(world: &mut World, p: &tools::SetVariable) -> Result<Value, 
             let FeatureKind::Variable(v) = &f.kind else {
                 unreachable!("found as a Variable")
             };
-            let v = changed(v, p, &units)?;
+            let v = changed(v, p, units)?;
             d.execute(&SetFeature {
                 element: e.id,
                 feature: f.id,
@@ -204,7 +277,7 @@ pub fn set_variable(world: &mut World, p: &tools::SetVariable) -> Result<Value, 
         ElementKind::VariableStudio(s) => {
             let mut s = (**s).clone();
             match s.variables.iter_mut().find(|r| r.var.name == name) {
-                Some(r) => r.var = changed(&r.var, p, &units)?,
+                Some(r) => r.var = changed(&r.var, p, units)?,
                 None => {
                     if p.expr.is_none() {
                         return Err(format!(
@@ -212,9 +285,9 @@ pub fn set_variable(world: &mut World, p: &tools::SetVariable) -> Result<Value, 
                             e.name
                         ));
                     }
-                    let blank = VariableFeature::typed(VariableType::Length, &name, "0 mm");
+                    let blank = VariableFeature::typed(VariableType::Length, name, "0 mm");
                     s.variables
-                        .push(StudioVariable::new(changed(&blank, p, &units)?));
+                        .push(StudioVariable::new(changed(&blank, p, units)?));
                 }
             }
             let cmd = SetVariableStudio::new(&d.doc, e.id, s, format!("Set #{name}"));
@@ -222,8 +295,7 @@ pub fn set_variable(world: &mut World, p: &tools::SetVariable) -> Result<Value, 
         }
         _ => return Err(format!("{:?} has no variables", e.name)),
     }
-    let e = tab(world, Some(&e.name))?;
-    describe(world, e)
+    Ok(())
 }
 
 /// delete_variable: removes a Part Studio's Variable feature, or a Variable Studio's row.
@@ -401,6 +473,57 @@ mod tests {
         let v = delete_variable(&mut world, &p(json!({ "name": "h" }))).unwrap();
         assert_eq!(v["variables"], json!([]));
         assert!(delete_variable(&mut world, &p(json!({ "name": "h" }))).is_err());
+    }
+
+    /// `new_name` renames the variable and its uses, with the other changes, in one undo
+    /// step; a taken name, or a change refused, leaves everything as it was.
+    #[test]
+    fn renaming_a_variable_renames_its_uses() {
+        let mut world = world();
+        for (name, expr) in [("h", "5 mm"), ("w", "2 mm")] {
+            crate::mcp::add_feature(
+                &mut world,
+                &p(json!({ "type": "Variable", "params": { "name": name, "expr": expr } })),
+            )
+            .unwrap();
+        }
+        block(&mut world, "#h * 2");
+        let depth = |world: &World| {
+            let d = &world.resource::<ActiveDocument>().doc;
+            let f = d.elements[0]
+                .features()
+                .iter()
+                .find(|f| f.name == "Extrude 1");
+            f.unwrap().extrude().unwrap().depth_expr.clone()
+        };
+        let steps = |world: &World| world.resource::<ActiveDocument>().history.undo_len();
+        let before = steps(&world);
+
+        let v = set_variable(
+            &mut world,
+            &p(json!({ "name": "h", "new_name": "#height", "expr": 6 })),
+        )
+        .unwrap();
+        assert_eq!(v["variables"][0]["name"], "height");
+        assert_eq!(v["variables"][0]["feature"], "#height");
+        assert_eq!(v["variables"][0]["expr"], "6 mm");
+        assert_eq!(depth(&world), "#height * 2");
+        assert!((volume(&world) - 1200.0).abs() < 1e-6, "{}", volume(&world));
+        assert_eq!(steps(&world), before + 1);
+
+        // Taken, or with a value that doesn't evaluate: nothing changes.
+        let e = set_variable(&mut world, &p(json!({ "name": "height", "new_name": "w" })));
+        assert!(e.unwrap_err().contains("#w is already a variable"));
+        let e = set_variable(
+            &mut world,
+            &p(json!({ "name": "height", "new_name": "tall", "expr": "" })),
+        );
+        assert!(e.is_err());
+        assert_eq!(depth(&world), "#height * 2");
+        assert_eq!(steps(&world), before + 1);
+
+        world.resource_mut::<ActiveDocument>().undo();
+        assert_eq!(depth(&world), "#h * 2");
     }
 
     /// A Variable Studio: added, a row set (added) and changed, used by a Part Studio, deleted.

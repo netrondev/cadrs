@@ -6,6 +6,9 @@
 //!   may name the variables above it) and Description, and the value it evaluates to. The
 //!   feature is listed as "#name". Names: `variable-dialog`, `variable-type`,
 //!   `variable-name`, `variable-value`, `variable-description`, `variable-evaluated`.
+//!   A new Name renames the uses below the Variable too ([`RenameVariable`], issue #849; ✕
+//!   takes them back with the name); a name the Part Studio already has is refused, shown red
+//!   with why.
 //! - [`ActiveVariables`]: the active Part Studio's variables and their values, for the value
 //!   fields of every dialog (sketch dimensions, depths, counts, hole sizes, offsets…). A field
 //!   typed as an expression naming a variable keeps the expression (the feature's `*_expr`, a
@@ -25,6 +28,7 @@ use bevy::text::{EditableText, FontWeight};
 use cadrs_core::assembly::commands::{AddMateFeature, SetMateFeature};
 use cadrs_core::assembly::mate::{MateFeature, MateId, MateKind};
 use cadrs_core::commands::{AddFeature, MoveFeature, ReplaceFeature, SetFeature};
+use cadrs_core::variable_rename::{RenameVariable, VariableTarget};
 use cadrs_core::variables::{self, VariableFeature, VariableType};
 use cadrs_core::{ElementId, ElementKind, Feature, FeatureId, FeatureKind};
 use cadrs_sketch::units::{Quantity, Units, VarValue};
@@ -489,8 +493,9 @@ pub struct VariableSession {
     pub before: Option<Feature>,
     /// The value field's text when it doesn't evaluate (shown red with why).
     pub value_error: Option<(String, String)>,
-    /// The name field's text when it isn't a name.
-    pub name_error: Option<String>,
+    /// The name field's text when it can't be the name, and why (not a name, or one already
+    /// taken: renaming a Variable feature renames its uses too, [`RenameVariable`]).
+    pub name_error: Option<(String, String)>,
     /// P3F.4 (A1.8): the Variable is in an assembly's Mate Features list (this mate feature),
     /// not a Part Studio's feature list.
     pub mate: Option<MateId>,
@@ -968,6 +973,24 @@ pub fn cancel(world: &mut World) {
         return;
     }
     if let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() {
+        // A rename took the uses with it: they come back first (into the step squashed below).
+        if !s.is_new
+            && let (Some(FeatureKind::Variable(was)), Some(FeatureKind::Variable(now))) = (
+                s.before.as_ref().map(|f| &f.kind),
+                cur.as_ref().map(|f| &f.kind),
+            )
+            && was.name != now.name
+            && let Err(e) = doc.execute(&RenameVariable {
+                target: VariableTarget::Feature {
+                    element: s.element,
+                    feature: s.feature,
+                },
+                from: now.name.clone(),
+                to: was.name.clone(),
+            })
+        {
+            warn!("cannot rename the variable back: {e}");
+        }
         let name = cur.as_ref().map(|f| f.name.clone()).unwrap_or_default();
         if s.is_new {
             doc.discard_element_since(s.mark, s.element);
@@ -1114,14 +1137,35 @@ fn on_field(ev: On<NumberFieldCommit>, q: Query<&Field>, mut commands: Commands)
             Field::Name => {
                 let name = text.trim_start_matches('#').to_string();
                 if !cadrs_sketch::units::is_variable_name(&name) {
-                    world.resource_mut::<VariableSession>().name_error = Some(text);
+                    world.resource_mut::<VariableSession>().name_error =
+                        Some((text, tr("model-variable-name-rule")));
                     return;
                 }
                 world.resource_mut::<VariableSession>().name_error = None;
-                if v.name != name {
-                    v.name = name;
-                    set(world, v, "Variable name");
+                if v.name == name {
+                    return;
                 }
+                // A Part Studio's Variable: its uses below it follow (issue #849).
+                if s.draft.is_none() && s.mate.is_none() {
+                    let rename = RenameVariable {
+                        target: VariableTarget::Feature {
+                            element: s.element,
+                            feature: s.feature,
+                        },
+                        from: v.name.clone(),
+                        to: name,
+                    };
+                    let done = world
+                        .get_resource_mut::<ActiveDocument>()
+                        .map(|mut d| d.execute(&rename));
+                    if let Some(Err(e)) = done {
+                        world.resource_mut::<VariableSession>().name_error =
+                            Some((text, e.to_string()));
+                    }
+                    return;
+                }
+                v.name = name;
+                set(world, v, "Variable name");
             }
             Field::Value => {
                 let vars = above(world, &s);
@@ -1333,7 +1377,7 @@ fn sync_variable_dialog(
     for (_, field, mut st) in &mut q_fields {
         let want = match field {
             Field::Name => match &s.name_error {
-                Some(t) => NumberFieldState {
+                Some((t, _)) => NumberFieldState {
                     text: t.clone(),
                     error: true,
                 },
@@ -1362,7 +1406,7 @@ fn sync_variable_dialog(
         }
     }
     let (line, red) = match (&s.name_error, &s.value_error, &error) {
-        (Some(_), ..) => (tr("model-variable-name-rule"), true),
+        (Some((_, why)), ..) => (why.clone(), true),
         (None, Some((_, why)), _) => (why.clone(), true),
         (None, None, Some(why)) => (why.clone(), true),
         _ => (format!("= {}", v.display(&units.0)), false),
