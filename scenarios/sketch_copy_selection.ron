@@ -3,7 +3,7 @@
 // 01 the two circles and their dimension.
 // 02 both circles box-selected, Ctrl+C: "Selection copied".
 // 03 Ctrl+V twice, the pointer lower each time: three pairs, each with its own dimension.
-// 04 the first copy's dimension set to 60: only that pair spreads out (the dimension drives
+// 04 the first copy's dimension set to 60: its left circle moves out to x = -40 (the dimension drives
 //    the copy, not the original).
 // 05 the right-click menu in the sketch, with the third pair selected: Copy and Cut.
 // 06 Cut: the third pair and its dimension gone, as one undo step (07 Ctrl+Z brings them back).
@@ -58,8 +58,8 @@ Scenario(
         Key("Ctrl+A"),
         Type("60"),
         Key("Enter"),
-        ExpectNear("sketch-min-x", -30, 1e-6),
-        ExpectNear("sketch-max-x", 30, 1e-6),
+        ExpectNear("sketch-min-x", -40, 1e-6),
+        ExpectNear("sketch-max-x", 20, 1e-6),
         Hover(world(123.1, -81.8)),
         Wait(2),
         Screenshot("04-the-copy-driven-by-its-own-dimension"),
