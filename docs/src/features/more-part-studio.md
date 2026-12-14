@@ -142,7 +142,8 @@ Gear makes involute gears, either cut into a face of an existing part or as a ne
   contact)** or **Pinion (conjugate)** of a pair, with a **Cutter radius (0: auto)**; or
   **Equiangular**.
 - A gear made whole has a **Face width**, a **Bore diameter** (spur and bevel; a spur gear's can
-  be moved along the gear's X by a **Bore offset**, for an eccentric gear), a **Rim
+  be moved by a **Bore offset**, for an eccentric gear: along X for a gear on the Z axis, along
+  Z on the Y axis, along Y on the X axis), a **Rim
   thickness** (ring), a **Pitch angle** (bevel), a **Length** (rack) and a **Body thickness**
   (bevel and rack). **X**, **Y**, **Z** and **Axis** place it. A bevel gear can be placed
   **Position at the apex** instead of by its back face, and turned with **Tilt**.

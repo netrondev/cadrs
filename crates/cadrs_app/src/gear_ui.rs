@@ -1496,10 +1496,14 @@ fn pair_made_text(x: &cadrs_core::gear::GearFeature) -> String {
 pub(crate) struct GearCircles;
 
 /// A spur or ring gear made whole: its pitch, base, tip and root diameters at its module, and
-/// for a spur gear whose teeth would be undercut, the least profile shift that keeps them
-/// free of it. None for any other gear.
+/// for a spur gear whose teeth would be undercut (more than negligibly), the least profile
+/// shift that keeps them free of it. None for any other gear, or one it would refuse.
 fn circles_text(x: &GearFeature) -> Option<String> {
-    if x.face.is_some() || !matches!(x.gear_type, GearType::Spur | GearType::Ring) {
+    // (Not for a gear it would refuse: its numbers would mislead.)
+    if x.face.is_some()
+        || !matches!(x.gear_type, GearType::Spur | GearType::Ring)
+        || x.problem().is_some()
+    {
         return None;
     }
     let c = x.circles(x.module);
@@ -1514,7 +1518,10 @@ fn circles_text(x: &GearFeature) -> Option<String> {
         &[("tip", &d(c.tip)), ("root", &d(c.root))],
     ));
     let least = cadrs_core::gear::min_profile_shift(x.teeth as f64, x.pressure_angle.to_radians());
-    if x.gear_type == GearType::Spur && x.profile_shift < least - 1e-9 {
+    if x.gear_type == GearType::Spur
+        && least >= cadrs_core::gear::UNDERCUT_NEGLIGIBLE
+        && x.profile_shift < least - 1e-9
+    {
         text.push('\n');
         text.push_str(&tr_with(
             "model-gear-undercut",
