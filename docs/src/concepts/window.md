@@ -205,7 +205,13 @@ selected faces, edges and vertices measure. A short readout shows in the same pl
 something measurable is selected, without the panel.
 
 - One selection gives its **Length**, its **Radius** and **Diameter** or its **Area**; a vertex
-  gives its X, Y and Z. Several edges or faces give their total.
+  gives its X, Y and Z. A whole circle's length reads **Circumference**, and an arc also gives
+  its **Arc angle**. Several edges or faces give their total.
+- Three or more holes with parallel axes, picked by an edge or their wall, give the **Pattern**
+  they make: a row, a ring, or an arc of holes (a ring with some places empty). A ring gives
+  its **Pitch circle Ø** and centre; evenly spaced holes their **Pitch** (and a ring's **Pitch
+  angle**); unevenly spaced ones each gap, the odd ones amber; and the **Span** of the whole.
+  While the panel is open the row or pitch circle is drawn through the holes' centres.
 - Two selections give the **Minimum**, **Maximum** or **Center to center** distance, with its
   parts along X, Y and Z, and the **Angle** between them.
 - The distance is drawn in the view between the two points it is measured from.

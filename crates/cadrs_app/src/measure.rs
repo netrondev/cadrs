@@ -905,9 +905,9 @@ fn draw_pattern(p: &HolePattern, g: &mut Gizmos<MeasureGizmos>) {
             }
         }
     }
-    // A small cross on each hole's centre, along the row or the ring (radial and tangent), an
-    // eighth of the closest two holes' gap.
-    let tick = (p.gaps.iter().copied().fold(f64::INFINITY, f64::min) * 0.125) as f32;
+    // A small cross on each hole's centre, along the row or the ring (radial and tangent), a
+    // twelfth of the closest two holes' gap.
+    let tick = (p.gaps.iter().copied().fold(f64::INFINITY, f64::min) / 12.0) as f32;
     for c in &p.centers {
         let c = v3(*c);
         let along = match p.shape {

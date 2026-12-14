@@ -560,8 +560,7 @@ pub fn measure(entities: &[Entity], mode: Mode) -> Measurement {
                         && radius > 0.0
                     {
                         let sweep = l / radius;
-                        let full = std::f64::consts::TAU;
-                        if sweep >= full * (1.0 - 1e-9) {
+                        if whole_turn(sweep) {
                             m.closed = true;
                         } else {
                             m.arc_angle = Some(sweep.to_degrees());
@@ -601,23 +600,74 @@ pub fn measure(entities: &[Entity], mode: Mode) -> Measurement {
     m
 }
 
-/// A hole's centre and axis: a circular edge's, or a cylinder face's.
-fn hole_axis(e: &Entity) -> Option<(Vec3, Vec3)> {
+/// Whether an angle (radians) goes all the way round.
+fn whole_turn(turn: f64) -> bool {
+    turn >= std::f64::consts::TAU * (1.0 - 1e-6)
+}
+
+/// A circular edge's or a cylinder face's centre, axis, and how far round the axis it goes
+/// (radians): an edge's exact length over its radius, a face's mesh's angular reach.
+fn hole_axis(e: &Entity) -> Option<(Vec3, Vec3, f64)> {
     match e.exact? {
-        // A whole circle: an arc (a fillet's, a slot's end) is no hole.
         Exact::Circle {
             center,
             normal,
             radius,
-        } if e
-            .length
-            .is_none_or(|l| l >= std::f64::consts::TAU * radius * (1.0 - 1e-6)) =>
-        {
-            Some((center, normalize(normal)))
+        } => {
+            let turn = e
+                .length
+                .map_or(std::f64::consts::TAU, |l| l / radius.max(1e-300));
+            Some((center, normalize(normal), turn))
         }
-        Exact::Cylinder { origin, dir, .. } => Some((origin, normalize(dir))),
+        Exact::Cylinder { origin, dir, .. } => Some((
+            origin,
+            normalize(dir),
+            turn_about(&e.triangles, origin, dir),
+        )),
         _ => None,
     }
+}
+
+/// How far round an axis (radians) triangles reach: the union of each one's angular span.
+fn turn_about(triangles: &[[Vec3; 3]], origin: Vec3, dir: Vec3) -> f64 {
+    let tau = std::f64::consts::TAU;
+    let d = normalize(dir);
+    let u = normalize(if d[0].abs() < 0.9 {
+        cross(d, [1.0, 0.0, 0.0])
+    } else {
+        cross(d, [0.0, 1.0, 0.0])
+    });
+    let v = cross(d, u);
+    let angle = |p: Vec3| {
+        let q = sub(p, origin);
+        dot(q, v).atan2(dot(q, u)).rem_euclid(tau)
+    };
+    // Each triangle's span: the shortest arc holding its corners, from after its widest gap.
+    let mut spans: Vec<(f64, f64)> = Vec::new();
+    for t in triangles {
+        let mut a = t.map(angle);
+        a.sort_by(f64::total_cmp);
+        let gaps = [a[1] - a[0], a[2] - a[1], a[0] + tau - a[2]];
+        let w = (0..3)
+            .max_by(|i, j| gaps[*i].total_cmp(&gaps[*j]))
+            .unwrap_or(0);
+        let (from, to) = (a[(w + 1) % 3], a[(w + 1) % 3] + tau - gaps[w]);
+        if to <= tau {
+            spans.push((from, to));
+        } else {
+            spans.push((from, tau));
+            spans.push((0.0, to - tau));
+        }
+    }
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut total, mut end) = (0.0, f64::NEG_INFINITY);
+    for (a, b) in spans {
+        if b > end {
+            total += b - a.max(end);
+            end = b;
+        }
+    }
+    total
 }
 
 /// The row or ring the holes' centres make, when every entity is a hole (a circular edge or a
@@ -636,19 +686,25 @@ fn hole_axis(e: &Entity) -> Option<(Vec3, Vec3)> {
 ///   gaps marked. Up to 4 such holes make no ring: any 3 points, and the corners of any
 ///   rectangle, lie on some circle, and calling that a pitch circle would be wrong. Nor do holes
 ///   nearly in a row, whose circle is many times the pattern's size.
-/// - A hole is a whole circular edge or a cylinder face (a boss's too); an arc edge is not.
+/// - Holes evenly spaced on a sector narrower than about 3° (a circle over 20 times their
+///   spread) make no pattern either.
+/// - A hole is a whole circular edge or a whole cylinder face (a boss's too; a wall split at
+///   its seam counts when both halves are picked); an arc edge or a part-cylinder face (a
+///   fillet's, a slot's end) is not.
 /// - Up to `4 × PATTERN_MAX` picks are read, so that each hole can be picked by both edges.
+/// - Centres and gaps must agree to 1 µm (plus a millionth of the pattern's size): slightly
+///   noisy imported geometry gives no pattern rather than a wrong one.
 pub fn hole_pattern(entities: &[&Entity]) -> Option<HolePattern> {
     // (A hole is often picked twice, by both edges or an edge and its wall: room for that.)
     if entities.len() < 3 || entities.len() > 4 * PATTERN_MAX {
         return None;
     }
-    let holes: Vec<(Vec3, Vec3)> = entities
+    let holes: Vec<(Vec3, Vec3, f64)> = entities
         .iter()
         .map(|e| hole_axis(e))
         .collect::<Option<_>>()?;
-    let (origin, mut n) = holes[0];
-    if holes.iter().any(|(_, d)| dot(*d, n).abs() < 1.0 - 1e-9) {
+    let (origin, mut n, _) = holes[0];
+    if holes.iter().any(|(_, d, _)| dot(*d, n).abs() < 1.0 - 1e-9) {
         return None;
     }
     // An edge's normal or a wall's axis may point either way: the same way whichever is picked.
@@ -667,20 +723,30 @@ pub fn hole_pattern(entities: &[&Entity]) -> Option<HolePattern> {
         [dot(d, u), dot(d, v)]
     };
     let to3 = |q: [f64; 2]| add(origin, add(scale(u, q[0]), scale(v, q[1])));
-    let all: Vec<[f64; 2]> = holes.iter().map(|(c, _)| to2(*c)).collect();
+    let all: Vec<[f64; 2]> = holes.iter().map(|(c, _, _)| to2(*c)).collect();
     let extent = all
         .iter()
         .flat_map(|a| all.iter().map(move |b| (a[0] - b[0]).hypot(a[1] - b[1])))
         .fold(0.0, f64::max);
     let tol = PATTERN_TOL + PATTERN_REL * extent;
-    // A hole's two edges, or an edge and its wall, are one hole.
+    // A hole's two edges, or an edge and its wall (or a wall's two halves, split at its seam),
+    // are one hole; it must go all the way round: an arc or a part-cylinder (a fillet's, a
+    // slot's end) is no hole.
     let mut pts: Vec<[f64; 2]> = Vec::new();
-    for p in all {
-        if !pts.iter().any(|q| (p[0] - q[0]).hypot(p[1] - q[1]) <= tol) {
-            pts.push(p);
+    let mut turns: Vec<f64> = Vec::new();
+    for (p, (_, _, turn)) in all.into_iter().zip(&holes) {
+        match pts
+            .iter()
+            .position(|q| (p[0] - q[0]).hypot(p[1] - q[1]) <= tol)
+        {
+            Some(i) => turns[i] += turn,
+            None => {
+                pts.push(p);
+                turns.push(*turn);
+            }
         }
     }
-    if pts.len() < 3 || pts.len() > PATTERN_MAX {
+    if pts.len() < 3 || pts.len() > PATTERN_MAX || !turns.iter().all(|t| whole_turn(*t)) {
         return None;
     }
     let dist = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
@@ -768,8 +834,11 @@ pub fn hole_pattern(entities: &[&Entity]) -> Option<HolePattern> {
         Some(m) => {
             let wide: Vec<usize> = (0..k).filter(|i| m[*i] > 1).collect();
             match wide.as_slice() {
+                [] => (0, k),
                 // One run of empty places: an arc of holes, from the one after it.
                 [w] => ((w + 1) % k, k - 1),
+                // Three holes and two runs: some circle through any 3 points.
+                _ if k <= 3 => return None,
                 _ => (0, k),
             }
         }
@@ -1888,6 +1957,58 @@ mod tests {
     }
 
     #[test]
+    fn part_cylinders_are_no_holes_but_a_split_wall_is() {
+        // A square plate's four corner fillets (quarter cylinders): no ring of 4.
+        let quarter = |cx: f64, cy: f64, from: f64| {
+            let mut e = cylinder([cx, cy, 0.0], 5.0, 0.0, 10.0, 36);
+            e.triangles.retain(|t| {
+                t.iter().all(|p| {
+                    let a = (p[1] - cy).atan2(p[0] - cx).to_degrees().rem_euclid(360.0);
+                    (a - from + 1e-6).rem_euclid(360.0) <= 90.0 + 2e-6
+                })
+            });
+            e
+        };
+        let fillets = [
+            quarter(50.0, 50.0, 0.0),
+            quarter(-50.0, 50.0, 90.0),
+            quarter(-50.0, -50.0, 180.0),
+            quarter(50.0, -50.0, 270.0),
+        ];
+        close(
+            turn_about(&fillets[0].triangles, [50.0, 50.0, 0.0], [0.0, 0.0, 1.0]),
+            std::f64::consts::FRAC_PI_2,
+            1e-9,
+        );
+        assert_eq!(measure(&fillets, Mode::Minimum).pattern, None);
+        // A wall split at its seam into two halves, both picked: one hole.
+        let half = |cx: f64, cy: f64, from: f64| {
+            let mut e = cylinder([cx, cy, 0.0], 4.0, 0.0, 10.0, 36);
+            e.triangles.retain(|t| {
+                t.iter().all(|p| {
+                    let a = (p[1] - cy).atan2(p[0] - cx).to_degrees().rem_euclid(360.0);
+                    (a - from + 1e-6).rem_euclid(360.0) <= 180.0 + 2e-6
+                })
+            });
+            e
+        };
+        let mut holes = ring(30.0, &[120.0, 240.0]);
+        holes.push(half(35.0, -3.0, 0.0));
+        holes.push(half(35.0, -3.0, 180.0));
+        let p = measure(&holes, Mode::Minimum).pattern.unwrap();
+        assert_eq!(p.centers.len(), 3);
+        assert!(p.closed);
+        // Only one half: not a whole hole.
+        holes.pop();
+        assert_eq!(measure(&holes, Mode::Minimum).pattern, None);
+        // Three holes on two runs of places (0°, 120°, 180° of six): no ring.
+        assert_eq!(
+            measure(&ring(30.0, &[0.0, 120.0, 180.0]), Mode::Minimum).pattern,
+            None
+        );
+    }
+
+    #[test]
     fn four_holes_on_a_rectangle_are_no_ring() {
         // A rectangle's corners lie on a circle, but that isn't a pitch circle.
         let at = |pts: &[[f64; 2]]| {
@@ -1979,17 +2100,34 @@ mod tests {
         ]
         .map(|[x, y]| circle([x, y, 0.0], 1.0, 36));
         assert_eq!(measure(&holes, Mode::Minimum).pattern, None);
-        // An axis not parallel to the others.
-        let mut holes = ring(30.0, &[0.0, 120.0, 240.0]);
-        holes[1] = Entity::curve(
-            &[[0.0; 3], [1.0, 0.0, 0.0]],
-            Some(crate::solid::EdgeCircle {
-                center: holes[1].middle().unwrap(),
-                normal: [1.0, 0.0, 0.0],
-                radius: 4.0,
-            }),
-        );
-        assert_eq!(measure(&holes, Mode::Minimum).pattern, None);
+        // An axis not parallel to the others: square to them, or 3° off.
+        for tilt in [90f64, 3.0] {
+            let (sn, cs) = tilt.to_radians().sin_cos();
+            let normal = [sn, 0.0, cs];
+            let center = [5.0 - 15.0, -3.0 + 30.0 * 0.75f64.sqrt(), 10.0];
+            let e1 = normalize(cross(normal, [0.0, 1.0, 0.0]));
+            let e2 = cross(normal, e1);
+            let pts: Vec<Vec3> = (0..=36)
+                .map(|k| {
+                    let t = std::f64::consts::TAU * k as f64 / 36.0;
+                    add(
+                        center,
+                        add(scale(e1, 4.0 * t.cos()), scale(e2, 4.0 * t.sin())),
+                    )
+                })
+                .collect();
+            let mut holes = ring(30.0, &[0.0, 120.0, 240.0]);
+            holes[1] = Entity::curve(
+                &pts,
+                Some(crate::solid::EdgeCircle {
+                    center,
+                    normal,
+                    radius: 4.0,
+                }),
+            );
+            assert!(hole_axis(&holes[1]).is_some_and(|h| whole_turn(h.2)));
+            assert_eq!(measure(&holes, Mode::Minimum).pattern, None);
+        }
         // An edge that isn't a hole.
         let mut holes = ring(30.0, &[0.0, 120.0, 240.0]);
         holes.push(line([0.0; 3], [1.0, 0.0, 0.0]));
