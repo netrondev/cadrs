@@ -1529,6 +1529,12 @@ fn scenario_course_ps10_material() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_material_default_look() {
+    run_scenario("material_default_look");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_ps12_planes() {
     run_scenario("course_ps12_planes");
 }

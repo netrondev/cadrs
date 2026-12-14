@@ -8,7 +8,13 @@
 //!   color** to the current one), the **mixer** (a saturation/value square and a hue strip), the
 //!   **Hex** code and **R G B** values, and an **Opacity** slider (PS9.3). The view shows the
 //!   colour live; ✓ applies it as one undoable step, ✕ (or Esc) leaves things as they were.
-//!   **Default** takes the appearance off (a part goes back to its palette colour).
+//!   **Default** takes the appearance off (a part goes back to its material's colour, else its
+//!   palette colour).
+//! - Under the dialog's title, for a part or a face, a line names the step that decides the
+//!   colour shown (#852, [`appearance::Source`]): "Set on this face", "From feature Extrude 2",
+//!   "From the part's appearance", "From the imported model", "From material Steel" or "Default
+//!   part color". It follows the dialog: after a colour is picked it names the target's own step,
+//!   after **Default** the step the target falls back to.
 //! - The Parts list's context menu has the 8 palette colours as swatches too (one click).
 
 use bevy::input::ButtonState;
@@ -136,8 +142,83 @@ pub struct AppearanceSession {
     pub color: Appearance,
     /// Default was pressed: ✓ takes the appearance off.
     pub reset: bool,
+    /// A colour was picked in the dialog (✓ sets it on the target).
+    pub touched: bool,
+    /// Where the colour shown comes from ([`origin`]); `None` for a feature, sketch or curve.
+    pub origin: Option<String>,
     title: String,
     caption: String,
+}
+
+/// The line naming where the colour shown comes from.
+#[derive(Component)]
+struct AppearanceOrigin;
+
+/// The text naming the step `source` (#852); `feature` and `material` name the feature and the
+/// material when it is theirs.
+pub fn origin_text(source: appearance::Source, feature: &str, material: &str) -> String {
+    use appearance::Source;
+    match source {
+        Source::Face => tr("model-appearance-from-face"),
+        Source::Feature(_) => tr_with("model-appearance-from-feature", &[("name", feature)]),
+        Source::Part => tr("model-appearance-from-part"),
+        Source::Imported => tr("model-appearance-from-imported"),
+        Source::Material => tr_with("model-appearance-from-material", &[("name", material)]),
+        Source::Default => tr("model-appearance-from-default"),
+    }
+}
+
+/// Where a part's or face's colour comes from with `looks` (its first part or face for several):
+/// [`origin_text`] of the deciding step. `None` for a feature, sketch or curve.
+fn origin(
+    world: &World,
+    element: ElementId,
+    target: &AppearanceTarget,
+    looks: &Looks,
+) -> Option<String> {
+    let cache = world.resource::<PartCache>();
+    let (part, source) = match target {
+        AppearanceTarget::Parts(parts) => {
+            let p = cache.part(*parts.first()?)?;
+            (p, appearance::part_appearance_source(p, &looks.props).1)
+        }
+        AppearanceTarget::Faces(part, faces) => {
+            let p = cache.part(*part)?;
+            let f = faces.first()?;
+            (
+                p,
+                appearance::face_appearance(p, f, &looks.props, &looks.features).1,
+            )
+        }
+        AppearanceTarget::Feature(_)
+        | AppearanceTarget::Sketch(_)
+        | AppearanceTarget::Curve(..) => {
+            return None;
+        }
+    };
+    let feature = match source {
+        appearance::Source::Feature(f) => world
+            .get_resource::<ActiveDocument>()
+            .and_then(|d| d.doc.element(element)?.feature(f).map(|x| x.name.clone()))
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    let material = cadrs_core::parts::part_material(part, &looks.props)
+        .map(|m| m.name.clone())
+        .unwrap_or_default();
+    Some(origin_text(source, &feature, &material))
+}
+
+/// The settings ✓ would leave: the document's, with the picked colour on the target (or taken
+/// off after **Default**); the document's as they are while nothing was picked.
+fn looks_after(world: &World, s: &AppearanceSession) -> Looks {
+    let mut looks = world.resource::<PartCache>().looks();
+    if s.reset {
+        apply_to(&s.target, None, &mut looks);
+    } else if s.touched {
+        apply_to(&s.target, Some(s.color), &mut looks);
+    }
+    looks
 }
 
 #[derive(Component)]
@@ -249,11 +330,15 @@ pub fn open_appearance_dialog(world: &mut World, target: AppearanceTarget) {
     world.remove_resource::<crate::mass_props::MassPanel>();
     let color = current(world, element, &target);
     let (title, caption) = describe(world, element, &target);
+    let looks = world.resource::<PartCache>().looks();
+    let origin = origin(world, element, &target, &looks);
     world.insert_resource(AppearanceSession {
         element,
         target,
         color,
         reset: false,
+        touched: false,
+        origin,
         title,
         caption,
     });
@@ -268,12 +353,22 @@ pub fn close_dialogs(world: &mut World) {
         .set_appearance_preview(None);
 }
 
-/// The target's live preview in the view while the dialog is open.
+/// The target's live preview in the view while the dialog is open, and the line naming where
+/// its colour would come from.
 fn preview(world: &mut World) {
     let p = world
         .get_resource::<AppearanceSession>()
         .map(|s| (s.target.clone(), if s.reset { None } else { Some(s.color) }));
     world.resource_mut::<PartCache>().set_appearance_preview(p);
+    let Some(s) = world.get_resource::<AppearanceSession>() else {
+        return;
+    };
+    let o = origin(world, s.element, &s.target, &looks_after(world, s));
+    if let Some(mut s) = world.get_resource_mut::<AppearanceSession>()
+        && s.origin != o
+    {
+        s.origin = o;
+    }
 }
 
 fn with_session(commands: &mut Commands, f: impl FnOnce(&mut AppearanceSession) + Send + 'static) {
@@ -281,6 +376,7 @@ fn with_session(commands: &mut Commands, f: impl FnOnce(&mut AppearanceSession) 
         if let Some(mut s) = world.get_resource_mut::<AppearanceSession>() {
             f(&mut s);
             s.reset = false;
+            s.touched = true;
         }
         preview(world);
     });
@@ -541,6 +637,7 @@ fn appearance_dialog(t: &Theme, s: &AppearanceSession, custom: Vec<Appearance>) 
     let tb = t.clone();
     let color = s.color;
     let caption = s.caption.clone();
+    let origin = s.origin.clone();
     (
         AppearanceDialog,
         DespawnOnExit(AppState::Document),
@@ -559,6 +656,24 @@ fn appearance_dialog(t: &Theme, s: &AppearanceSession, custom: Vec<Appearance>) 
                     c.spawn((
                         Name::new("appearance-target"),
                         t.text(caption.clone(), 12.0, FontWeight::MEDIUM, t.foreground),
+                    ));
+                    c.spawn((
+                        Name::new("appearance-origin"),
+                        AppearanceOrigin,
+                        t.text(
+                            origin.clone().unwrap_or_default(),
+                            11.5,
+                            FontWeight::NORMAL,
+                            t.muted_foreground,
+                        ),
+                        Node {
+                            display: if origin.is_some() {
+                                Display::Flex
+                            } else {
+                                Display::None
+                            },
+                            ..default()
+                        },
                     ));
                     c.spawn(
                         ColorEditor::new("appearance")
@@ -584,6 +699,7 @@ fn sync_appearance_dialog(
     q_area: Query<Entity, With<ViewportArea>>,
     q_dialog: Query<Entity, With<AppearanceDialog>>,
     mut q_editor: Query<(&Name, &mut ColorEditorState)>,
+    mut q_origin: Query<(&mut Text, &mut Node), With<AppearanceOrigin>>,
     mut commands: Commands,
 ) {
     let Some(s) = session else {
@@ -613,5 +729,38 @@ fn sync_appearance_dialog(
         if n.as_str() == "appearance-editor" && st.rgba != want {
             st.rgba = want;
         }
+    }
+    let text = s.origin.clone().unwrap_or_default();
+    let display = if s.origin.is_some() {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    for (mut t, mut n) in &mut q_origin {
+        if t.0 != text {
+            t.0 = text.clone();
+        }
+        if n.display != display {
+            n.display = display;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use appearance::Source;
+
+    /// #852: each step of the order has its own line, naming the feature or material it is.
+    #[test]
+    fn the_origin_names_the_deciding_step() {
+        let f = FeatureId::new();
+        let line = |s| origin_text(s, "Extrude 2", "Aluminum - 6061");
+        assert_eq!(line(Source::Face), "Set on this face");
+        assert_eq!(line(Source::Feature(f)), "From feature Extrude 2");
+        assert_eq!(line(Source::Part), "From the part's appearance");
+        assert_eq!(line(Source::Imported), "From the imported model");
+        assert_eq!(line(Source::Material), "From material Aluminum - 6061");
+        assert_eq!(line(Source::Default), "Default part color");
     }
 }

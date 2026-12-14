@@ -371,3 +371,128 @@ fn palette_colours_are_stable() {
     let p3 = parts.iter().find(|p| p.feature == extrudes[2]).unwrap();
     assert_eq!(part_appearance(p3, &doc.props()), PALETTE[2]);
 }
+
+/// #852: a material's default look colours a part until something more specific does. The
+/// order is face, feature, part, material, palette; assigning an appearance leaves the material
+/// (and so the mass) alone, assigning a material leaves an appearance alone, and taking the
+/// part's appearance off shows the material's look again.
+#[test]
+fn a_material_colour_shows_until_the_part_has_its_own() {
+    use cadrs_core::appearance::{Appearance, Source, face_appearance, part_appearance_source};
+    use cadrs_core::commands::{SetFaceAppearance, SetFeatureAppearance, SetPartAppearance};
+
+    let mut doc = Doc::new();
+    let s = doc.sketch(PlaneRef::Top, vec![rect(0.0, 0.0, 10.0, 10.0)]);
+    let e = doc.extrude(s, &[Vec2::new(5.0, 5.0)], 10.0, BooleanOp::New);
+    let part = doc.parts()[0].clone();
+    let face = part.solid.faces[0].name;
+    let el = doc.el;
+    let look = |doc: &Doc| {
+        let p = doc.parts()[0].clone();
+        part_appearance_source(&p, &doc.props())
+    };
+    let face_look = |doc: &Doc| {
+        let p = doc.parts()[0].clone();
+        let features = doc.d.element(el).unwrap().feature_appearances().to_vec();
+        face_appearance(&p, &face, &doc.props(), &features)
+    };
+    assert_eq!(look(&doc), (palette(part.palette), Source::Default));
+
+    // Aluminium: the part turns aluminium-coloured, every face with it.
+    let aluminium = Appearance::rgb(214, 218, 222);
+    doc.assign(vec![part.id], material::library("Aluminum - 6061"));
+    assert_eq!(look(&doc), (aluminium, Source::Material));
+    assert_eq!(face_look(&doc), (aluminium, Source::Material));
+
+    // The part's own appearance wins and leaves the material (and the mass) as they were.
+    let red = Appearance::rgb(200, 30, 30);
+    let set_part = |doc: &mut Doc, a: Option<Appearance>| {
+        doc.h
+            .execute(
+                &mut doc.d,
+                &SetPartAppearance {
+                    element: el,
+                    parts: vec![part.id],
+                    appearance: a,
+                },
+            )
+            .unwrap();
+    };
+    set_part(&mut doc, Some(red));
+    assert_eq!(look(&doc), (red, Source::Part));
+    assert_eq!(face_look(&doc), (red, Source::Part));
+    let props = doc.props();
+    let m = props[0].material.as_ref().unwrap();
+    assert_eq!(m.name, "Aluminum - 6061");
+    close(
+        mass_report(&[&doc.parts()[0]], &props)
+            .unwrap()
+            .mass
+            .unwrap()
+            .mass,
+        2.7e-3,
+        1e-12,
+    );
+
+    // Assigning another material keeps the part's appearance.
+    doc.assign(vec![part.id], material::library("Brass"));
+    assert_eq!(look(&doc), (red, Source::Part));
+
+    // A feature's appearance colours the faces it made; a face's own wins over that.
+    let blue = Appearance::rgb(30, 30, 200);
+    doc.h
+        .execute(
+            &mut doc.d,
+            &SetFeatureAppearance {
+                element: el,
+                feature: e,
+                appearance: Some(blue),
+                label: "Feature appearance".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(face_look(&doc), (blue, Source::Feature(e)));
+    let green = Appearance::rgb(30, 200, 30);
+    doc.h
+        .execute(
+            &mut doc.d,
+            &SetFaceAppearance {
+                element: el,
+                part: part.id,
+                faces: vec![face],
+                appearance: Some(green),
+            },
+        )
+        .unwrap();
+    assert_eq!(face_look(&doc), (green, Source::Face));
+    assert_eq!(look(&doc), (red, Source::Part), "the part's own decides");
+
+    // Default on the part: the material's look shows again (brass now).
+    set_part(&mut doc, None);
+    assert_eq!(
+        look(&doc),
+        (Appearance::rgb(225, 190, 110), Source::Material)
+    );
+    // Undo puts the part's own back, redo takes it off again.
+    doc.h.undo(&mut doc.d).unwrap();
+    assert_eq!(look(&doc), (red, Source::Part));
+    doc.h.redo(&mut doc.d).unwrap();
+    assert_eq!(look(&doc).1, Source::Material);
+
+    // A custom material without a colour (or a material stored before looks): the palette.
+    doc.assign(vec![part.id], Some(Material::custom("Resin", 1100.0)));
+    assert_eq!(look(&doc), (palette(part.palette), Source::Default));
+    // With one, that colour.
+    let teal = Appearance::rgb(20, 150, 140);
+    doc.assign(
+        vec![part.id],
+        Some(Material {
+            appearance: Some(teal),
+            ..Material::custom("Resin", 1100.0)
+        }),
+    );
+    assert_eq!(look(&doc), (teal, Source::Material));
+    // No material: the palette colour.
+    doc.assign(vec![part.id], None);
+    assert_eq!(look(&doc), (palette(part.palette), Source::Default));
+}

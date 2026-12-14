@@ -8,8 +8,10 @@
 //!   type), and the chosen material's properties: Name, Density,
 //!   Poisson's ratio, Young's modulus, the tensile and compressive yield and ultimate strengths,
 //!   in the workspace units (kg/m³ and MPa in a metric workspace, lb/in³ and Psi in inches, as
-//!   the course's screenshot shows them).
-//! - **Custom** tab: your own name and values, stored with the part; with a custom library
+//!   the course's screenshot shows them), and its **Color**: the default look a part of that
+//!   material shows while it has no appearance of its own (#852, a swatch and its hex code).
+//! - **Custom** tab: your own name and values, stored with the part, and a **Color (hex)**
+//!   ("#RRGGBB"; empty: none, so the part keeps its palette colour); with a custom library
 //!   chosen, **Add to library** saves the material in it (PS10.3), saved with the document.
 //! - ✓ assigns the material to the parts (one undoable step); **Remove material** takes it
 //!   off. The Mass properties panel then shows the mass, centre of mass and inertia (PS10.4).
@@ -189,6 +191,26 @@ enum CustomField {
     UltimateTensile,
     CompressiveYield,
     UltimateCompressive,
+    /// The default look's colour, a hex code (#852).
+    Color,
+}
+
+/// The index of the colour row in [`property_rows`].
+const COLOR_ROW: usize = 8;
+
+/// A material's default look's colour as its row shows it ("#D6DADE"; empty without one).
+fn color_text(m: &Material) -> String {
+    m.appearance.map(|a| a.hex()).unwrap_or_default()
+}
+
+/// The Custom tab's colour field's text read: empty takes the colour off, a hex code
+/// ("#D6DAE2", "d6dae2", "#ddd") sets an opaque colour. `None`: not a colour, nothing changes.
+fn parse_color(text: &str) -> Option<Option<cadrs_core::Appearance>> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Some(None);
+    }
+    cadrs_core::Appearance::from_hex(text).map(Some)
 }
 
 /// "Psi" in an imperial workspace, else "MPa"; and Pa per unit.
@@ -235,6 +257,7 @@ pub fn property_rows(m: &Material, units: &Units) -> Vec<(String, String)> {
             tr_with("render-material-ultimate-compressive", &[("unit", su)]),
             stress(m.ultimate_compressive),
         ),
+        (tr("render-material-color"), color_text(m)),
     ]
 }
 
@@ -450,6 +473,11 @@ fn on_custom_commit(ev: On<NumberFieldCommit>, q: Query<&CustomField>, mut comma
             CustomField::UltimateTensile => m.ultimate_tensile = num.map(|v| v * pa),
             CustomField::CompressiveYield => m.compressive_yield = num.map(|v| v * pa),
             CustomField::UltimateCompressive => m.ultimate_compressive = num.map(|v| v * pa),
+            CustomField::Color => {
+                if let Some(a) = parse_color(&text) {
+                    m.appearance = a;
+                }
+            }
         }
         s.set_changed();
     });
@@ -543,7 +571,16 @@ fn material_keys(
     }
 }
 
-fn prop_row(p: &mut ChildSpawner, t: &Theme, i: usize, label: String, value: String) {
+/// A property's row: its label and its value; the colour row puts a swatch of `color` before
+/// the hex code.
+fn prop_row(
+    p: &mut ChildSpawner,
+    t: &Theme,
+    i: usize,
+    label: String,
+    value: String,
+    color: Option<cadrs_core::Appearance>,
+) {
     p.spawn((
         Name::new(format!("material-prop-{i}")),
         Node {
@@ -563,15 +600,56 @@ fn prop_row(p: &mut ChildSpawner, t: &Theme, i: usize, label: String, value: Str
             FontWeight::NORMAL,
             Color::srgb_u8(0x6b, 0x6b, 0x6b),
         ));
-        r.spawn(t.text(value, 12.0, FontWeight::MEDIUM, t.tool_foreground));
+        r.spawn(Node {
+            column_gap: Val::Px(6.0),
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|v| {
+            if let Some(a) = color {
+                v.spawn(color_chip(Some(a), &format!("material-prop-{i}-swatch")));
+            }
+            v.spawn(t.text(value, 12.0, FontWeight::MEDIUM, t.tool_foreground));
+        });
     });
 }
+
+/// A small square of a material's colour (shown as it is in both colour schemes), clear
+/// without one.
+fn color_chip(a: Option<cadrs_core::Appearance>, name: &str) -> impl Bundle {
+    (
+        Name::new(name.to_string()),
+        Node {
+            width: Val::Px(14.0),
+            height: Val::Px(14.0),
+            flex_shrink: 0.0,
+            border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(3.0)),
+            ..default()
+        },
+        BackgroundColor(chip_color(a)),
+        cadrs_ui::KeepFill,
+        BorderColor::all(Color::srgba(0.0, 0.0, 0.0, 0.3)),
+    )
+}
+
+/// A chip's fill: the colour, or clear without one.
+fn chip_color(a: Option<cadrs_core::Appearance>) -> Color {
+    a.map_or(Color::NONE, |a| {
+        Color::srgba_u8(a.rgb[0], a.rgb[1], a.rgb[2], a.alpha)
+    })
+}
+
+/// The Custom tab's swatch of the colour typed.
+#[derive(Component)]
+struct CustomColorChip;
 
 fn spawn_props(p: &mut ChildSpawner, t: &Theme, s: &MaterialSession, units: &Units) {
     match s.chosen.as_deref().and_then(|n| find(s, n)) {
         Some(m) => {
             for (i, (l, v)) in property_rows(&m, units).into_iter().enumerate() {
-                prop_row(p, t, i, l, v);
+                let color = if i == COLOR_ROW { m.appearance } else { None };
+                prop_row(p, t, i, l, v, color);
             }
         }
         None => {
@@ -599,10 +677,11 @@ fn custom_text(s: &MaterialSession, f: CustomField, units: &Units) -> String {
         CustomField::UltimateTensile => rows[5].1.clone(),
         CustomField::CompressiveYield => rows[6].1.clone(),
         CustomField::UltimateCompressive => rows[7].1.clone(),
+        CustomField::Color => rows[COLOR_ROW].1.clone(),
     }
 }
 
-const CUSTOM_FIELDS: [(CustomField, &str); 8] = [
+const CUSTOM_FIELDS: [(CustomField, &str); 9] = [
     (CustomField::Name, "material-custom-name"),
     (CustomField::Density, "material-custom-density"),
     (CustomField::Poisson, "material-custom-poisson"),
@@ -620,6 +699,7 @@ const CUSTOM_FIELDS: [(CustomField, &str); 8] = [
         CustomField::UltimateCompressive,
         "material-custom-ultimate-compressive",
     ),
+    (CustomField::Color, "material-custom-color"),
 ];
 
 fn material_dialog(t: &Theme, s: &MaterialSession, units: Units) -> impl Bundle {
@@ -725,13 +805,35 @@ fn material_dialog(t: &Theme, s: &MaterialSession, units: Units) -> impl Bundle 
                 ))
                 .with_children(|c| {
                     for (i, (f, name)) in CUSTOM_FIELDS.iter().enumerate() {
-                        c.spawn((
-                            NumberField::new(*name, labels[i].clone())
+                        let field = (
+                            NumberField::new(*name, custom_label(*f, &labels[i]))
                                 .label_width(170.0)
                                 .text(custom_text(&s, *f, &units))
                                 .build(t),
                             *f,
-                        ));
+                        );
+                        if *f != CustomField::Color {
+                            c.spawn(field);
+                            continue;
+                        }
+                        // The colour's field, with a swatch of the colour after it.
+                        c.spawn(Node {
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(6.0),
+                            ..default()
+                        })
+                        .with_children(|r| {
+                            r.spawn(Node {
+                                flex_grow: 1.0,
+                                flex_direction: FlexDirection::Column,
+                                ..default()
+                            })
+                            .with_child(field);
+                            r.spawn((
+                                color_chip(s.custom.appearance, "material-custom-color-swatch"),
+                                CustomColorChip,
+                            ));
+                        });
                     }
                     // PS10.3: with one of the document's libraries shown, the material can be
                     // saved in it.
@@ -781,6 +883,7 @@ fn sync_material_dialog(
     mut q_tabs: Query<(&Name, &mut TabStripState)>,
     q_props: Query<Entity, With<MaterialProps>>,
     mut q_fields: Query<(&CustomField, &mut NumberFieldState)>,
+    mut q_chip: Query<&mut BackgroundColor, With<CustomColorChip>>,
     mut last: Local<Option<(usize, Option<String>, Units, usize)>>,
     mut commands: Commands,
 ) {
@@ -864,6 +967,20 @@ fn sync_material_dialog(
             st.text = text;
         }
     }
+    let fill = chip_color(s.custom.appearance);
+    for mut bg in &mut q_chip {
+        if bg.0 != fill {
+            bg.0 = fill;
+        }
+    }
+}
+
+/// A Custom tab field's label: the property's, with "(hex)" on the colour.
+fn custom_label(f: CustomField, label: &str) -> String {
+    match f {
+        CustomField::Color => tr("render-material-color-hex"),
+        _ => label.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -895,6 +1012,33 @@ mod tests {
             property_rows(&pp, &mm)[3],
             ("Young's modulus (MPa)".into(), "1470".into())
         );
+    }
+
+    /// #852: the colour row shows a material's default look as a hex code (empty without
+    /// one), and the Custom tab's colour field reads a hex code, takes the colour off when
+    /// emptied and ignores anything else.
+    #[test]
+    fn the_color_row_and_field() {
+        let mm = Units::default();
+        let al = material::library("Aluminum - 6061").unwrap();
+        let rows = property_rows(&al, &mm);
+        assert_eq!(rows.len(), COLOR_ROW + 1);
+        assert_eq!(rows[COLOR_ROW], ("Color".into(), "#D6DADE".into()));
+        let custom = Material::custom("Custom material", 1000.0);
+        assert_eq!(property_rows(&custom, &mm)[COLOR_ROW].1, "");
+        let green = cadrs_core::Appearance::rgb(0x2e, 0x8b, 0x57);
+        assert_eq!(parse_color("#2E8B57"), Some(Some(green)));
+        assert_eq!(parse_color("  2e8b57 "), Some(Some(green)));
+        assert_eq!(
+            parse_color("#fff"),
+            Some(Some(cadrs_core::Appearance::rgb(255, 255, 255)))
+        );
+        assert_eq!(parse_color(""), Some(None));
+        assert_eq!(parse_color("   "), Some(None));
+        assert_eq!(parse_color("green"), None);
+        assert_eq!(parse_color("#2E8B5"), None);
+        assert_eq!(custom_label(CustomField::Color, "Color"), "Color (hex)");
+        assert_eq!(custom_label(CustomField::Name, "Name"), "Name");
     }
 
     /// The material list holds more than its eight rows show: the wheel and a scrollbar scroll
