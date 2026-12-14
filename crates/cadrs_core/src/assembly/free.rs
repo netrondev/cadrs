@@ -264,9 +264,16 @@ mod tests {
         assert_eq!(r.unseated, 0);
         // Among the selection only; suppressed ones are left out.
         let r = free_instances(&doc, &asm, &dofs, Some(&[id(4)]));
-        assert_eq!(r.free.iter().map(|f| f.instance).collect::<Vec<_>>(), vec![id(4)]);
+        assert_eq!(
+            r.free.iter().map(|f| f.instance).collect::<Vec<_>>(),
+            vec![id(4)]
+        );
         // A selection of a fixed and a fully mated instance: nothing free.
-        assert!(free_instances(&doc, &asm, &dofs, Some(&[id(1), id(2)])).free.is_empty());
+        assert!(
+            free_instances(&doc, &asm, &dofs, Some(&[id(1), id(2)]))
+                .free
+                .is_empty()
+        );
         asm.instances[2].suppressed = true;
         let r = free_instances(&doc, &asm, &dofs, None);
         assert_eq!(
