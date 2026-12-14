@@ -195,7 +195,9 @@ fixed and can still move, with its degrees of freedom and how many constraints n
 a summary such as "7 free instances, 2 unseated fasteners". A standard fastener (screw, nut,
 washer) that no constraint or group joins to another instance gets a red warning: it sits
 where it was dropped. A constraint to the assembly's origin doesn't count, because it doesn't
-seat the fastener in a part. Click a row to select the instance and zoom to it. The panel
+seat the fastener in a part, and neither does one to a suppressed instance; copies a Replicate or
+pattern made are seated as their seed is. Hidden instances are listed too. Click a row to select
+the instance and zoom to it. The panel
 updates as constraints are added or removed; ✕ or <kbd>Esc</kbd> closes it.
 
 ## Connector

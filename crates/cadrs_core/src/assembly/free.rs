@@ -24,12 +24,13 @@ pub struct FreeInstance {
     pub mates: usize,
     /// A standard fastener (standard content, [`super::standard::standard_of`]).
     pub fastener: bool,
-    /// A fastener that no mate or group joins to another instance: it sits wherever it was
-    /// dropped. (A mate to the assembly's origin doesn't seat it in a part.)
+    /// A fastener that no mate, group or Replicate joins to another instance (a pattern copy
+    /// as its seed is): it sits wherever it was dropped. A mate to the assembly's origin or to
+    /// a suppressed instance doesn't seat it in a part.
     pub unseated: bool,
 }
 
-/// The report: the free instances in the Instances list's order, and how many are unseated
+/// The report: the free instances in the assembly's instance order, and how many are unseated
 /// fasteners (the summary line's "5 free instances, 2 unseated fasteners").
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FreeReport {
@@ -38,10 +39,11 @@ pub struct FreeReport {
 }
 
 /// The degrees of freedom `inst` (a top-level instance) has left, from the solver's counts
-/// `dofs` ([`super::instance_dofs`] of the assembly's solver model): 0 when fixed; an instance
-/// the counts don't list has its six (nothing ties it); a rigid subassembly or studio moves as
-/// its first occurrence does, and a flexible subassembly as a whole has none (its own instances
-/// are what move).
+/// `dofs` ([`super::instance_dofs`] of the assembly's solver model), as the Instances list's
+/// triad icons show them: 0 when fixed; an instance the counts don't list has its six (nothing
+/// ties it). A subassembly or rigid studio reads its first occurrence's count (a rigid one moves
+/// as that part does; a flexible one's parts move on their own, and the first stands for it);
+/// when the counts don't list that occurrence, a rigid one has six and a flexible one none.
 pub fn instance_dof(doc: &Document, inst: &Instance, dofs: &HashMap<InstanceId, u32>) -> u32 {
     if inst.fixed {
         return 0;
@@ -70,27 +72,50 @@ pub fn free_instances(
     dofs: &HashMap<InstanceId, u32>,
     among: Option<&[InstanceId]>,
 ) -> FreeReport {
-    // Who each instance is joined to by a mate or group (itself and the origin aside), and how
-    // many Mate features name it: one pass over the features.
+    // Who each instance is joined to by a mate (itself, the origin and suppressed instances
+    // aside: they don't seat it in a part), and how many mates hold it: one pass over the
+    // features, with what the solver ties together ([`super::solver`]'s rule).
+    let gone: std::collections::HashSet<InstanceId> = asm
+        .instances
+        .iter()
+        .filter(|i| i.suppressed)
+        .map(|i| i.id)
+        .collect();
+    let real = |o: &InstanceId| *o != InstanceId::ORIGIN && !gone.contains(o);
     let mut mates: HashMap<InstanceId, usize> = HashMap::new();
-    let mut joined: HashMap<InstanceId, bool> = HashMap::new();
-    for f in &asm.mates {
-        if f.suppressed {
-            continue;
+    let mut joined: std::collections::HashSet<InstanceId> = std::collections::HashSet::new();
+    // (A pattern's copies follow their seeds: seated when the seed is, after this pass.)
+    let mut copies: Vec<(InstanceId, InstanceId)> = Vec::new();
+    for f in asm.mates.iter().filter(|f| !f.suppressed) {
+        match &f.kind {
+            MateKind::Mate(_) | MateKind::Group { .. } => {
+                let names = f.instances();
+                for id in &names {
+                    if matches!(f.kind, MateKind::Mate(_)) {
+                        *mates.entry(*id).or_default() += 1;
+                    }
+                    if names.iter().any(|o| o != id && real(o)) {
+                        joined.insert(*id);
+                    }
+                }
+            }
+            // A Replicate's copies are each held by a copy of the seed mate, to its target
+            // (they are not stored as mates of their own).
+            MateKind::Replicate(r) => {
+                for (copy, target) in r.instances.iter().zip(&r.targets) {
+                    *mates.entry(*copy).or_default() += 1;
+                    if target.instance != *copy && real(&target.instance) {
+                        joined.insert(*copy);
+                    }
+                }
+            }
+            MateKind::Pattern(p) => copies.extend(p.copies.iter().map(|c| (c.instance, c.seed))),
+            _ => {}
         }
-        let holds = match &f.kind {
-            MateKind::Mate(_) => true,
-            MateKind::Group { .. } => false,
-            _ => continue,
-        };
-        let names = f.instances();
-        for id in &names {
-            if holds {
-                *mates.entry(*id).or_default() += 1;
-            }
-            if names.iter().any(|o| o != id && *o != InstanceId::ORIGIN) {
-                joined.insert(*id, true);
-            }
+    }
+    for (copy, seed) in copies {
+        if joined.contains(&seed) {
+            joined.insert(copy);
         }
     }
     let mut out = FreeReport::default();
@@ -104,9 +129,14 @@ pub fn free_instances(
         if dof == 0 {
             continue;
         }
-        let fastener = super::standard::standard_of(doc, &inst.source)
-            .is_some_and(|p| is_fastener(&p.spec.category));
-        let unseated = fastener && !joined.get(&inst.id).copied().unwrap_or(false);
+        // (Standard content whose component the library no longer has is still a fastener:
+        // the library holds nothing else.)
+        let fastener = super::standard::standard_of(doc, &inst.source).is_some_and(|p| {
+            p.spec
+                .component_def()
+                .is_none_or(|(_, c)| c.kind.is_fastener())
+        });
+        let unseated = fastener && !joined.contains(&inst.id);
         out.unseated += usize::from(unseated);
         out.free.push(FreeInstance {
             instance: inst.id,
@@ -117,12 +147,6 @@ pub fn free_instances(
         });
     }
     out
-}
-
-/// A standard content category that holds fasteners: all of the bundled library's (bolts and
-/// screws, nuts, washers); a bearing, which a shaft runs in, is not one.
-fn is_fastener(category: &str) -> bool {
-    !category.to_lowercase().contains("bearing")
 }
 
 #[cfg(test)]
@@ -222,6 +246,102 @@ mod tests {
         // A suppressed mate holds nothing: the seated screw is unseated again.
         asm.mates[1].suppressed = true;
         assert_eq!(free_instances(&doc, &asm, &dofs, None).unseated, 3);
+    }
+
+    #[test]
+    fn replicated_and_patterned_copies_are_seated_like_their_seed() {
+        // A screw mated to a block with a turn left (1 DOF), replicated onto two more places on
+        // the block, and patterned once: the copies are free (their turns) but seated, each
+        // Replicate copy held by its copy of the seed mate. A copy replicated onto a suppressed
+        // instance is not seated.
+        let (doc, screw) = with_screw();
+        let mut asm = Assembly::default();
+        let mut gone = block(2);
+        gone.suppressed = true;
+        let screws = [10, 11, 12, 13, 14].map(|n| Instance::new(id(n), screw, Pose::IDENTITY));
+        asm.instances = [vec![block(1), gone], screws.to_vec()].concat().into();
+        let at = |i| MateConnector::at(i, ConnectorFrame::default());
+        asm.mates = vec![
+            mate(1, id(10), id(1)),
+            MateFeature::new(
+                MateId::from_u128(2),
+                "Replicate 1",
+                MateKind::Replicate(super::super::replicate::Replicate {
+                    seed: id(10),
+                    seed_mate: MateId::from_u128(1),
+                    targets: vec![at(id(1)), at(id(1)), at(id(2))],
+                    instances: vec![id(11), id(12), id(14)],
+                }),
+            ),
+            MateFeature::new(
+                MateId::from_u128(3),
+                "Linear pattern 1",
+                MateKind::Pattern(super::super::pattern::AssemblyPattern {
+                    pattern_type: super::super::pattern::PatternType::Linear,
+                    seeds: vec![id(10)],
+                    direction: at(id(1)),
+                    opposite: false,
+                    count: 2,
+                    distance: 10.0,
+                    equal_spacing: false,
+                    copies: vec![super::super::pattern::PatternCopy {
+                        seed: id(10),
+                        step: 1,
+                        instance: id(13),
+                    }],
+                    skipped: Vec::new(),
+                    source: None,
+                }),
+            ),
+        ]
+        .into();
+        let dofs = HashMap::from([
+            (id(1), 6),
+            (id(10), 1),
+            (id(11), 1),
+            (id(12), 1),
+            (id(13), 1),
+            (id(14), 1),
+        ]);
+        let r = free_instances(&doc, &asm, &dofs, None);
+        let row = |n| r.free.iter().find(|f| f.instance == id(n)).unwrap();
+        for n in [10, 11, 12, 13] {
+            assert!(
+                row(n).fastener && !row(n).unseated,
+                "screw {n}: {:?}",
+                row(n)
+            );
+        }
+        assert_eq!((row(11).mates, row(13).mates), (1, 0));
+        assert!(row(14).unseated);
+        assert_eq!(r.unseated, 1);
+    }
+
+    #[test]
+    fn a_subassembly_reads_its_first_occurrence() {
+        // A subassembly instance holding one block: its count is the block occurrence's when
+        // the solver counted it; uncounted, a rigid one has six and a flexible one none.
+        let mut doc = Document::new("Free");
+        let mut sub = crate::document::Element::assembly("Sub");
+        sub.assembly.instances = vec![block(1)].into();
+        let sub_id = sub.id;
+        doc.elements.push(sub);
+        let mut top = Instance::new(
+            id(20),
+            InstanceSource::Assembly { element: sub_id },
+            Pose::IDENTITY,
+        );
+        let one = Assembly {
+            instances: vec![top.clone()].into(),
+            ..Default::default()
+        };
+        let first = super::super::structure::occurrences(&doc, &one)[0].id;
+        assert_eq!(instance_dof(&doc, &top, &HashMap::from([(first, 1)])), 1);
+        assert_eq!(instance_dof(&doc, &top, &HashMap::new()), 6);
+        top.flexible = true;
+        assert_eq!(instance_dof(&doc, &top, &HashMap::new()), 0);
+        top.fixed = true;
+        assert_eq!(instance_dof(&doc, &top, &HashMap::from([(first, 1)])), 0);
     }
 
     #[test]

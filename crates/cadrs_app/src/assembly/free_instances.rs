@@ -37,6 +37,8 @@ impl Plugin for FreeInstancesPlugin {
             (count_free, sync_panel)
                 .chain()
                 .after(crate::parts::PartsSet)
+                // (With the Instances list's counts of this frame.)
+                .after(super::mates_list::update_dofs)
                 .run_if(in_state(AppState::Document)),
         )
         .add_systems(OnExit(AppState::Document), |mut commands: Commands| {
@@ -55,10 +57,13 @@ pub struct FreeCheck {
     /// The assembly the report is for (counted again when it changes).
     model: Option<Assembly>,
     pub report: Option<FreeReport>,
-    /// When the document and the parts last changed, as of the last look: nothing is copied
-    /// or compared until one of them changes again (issue 400: a copy of the assembly on every
-    /// frame).
-    seen: Option<(u32, u32)>,
+    /// The names of the instances shown (the rows and the scope), made with the report: the
+    /// panel names nothing on a frame where nothing changed.
+    names: HashMap<InstanceId, String>,
+    /// When the document, the parts and the Instances list's counts last changed, as of the
+    /// last look: nothing is copied or compared until one of them changes again (issue 400: a
+    /// copy of the assembly on every frame).
+    seen: Option<(u32, u32, u32)>,
 }
 
 /// Opens the panel on `among` (every top-level instance when empty) of the assembly `element`.
@@ -68,6 +73,7 @@ pub fn open(world: &mut World, element: ElementId, among: Vec<InstanceId>) {
         among,
         model: None,
         report: None,
+        names: HashMap::new(),
         seen: None,
     });
 }
@@ -79,69 +85,134 @@ fn count_free(world: &mut World) {
     let Some(element) = world.get_resource::<FreeCheck>().map(|c| c.element) else {
         return;
     };
-    let seen = world
-        .get_resource_ref::<ActiveDocument>()
-        .map(|d| d.last_changed().get())
-        .zip(
-            world
-                .get_resource_ref::<PartCache>()
-                .map(|c| c.last_changed().get()),
-        )
-        .zip(
-            world
-                .get_resource_ref::<super::mates_list::InstanceDofs>()
-                .map(|d| d.last_changed().get()),
-        )
-        .map(|((d, p), n)| (d.max(n), p));
+    let tick = |t: bevy::ecs::change_detection::Tick| t.get();
+    let seen = (
+        world
+            .get_resource_ref::<ActiveDocument>()
+            .map(|d| tick(d.last_changed())),
+        world
+            .get_resource_ref::<PartCache>()
+            .map(|c| tick(c.last_changed())),
+        world
+            .get_resource_ref::<super::mates_list::InstanceDofs>()
+            .map(|d| tick(d.last_changed())),
+    );
+    let seen = match seen {
+        (Some(d), Some(p), Some(n)) => Some((d, p, n)),
+        _ => None,
+    };
     if seen.is_some() && world.resource::<FreeCheck>().seen == seen {
+        return;
+    }
+    let Some(big) = world
+        .get_resource::<ActiveDocument>()
+        .filter(|d| d.active == Some(element))
+        .and_then(|d| d.active_element()?.studio_assembly())
+        .map(|m| !super::mates_list::counts_every_instance(m))
+    else {
+        return;
+    };
+    // A big assembly is counted here, with the solver: not on every frame of a drag (counted
+    // when it ends; the report shows the last count meanwhile).
+    let dragging = world
+        .get_resource::<super::drag::InstanceDrag>()
+        .is_some_and(|d| d.dragging())
+        || world
+            .get_resource::<super::ViewportGrab>()
+            .is_some_and(|g| g.0);
+    if big && dragging {
         return;
     }
     let Some(model) = world
         .get_resource::<ActiveDocument>()
-        .filter(|d| d.active == Some(element))
         .and_then(|d| d.active_element()?.studio_assembly().cloned())
     else {
         return;
     };
-    if world.resource::<FreeCheck>().model.as_ref() == Some(&model) {
-        world.resource_mut::<FreeCheck>().seen = seen;
-        return;
-    }
-    // (Not built yet: looked at again next frame.)
-    if !super::mates_list::parts_built(world, element) {
-        return;
-    }
-    // Nothing ties any instance to another: every free one has its six, without flattening.
-    let untied = model.mates.is_empty() && !model.instances.iter().any(|i| i.flexible);
-    let dofs = if untied {
-        HashMap::new()
-    } else if super::mates_list::counts_every_instance(&model) {
-        // The list's counts, once they are for this assembly (they follow within a frame).
-        let Some(d) = world
-            .resource::<super::mates_list::InstanceDofs>()
-            .complete_for(element, &model)
-        else {
+    if world.resource::<FreeCheck>().model.as_ref() != Some(&model) {
+        // (Not built yet: looked at again next frame.)
+        if !super::mates_list::parts_built(world, element) {
             return;
+        }
+        let among = world.resource::<FreeCheck>().among.clone();
+        // Nothing ties any instance to another: every free one has its six, without
+        // flattening.
+        let untied = model.mates.is_empty() && !model.instances.iter().any(|i| i.flexible);
+        let dofs = if untied {
+            HashMap::new()
+        } else if !big {
+            // The list's counts, once they are for this assembly (they follow within a frame).
+            let Some(d) = world
+                .resource::<super::mates_list::InstanceDofs>()
+                .complete_for(element, &model)
+            else {
+                return;
+            };
+            d.clone()
+        } else {
+            // Only what the instances looked at are tied to, when those are given (as the
+            // list counts its built rows); else all of it.
+            let part = (!among.is_empty())
+                .then(|| cadrs_core::assembly::solver::coupled_with(&model, &among))
+                .and_then(|(near, own)| own.then_some(near));
+            let Some((flat, solids)) =
+                super::mate_dialog::model_and_solids_of(world, part.as_ref())
+            else {
+                return;
+            };
+            cadrs_core::assembly::instance_dofs(&flat, &solids)
         };
-        d.clone()
-    } else {
-        let Some((flat, solids)) = super::mate_dialog::model_and_solids(world) else {
-            return;
-        };
-        cadrs_core::assembly::instance_dofs(&flat, &solids)
-    };
+        let doc = world.resource::<ActiveDocument>();
+        let report = free_instances(
+            &doc.doc,
+            &model,
+            &dofs,
+            (!among.is_empty()).then_some(&among[..]),
+        );
+        let mut c = world.resource_mut::<FreeCheck>();
+        c.report = Some(report);
+        c.model = Some(model.clone());
+    }
+    // The names shown (a part renamed changes them without changing the assembly).
+    let c = world.resource::<FreeCheck>();
+    let shown: Vec<InstanceId> = c
+        .report
+        .iter()
+        .flat_map(|r| r.free.iter().map(|f| f.instance))
+        .chain(c.among.iter().copied())
+        .collect();
     let doc = world.resource::<ActiveDocument>();
-    let among = world.resource::<FreeCheck>().among.clone();
-    let report = free_instances(
-        &doc.doc,
-        &model,
-        &dofs,
-        (!among.is_empty()).then_some(&among[..]),
-    );
+    let cache = world.resource::<PartCache>();
+    let names: HashMap<InstanceId, String> = shown
+        .into_iter()
+        .filter_map(|id| Some((id, name_of(&doc.doc, &model, cache, id)?)))
+        .collect();
     let mut c = world.resource_mut::<FreeCheck>();
-    c.report = Some(report);
-    c.model = Some(model);
+    if c.names != names {
+        c.names = names;
+    }
     c.seen = seen;
+}
+
+/// An instance's name as the Instances list shows it ("Hex cap screw 1/4-28 x 0.75 <5>"):
+/// its built part's, else its source's with its number.
+fn name_of(
+    doc: &cadrs_core::Document,
+    model: &Assembly,
+    cache: &PartCache,
+    id: InstanceId,
+) -> Option<String> {
+    let inst = model.instance(id)?;
+    if !inst.source.is_composite()
+        && let Some(n) = cache.part_name(id.part_id())
+    {
+        return Some(n.to_string());
+    }
+    Some(inst.name(&cadrs_core::assembly::source_part_name(
+        doc,
+        &inst.source,
+        None,
+    )))
 }
 
 #[derive(Component)]
@@ -164,14 +235,16 @@ fn summary(r: &FreeReport) -> String {
     } else {
         tr_with("asm-free-many", &[("count", &n.to_string())])
     };
-    match r.unseated {
-        0 => free,
-        1 => format!("{free}, {}", tr("asm-free-unseated-one")),
-        u => format!(
-            "{free}, {}",
-            tr_with("asm-free-unseated-many", &[("count", &u.to_string())])
-        ),
-    }
+    let unseated = match r.unseated {
+        0 => return free,
+        1 => tr("asm-free-unseated-one"),
+        u => tr_with("asm-free-unseated-many", &[("count", &u.to_string())]),
+    };
+    // (One key, so a translation can order the two.)
+    tr_with(
+        "asm-free-summary",
+        &[("free", &free), ("unseated", &unseated)],
+    )
 }
 
 /// A row's mate count: "no mates", "1 mate", "3 mates".
@@ -187,7 +260,6 @@ fn mates_text(n: usize) -> String {
 fn sync_panel(
     doc: Option<Res<ActiveDocument>>,
     check: Option<Res<FreeCheck>>,
-    cache: Res<PartCache>,
     theme: Res<Theme>,
     keys: Res<ButtonInput<KeyCode>>,
     q: Query<(Entity, &FreePanel)>,
@@ -201,18 +273,22 @@ fn sync_panel(
         commands.remove_resource::<FreeCheck>();
         return;
     }
-    let (Some(c), Some(doc)) = (check.filter(|_| shown), doc) else {
+    let Some(c) = check.filter(|_| shown) else {
         for (e, _) in &q {
             commands.entity(e).try_despawn();
         }
         return;
     };
-    let names = c
-        .model
-        .as_ref()
-        .map(|m| super::instance_names(&doc.doc, m, &cache))
-        .unwrap_or_default();
-    let name = |i: InstanceId| names.get(&i).cloned().unwrap_or_else(|| tr("asm-instance"));
+    // Nothing new to show (nearly every frame): the panel as it is.
+    if !c.is_changed() && !theme.is_changed() && !q.is_empty() {
+        return;
+    }
+    let name = |i: InstanceId| {
+        c.names
+            .get(&i)
+            .cloned()
+            .unwrap_or_else(|| tr("asm-instance"))
+    };
     let (status, rows, unseated): (String, Vec<Row>, bool) = match &c.report {
         None => (tr("asm-free-counting"), Vec::new(), false),
         Some(r) => (

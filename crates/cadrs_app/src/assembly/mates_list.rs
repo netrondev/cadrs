@@ -172,7 +172,7 @@ pub(crate) fn parts_built(world: &World, element: ElementId) -> bool {
 /// instances on each change was seconds.
 const DOFS_OF_ALL_UP_TO: usize = 5_000;
 
-fn update_dofs(world: &mut World) {
+pub(crate) fn update_dofs(world: &mut World) {
     // (Issue 400: the copy of the assembly below, made to compare, was a copy of every
     // instance on every frame.)
     let seen = world

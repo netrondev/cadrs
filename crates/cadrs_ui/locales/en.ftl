@@ -3647,7 +3647,9 @@ asm-insert-no-part-studios-match = No Part Studios match
 asm-free-title = Free instances
 # The free instances are being counted.
 asm-free-counting = Counting…
+# The summary when every instance is fixed or fully held by its mates.
 asm-free-none = No free instances
+# The summary's first half, for one instance that can still move.
 asm-free-one = 1 free instance
 # { $count } is how many instances can still move (2 or more).
 asm-free-many = { $count } free instances
@@ -3657,12 +3659,17 @@ asm-free-unseated-one = 1 unseated fastener
 asm-free-unseated-many = { $count } unseated fasteners
 # A row's degrees of freedom left: "6 DOF".
 asm-free-dof = { $count } DOF
-# How many mates hold the instance.
+# No mate holds the instance.
 asm-free-mates-none = no mates
+# One mate holds the instance.
 asm-free-mates-one = 1 mate
 # { $count } is 2 or more.
 asm-free-mates-many = { $count } mates
+# A row's tooltip: clicking it selects the instance and zooms the view to it.
 asm-free-select-instance = Select and zoom to this instance
+# The summary line: { $free } is "7 free instances", { $unseated } is "2 unseated fasteners";
+# order them as the language needs.
+asm-free-summary = { $free }, { $unseated }
 # The tooltip of the red warning on an unseated fastener's row.
 asm-free-unseated-tip = Unseated fastener: no mate seats it on another part
 
