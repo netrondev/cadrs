@@ -874,7 +874,7 @@ fn draw_measure(
 }
 
 /// A hole pattern in the view: its row or pitch circle through the holes' centres, each gap
-/// between neighbours drawn on it (the odd ones amber), and a cross at each centre.
+/// between neighbours drawn on it (the odd ones amber), and a small cross at each centre.
 fn draw_pattern(p: &HolePattern, g: &mut Gizmos<MeasureGizmos>) {
     let v3 = |p: [f64; 3]| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
     let line = cadrs_ui::by_scheme(
@@ -884,8 +884,6 @@ fn draw_pattern(p: &HolePattern, g: &mut Gizmos<MeasureGizmos>) {
     let [r, gr, b] = AMBER;
     let amber = Color::srgb_u8(r, gr, b);
     let k = p.centers.len();
-    // The crosses: a fifth of the closest two holes' gap.
-    let tick = (p.gaps.iter().copied().fold(f64::INFINITY, f64::min) * 0.2) as f32;
     let normal = v3(p.axis).normalize_or(Vec3::Z);
     for i in 0..p.gaps.len() {
         let color = if p.odd.contains(&i) { amber } else { line };
@@ -907,18 +905,19 @@ fn draw_pattern(p: &HolePattern, g: &mut Gizmos<MeasureGizmos>) {
             }
         }
     }
-    let (u, w) = {
-        let u = normal.any_orthonormal_vector();
-        (u, normal.cross(u))
-    };
-    let ring_center = match p.shape {
-        PatternShape::Circle { center, .. } => Some(center),
-        PatternShape::Line { .. } => None,
-    };
-    for c in p.centers.iter().chain(ring_center.iter()) {
+    // A small cross on each hole's centre, along the row or the ring (radial and tangent), an
+    // eighth of the closest two holes' gap.
+    let tick = (p.gaps.iter().copied().fold(f64::INFINITY, f64::min) * 0.125) as f32;
+    for c in &p.centers {
         let c = v3(*c);
-        g.line(c - u * tick, c + u * tick, line);
-        g.line(c - w * tick, c + w * tick, line);
+        let along = match p.shape {
+            PatternShape::Line { from, to } => v3(to) - v3(from),
+            PatternShape::Circle { center, .. } => c - v3(center),
+        }
+        .normalize_or(normal.any_orthonormal_vector());
+        let across = normal.cross(along);
+        g.line(c - along * tick, c + along * tick, line);
+        g.line(c - across * tick, c + across * tick, line);
     }
 }
 
@@ -1043,16 +1042,18 @@ mod tests {
         // Two left out, not side by side: a ring of 4, its two 120° gaps odd, amber.
         let m = pattern(&[0.0, 60.0, 180.0, 240.0]);
         let r = rows(&m, &u);
-        assert_eq!(value(&r, "measure-pattern"), "Arc of 4 holes");
+        assert_eq!(value(&r, "measure-pattern"), "Ring of 4 holes");
         assert!(!r.iter().any(|x| x.0 == "measure-pitch"));
         let gaps: Vec<_> = r
             .iter()
             .filter(|x| x.0.starts_with("measure-gap-"))
             .collect();
-        assert_eq!(gaps.len(), 3);
+        assert_eq!(gaps.len(), 4);
         assert_eq!(gaps[1].2, "120.000\u{b0}");
         assert_eq!(gaps[1].3, Some(AMBER));
+        assert_eq!(gaps[3].3, Some(AMBER));
         assert_eq!(gaps[0].3, None);
+        assert_eq!(gaps[3].1, "Gap 4\u{2013}1");
         assert_eq!(
             summary(&m, &u),
             vec![

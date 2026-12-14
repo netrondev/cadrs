@@ -509,7 +509,7 @@ pub struct HolePattern {
     pub span: f64,
     /// The ring goes all the way round (its gaps include the one that closes it).
     pub closed: bool,
-    /// The gap most of them share, when the gaps are even: every one alike.
+    /// The mean gap, when the gaps are even (every one alike within the tolerance).
     pub pitch: Option<f64>,
     /// The indices in [`Self::gaps`] of the gaps unlike the most common one.
     pub odd: Vec<usize>,
@@ -604,7 +604,17 @@ pub fn measure(entities: &[Entity], mode: Mode) -> Measurement {
 /// A hole's centre and axis: a circular edge's, or a cylinder face's.
 fn hole_axis(e: &Entity) -> Option<(Vec3, Vec3)> {
     match e.exact? {
-        Exact::Circle { center, normal, .. } => Some((center, normalize(normal))),
+        // A whole circle: an arc (a fillet's, a slot's end) is no hole.
+        Exact::Circle {
+            center,
+            normal,
+            radius,
+        } if e
+            .length
+            .is_none_or(|l| l >= std::f64::consts::TAU * radius * (1.0 - 1e-6)) =>
+        {
+            Some((center, normalize(normal)))
+        }
         Exact::Cylinder { origin, dir, .. } => Some((origin, normalize(dir))),
         _ => None,
     }
@@ -616,14 +626,18 @@ fn hole_axis(e: &Entity) -> Option<(Vec3, Vec3)> {
 ///
 /// - A **row** runs along the line's largest world component, so it reads the same way however
 ///   the holes were picked.
-/// - A **ring** runs round the first hole's axis from the first hole picked. When every gap is a
-///   whole number of the most common one and that one divides 360°, the holes sit on the
-///   places of an evenly spaced ring with some places empty: with one run of empty places the
-///   ring opens there (an arc of holes); otherwise it stays whole, the wider gaps odd.
-/// - Gaps that aren't whole multiples (a hole moved off its place) keep a whole ring of 5 or
-///   more holes with the odd gaps marked. Up to 4 such holes make no ring: any 3 points, and
-///   the corners of any rectangle, lie on some circle, and calling that a pitch circle would be
-///   wrong.
+/// - A **ring** runs round the holes' axis (turned towards its largest world component) from the
+///   first hole picked. When every gap is a whole number of the most common one and that one
+///   is a whole share of 360°, the holes sit on the places of an evenly spaced ring with some
+///   places empty: with one run of empty places the ring opens there (an arc of holes);
+///   otherwise it stays whole, the wider gaps odd. Holes evenly spaced but for one wider gap
+///   are an arc too, whatever their pitch (a sector of holes 25° apart).
+/// - Other gaps (a hole moved off its place) keep a whole ring of 5 or more holes with the odd
+///   gaps marked. Up to 4 such holes make no ring: any 3 points, and the corners of any
+///   rectangle, lie on some circle, and calling that a pitch circle would be wrong. Nor do holes
+///   nearly in a row, whose circle is many times the pattern's size.
+/// - A hole is a whole circular edge or a cylinder face (a boss's too); an arc edge is not.
+/// - Up to `4 × PATTERN_MAX` picks are read, so that each hole can be picked by both edges.
 pub fn hole_pattern(entities: &[&Entity]) -> Option<HolePattern> {
     // (A hole is often picked twice, by both edges or an edge and its wall: room for that.)
     if entities.len() < 3 || entities.len() > 4 * PATTERN_MAX {
@@ -633,9 +647,13 @@ pub fn hole_pattern(entities: &[&Entity]) -> Option<HolePattern> {
         .iter()
         .map(|e| hole_axis(e))
         .collect::<Option<_>>()?;
-    let (origin, n) = holes[0];
+    let (origin, mut n) = holes[0];
     if holes.iter().any(|(_, d)| dot(*d, n).abs() < 1.0 - 1e-9) {
         return None;
+    }
+    // An edge's normal or a wall's axis may point either way: the same way whichever is picked.
+    if n[dominant(n)] < 0.0 {
+        n = scale(n, -1.0);
     }
     // Into the plane across the axes through the first hole, then 2D in a frame on it.
     let u = normalize(if n[0].abs() < 0.9 {
@@ -669,8 +687,7 @@ pub fn hole_pattern(entities: &[&Entity]) -> Option<HolePattern> {
     if let Some((o, mut d)) = fit_line(&pts, tol) {
         // Along the row's largest world component, whichever way the fit's axis came out.
         let w = add(scale(u, d[0]), scale(v, d[1]));
-        let big = (0..3).max_by(|a, b| w[*a].abs().total_cmp(&w[*b].abs()))?;
-        if w[big] < 0.0 {
+        if w[dominant(w)] < 0.0 {
             d = [-d[0], -d[1]];
         }
         let t = |p: &[f64; 2]| (p[0] - o[0]) * d[0] + (p[1] - o[1]) * d[1];
@@ -694,6 +711,10 @@ pub fn hole_pattern(entities: &[&Entity]) -> Option<HolePattern> {
         });
     }
     let (c, r) = fit_circle(&pts, tol)?;
+    // Holes nearly in a row fit some huge circle: no pitch circle.
+    if r > 20.0 * extent {
+        return None;
+    }
     let tau = std::f64::consts::TAU;
     let polar = |p: &[f64; 2]| (p[1] - c[1]).atan2(p[0] - c[0]);
     // Round the axis from the first hole picked.
@@ -716,22 +737,33 @@ pub fn hole_pattern(entities: &[&Entity]) -> Option<HolePattern> {
         })
         .collect();
     let atol = tol / r;
-    // The most common gap (the smallest of equally common ones), and how many of it each gap
-    // is, when every gap is a whole number of it and it divides the circle.
+    // The most common gap (the smallest of equally common ones), taken as a whole share of the
+    // circle (2 to 360 places), and how many places each gap spans, when every gap spans a
+    // whole number of them.
     let alike = |g: f64| around.iter().filter(|h| (*h - g).abs() <= atol).count();
-    let step = around
+    let common = around
         .iter()
         .copied()
         .max_by(|a, b| alike(*a).cmp(&alike(*b)).then(b.total_cmp(a)))?;
-    let whole = |a: f64| {
-        let m = (a / step).round();
-        (m >= 1.0 && (a - m * step).abs() <= atol * m).then_some(m as usize)
+    let shares = (tau / common).round();
+    let places: Option<Vec<usize>> = if (2.0..=360.0).contains(&shares) {
+        let step = tau / shares;
+        around
+            .iter()
+            .map(|a| {
+                let m = (a / step).round();
+                (m >= 1.0 && (a - m * step).abs() <= atol).then_some(m as usize)
+            })
+            .collect()
+    } else {
+        None
     };
-    let places: Option<Vec<usize>> = around
-        .iter()
-        .map(|a| whole(*a))
-        .collect::<Option<Vec<_>>>()
-        .filter(|_| whole(tau).is_some());
+    // The widest gap, when every other one is alike: an arc of evenly spaced holes, whether or
+    // not its pitch divides the circle.
+    let widest = (0..k).max_by(|a, b| around[*a].total_cmp(&around[*b]))?;
+    let other = around[(widest + 1) % k];
+    let one_wide = around[widest] > other + atol
+        && (0..k).all(|i| i == widest || (around[i] - other).abs() <= atol);
     let (start, count) = match places {
         Some(m) => {
             let wide: Vec<usize> = (0..k).filter(|i| m[*i] > 1).collect();
@@ -741,6 +773,7 @@ pub fn hole_pattern(entities: &[&Entity]) -> Option<HolePattern> {
                 _ => (0, k),
             }
         }
+        None if one_wide => ((widest + 1) % k, k - 1),
         None if k <= 4 => return None,
         None => (0, k),
     };
@@ -781,7 +814,14 @@ pub fn hole_pattern(entities: &[&Entity]) -> Option<HolePattern> {
     })
 }
 
-/// The most common gap (when every gap is it) and the indices of the gaps unlike it.
+/// The index of a vector's largest component, the first of near-equal ones (X, then Y, then Z),
+/// so that a direction is turned the same way however float noise falls.
+fn dominant(w: Vec3) -> usize {
+    let most = w.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+    (0..3).find(|i| w[*i].abs() >= most - 1e-9).unwrap_or(0)
+}
+
+/// The mean gap when every gap is alike, and the indices of the gaps unlike the most common one.
 fn evenness(gaps: &[f64], tol: f64) -> (Option<f64>, Vec<usize>) {
     let alike = |g: f64| gaps.iter().filter(|h| (*h - g).abs() <= tol).count();
     let Some(common) = gaps
@@ -1783,6 +1823,68 @@ mod tests {
         };
         assert_eq!(off(0.01), None);
         assert!(off(0.0002).is_some_and(|p| p.closed && p.pitch.is_some()));
+    }
+
+    #[test]
+    fn holes_nearly_in_a_row_or_on_a_sector() {
+        // Three holes 20 apart, the middle one 5 µm off the line: no row (past the tolerance),
+        // and no 80 m pitch circle either.
+        let holes =
+            [[0.0, 0.0], [20.0, 0.005], [40.0, 0.0]].map(|[x, y]| circle([x, y, 0.0], 3.0, 36));
+        assert_eq!(measure(&holes, Mode::Minimum).pattern, None);
+        // Five holes 25° apart on a sector: an arc of 5 at a 25° pitch, though 25° isn't a
+        // whole share of the circle.
+        let p = measure(&ring(60.0, &[10.0, 35.0, 60.0, 85.0, 110.0]), Mode::Minimum)
+            .pattern
+            .unwrap();
+        assert!(!p.closed);
+        close(p.pitch_angle().unwrap(), 25.0, 1e-9);
+        close(p.span, 100.0, 1e-9);
+        close(p.pcd().unwrap(), 120.0, 1e-9);
+        // So are three 25° apart.
+        let p = measure(&ring(60.0, &[35.0, 10.0, 60.0]), Mode::Minimum)
+            .pattern
+            .unwrap();
+        assert_eq!((p.closed, p.centers.len()), (false, 3));
+        close(p.pitch_angle().unwrap(), 25.0, 1e-9);
+    }
+
+    #[test]
+    fn a_ring_reads_the_same_whichever_way_its_first_pick_faces() {
+        // The same four holes 0°, 60°, 180°, 240°, the first picked by an edge whose normal
+        // points down (a bottom edge) or by its wall; the rest by top edges.
+        let flipped = |first: Entity| {
+            let mut holes = ring(50.0, &[0.0, 60.0, 180.0, 240.0]);
+            holes[0] = first;
+            measure(&holes, Mode::Minimum).pattern.unwrap()
+        };
+        let down = Entity::curve(
+            &(0..=36)
+                .map(|k| {
+                    let t = std::f64::consts::TAU * k as f64 / 36.0;
+                    [55.0 + 4.0 * t.cos(), -3.0 - 4.0 * t.sin(), 0.0]
+                })
+                .collect::<Vec<_>>(),
+            Some(crate::solid::EdgeCircle {
+                center: [55.0, -3.0, 0.0],
+                normal: [0.0, 0.0, -1.0],
+                radius: 4.0,
+            }),
+        );
+        let wall = cylinder([55.0, -3.0, 0.0], 4.0, 0.0, 10.0, 36);
+        let top = flipped(ring(50.0, &[0.0])[0].clone());
+        for p in [flipped(down), flipped(wall)] {
+            assert_eq!(p.axis, [0.0, 0.0, 1.0]);
+            assert_eq!(p.odd, top.odd);
+            for (a, b) in p.centers.iter().zip(&top.centers) {
+                close(a[0], b[0], 1e-9);
+                close(a[1], b[1], 1e-9);
+            }
+        }
+        // An arc edge (a fillet's) among them is no hole.
+        let mut holes = ring(50.0, &[0.0, 120.0, 240.0]);
+        holes.push(arc(10.0, 0.0, 90.0));
+        assert_eq!(measure(&holes, Mode::Minimum).pattern, None);
     }
 
     #[test]
