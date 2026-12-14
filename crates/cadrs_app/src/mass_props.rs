@@ -298,8 +298,9 @@ pub struct Readouts {
     pub center: [String; 3],
     /// Lxx … Lzz, row by row.
     pub inertia: [[String; 3]; 3],
-    /// The principal moments, smallest first, and their axes ("0.000, 0.707, 0.707") (#842).
+    /// The principal moments about the centre of mass, smallest first (#842).
     pub principal: [String; 3],
+    /// Their axes, "0.000, 0.707, 0.707" (#842).
     pub axes: [String; 3],
 }
 

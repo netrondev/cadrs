@@ -3212,7 +3212,7 @@ model-mass-inertia-about-tip = Pick a vertex, mate connector, face, edge or the 
 model-mass-inertia-about-heading = Mass moments of inertia about the point ({ $units })
 # The heading of the three principal moments of inertia (the moments about the axes along which
 # the inertia has no products), about the centre of mass. { $units } as above.
-model-mass-principal-heading = Principal moments of inertia ({ $units })
+model-mass-principal-heading = Principal moments of inertia about the center of mass ({ $units })
 # A short label: the direction of a principal moment's axis, three numbers after it.
 model-mass-principal-axis = Axis
 model-mass-show-variance = Show calculation variance

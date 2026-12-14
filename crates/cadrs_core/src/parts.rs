@@ -496,8 +496,9 @@ pub struct PrincipalInertia {
 }
 
 impl PrincipalInertia {
-    /// The decomposition of `tensor` (symmetric; its upper triangle is used). Components and
-    /// moments within 1e-12 of the largest are rounded to zero, as the panel's grid is.
+    /// The decomposition of `tensor` (symmetric; its upper triangle is used). Moments within
+    /// 1e-12 of the largest, and axis components below 1e-12, read as zero, as the panel's grid
+    /// does.
     pub fn of(tensor: &nalgebra::Matrix3<f64>) -> Self {
         let sym = nalgebra::Matrix3::from_fn(|i, j| tensor[(i.min(j), i.max(j))]);
         let eig = nalgebra::SymmetricEigen::new(sym);
