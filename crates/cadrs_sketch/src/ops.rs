@@ -1122,7 +1122,13 @@ impl SketchOp {
                     return Err("an ellipse needs two radii".into());
                 }
                 let c = s.ensure_point(*center);
-                let m = s.add_point(*major);
+                // A hidden handle on its own, but with axes the end of a drawn line: then it
+                // joins a point already there, as the center does.
+                let m = if *axes {
+                    s.ensure_point(*major)
+                } else {
+                    s.add_point(*major)
+                };
                 let e = s.curves.insert(Curve {
                     kind: CurveKind::Ellipse {
                         center: c,

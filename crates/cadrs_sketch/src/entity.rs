@@ -42,16 +42,18 @@ pub const DEFAULT_SIDES: u32 = 6;
 // ---------------------------------------------------------------------------------------------
 // Ellipse axes
 
-/// Adds the axes of `ellipse` as construction lines (#791): the major axis from the ellipse's
-/// major point (which the line shares) to the point opposite it, and the minor axis between the
-/// two minor ends. Returns the major and minor axis lines.
+/// Adds the axes of `ellipse` as construction lines (#791): the axis through the ellipse's
+/// major point (the line shares it) to the point opposite, and the axis square to it between
+/// the two minor ends. Returns the two lines, the one through the major point first (the major
+/// axis, unless the minor radius has grown past the major one). Their other three ends are new
+/// points, not merged with points already there.
 ///
 /// The center is the midpoint of both, the lines are perpendicular, and one minor end lies on
 /// the ellipse; the other ends follow by symmetry, so these four constraints add no freedom and
 /// none is redundant (a point-on-curve at every end would be). They are composite-entity
 /// constraints ([`Sketch::quiet`]), drawn without glyphs. The axes then move with the ellipse
-/// when it is dragged or dimensioned, can be dimensioned and constrained like any lines, and
-/// stay (free) when the ellipse is deleted.
+/// when it is dragged or dimensioned, and can be dimensioned and constrained like any lines.
+/// Deleting the ellipse keeps them ([`release_ellipse_axes`]).
 pub fn ellipse_axes(s: &mut Sketch, ellipse: CurveId) -> Result<[CurveId; 2], String> {
     let Some(CurveKind::Ellipse {
         center,
@@ -71,10 +73,13 @@ pub fn ellipse_axes(s: &mut Sketch, ellipse: CurveId) -> Result<[CurveId; 2], St
             construction: true,
         })
     };
+    // The major point is shared by the ellipse and its axis: no coincident glyph there, unless
+    // it is already shared with other geometry (then the glyph is a real coincidence).
+    if !s.point_in_use_besides(major, ellipse) {
+        s.quiet.points.insert(major);
+    }
     let major_axis = line(s, major, opposite);
     let minor_axis = line(s, n1, n2);
-    // The major point is shared by the ellipse and its axis: no coincident glyph there.
-    s.quiet.points.insert(major);
     let (pr, cr) = (PointRef::Point, CurveRef::Curve);
     for k in [
         ConstraintOf::Midpoint(pr(center), cr(major_axis)),
@@ -85,6 +90,54 @@ pub fn ellipse_axes(s: &mut Sketch, ellipse: CurveId) -> Result<[CurveId; 2], St
         s.add_quiet_constraint(k);
     }
     Ok([major_axis, minor_axis])
+}
+
+/// The axis lines [`ellipse_axes`] gave `ellipse` that are still held to it: the lines its
+/// center is the (quiet) midpoint of.
+pub fn ellipse_axis_lines(s: &Sketch, ellipse: CurveId) -> Vec<CurveId> {
+    let Some(CurveKind::Ellipse { center, .. }) = s.curves.get(ellipse).map(|c| c.kind) else {
+        return Vec::new();
+    };
+    s.quiet
+        .constraints
+        .iter()
+        .filter_map(|k| match s.constraints.get(*k)? {
+            ConstraintOf::Midpoint(PointRef::Point(p), CurveRef::Curve(l)) if *p == center => {
+                Some(*l)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Called as `ellipse` is deleted (by [`Sketch::remove_curve`], before it goes): its axes stay
+/// as ordinary lines. Their constraints on the ellipse go with it; the one left between them
+/// (perpendicular) stops being quiet, so it shows a glyph and can be deleted, and their shared
+/// major point stops hiding its coincident glyph.
+pub(crate) fn release_ellipse_axes(s: &mut Sketch, ellipse: CurveId) {
+    let axes = ellipse_axis_lines(s, ellipse);
+    let Some(CurveKind::Ellipse { major, .. }) = s.curves.get(ellipse).map(|c| c.kind) else {
+        return;
+    };
+    if axes.is_empty() {
+        return;
+    }
+    s.quiet.points.remove(&major);
+    let between: Vec<_> = s
+        .constraints
+        .iter()
+        .filter(|(_, c)| {
+            !c.uses_curve(ellipse)
+                && !c.curves().is_empty()
+                && c.curves()
+                    .iter()
+                    .all(|r| matches!(r, CurveRef::Curve(l) if axes.contains(l)))
+        })
+        .map(|(k, _)| k)
+        .collect();
+    for k in between {
+        s.quiet.constraints.remove(&k);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2079,25 +2132,92 @@ mod tests {
     fn ellipse_axes_stay_when_the_ellipse_goes() {
         let (mut s, e, axes) = ellipse_with_axes();
         let before = axes.map(|l| ends(&s, l));
+        assert_eq!(ellipse_axis_lines(&s, e).len(), 2);
         s.remove_curve(e);
         assert_eq!(s.curves.len(), 2);
         assert_eq!(axes.map(|l| ends(&s, l)), before);
-        // Still square to each other; free otherwise.
+        // Still square to each other, but by an ordinary constraint now (a glyph, deletable),
+        // and the major point no longer hides a coincidence.
         assert_eq!(s.constraints.len(), 1);
+        let perpendicular = s.constraints.keys().next().unwrap();
+        assert!(!s.quiet.constraints.contains(&perpendicular));
+        assert!(s.quiet.points.is_empty());
         assert!(!solve::analyze(&s).has_conflicts());
         // Only a whole ellipse has axes.
         assert!(ellipse_axes(&mut s, axes[0]).is_err());
     }
 
     #[test]
+    fn trimming_an_ellipse_with_axes_deletes_it() {
+        // Its own axes end on it, but don't cut it: the trim takes the whole ellipse.
+        let (mut s, e, axes) = ellipse_with_axes();
+        let at = s.ellipse_geom(e).unwrap().point_at(1.0);
+        assert_eq!(
+            crate::modify::trim_plan(&s, e, at),
+            Some(crate::modify::TrimPlan::Delete)
+        );
+        crate::modify::trim(&mut s, e, at).unwrap();
+        assert_eq!(s.curves.len(), 2);
+        assert!(axes.iter().all(|l| s.curves.contains_key(*l)));
+        // Another curve across it still stops the trim (ellipse trims are not supported).
+        let (mut s, e, _) = ellipse_with_axes();
+        let g = s.ellipse_geom(e).unwrap();
+        s.add_line(g.center + v(0.0, -50.0), g.center + v(0.0, 50.0));
+        assert_eq!(crate::modify::trim_plan(&s, e, at), None);
+    }
+
+    #[test]
+    fn ellipse_axes_join_a_point_at_the_major_end() {
+        // A line ending where the major axis ends: the axis and the ellipse share its end, which
+        // keeps its coincident glyph (it joins other geometry).
+        let mut s = Sketch::new();
+        s.add_line(v(30.0, 0.0), v(30.0, 20.0));
+        SketchOp::AddEllipse {
+            center: v(0.0, 0.0),
+            major: v(30.0, 0.0),
+            minor: 10.0,
+            construction: false,
+            axes: true,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let end = s.point_at(v(30.0, 0.0), 1e-9).unwrap();
+        assert_eq!(s.points.len(), 2 + 1 + 3);
+        let users = s
+            .curves
+            .keys()
+            .filter(|k| s.curve_points(*k).contains(&end));
+        assert_eq!(users.count(), 3);
+        assert!(!s.quiet.points.contains(&end));
+        // Without axes the major point stays a hidden handle of its own.
+        let mut s = Sketch::new();
+        s.add_line(v(30.0, 0.0), v(30.0, 20.0));
+        SketchOp::AddEllipse {
+            center: v(0.0, 0.0),
+            major: v(30.0, 0.0),
+            minor: 10.0,
+            construction: false,
+            axes: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert_eq!(s.points.len(), 2 + 2);
+    }
+
+    #[test]
     fn ellipse_axes_default_off_in_recorded_edits() {
-        // An edit written before the option, as an assistant or an old file gives it.
+        // An edit as an assistant gives it (MCP `edit_sketch`, JSON), without the option.
         let old = r#"{"type": "add_ellipse", "center": {"x": 0.0, "y": 0.0},
             "major": {"x": 20.0, "y": 0.0}, "minor": 5.0, "construction": false}"#;
-        let op: SketchOp = ron::from_str(old).unwrap();
+        let op: SketchOp = serde_json::from_str(old).unwrap();
         assert!(matches!(op, SketchOp::AddEllipse { axes: false, .. }));
-        // And written as before when off.
-        assert!(!ron::to_string(&op).unwrap().contains("axes"));
+        // Written as before when off (so files saved now read in older versions too), and read
+        // back the same.
+        let json = serde_json::to_string(&op).unwrap();
+        assert!(!json.contains("axes"));
+        let text = ron::to_string(&op).unwrap();
+        assert!(!text.contains("axes"));
+        assert_eq!(ron::from_str::<SketchOp>(&text).unwrap(), op);
         let mut s = Sketch::new();
         op.apply(&mut s).unwrap();
         assert_eq!(s.curves.len(), 1);

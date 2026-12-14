@@ -303,12 +303,16 @@ pub enum TrimPlan {
 }
 
 /// What trimming `id` at `at` (a point on it) does. `None` for an ellipse that is crossed (not
-/// supported).
+/// supported); its own axes ([`crate::entity::ellipse_axes`]) don't count, so it goes whole.
 pub fn trim_plan(s: &Sketch, id: CurveId, at: Vec2) -> Option<TrimPlan> {
     let kind = s.curves.get(id)?.kind;
     let cs = cuts(s, id);
     if let CurveKind::Ellipse { .. } = kind {
-        return cs.is_empty().then_some(TrimPlan::Delete);
+        let axes = crate::entity::ellipse_axis_lines(s, id);
+        return cs
+            .iter()
+            .all(|c| axes.contains(&c.by))
+            .then_some(TrimPlan::Delete);
     }
     if let CurveKind::Bezier { .. } = kind {
         return (!bezier_crossed(s, id)).then_some(TrimPlan::Delete);

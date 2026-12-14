@@ -1,8 +1,8 @@
 // #791: Circle ▾ → Ellipse with axes. The same three clicks as the Ellipse (the center, the major
-// axis end, the minor extent); the preview shows the two axes dashed across it. Placed, the
-// ellipse has its major and minor axes as construction lines held to it, and the quick boxes size
-// it as before (90 by 40): the axes follow. An axis is an ordinary line: selected and made
-// Horizontal (H), it turns the ellipse level.
+// axis end, the minor extent); the preview shows the two axes dashed across it. Placed (the size
+// boxes closed with Esc), the ellipse has its major and minor axes as construction lines held to
+// it. An axis is an ordinary line: its length dimensioned (40) sizes the ellipse, and the major
+// axis selected and made Horizontal (H) turns the ellipse level.
 Scenario(
     start: Some("document"),
     steps: [
@@ -21,18 +21,24 @@ Scenario(
         Wait(3),
         Screenshot("01-preview-with-axes"),
         ClickWorld(8, 22),
-        Type("90"),
-        Key("Enter"),
+        Key("Escape"),
+        Key("Escape"),
+        Hover(world(110.5, -81.8)),
+        Wait(3),
+        Screenshot("02-placed-with-axes"),
+        Key("D"),
+        ClickWorld(-2.71, 8.58),
+        ClickWorld(-30, 25),
         Type("40"),
         Key("Enter"),
         Key("Escape"),
         Hover(world(110.5, -81.8)),
         Wait(3),
-        Screenshot("02-placed-with-axes"),
+        Screenshot("03-minor-axis-dimensioned"),
         ClickWorld(-19.06, -6.02),
         Key("H"),
         Hover(world(110.5, -81.8)),
         Wait(3),
-        Screenshot("03-major-axis-horizontal"),
+        Screenshot("04-major-axis-horizontal"),
     ],
 )

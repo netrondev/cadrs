@@ -1472,6 +1472,7 @@ impl Sketch {
     /// Removes a curve, any points no other curve uses, and dimensions that referred to them.
     pub fn remove_curve(&mut self, id: CurveId) -> Option<Curve> {
         let used = self.curve_points(id);
+        entity::release_ellipse_axes(self, id);
         let curve = self.curves.remove(id)?;
         self.splines.remove(id);
         self.dimensions.retain(|_, d| !d.kind.uses_curve(id));
@@ -1603,6 +1604,13 @@ impl Sketch {
         self.curves
             .iter()
             .any(|(k, c)| self.kind_points(k, &c.kind).contains(&p))
+    }
+
+    /// True if a curve other than `curve` uses the point.
+    pub fn point_in_use_besides(&self, p: PointId, curve: CurveId) -> bool {
+        self.curves
+            .iter()
+            .any(|(k, c)| k != curve && self.kind_points(k, &c.kind).contains(&p))
     }
 
     /// True for an ellipse's major point that nothing else uses: an internal handle, not drawn
