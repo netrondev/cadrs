@@ -5,13 +5,17 @@
 // 02 Part 1's Assign material…, Aluminum - 6061: its properties end with Color, a swatch and
 //    #D6DADE.
 // 03 Part 3's Assign material…, Custom tab: "Green resin", Color (hex) #2E8B57, its swatch.
-// 04 ✓ for each (Part 2 is Brass): every part shows its material's colour, with no appearance.
+// 04 ✓ for each (Part 2 is Brass): every part shows its material's colour, with no appearance of
+//    its own (05 and 07 say so).
 // 05 Part 1's Edit appearance…: "From material Aluminum - 6061" under the part's name.
 // 06 the blue swatch: the part is blue live and the line reads "From the part's appearance".
 // 07 ✓, then Part 2's top face's Add appearance to face…: "From material Brass".
 // 08 Part 1's Edit appearance… again, Default: back to aluminium, "From material Aluminum -
 //    6061"; ✓.
-// 09 the material is still Aluminum - 6061 (the appearance never changed it): the parts as in 04.
+// 09 the material is still Aluminum - 6061 (the appearance never changed it), and Part 1 is
+//    aluminium again: the parts as in 04.
+// 10 Edit appearance… on Part 1 and ✓ with nothing picked: still "From material Aluminum - 6061"
+//    (no appearance was set).
 Scenario(
     start: Some("document"),
     steps: [
@@ -109,5 +113,25 @@ Scenario(
         Hover(ui_at("viewport-area", 0.873, 0.943)),
         Wait(3),
         Screenshot("09-back-to-aluminium"),
+        RightClick(ui("part-row-part-1")),
+        WaitFor("part-material"),
+        Click(ui("part-material")),
+        WaitFor("material-dialog"),
+        ExpectText("material-choose", "Aluminum - 6061"),
+        Key("Escape"),
+        RightClick(ui("part-row-part-1")),
+        WaitFor("part-appearance"),
+        Click(ui("part-appearance")),
+        WaitFor("appearance-dialog"),
+        Click(ui("appearance-dialog-accept")),
+        RightClick(ui("part-row-part-1")),
+        WaitFor("part-appearance"),
+        Click(ui("part-appearance")),
+        WaitFor("appearance-dialog"),
+        ExpectText("appearance-origin", "From material Aluminum - 6061"),
+        Hover(ui("appearance-origin")),
+        Wait(3),
+        Screenshot("10-accept-untouched-stays-material"),
+        Key("Escape"),
     ],
 )

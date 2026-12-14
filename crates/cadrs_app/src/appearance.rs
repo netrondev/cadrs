@@ -7,7 +7,8 @@
 //!   colours** (**+** saves the current colour; right-click one to **Delete** it or **Update
 //!   color** to the current one), the **mixer** (a saturation/value square and a hue strip), the
 //!   **Hex** code and **R G B** values, and an **Opacity** slider (PS9.3). The view shows the
-//!   colour live; ✓ applies it as one undoable step, ✕ (or Esc) leaves things as they were.
+//!   colour live; ✓ applies it as one undoable step (✓ with nothing picked changes nothing), ✕
+//!   (or Esc) leaves things as they were.
 //!   **Default** takes the appearance off (a part goes back to its material's colour, else its
 //!   palette colour).
 //! - Under the dialog's title, for a part or a face, a line names the step that decides the
@@ -249,11 +250,12 @@ fn current(world: &World, element: ElementId, target: &AppearanceTarget) -> Appe
             .iter()
             .find(|(x, _)| x == f)
             .map(|(_, a)| *a)
-            // Its first part's palette colour (opaque) until it has one of its own.
+            // Its first part's colour (its own, its material's or its palette colour) until it
+            // has one of its own.
             .or_else(|| {
                 cache
                     .part_of_feature(*f)
-                    .map(|p| appearance::palette(p.palette))
+                    .map(|p| appearance::part_appearance(p, &cache.props))
             })
             .unwrap_or(appearance::PALETTE[0]),
         AppearanceTarget::Sketch(f) => features
@@ -442,6 +444,11 @@ pub fn accept(world: &mut World) {
     world
         .resource_mut::<PartCache>()
         .set_appearance_preview(None);
+    // Nothing picked: the target keeps following where its colour comes from (a material's
+    // look stays the material's, #852), and no undo step is made.
+    if !s.reset && !s.touched {
+        return;
+    }
     let a = (!s.reset).then_some(s.color);
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;

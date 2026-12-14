@@ -496,3 +496,145 @@ fn a_material_colour_shows_until_the_part_has_its_own() {
     doc.assign(vec![part.id], None);
     assert_eq!(look(&doc), (palette(part.palette), Source::Default));
 }
+
+/// #852's edge cases of the order: a pattern or mirror copy shows its seed's material colour; an
+/// imported part coloured on every face keeps its colours over the material's, while a partly
+/// coloured one shows the material on its uncoloured faces; a keep-out given a material shows
+/// the material, not the keep-out grey.
+#[test]
+fn material_colours_on_copies_imports_and_keep_outs() {
+    use cadrs_core::appearance::{
+        Appearance, KEEP_GREY, Source, face_appearance, part_appearance_source,
+    };
+
+    let mut doc = Doc::new();
+    let s = doc.sketch(PlaneRef::Top, vec![rect(0.0, 0.0, 10.0, 10.0)]);
+    doc.extrude(s, &[Vec2::new(5.0, 5.0)], 10.0, BooleanOp::New);
+    let part = doc.parts()[0].clone();
+    doc.assign(vec![part.id], material::library("Copper"));
+    let copper = Appearance::rgb(230, 150, 120);
+    let props = doc.props();
+
+    // A copy (its settings are its seed's).
+    let mut copy = part.clone();
+    copy.id = PartId::new(part.id.feature, part.id.index + 1);
+    copy.source = Some(part.id);
+    assert_eq!(
+        part_appearance_source(&copy, &props),
+        (copper, Source::Material)
+    );
+
+    // Imported colours on every face win; on some faces only, the rest show the material.
+    let red = Appearance::rgb(200, 30, 30);
+    let mut imported = part.clone();
+    let faces: Vec<_> = imported.solid.faces.iter().map(|f| f.name).collect();
+    imported.solid.make_mut().looks = faces.iter().map(|f| (*f, red)).collect();
+    assert_eq!(
+        part_appearance_source(&imported, &props),
+        (red, Source::Imported)
+    );
+    assert_eq!(
+        face_appearance(&imported, &faces[1], &props, &[]),
+        (red, Source::Imported)
+    );
+    imported.solid.make_mut().looks.truncate(1);
+    assert_eq!(
+        part_appearance_source(&imported, &props),
+        (copper, Source::Material)
+    );
+    assert_eq!(
+        face_appearance(&imported, &faces[0], &props, &[]),
+        (red, Source::Imported)
+    );
+    assert_eq!(
+        face_appearance(&imported, &faces[1], &props, &[]),
+        (copper, Source::Material)
+    );
+
+    // A keep-out: grey without a material, the material's colour with one.
+    let mut keep_out = props.clone();
+    keep_out[0].name = Some("Keep-out 1".into());
+    assert_eq!(
+        part_appearance_source(&part, &keep_out),
+        (copper, Source::Material)
+    );
+    keep_out[0].material = None;
+    assert_eq!(
+        part_appearance_source(&part, &keep_out),
+        (KEEP_GREY, Source::Default)
+    );
+}
+
+/// #852: the Properties dialog and the BOM's Appearance column give the colour a part shows (its
+/// material's), and the Render Studio's Materials list finishes the part as the render does: a
+/// library metal in its own colour, a custom metal with a colour in that colour.
+#[test]
+fn properties_and_render_show_the_material_colour() {
+    use cadrs_core::appearance::Appearance;
+    use cadrs_core::properties::{self, PropertyKey, PropertyOwner};
+
+    let mut doc = Doc::new();
+    let s = doc.sketch(PlaneRef::Top, vec![rect(0.0, 0.0, 10.0, 10.0)]);
+    doc.extrude(s, &[Vec2::new(5.0, 5.0)], 10.0, BooleanOp::New);
+    let part = doc.parts()[0].clone();
+    let owner = PropertyOwner::Part {
+        element: doc.el,
+        part: part.id,
+    };
+    let build = rebuild::build(&doc.features());
+    let appearance =
+        |doc: &Doc, build| properties::text(&doc.d, owner, PropertyKey::Appearance, build);
+    assert_eq!(appearance(&doc, Some(&build)), palette(part.palette).hex());
+    doc.assign(vec![part.id], material::library("Aluminum - 6061"));
+    assert_eq!(appearance(&doc, Some(&build)), "#D6DADE");
+    // Without the rebuild only a part's own appearance is known.
+    assert_eq!(appearance(&doc, None), "");
+
+    let srgb = |m: cadrs_render::Material| {
+        m.base_color
+            .map(|c| (cadrs_render::math::linear_to_srgb(c) * 255.0).round() as u8)
+    };
+    let pbr = cadrs_core::render::part_pbr(&part, &doc.props());
+    assert_eq!(pbr.metallic, 1.0);
+    assert_eq!(&srgb(pbr)[..3], &[214, 218, 222]);
+    let gold = Appearance::rgb(212, 175, 55);
+    doc.assign(
+        vec![part.id],
+        Some(Material {
+            appearance: Some(gold),
+            ..Material::custom("Gold anodised aluminium", 2700.0)
+        }),
+    );
+    let pbr = cadrs_core::render::part_pbr(&part, &doc.props());
+    assert_eq!(pbr.metallic, 1.0);
+    assert_eq!(&srgb(pbr)[..3], &gold.rgb);
+}
+
+/// #852: a document saved before materials had colours (its parts' materials have no
+/// `appearance`) loads unchanged: its parts keep their palette colours.
+#[test]
+fn an_old_document_keeps_its_palette_colours() {
+    use cadrs_core::appearance::{Source, part_appearance_source};
+
+    let mut doc = Doc::new();
+    let s = doc.sketch(PlaneRef::Top, vec![rect(0.0, 0.0, 10.0, 10.0)]);
+    doc.extrude(s, &[Vec2::new(5.0, 5.0)], 10.0, BooleanOp::New);
+    let part = doc.parts()[0].clone();
+    doc.assign(vec![part.id], material::library("Steel"));
+    let text = ron::ser::to_string_pretty(&doc.d, ron::ser::PrettyConfig::default()).unwrap();
+    // The file as it was written before: the material without its `appearance`.
+    let start = text
+        .find("appearance: Some((")
+        .expect("the material's look is saved");
+    let end = start + text[start..].find(")),").unwrap() + ")),".len();
+    let old = format!("{}{}", &text[..start], &text[end..]);
+    assert!(!old.contains("appearance"), "{old}");
+    let loaded: cadrs_core::document::Document = ron::from_str(&old).unwrap();
+    let props = loaded.element(doc.el).unwrap().part_props().to_vec();
+    let m = props[0].material.as_ref().unwrap();
+    assert_eq!((m.name.as_str(), m.appearance), ("Steel", None));
+    assert_eq!(
+        part_appearance_source(&part, &props),
+        (palette(part.palette), Source::Default)
+    );
+}

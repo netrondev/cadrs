@@ -3144,7 +3144,7 @@ model-appearance-update-color = Update color
 model-appearance-from-face = Set on this face
 # { $name } is a feature's name (e.g. Extrude 2): the feature that made the face has the colour.
 model-appearance-from-feature = From feature { $name }
-# The part's own appearance (or the part it is a pattern copy of).
+# The part's own appearance (or that of the part it is a pattern, mirror or Derived copy of).
 model-appearance-from-part = From the part's appearance
 # The colours the part came with: an imported file's, or those of a part copied from another tab.
 model-appearance-from-imported = From the imported model

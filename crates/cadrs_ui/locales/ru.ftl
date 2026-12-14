@@ -2047,6 +2047,12 @@ model-appearance-feature = Внешний вид элемента
 model-appearance-sketch = Внешний вид эскиза
 model-appearance-curve = Внешний вид кривой
 model-appearance-update-color = Обновить цвет
+model-appearance-from-face = Задан для этой грани
+model-appearance-from-feature = Из элемента { $name }
+model-appearance-from-part = Из внешнего вида детали
+model-appearance-from-imported = Из импортированной модели
+model-appearance-from-material = Из материала { $name }
+model-appearance-from-default = Цвет детали по умолчанию
 
 ## crates/cadrs_app/src/analysis.rs
 model-analysis-exit-draft = Выйти из анализа уклона
@@ -3174,6 +3180,8 @@ render-material-create-library = Создать библиотеку матер�
 render-material-search = Поиск материалов
 render-material-add-to = Добавить в { $library }
 render-material-remove = Удалить материал
+render-material-color = Цвет
+render-material-color-hex = Цвет (hex)
 
 ## crates/cadrs_app_render/src/lib.rs
 render-error-no-source = Выберите Part Studio или сборку для рендеринга.

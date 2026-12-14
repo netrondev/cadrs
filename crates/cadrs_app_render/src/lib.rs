@@ -891,14 +891,8 @@ fn panel_model(world: &mut World) -> Option<PanelModel> {
                 .iter()
                 .filter(|p| !props.iter().any(|x| x.part == p.id && x.hidden))
                 .map(|p| {
-                    let a = cadrs_core::appearance::part_appearance(p, &props);
-                    let m = model::pbr(
-                        a,
-                        props
-                            .iter()
-                            .any(|x| x.part == p.id && x.appearance.is_some()),
-                        cadrs_core::parts::part_material(p, &props),
-                    );
+                    // As the render finishes the part (a material's own colour included).
+                    let m = model::part_pbr(p, &props);
                     let c = m
                         .base_color
                         .map(|c| (cadrs_render::math::linear_to_srgb(c) * 255.0).round() as u8);

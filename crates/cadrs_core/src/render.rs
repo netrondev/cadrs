@@ -392,6 +392,25 @@ fn chosen(source: appearance::Source) -> bool {
     }
 }
 
+/// Whether the part or its pattern seed has an appearance of its own.
+fn own_colour(part: &Part, props: &[PartProps]) -> bool {
+    props
+        .iter()
+        .any(|p| (p.part == part.id || Some(p.part) == part.source) && p.appearance.is_some())
+}
+
+/// A part's PBR material as a whole, as [`scene`] renders the part's faces that no face or
+/// feature appearance colours (and the Render Studio's Materials list shows it): its appearance
+/// ([`appearance::part_appearance_source`]) finished by its material.
+pub fn part_pbr(part: &Part, props: &[PartProps]) -> cadrs_render::Material {
+    let (a, source) = appearance::part_appearance_source(part, props);
+    pbr(
+        a,
+        own_colour(part, props) || chosen(source),
+        crate::parts::part_material(part, props),
+    )
+}
+
 /// The parts shown (not hidden) as the path tracer's scene.
 pub fn scene(
     parts: &[Part],
@@ -405,9 +424,7 @@ pub fn scene(
         }
         let s = &part.solid;
         let material = crate::parts::part_material(part, props);
-        let own_colour = props
-            .iter()
-            .any(|p| (p.part == part.id || Some(p.part) == part.source) && p.appearance.is_some());
+        let own_colour = own_colour(part, props);
         // Each face's material, by triangle.
         let mut tri_material = vec![u32::MAX; s.indices.len() / 3];
         for f in &s.faces {
@@ -418,8 +435,7 @@ pub fn scene(
                 tri_material[k] = m;
             }
         }
-        let (a, source) = appearance::part_appearance_source(part, props);
-        let fallback = b.material(pbr(a, own_colour || chosen(source), material));
+        let fallback = b.material(part_pbr(part, props));
         let pos: Vec<[f32; 3]> = s
             .positions
             .iter()

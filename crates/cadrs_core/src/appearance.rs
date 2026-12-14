@@ -7,9 +7,9 @@
 //!   feature's appearance colours the faces that feature made; a face's appearance colours that
 //!   face (PS9.4). The most specific wins: face, then feature, then part.
 //! - Below the part's own (#852): the colours the part came with (an imported file's, a copied
-//!   context part's), then its material's default look ([`crate::material::Material::
-//!   appearance`]), then its palette colour. [`Source`] names the step that decides, and the
-//!   Edit appearance dialog shows it ("From material Steel").
+//!   context part's), then its material's default look
+//!   ([`crate::material::Material::appearance`]), then its palette colour. [`Source`] names the
+//!   step that decides, and the Edit appearance dialog shows it ("From material Steel").
 //! - A sketch's appearance colours its curves (PS9.5).
 //!
 //! Appearances are stored in the Part Studio ([`crate::PartProps`], and the element's
@@ -182,7 +182,8 @@ pub fn part_appearance(part: &Part, props: &[PartProps]) -> Appearance {
 /// 3. [`Source::Material`]: its material's default look (#852), the material its seed or Derived
 ///    source has included ([`crate::parts::part_material`]).
 /// 4. [`Source::Default`]: grey for a keep-out or keep-in part, else its palette colour
-///    ([`default_appearance`]).
+///    ([`default_appearance`]). A keep-out given a material shows the material's look: the
+///    material was chosen for it, the grey only marks its role while nothing else is set.
 ///
 /// Assigning a material never hides an appearance a part already has, and taking a part's
 /// appearance off (Edit appearance's **Default**) shows its material's look again.

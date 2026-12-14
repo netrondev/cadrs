@@ -2047,6 +2047,12 @@ model-appearance-feature = フィーチャーの外観
 model-appearance-sketch = スケッチの外観
 model-appearance-curve = 曲線の外観
 model-appearance-update-color = 色を更新
+model-appearance-from-face = この面に設定
+model-appearance-from-feature = フィーチャー { $name } から
+model-appearance-from-part = パーツの外観から
+model-appearance-from-imported = インポートしたモデルから
+model-appearance-from-material = 材料 { $name } から
+model-appearance-from-default = 既定のパーツ色
 
 ## crates/cadrs_app/src/analysis.rs
 model-analysis-exit-draft = 抜き勾配解析を終了
@@ -3174,6 +3180,8 @@ render-material-create-library = 材料ライブラリを作成
 render-material-search = 材料を検索
 render-material-add-to = { $library }に追加
 render-material-remove = 材料を除去
+render-material-color = 色
+render-material-color-hex = 色 (16 進)
 
 ## crates/cadrs_app_render/src/lib.rs
 render-error-no-source = レンダリングする Part Studio またはアセンブリを選択してください。
