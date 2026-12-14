@@ -15,14 +15,15 @@
 //!   **Update step**) and **Done**. Every change is one undo step
 //!   ([`cadrs_core::assembly::explode::SetExplodedView`]).
 //! - #847: **Auto explode** with a **Scale** (default 1, −100 to 100) appends one Move step per
-//!   top-level instance (suppressed ones and those without geometry left out): each moves
-//!   radially away from the mean of the instances' assembled centres by the scale times its
-//!   distance from it ([`cadrs_core::assembly::explode::auto_steps`]). One undo step; the steps
-//!   are then edited, reordered or deleted like hand-made ones. Greyed with fewer than two
-//!   instances with geometry; when it still can't spread them (all on one point) a toast says
-//!   why. Pressing it again adds another set of steps after the first. A step along none of X,
-//!   Y, Z reads "Own direction 12 mm"; loaded into the editor it keeps its direction (no axis
-//!   lit) while its distance changes, until an axis is chosen or the triad dragged.
+//!   top-level instance shown (suppressed and hidden ones, and those without geometry, are left
+//!   out): each moves radially away from the mean of the instances' assembled centres by the
+//!   scale times its distance from it ([`cadrs_core::assembly::explode::auto_steps`]). One undo
+//!   step; the steps are then edited, reordered or deleted like hand-made ones. Greyed with
+//!   fewer than two instances with geometry; when it still can't spread them (all on one point)
+//!   a toast says why. Pressing it again adds another set of steps after the first. A step along
+//!   none of X, Y, Z reads "Own direction 12 mm"; loaded into the editor it keeps its direction
+//!   (no axis lit) while its distance changes, until an axis is chosen or a triad arrow dragged
+//!   (from where the instances are along it).
 //!
 //! Names: `exploded-views-panel`, `exploded-view-add`, rows `exploded-view-row-<k>` (menu items
 //! `exploded-view-edit`, `…-rename`, `…-delete`), `exploded-view-slider`,
@@ -295,7 +296,8 @@ fn own_middles(
 }
 
 /// The assembled centres (assembly coordinates) of the top-level instances Auto explode spreads
-/// (#847): every one that is not suppressed and has geometry, in the Instances list's order.
+/// (#847): every one that is shown (not suppressed or hidden) and has geometry, in the
+/// Instances list's order.
 /// Assembled, not as shown: a view already exploded doesn't change where they start from.
 fn auto_centres(world: &mut World) -> Vec<(InstanceId, [f64; 3])> {
     let Some(asm) = world
@@ -309,7 +311,7 @@ fn auto_centres(world: &mut World) -> Vec<(InstanceId, [f64; 3])> {
     });
     asm.instances
         .iter()
-        .filter(|i| !i.suppressed)
+        .filter(|i| !i.suppressed && !i.hidden)
         .filter_map(|i| Some((i.id, i.pose.apply(*middles.get(&i.id)?))))
         .collect()
 }
@@ -449,8 +451,11 @@ fn triad_drag(
         match input.action {
             PointerAction::Press(PointerButton::Primary) if over => {
                 let at = rect.offset(pos);
+                // The arrows are drawn at the shown centre; a loaded oblique step's origin is off
+                // their lines sideways, so they are hit where they are drawn (#847).
+                let from = if e.direction.is_some() { c } else { origin };
                 let hit = axes.iter().enumerate().find(|(_, ax)| {
-                    let (p0, p1) = (v.project(origin), v.project(origin + **ax * len));
+                    let (p0, p1) = (v.project(from), v.project(from + **ax * len));
                     let d = p1 - p0;
                     let t = ((at - p0).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
                     t > 0.15 && (p0 + d * t).distance(at) < 8.0
@@ -458,10 +463,12 @@ fn triad_drag(
                 if let Some((k, ax)) = hit
                     && let Some(t) = along(*ax, pos)
                 {
-                    let amount = if k == e.axis && e.direction.is_none() {
-                        e.amount
-                    } else {
-                        0.0
+                    // Starts from where the instances are along that arrow, so they don't jump
+                    // back on the first move (an oblique step: its component along it).
+                    let amount = match e.direction {
+                        Some(d) => d[k] * e.amount,
+                        None if k == e.axis => e.amount,
+                        None => 0.0,
                     };
                     ui.drag = Some((k, t - amount, amount));
                     grab.0 = true;
@@ -1304,7 +1311,13 @@ fn step_action(world: &mut World, k: usize, action: &str) {
                     distance,
                 } if oblique(direction) => {
                     free = Some(direction);
-                    (false, dominant(direction), distance)
+                    // The axis stays the editor's (no axis is lit while the direction is kept).
+                    let was = world
+                        .resource::<ExplodeUi>()
+                        .editing
+                        .as_ref()
+                        .map_or(0, |e| e.axis);
+                    (false, was, distance)
                 }
                 ExplodeMotion::Translate {
                     direction,
@@ -1340,6 +1353,8 @@ fn step_action(world: &mut World, k: usize, action: &str) {
     }
     if let Some(e) = world.resource_mut::<ExplodeUi>().editing.as_mut() {
         e.index = None;
+        // A new step is along an axis: a loaded step's own direction goes with it.
+        e.direction = None;
     }
     set_view(world, v);
 }

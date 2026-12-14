@@ -268,13 +268,26 @@ pub fn auto_steps(
         .collect();
     // "At the centre" relative to the spread, so a large assembly's round-off isn't a direction.
     let spread = offsets.iter().fold(0.0f64, |a, (_, _, l)| a.max(*l));
+    // The centres come from tessellated bounding boxes, whose middles can be tens of µm off a
+    // part's true axis: an offset component below 10 µm (or 1e-4 of the spread, if larger) is
+    // dropped, so a part on the assembly's axis moves straight along it (and the step list
+    // shows "Z" rather than its own direction). Far below anything an exploded view shows.
+    let snap = (1e-2f64).max(1e-4 * spread);
+    let offsets: Vec<(InstanceId, Vec3, f64)> = offsets
+        .into_iter()
+        .map(|(id, d, l)| {
+            let s = d.map(|v| if v.abs() < snap { 0.0 } else { v });
+            let ls = s.iter().map(|v| v * v).sum::<f64>().sqrt();
+            if ls > 0.0 { (id, s, ls) } else { (id, d, l) }
+        })
+        .collect();
     let steps: Vec<ExplodeStep> = offsets
         .into_iter()
         .filter(|(_, _, l)| *l > 1e-9 * spread.max(1.0))
         .map(|(id, d, l)| ExplodeStep {
             instances: vec![id],
             motion: ExplodeMotion::Translate {
-                direction: snap_to_axes(d.map(|v| v / l)),
+                direction: d.map(|v| v / l),
                 distance: factor * l,
             },
         })
@@ -285,16 +298,6 @@ pub fn auto_steps(
         ));
     }
     Ok(steps)
-}
-
-/// A unit direction with components below 1e-6 zeroed and renormalized: the centres come from
-/// tessellated bounding boxes, whose few µm of noise would otherwise tilt a part that sits
-/// straight up its assembly's axis off Z (and the step list would show it as its own direction
-/// rather than "Z").
-fn snap_to_axes(d: Vec3) -> Vec3 {
-    let s = d.map(|v| if v.abs() < 1e-6 { 0.0 } else { v });
-    let l = s.iter().map(|v| v * v).sum::<f64>().sqrt();
-    if l > 0.0 { s.map(|v| v / l) } else { d }
 }
 
 /// Adds or replaces an exploded view (its steps, name, trails): one undo step.
@@ -427,9 +430,9 @@ mod tests {
 
     #[test]
     fn auto_steps_snap_tessellation_noise_onto_an_axis() {
-        // Two parts stacked on Z whose box centres are 5 nm off it (a tessellated circle's
+        // Two parts stacked on Z whose box centres are 5 µm off it (a tessellated circle's
         // box): their directions are exactly ±Z, not a hair off.
-        let c = [(id(1), [5e-6, 0.0, 0.0]), (id(2), [-5e-6, 0.0, 100.0])];
+        let c = [(id(1), [5e-3, 0.0, 0.0]), (id(2), [-5e-3, 0.0, 100.0])];
         for st in auto_steps(&c, 1.0).unwrap() {
             let ExplodeMotion::Translate { direction, .. } = st.motion else {
                 unreachable!()
@@ -437,6 +440,17 @@ mod tests {
             assert_eq!([direction[0], direction[1]], [0.0, 0.0]);
             close(direction[2].abs(), 1.0);
         }
+    }
+
+    #[test]
+    fn auto_steps_keep_a_real_sideways_offset() {
+        // 1 mm off over 100 mm of spread is a real offset, far above the 10 µm snap: kept.
+        let c = [(id(1), [1.0, 0.0, 0.0]), (id(2), [-1.0, 0.0, 100.0])];
+        let st = auto_steps(&c, 1.0).unwrap();
+        let ExplodeMotion::Translate { direction, .. } = st[0].motion else {
+            unreachable!()
+        };
+        assert!(direction[0] > 0.0, "{direction:?}");
     }
 
     #[test]

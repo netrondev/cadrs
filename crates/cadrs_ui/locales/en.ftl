@@ -3567,7 +3567,7 @@ asm-explode-auto-failed = Auto explode: { $reason }
 # centre by (1 doubles the spread; negative pulls the instances in).
 asm-explode-auto-factor = Scale
 # The Scale field's tooltip: -100 and 100 are its limits.
-asm-explode-auto-factor-tip = From -100 to 100, not 0. 1 doubles each instance's distance from the center; a negative scale pulls the instances in
+asm-explode-auto-factor-tip = From -100 to 100, not 0. A scale of 1 doubles each instance's distance from the center; a negative scale pulls the instances in
 asm-explode-rename-view = Rename exploded view
 
 ## crates/cadrs_app/src/assembly/folders.rs
