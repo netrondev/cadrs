@@ -1,11 +1,11 @@
-// #799: an arc's length and angle with the Dimension tool (D). A 270° arc of radius 30 round
-// (35, 40), from (65, 40) anticlockwise through (5, 40) to (35, 10):
-// 01 the arc and its centre picked: the angle it sweeps follows the cursor, "270°" on an arc
-//    round the centre with a line from the centre through each end;
-// 02 placed and typed 240: the end swings back round to 240°;
-// 03 the arc and its start picked: its length follows the cursor, "⌒125.664" (30 · 240° in
-//    radians), on an arc outside it with extension lines from its ends;
-// 04 placed and typed 100: with the angle held, the radius shrinks to 100 / (4π/3) = 23.873;
+// #799: an arc's length and angle with the Dimension tool (D). An arc of radius about 30 round
+// (35, 40), from (65, 40) anticlockwise through (5, 40) to about (35, 10), nearly 270°:
+// 01 the arc and its centre picked: the angle it sweeps follows the cursor, on an arc round
+//    the centre with a line from the centre through each end;
+// 02 placed and typed 240: the arc closes up to 240° (the solver moves its centre and ends);
+// 03 the arc and its start picked where 02 left them: its length follows the cursor, "⌒…" on
+//    an arc outside it with extension lines from its ends;
+// 04 placed and typed 100: with the angle held at 240°, the radius becomes 100 / (4π/3);
 // 05 both dimensions, the tool closed.
 Scenario(
     start: Some("document"),
@@ -33,9 +33,9 @@ Scenario(
         Key("Enter"),
         Wait(2),
         Screenshot("02-arc-angle-240"),
-        // The arc and its start: the length.
-        ClickWorld(35, 70),
-        ClickWorld(65, 40),
+        // The arc (its top) and its start, where the 240° left them: the length.
+        ClickWorld(38.5, 63.5),
+        ClickWorld(65.2, 43.3),
         MoveWorld(10, 75),
         Wait(2),
         Screenshot("03-arc-length-follows-cursor"),
