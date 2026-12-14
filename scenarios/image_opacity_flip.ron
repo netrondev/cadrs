@@ -43,7 +43,7 @@ Scenario(
         Type("50"),
         Key("Enter"),
         Wait(15),
-        ExpectText("image-opacity-field", "50 %"),
+        ExpectText("image-opacity-field", "50%"),
         Screenshot("02-half-opacity"),
         Click(ui("image-flip-checkbox")),
         Wait(15),

@@ -487,8 +487,11 @@ view, to change it:
 - **Rotation**: its turn about its centre.
 - **Flip** mirrors the picture left to right, as for a photo taken from the back of a part. Its
   outline stays where it is.
-- **Opacity**, from 100 % (as the file is) down to 0 % (clear), lets what is behind the picture
-  show through: about 50 % keeps the curves of a sketch drawn over a scan easy to see.
+- **Opacity**, from 100% (as the file is) down to 0% (clear), lets what is behind the picture
+  show through: about 50% keeps the curves of a sketch drawn over a scan easy to see. Below
+  100%, the picture's own transparent pixels are clear too, and at 0% only its outline shows.
+  Opacity is for the Part Studio's view: a drawing shows the picture opaque (flipped, if it
+  is).
 
 In the view, drag the picture to move it, a corner to size it and the round handle above it to
 turn it.

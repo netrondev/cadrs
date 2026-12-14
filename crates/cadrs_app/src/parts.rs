@@ -3185,14 +3185,14 @@ impl Default for FaceBase {
 }
 
 /// Every face's base colour: its own appearance, else its feature's, else the part's (its own
-/// or its palette colour; PS9.1–9.4). An Image's surface fades with its picture
-/// ([`cadrs_core::solid::Solid::backing_opacity`]).
+/// or its palette colour; PS9.1–9.4). An Image's surface under a picture that isn't opaque is
+/// clear ([`cadrs_core::solid::Solid::hides_backing`]); its edges stay.
 pub fn face_bases(
     part: &Part,
     props: &[cadrs_core::PartProps],
     features: &[(FeatureId, cadrs_core::Appearance)],
 ) -> Vec<FaceBase> {
-    let fade = part.solid.names().backing_opacity() as f32;
+    let hide = part.solid.names().hides_backing();
     // (A face's colour goes by its name, the same wherever the part is placed.)
     part.solid
         .names()
@@ -3202,7 +3202,9 @@ pub fn face_bases(
             let mut b = FaceBase::of(
                 cadrs_core::appearance::face_appearance(part, &f.name, props, features).0,
             );
-            b.alpha *= fade;
+            if hide {
+                b.alpha = 0.0;
+            }
             b
         })
         .collect()

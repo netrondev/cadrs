@@ -243,16 +243,16 @@ impl PartialEq for InstanceOf {
 }
 
 impl Solid {
-    /// How opaque its faces are drawn under its pictures: an Image's surface fades with its
-    /// picture ([`SolidImage::opacity`]), so a half-clear picture shows what is behind it rather
-    /// than the surface it lies on. 1 for a part without such a picture (a board's skins, seen
-    /// from one side only, leave the board as it is).
-    pub fn backing_opacity(&self) -> f64 {
+    /// Whether its faces are left undrawn under its pictures: an Image's surface carrying a
+    /// picture that is not opaque ([`SolidImage::opacity`] below 1), so the picture alone shows,
+    /// at exactly its opacity, over what is behind it (drawn faded too, the surface would veil
+    /// it grey and leave only (1 − opacity)² of the background, and the two coplanar blended
+    /// meshes would sort in no fixed order). An opaque picture keeps its surface, which its own
+    /// transparent pixels show; a board's skins (seen from one side) never hide the board.
+    pub fn hides_backing(&self) -> bool {
         self.images
             .iter()
-            .filter(|i| i.facing.is_none())
-            .map(|i| i.opacity)
-            .fold(1.0, f64::min)
+            .any(|i| i.facing.is_none() && i.opacity < 1.0)
     }
 
     /// A seed's mesh as instance `k` of pattern `op`: moved by `pose` (a proper rigid motion,
@@ -555,7 +555,8 @@ pub struct SolidImage {
     pub opacity: f64,
 }
 
-fn opaque() -> f64 {
+/// The default opacity: as the file is.
+pub(crate) fn opaque() -> f64 {
     1.0
 }
 

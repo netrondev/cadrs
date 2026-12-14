@@ -6297,7 +6297,7 @@ io-image-height = Height
 io-image-keep-aspect = Keep aspect ratio
 # A checkbox: mirrors the picture left to right (a photo of a part taken from behind it).
 io-image-flip = Flip
-# How opaque the picture is, in percent: 100 % as the file is, 0 % clear (what is behind it
+# How opaque the picture is, in percent: 100% as the file is, 0% clear (what is behind it
 # shows through, for tracing over a scan).
 io-image-opacity = Opacity
 

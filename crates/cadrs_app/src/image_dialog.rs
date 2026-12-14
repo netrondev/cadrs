@@ -6,8 +6,8 @@
 //!   the view); click another plane, Plane feature or flat face to move it there.
 //! - **X**, **Y**: its centre on the plane; **Width**, **Height**, with **Keep aspect ratio**
 //!   (on: changing one changes the other); **Rotation** about its centre (degrees).
-//! - **Flip** mirrors the picture left to right within its outline; **Opacity** (0 to 100 %)
-//!   lets what is behind it show through (issue #806).
+//! - **Flip** mirrors the picture left to right within its outline; **Opacity** (0 to 100%,
+//!   typed as "50" or "50%") lets what is behind it show through (issue #806).
 //! - **In the view** (as the Extrude's arrow): drag the picture to move it, a corner to scale it
 //!   (about its centre; with Keep aspect ratio, both ways together), the round handle above it
 //!   to turn it (whole degrees, 15° steps caught). The picture follows live; release is one
@@ -157,7 +157,7 @@ impl Field {
     }
 
     /// The value typed, if it is one this field takes (a width or height above 0, an opacity
-    /// of 0 to 100 %).
+    /// of 0 to 100%).
     fn read(self, text: &str, units: &cadrs_sketch::units::Units) -> Option<f64> {
         let q = match self {
             Field::Opacity => return cadrs_core::picture::read_opacity(text),

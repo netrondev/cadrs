@@ -315,6 +315,8 @@ fn sync_pictures(
     for e in &q {
         commands.entity(e).try_despawn();
     }
+    // The materials the pictures shown use: others (an opacity typed and changed again) go.
+    let mut used = Vec::new();
     for (name, pic) in want {
         let one_sided = pic.facing.is_some();
         let Some(texture) = textures
@@ -326,6 +328,7 @@ fn sync_pictures(
             continue;
         };
         let opacity = pic.opacity.clamp(0.0, 1.0) as f32;
+        used.push((pic.blob.clone(), one_sided, opacity.to_bits()));
         let material = textures
             .materials
             .entry((pic.blob.clone(), one_sided, opacity.to_bits()))
@@ -340,6 +343,7 @@ fn sync_pictures(
             DespawnOnExit(AppState::Document),
         ));
     }
+    textures.materials.retain(|k, _| used.contains(k));
 }
 
 #[cfg(test)]

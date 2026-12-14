@@ -92,7 +92,7 @@ pub struct ImageFeature {
     pub rotation: f64,
     /// How opaque it is, from 0 (clear) to 1 (as the file is; a document from before opacity
     /// reads as 1). The picture's own transparent pixels stay transparent.
-    #[serde(default = "opaque", skip_serializing_if = "is_opaque")]
+    #[serde(default = "crate::solid::opaque", skip_serializing_if = "is_opaque")]
     pub opacity: f64,
     /// Mirrored left to right within its outline (a photo of a part taken from behind).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -101,10 +101,6 @@ pub struct ImageFeature {
 
 fn is_zero(v: &f64) -> bool {
     *v == 0.0
-}
-
-fn opaque() -> f64 {
-    1.0
 }
 
 fn is_opaque(v: &f64) -> bool {
@@ -147,7 +143,7 @@ impl ImageFeature {
         } else if !(self.width > 0.0 && self.height > 0.0) {
             Some("The picture has no size")
         } else if !(0.0..=1.0).contains(&self.opacity) {
-            Some("Opacity must be 0 to 100 %")
+            Some("Opacity must be 0 to 100%")
         } else {
             None
         }
@@ -214,13 +210,14 @@ impl ImageFeature {
     }
 }
 
-/// An opacity as the Image dialog shows it, in percent: "50 %".
+/// An opacity as the Image dialog shows it, in percent as appearances show theirs: "50%"
+/// (a tenth of a percent at most: "37.5%").
 pub fn opacity_text(opacity: f64) -> String {
     let p = format!("{:.1}", opacity * 100.0);
-    format!("{} %", p.trim_end_matches('0').trim_end_matches('.'))
+    format!("{}%", p.trim_end_matches('0').trim_end_matches('.'))
 }
 
-/// A typed opacity in percent ("50", "50 %", "100 / 3") as a fraction, if it is 0 to 100 %.
+/// A typed opacity in percent ("50", "50%", "100 / 4") as a fraction, if it is 0 to 100%.
 pub fn read_opacity(text: &str) -> Option<f64> {
     let t = text.trim();
     let t = t.strip_suffix('%').unwrap_or(t);
@@ -377,14 +374,18 @@ mod tests {
         assert_eq!((x.opacity, x.placement().opacity), (1.0, 1.0));
         x.opacity = 0.5;
         assert_eq!(x.placement().opacity, 0.5);
-        // Its surface fades with it; a board's skin (one-sided) doesn't fade its board.
+        // Not opaque, it hides its surface; opaque, it keeps it; a board's skin (one-sided)
+        // never hides its board.
         let mut solid = crate::solid::Solid {
             images: vec![x.placement()],
             ..Default::default()
         };
-        assert_eq!(solid.backing_opacity(), 0.5);
+        assert!(solid.hides_backing());
+        solid.images[0].opacity = 1.0;
+        assert!(!solid.hides_backing());
+        solid.images[0].opacity = 0.5;
         solid.images[0].facing = Some([0.0, 0.0, 1.0]);
-        assert_eq!(solid.backing_opacity(), 1.0);
+        assert!(!solid.hides_backing());
         assert!(x.problem().is_none());
         for bad in [-0.1, 1.5, f64::NAN] {
             x.opacity = bad;
@@ -394,10 +395,10 @@ mod tests {
 
     #[test]
     fn opacity_is_typed_and_shown_in_percent() {
-        assert_eq!(opacity_text(1.0), "100 %");
-        assert_eq!(opacity_text(0.5), "50 %");
-        assert_eq!(opacity_text(0.375), "37.5 %");
-        assert_eq!(opacity_text(0.0), "0 %");
+        assert_eq!(opacity_text(1.0), "100%");
+        assert_eq!(opacity_text(0.5), "50%");
+        assert_eq!(opacity_text(0.375), "37.5%");
+        assert_eq!(opacity_text(0.0), "0%");
         assert_eq!(read_opacity("50"), Some(0.5));
         assert_eq!(read_opacity(" 25 % "), Some(0.25));
         assert_eq!(read_opacity("100 / 4"), Some(0.25));
