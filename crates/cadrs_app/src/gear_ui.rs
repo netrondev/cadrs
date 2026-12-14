@@ -1526,7 +1526,7 @@ fn circles_text(x: &GearFeature) -> Option<String> {
 
 /// Keeps the gear pair's line in step with its ratio, and a gear's circles with its tooth form
 /// (changed from the view, or by undo).
-pub(crate) fn update_pair_made(
+pub(crate) fn update_gear_lines(
     session: Option<Res<crate::applied::AppliedSession>>,
     doc: Option<Res<crate::ActiveDocument>>,
     over: Res<crate::parts::PartOverride>,

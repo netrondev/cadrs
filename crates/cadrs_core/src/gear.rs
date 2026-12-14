@@ -467,6 +467,10 @@ pub const STANDARD_CLEARANCE: f64 = 0.25;
 /// The most root clearance a tooth may be given, over the module.
 pub const MAX_CLEARANCE: f64 = 0.6;
 
+/// The profile shifts a spur gear may be given (past them the teeth are pointed or have no
+/// working depth left).
+pub const SHIFT_RANGE: std::ops::RangeInclusive<f64> = -1.0..=1.5;
+
 fn standard_clearance() -> f64 {
     STANDARD_CLEARANCE
 }
@@ -620,10 +624,15 @@ impl GearFeature {
         if negative(self.backlash) {
             return Some("The backlash can't be negative");
         }
-        if !(self.clearance >= 0.0 && self.clearance <= MAX_CLEARANCE) {
+        // (Checked only where they are used: a value left over from another type is no bar.)
+        let toothed = matches!(
+            self.gear_type,
+            GearType::Spur | GearType::Ring | GearType::Rack
+        );
+        if toothed && !(self.clearance >= 0.0 && self.clearance <= MAX_CLEARANCE) {
             return Some("The root clearance must be between 0 and 0.6 of the module");
         }
-        if !(self.profile_shift >= -1.0 && self.profile_shift <= 1.5) {
+        if self.gear_type == GearType::Spur && !SHIFT_RANGE.contains(&self.profile_shift) {
             return Some("The profile shift must be between -1 and 1.5");
         }
         if (self.localised() || self.gear_type == GearType::Hypoid)
@@ -803,8 +812,8 @@ impl GearFeature {
         }
     }
 
-    /// A spur or ring gear's circles at module `m`: what the dialog reports. The tip is the
-    /// one asked for (before any lowering where the teeth would come to a point).
+    /// A spur or ring gear's circles at module `m`: what the dialog reports. A spur gear's tip
+    /// is the one it gets: lowered where its teeth would come to a point.
     pub fn circles(&self, m: f64) -> Circles {
         let (z, t) = (self.teeth as f64, self.tooth());
         let pitch = m * z / 2.0;
@@ -814,10 +823,8 @@ impl GearFeature {
                 pitch + (1.0 + t.clearance) * m,
             )
         } else {
-            (
-                pitch + (1.0 + t.shift) * m,
-                pitch - (1.0 + t.clearance - t.shift) * m,
-            )
+            let s = spur_section(self, m);
+            (s.tip(), s.root)
         };
         Circles {
             pitch: 2.0 * pitch,
@@ -2561,8 +2568,20 @@ fn spur(x: &GearFeature) -> Result<Plan, &'static str> {
         preview: None,
         second: None,
         module: m,
-        warning: None,
+        warning: pointed(&s),
         bore,
+    })
+}
+
+/// Teeth that would come to a point (a large profile shift on few teeth): the tip circle is
+/// lowered to keep a top land ([`Section::tip`]), said with the diameter it comes to.
+fn pointed(s: &Section) -> Option<String> {
+    let tip = s.tip();
+    (tip < s.tip * (1.0 - 1e-9)).then(|| {
+        format!(
+            "The teeth would come to a point: their tips are cut down to Ø{:.2} mm (less profile shift or more teeth avoids it)",
+            2.0 * tip
+        )
     })
 }
 
@@ -2622,11 +2641,13 @@ fn on_cylinder(x: &GearFeature, t: &Target) -> Result<Plan, &'static str> {
     let m = x.module_on(t).ok_or("The gear doesn't fit the face")?;
     let frame = frame_about(start, dir);
     let r = m * x.teeth as f64 / 2.0;
+    let mut warning = None;
     let regions = if external {
         let s = spur_section(x, m);
         if s.root <= 0.0 {
             return Err("The gear has too few teeth for its tooth form");
         }
+        warning = pointed(&s);
         // Past the cylinder, so the cut leaves none of its surface between the teeth.
         s.spaces(radius + 0.25 * m, true)
     } else {
@@ -2647,7 +2668,7 @@ fn on_cylinder(x: &GearFeature, t: &Target) -> Result<Plan, &'static str> {
         preview: None,
         second: None,
         module: m,
-        warning: None,
+        warning,
     })
 }
 
@@ -4430,23 +4451,18 @@ mod tests {
         assert!((9..=11).contains(&n), "{n}");
     }
 
-    /// Issue #841: a 10-tooth pinion at 20° is undercut unshifted (the cutting rack's addendum
-    /// line runs below where its line of action touches the base circle) and free of it with
-    /// the least shift, 0.415; 17 teeth need about none.
+    /// Issue #841: the least shift a 10-tooth pinion at 20° is generated free of undercut with
+    /// is the textbook 0.415 (17 teeth need about none, 14 about 0.18), and
+    /// the pinion shifted past it: its tooth thicker at the pitch circle by `2 x m tan α`, its
+    /// circles `x m` further out, still with a top land. (The section draws a radial line under
+    /// the base circle, so it shows no undercut either way: the limit is what a hob would cut.)
     #[test]
-    fn a_shifted_pinion_is_cut_free_of_undercut() {
+    fn a_pinion_shifted_past_the_undercut_limit() {
         let (alpha, m) = (20f64.to_radians(), 2.0);
-        let clear = |z: f64, shift: f64| {
-            let r = m * z / 2.0;
-            // The rack's addendum line against the foot of the line of action's tangency point.
-            r - (1.0 - shift) * m - r * alpha.cos().powi(2)
-        };
         let least = min_profile_shift(10.0, alpha);
         assert!((least - 0.4152).abs() < 1e-4, "{least}");
-        assert!(clear(10.0, 0.0) < 0.0);
-        assert!(clear(10.0, least).abs() < 1e-12);
-        assert!(clear(10.0, 0.42) > 0.0);
         assert!(min_profile_shift(17.0, alpha).abs() < 0.01);
+        assert!((min_profile_shift(14.0, alpha) - 0.181).abs() < 1e-3);
 
         let x = GearFeature {
             teeth: 10,
@@ -4461,10 +4477,53 @@ mod tests {
         assert!((thickness - want).abs() < 1e-12, "{thickness} vs {want}");
         assert!((s.tip - (r + 1.42 * m)).abs() < 1e-12);
         assert!((s.root - (r - 0.83 * m)).abs() < 1e-12);
-        // Still a top land at the tip, so it isn't lowered.
+        // Still a top land at the tip, so it isn't lowered, and no warning.
         assert_eq!(s.tip(), s.tip);
         closed(&s.outline());
-        assert!(plan(&x, None).is_ok());
+        assert_eq!(plan(&x, None).unwrap().warning, None);
+        assert!((x.circles(m).tip - 2.0 * (r + 1.42 * m)).abs() < 1e-12);
+
+        // Shifted too far the teeth would be pointed: their tips come down, said, and the
+        // dialog's tip circle is the lowered one.
+        let pointed = GearFeature {
+            profile_shift: 1.2,
+            ..x
+        };
+        let s = spur_section(&pointed, m);
+        assert!(s.tip() < s.tip - 0.1);
+        let w = plan(&pointed, None).unwrap().warning.expect("a warning");
+        assert!(w.contains("come to a point"), "{w}");
+        assert!((pointed.circles(m).tip - 2.0 * s.tip()).abs() < 1e-12);
+
+        // Out of range, refused; on a ring, unused and no bar.
+        for shift in [-1.1, 1.6, f64::NAN] {
+            let x = GearFeature {
+                profile_shift: shift,
+                ..Default::default()
+            };
+            assert!(x.problem().is_some(), "{shift}");
+            let ring = GearFeature {
+                gear_type: GearType::Ring,
+                ..x
+            };
+            assert_eq!(ring.problem(), None, "{shift}");
+        }
+    }
+
+    /// The new fields take expressions: each is a slot, the coefficients of no unit.
+    #[test]
+    fn the_tooth_form_fields_take_expressions() {
+        let mut kind = crate::FeatureKind::Gear(GearFeature::default());
+        let mut seen = Vec::new();
+        crate::variables::slots(&mut kind, &mut |s| seen.push((s.label, s.quantity)));
+        use cadrs_sketch::units::Quantity::{Count, Length};
+        for want in [
+            ("Profile shift", Count),
+            ("Root clearance", Count),
+            ("Bore offset", Length),
+        ] {
+            assert!(seen.contains(&want), "{want:?} in {seen:?}");
+        }
     }
 
     /// The root circle lies `m (1 + clearance − shift)` inside the pitch circle; the fillet
@@ -4560,6 +4619,24 @@ mod tests {
             2.0 * ring_section(&x, m, 18.0).flank.psi(20.0) * 20.0
         };
         assert!((space(BacklashSide::Thicker) - (PI - b)).abs() < 1e-12);
+        // A rack's space at its pitch line, likewise.
+        let rack_space = |side: BacklashSide| {
+            let x = GearFeature {
+                gear_type: GearType::Rack,
+                backlash: b,
+                backlash_side: side,
+                ..Default::default()
+            };
+            let r = &rack_spaces(&x, -10.0, 10.0, m, 0.0)[0];
+            // Its corners at the root and the top: the width halfway up, at the pitch line
+            // (`y = 0`), interpolated.
+            let ys: Vec<[f64; 2]> = r.outer.iter().map(|s| s.ends().0).collect();
+            let (bottom, top) = (ys[1][0] - ys[0][0], ys[2][0] - ys[3][0]);
+            let (y0, y1) = (ys[0][1], ys[2][1]);
+            bottom + (top - bottom) * (0.0 - y0) / (y1 - y0)
+        };
+        assert!((rack_space(BacklashSide::Thinner) - (PI + b)).abs() < 1e-12);
+        assert!((rack_space(BacklashSide::Thicker) - (PI - b)).abs() < 1e-12);
     }
 
     /// A bore off the axis is cut straight through after the teeth (it would twist with

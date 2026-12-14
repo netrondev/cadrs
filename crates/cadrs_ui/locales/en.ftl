@@ -2942,7 +2942,7 @@ model-gear-clearance = Root clearance
 model-gear-circles-pitch = Ø pitch { $pitch } · base { $base } mm
 # A gear's resulting diameters in millimetres, second line: at the tips and at the roots.
 model-gear-circles-tip = Ø tip { $tip } · root { $root } mm
-# Under a spur gear's diameters: its teeth would be undercut; ≥ the least profile shift that avoids it. Keep it short.
+# Under a spur gear's diameters: cut by a hob or rack cutter, its teeth would be undercut at their roots; ≥ the least profile shift that avoids it. Keep it short.
 model-gear-undercut = Undercut: profile shift ≥ { $shift }
 # The axis a gear turns about (X, Y or Z).
 model-gear-axis = Axis

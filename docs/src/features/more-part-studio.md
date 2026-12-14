@@ -132,8 +132,10 @@ Gear makes involute gears, either cut into a face of an existing part or as a ne
 - **Root clearance** (spur, ring and rack) is how far the roots lie below the mating teeth's
   tips, as a fraction of the module, from 0 to 0.6: 0.25 is the standard tooth, and printed gears
   often want more. The root fillet grows with it.
-- Under them, a spur or ring gear made whole shows its pitch, base, tip and root diameters, and
-  a spur gear whose teeth would be undercut shows the least profile shift that avoids it.
+- Under them, a spur or ring gear made whole shows its pitch, base, tip and root diameters (in
+  mm), and a spur gear whose teeth would be undercut when cut by a hob shows the least profile
+  shift that avoids it. A shift so large that the teeth would come to a point lowers their tips
+  to keep a top land, with a warning.
 - **Tooth line**: **Straight**, **Helical** or **Herringbone** (not for bevel gears), with a
   **Helix angle** and a **Direction** (**Right-hand** or **Left-hand**). A helical bevel gear
   has a **Spiral**: **Face-milled (Gleason)**, cut **Cut as** the **Gear**, **Pinion (localised
@@ -145,9 +147,9 @@ Gear makes involute gears, either cut into a face of an existing part or as a ne
   (bevel and rack). **X**, **Y**, **Z** and **Axis** place it. A bevel gear can be placed
   **Position at the apex** instead of by its back face, and turned with **Tilt**.
 - **Rotation** turns the teeth about the axis. **Backlash** makes the teeth thinner so that two
-  gears run freely; with **Backlash side** set to **Thicker** it makes them thicker instead
-  (for a gear whose mate carries all of the backlash, or a press-fit allowance). A rack on a face has **Teeth across the face**, to space the teeth along the
-  face's short side.
+  gears run freely; with **Backlash side** set to **Thicker** it makes them thicker instead (for
+  a gear whose mate carries all of the backlash, or a press-fit allowance). A rack on a face has
+  **Teeth across the face**, to space the teeth along the face's short side.
 
 ### Hypoid pair, worm drive and gear pair
 
