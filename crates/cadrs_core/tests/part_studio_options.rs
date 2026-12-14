@@ -1850,6 +1850,7 @@ fn mass_properties_override_and_reference() {
         MassOptions {
             override_mass: Some(10.0),
             reference: None,
+            about: None,
         },
     )
     .unwrap();
@@ -1871,6 +1872,7 @@ fn mass_properties_override_and_reference() {
         MassOptions {
             override_mass: Some(10.0),
             reference: Some(frame),
+            about: None,
         },
     )
     .unwrap();
@@ -1886,6 +1888,94 @@ fn mass_properties_override_and_reference() {
             .mass
             .is_none()
     );
+}
+
+#[test]
+fn mass_properties_inertia_about_a_point_and_principal_moments() {
+    // #842: the 100 mm cube of 10 kg about its corner (0, 0, 0): d = C − P = (50, 50, 50), so
+    // Lxx = 16 666.667 + 10·(|d|² − 50²) = 66 666.667 and Lxy = −10·50·50 = −25 000 kg·mm².
+    let mut d = Doc::new();
+    d.block(0.0, 0.0, 100.0, 100.0, 100.0);
+    let parts = d.parts();
+    let refs: Vec<&Part> = parts.iter().collect();
+    let central = 10.0 * 20_000.0 / 12.0;
+    let opts = MassOptions {
+        override_mass: Some(10.0),
+        about: Some(nalgebra::Point3::origin()),
+        ..MassOptions::default()
+    };
+    let m = mass_report_with(&refs, &[], opts).unwrap().mass.unwrap();
+    for i in 0..3 {
+        close(m.inertia[(i, i)], central + 50_000.0, 1e-6);
+        for j in (0..3).filter(|j| *j != i) {
+            close(m.inertia[(i, j)], -25_000.0, 1e-6);
+        }
+    }
+    // The centre stays where it is, and the principal moments are the central ones.
+    close(m.center_of_mass.x, 50.0, 1e-9);
+    for k in 0..3 {
+        close(m.principal.moments[k], central, 1e-6);
+    }
+    // About the centre itself nothing moves.
+    let at_center = MassOptions {
+        about: Some(nalgebra::Point3::new(50.0, 50.0, 50.0)),
+        ..opts
+    };
+    let m = mass_report_with(&refs, &[], at_center)
+        .unwrap()
+        .mass
+        .unwrap();
+    close(m.inertia[(0, 0)], central, 1e-6);
+    close(m.inertia[(0, 1)], 0.0, 1e-9);
+
+    // A 200 × 100 × 50 block of 6 kg: principal moments m(b² + c²)/12 smallest first, about X
+    // (the longest side), then Y, then Z, and a reference frame turned 90° about Z swaps the
+    // first two axes' directions without changing the moments.
+    let mut d = Doc::new();
+    d.block(0.0, 0.0, 200.0, 100.0, 50.0);
+    let parts = d.parts();
+    let refs: Vec<&Part> = parts.iter().collect();
+    let opts = MassOptions {
+        override_mass: Some(6.0),
+        ..MassOptions::default()
+    };
+    let m = mass_report_with(&refs, &[], opts).unwrap().mass.unwrap();
+    let want = [
+        6.0 * (100.0f64.powi(2) + 50.0f64.powi(2)) / 12.0,
+        6.0 * (200.0f64.powi(2) + 50.0f64.powi(2)) / 12.0,
+        6.0 * (200.0f64.powi(2) + 100.0f64.powi(2)) / 12.0,
+    ];
+    for k in 0..3 {
+        close(m.principal.moments[k], want[k], 1e-6);
+    }
+    assert_eq!(
+        m.principal.axes,
+        [
+            nalgebra::Vector3::x(),
+            nalgebra::Vector3::y(),
+            nalgebra::Vector3::z()
+        ]
+    );
+    let turned = MassOptions {
+        reference: Some(cadrs_sketch::PlaneFrame {
+            origin: [0.0, 0.0, 0.0],
+            u: [0.0, 1.0, 0.0],
+            v: [-1.0, 0.0, 0.0],
+        }),
+        ..opts
+    };
+    let m = mass_report_with(&refs, &[], turned).unwrap().mass.unwrap();
+    for k in 0..3 {
+        close(m.principal.moments[k], want[k], 1e-6);
+    }
+    // The model's X is the frame's −v: its largest component made positive, (0, 1, 0).
+    for (a, w) in m.principal.axes.iter().zip([
+        nalgebra::Vector3::y(),
+        nalgebra::Vector3::x(),
+        nalgebra::Vector3::z(),
+    ]) {
+        assert!((a - w).norm() < 1e-9, "{a:?} against {w:?}");
+    }
 }
 
 #[test]
