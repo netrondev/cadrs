@@ -7,6 +7,10 @@
 //! [`exploded_poses`] gives the placements to *show* at a slider position from 0 (assembled) to
 //! 1 (fully exploded), the steps playing one after another. [`trails`] gives the trail lines
 //! from where each moved instance was to where it is shown.
+//!
+//! **Auto explode** (#847): [`auto_steps`] spreads instances radially away from their common
+//! centre by a scale factor, as ordinary Translate steps (one per instance) that can be edited
+//! afterwards like hand-made ones.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -225,6 +229,62 @@ pub fn trail_motions(asm: &Assembly, view: &ExplodedView, t: f64) -> Vec<(Instan
     out
 }
 
+/// The range of [`auto_steps`]' scale factor.
+pub const AUTO_FACTOR_RANGE: std::ops::RangeInclusive<f64> = -100.0..=100.0;
+
+/// Auto explode (#847): one Translate step per instance that moves its centre away from the
+/// mean of all the centres given by `factor` times its distance from that mean, so with factor 1
+/// every instance ends twice as far from the common centre as it started (a negative factor
+/// pulls them in, through it). `centres` are the instances' assembled centres (assembly
+/// coordinates, mm), in the order the steps are wanted.
+///
+/// An instance at the common centre has no direction to go and gets no step. Refused (with the
+/// reason) when fewer than two instances are given, when the factor is zero, not finite or
+/// outside [`AUTO_FACTOR_RANGE`], or when every centre is the same point.
+pub fn auto_steps(
+    centres: &[(InstanceId, Vec3)],
+    factor: f64,
+) -> Result<Vec<ExplodeStep>, CommandError> {
+    if centres.len() < 2 {
+        return Err(CommandError::Invalid(
+            "auto explode needs at least two instances with geometry".into(),
+        ));
+    }
+    if !factor.is_finite() || factor == 0.0 || !AUTO_FACTOR_RANGE.contains(&factor) {
+        return Err(CommandError::Invalid(format!(
+            "the scale factor must be between -100 and 100 and not 0 (got {factor})"
+        )));
+    }
+    let n = centres.len() as f64;
+    let mean = [0, 1, 2].map(|k| centres.iter().map(|(_, c)| c[k]).sum::<f64>() / n);
+    let offsets: Vec<(InstanceId, Vec3, f64)> = centres
+        .iter()
+        .map(|(id, c)| {
+            let d = [0, 1, 2].map(|k| c[k] - mean[k]);
+            (*id, d, d.iter().map(|v| v * v).sum::<f64>().sqrt())
+        })
+        .collect();
+    // "At the centre" relative to the spread, so a large assembly's round-off isn't a direction.
+    let spread = offsets.iter().fold(0.0f64, |a, (_, _, l)| a.max(*l));
+    let steps: Vec<ExplodeStep> = offsets
+        .into_iter()
+        .filter(|(_, _, l)| *l > 1e-9 * spread.max(1.0))
+        .map(|(id, d, l)| ExplodeStep {
+            instances: vec![id],
+            motion: ExplodeMotion::Translate {
+                direction: d.map(|v| v / l),
+                distance: factor * l,
+            },
+        })
+        .collect();
+    if steps.is_empty() {
+        return Err(CommandError::Invalid(
+            "the instances share one centre: there is no direction to explode them in".into(),
+        ));
+    }
+    Ok(steps)
+}
+
 /// Adds or replaces an exploded view (its steps, name, trails): one undo step.
 #[derive(Debug, Clone)]
 pub struct SetExplodedView {
@@ -284,5 +344,117 @@ impl Command for DeleteExplodedView {
         }
         asm.exploded_views.retain(|v| v.id != self.id);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(n: u128) -> InstanceId {
+        InstanceId::from_u128(n)
+    }
+
+    fn close(a: f64, b: f64) {
+        assert!((a - b).abs() < 1e-9, "{a} against {b}");
+    }
+
+    #[test]
+    fn auto_steps_move_each_centre_away_from_the_mean() {
+        // Centres (0, 0, 0), (100, 0, 0) and (50, 90, 0): mean (50, 30, 0). With factor 1 each
+        // moves its own distance from the mean further along the line from it.
+        let c = [
+            (id(1), [0.0, 0.0, 0.0]),
+            (id(2), [100.0, 0.0, 0.0]),
+            (id(3), [50.0, 90.0, 0.0]),
+        ];
+        let steps = auto_steps(&c, 1.0).unwrap();
+        assert_eq!(steps.len(), 3);
+        let d1 = (50.0f64 * 50.0 + 30.0 * 30.0).sqrt();
+        for (st, (i, centre)) in steps.iter().zip(c) {
+            assert_eq!(st.instances, vec![i]);
+            let ExplodeMotion::Translate {
+                direction,
+                distance,
+            } = st.motion
+            else {
+                panic!("{:?}", st.motion)
+            };
+            // The moved centre is the mean plus twice the offset.
+            for k in 0..3 {
+                let mean = [50.0, 30.0, 0.0][k];
+                close(
+                    centre[k] + direction[k] * distance,
+                    mean + 2.0 * (centre[k] - mean),
+                );
+            }
+            close(direction.iter().map(|v| v * v).sum::<f64>(), 1.0);
+        }
+        let ExplodeMotion::Translate { distance, .. } = steps[0].motion else {
+            unreachable!()
+        };
+        close(distance, d1);
+        // Factor −0.5 pulls each halfway in: the same directions, distances −½ |d|.
+        let pulled = auto_steps(&c, -0.5).unwrap();
+        close(pulled[0].motion.amount(), -0.5 * d1);
+    }
+
+    #[test]
+    fn auto_steps_skip_an_instance_at_the_centre() {
+        // Three in a row: the middle one sits on the mean and stays; the ends move apart.
+        let c = [
+            (id(1), [-10.0, 0.0, 5.0]),
+            (id(2), [0.0, 0.0, 5.0]),
+            (id(3), [10.0, 0.0, 5.0]),
+        ];
+        let steps = auto_steps(&c, 2.0).unwrap();
+        let moved: Vec<InstanceId> = steps.iter().flat_map(|s| s.instances.clone()).collect();
+        assert_eq!(moved, vec![id(1), id(3)]);
+        close(steps[1].motion.amount(), 20.0);
+    }
+
+    #[test]
+    fn auto_steps_refuse_what_cannot_explode() {
+        let one = [(id(1), [1.0, 2.0, 3.0])];
+        assert!(auto_steps(&one, 1.0).is_err());
+        let same = [(id(1), [1.0, 2.0, 3.0]), (id(2), [1.0, 2.0, 3.0])];
+        assert!(auto_steps(&same, 1.0).is_err());
+        let two = [(id(1), [0.0; 3]), (id(2), [10.0, 0.0, 0.0])];
+        for bad in [0.0, 100.5, -101.0, f64::NAN, f64::INFINITY] {
+            assert!(auto_steps(&two, bad).is_err(), "{bad}");
+        }
+        assert!(auto_steps(&two, 100.0).is_ok());
+        assert!(auto_steps(&two, -100.0).is_ok());
+    }
+
+    #[test]
+    fn auto_steps_play_as_an_exploded_view() {
+        // As steps of a view they compose with the assembly: at 100 % each instance is at its
+        // exploded place, at 0 % where it was.
+        let mut asm = Assembly::default();
+        for (n, x) in [(1, 0.0), (2, 40.0)] {
+            let source = super::super::InstanceSource::Part {
+                element: ElementId::from_u128(9),
+                part: crate::PartId {
+                    feature: crate::FeatureId::from_u128(9),
+                    index: 0,
+                },
+            };
+            let pose = Pose::translation([x, 0.0, 0.0]);
+            asm.instances
+                .push(super::super::Instance::new(id(n), source, pose));
+        }
+        let mut v = ExplodedView::new(ExplodedViewId::from_u128(1), "Exploded view 1");
+        v.steps = auto_steps(&[(id(1), [0.0; 3]), (id(2), [40.0, 0.0, 0.0])], 1.0).unwrap();
+        let at = |t: f64| -> Vec<(InstanceId, Vec3)> {
+            exploded_poses(&asm, &v, t)
+                .into_iter()
+                .map(|(i, p)| (i, p.apply([0.0; 3])))
+                .collect()
+        };
+        let full = at(1.0);
+        close(full[0].1[0], -20.0);
+        close(full[1].1[0], 60.0);
+        assert!(at(0.0).is_empty());
     }
 }

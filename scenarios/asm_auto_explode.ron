@@ -1,0 +1,39 @@
+// #847: Auto explode on the Ex2 end state (`fixtures/pneumatic_cylinder_ex2.cadrs`: "Cylinder
+// assembly", 17 instances). The core maths is asserted in `cadrs_core::assembly::explode`'s
+// tests (`auto_steps_*`).
+// 01 Add exploded view: the editor with Auto explode and its Scale (1).
+// 02 Scale 1.5, Auto explode: one Move step per instance off the cylinder's common centre (the
+//    caps and rod out along its axis, the tie rods and mounts out to the side), shown at 100 %
+//    with trail lines; the steps are listed like hand-made ones.
+// 03 Done: the view row with its steps, shown at 100 %; the slider plays the steps one after
+//    another like any view's.
+Scenario(
+    start: Some("document"),
+    steps: [
+        Custom("fixture pneumatic_cylinder_ex2"),
+        Click(ui("tab-cylinder-assembly")),
+        Custom("view 30 20 0 0 90 0.6"),
+        Click(ui("panel-exploded-views")),
+        WaitFor("exploded-views-panel"),
+        Click(ui("exploded-view-add")),
+        WaitFor("explode-auto"),
+        ExpectText("explode-auto-factor", "1"),
+        Hover(world(-172.7, 559.9)),
+        Wait(3),
+        Screenshot("01-auto-explode-button"),
+        Click(ui("explode-auto-factor-field")),
+        Key("Ctrl+A"),
+        Type("1.5"),
+        Key("Enter"),
+        ExpectText("explode-auto-factor", "1.5"),
+        Click(ui("explode-auto")),
+        WaitFor("exploded-step-2"),
+        Hover(world(-172.7, 559.9)),
+        Wait(3),
+        Screenshot("02-auto-exploded"),
+        Click(ui("exploded-view-done")),
+        Hover(world(-172.7, 559.9)),
+        Wait(3),
+        Screenshot("03-done"),
+    ],
+)

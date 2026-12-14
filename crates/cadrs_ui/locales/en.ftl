@@ -3553,6 +3553,14 @@ asm-explode-along-axis = Along { $axis }
 asm-explode-drag-hint = Or drag an arrow of the triad in the view
 asm-explode-update-step = Update step
 asm-explode-add-step = Add step
+# A button (#847): fills the exploded view with steps that move every instance away from the
+# instances' common centre.
+asm-explode-auto = Auto explode
+asm-explode-auto-tip = Add one step per instance, moving it away from the common center of the instances by the scale times its distance from it
+# A short field label: the factor Auto explode multiplies each instance's distance from the
+# centre by (1 doubles the spread; negative pulls the instances in).
+asm-explode-auto-factor = Scale
+asm-explode-auto-factor-tip = From -100 to 100, not 0: 1 moves each instance as far again from the center
 asm-explode-rename-view = Rename exploded view
 
 ## crates/cadrs_app/src/assembly/folders.rs

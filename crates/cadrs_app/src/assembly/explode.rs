@@ -14,13 +14,20 @@
 //!   instances: the drag sets the distance and adds the step when released. **Add step** (or
 //!   **Update step**) and **Done**. Every change is one undo step
 //!   ([`cadrs_core::assembly::explode::SetExplodedView`]).
+//! - #847: **Auto explode** with a **Scale** (default 1, −100 to 100) appends one Move step per
+//!   top-level instance (suppressed ones and those without geometry left out): each moves
+//!   radially away from the mean of the instances' assembled centres by the scale times its
+//!   distance from it ([`cadrs_core::assembly::explode::auto_steps`]). One undo step; the steps
+//!   are then edited, reordered or deleted like hand-made ones. Greyed with fewer than two
+//!   instances to spread.
 //!
 //! Names: `exploded-views-panel`, `exploded-view-add`, rows `exploded-view-row-<k>` (menu items
 //! `exploded-view-edit`, `…-rename`, `…-delete`), `exploded-view-slider`,
 //! `exploded-view-percent`, `exploded-view-trails`; the editor's `exploded-step-<k>` (with
 //! `…-up`, `…-down`, `…-delete`), `explode-step-instances`, `explode-kind-move`,
 //! `explode-kind-rotate`, `explode-axis-x|y|z`, `explode-amount`, `explode-step-add`,
-//! `exploded-view-done`; `exploded-view-export-image` (P3F.6: Export image… of the view shown).
+//! `exploded-view-done`; `exploded-view-export-image` (P3F.6: Export image… of the view shown);
+//! `explode-auto` and `explode-auto-factor` (#847).
 
 use std::collections::HashMap;
 
@@ -89,6 +96,7 @@ impl Plugin for ExplodePlugin {
             .add_observer(on_slider)
             .add_observer(on_trails)
             .add_observer(on_amount)
+            .add_observer(on_auto_factor)
             .add_observer(on_popup)
             .add_observer(on_row_menu)
             .add_observer(on_menu_action);
@@ -114,6 +122,8 @@ pub struct StepEdit {
     pub axis: usize,
     /// mm, or radians.
     pub amount: f64,
+    /// Auto explode's scale factor (#847).
+    pub auto_factor: f64,
 }
 
 impl Default for StepEdit {
@@ -124,6 +134,7 @@ impl Default for StepEdit {
             rotate: false,
             axis: 0,
             amount: 0.0,
+            auto_factor: 1.0,
         }
     }
 }
@@ -239,9 +250,17 @@ fn centre_of(cache: &PartCache, instances: &[InstanceId]) -> Option<Vec3> {
 
 /// The middle of an instance's source part (its own coordinates), for trails.
 fn anchor_of(doc: &ActiveDocument, parts: &mut super::AssemblyParts, id: InstanceId) -> [f64; 3] {
-    let Some(asm) = super::active_model(doc) else {
-        return [0.0; 3];
-    };
+    own_middle(doc, parts, id).unwrap_or([0.0; 3])
+}
+
+/// The middle of the bounding box of an instance's parts in its own coordinates; `None` without
+/// geometry.
+fn own_middle(
+    doc: &ActiveDocument,
+    parts: &mut super::AssemblyParts,
+    id: InstanceId,
+) -> Option<[f64; 3]> {
+    let asm = super::active_model(doc)?;
     let mut lo = [f64::MAX; 3];
     let mut hi = [f64::MIN; 3];
     for o in cadrs_core::assembly::structure::occurrences(&doc.doc, asm)
@@ -260,10 +279,50 @@ fn anchor_of(doc: &ActiveDocument, parts: &mut super::AssemblyParts, id: Instanc
             }
         }
     }
-    if lo[0] > hi[0] {
-        return [0.0; 3];
+    (lo[0] <= hi[0]).then(|| [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0))
+}
+
+/// The assembled centres (assembly coordinates) of the top-level instances Auto explode spreads
+/// (#847): every one that is not suppressed and has geometry, in the Instances list's order.
+/// Assembled, not as shown: a view already exploded doesn't change where they start from.
+fn auto_centres(world: &mut World) -> Vec<(InstanceId, [f64; 3])> {
+    let Some(asm) = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| super::active_model(d).cloned())
+    else {
+        return Vec::new();
+    };
+    world.resource_scope(|world, mut parts: Mut<super::AssemblyParts>| {
+        let doc = world.resource::<ActiveDocument>();
+        asm.instances
+            .iter()
+            .filter(|i| !i.suppressed)
+            .filter_map(|i| Some((i.id, i.pose.apply(own_middle(doc, &mut parts, i.id)?))))
+            .collect()
+    })
+}
+
+/// Auto explode (#847): the active view gains one Move step per instance, as one undo step.
+fn auto_explode(world: &mut World) {
+    let Some(mut v) = active_view(world) else {
+        return;
+    };
+    let Some(factor) = world
+        .resource::<ExplodeUi>()
+        .editing
+        .as_ref()
+        .map(|e| e.auto_factor)
+    else {
+        return;
+    };
+    let centres = auto_centres(world);
+    match explode::auto_steps(&centres, factor) {
+        Ok(steps) => {
+            v.steps.extend(steps);
+            set_view(world, v);
+        }
+        Err(e) => warn!("auto explode: {e}"),
     }
-    [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -435,6 +494,7 @@ fn commit_step(world: &mut World) {
                 instances: Vec::new(),
                 axis: e.axis,
                 rotate: e.rotate,
+                auto_factor: e.auto_factor,
                 ..StepEdit::default()
             };
         }
@@ -634,8 +694,21 @@ fn rebuild(world: &mut World) {
             }
         })
         .unwrap_or_default();
+    // Auto explode (#847): its scale, and whether there are two instances to spread.
+    let auto_text = edit
+        .as_ref()
+        .map(|e| cadrs_core::hole::fmt(e.auto_factor))
+        .unwrap_or_default();
+    let auto_ok = edit.is_some()
+        && asm
+            .instances
+            .iter()
+            .filter(|i| !i.suppressed)
+            .take(2)
+            .count()
+            == 2;
     let key = PanelKey(format!(
-        "{:?}|{:?}|{:.4}|{:?}|{:?}|{:?}|{}",
+        "{:?}|{:?}|{:.4}|{:?}|{:?}|{:?}|{}|{auto_text}|{auto_ok}",
         asm.exploded_views
             .iter()
             .map(|v| (&v.id, &v.name, v.trails))
@@ -927,6 +1000,32 @@ fn rebuild(world: &mut World) {
                 }
             });
         }
+        // Auto explode (#847): a whole view's worth of steps from the instances' centres.
+        p.spawn(Node {
+            column_gap: Val::Px(6.0),
+            align_items: AlignItems::Center,
+            padding: UiRect::new(Val::Px(10.0), Val::Px(10.0), Val::Px(6.0), Val::Px(2.0)),
+            ..default()
+        })
+        .with_children(|r| {
+            r.spawn(
+                cadrs_ui::Button::new("explode-auto")
+                    .label(tr("asm-explode-auto"))
+                    .small()
+                    .disabled(!auto_ok)
+                    .build(&t),
+            )
+            .insert(Tooltip::new(tr("asm-explode-auto-tip")));
+            r.spawn(
+                NumberField::new("explode-auto-factor", tr("asm-explode-auto-factor"))
+                    .label_width(40.0)
+                    .text(auto_text.clone())
+                    .build(&t),
+            )
+            .insert(Tooltip::new(tr("asm-explode-auto-factor-tip")))
+            .entry::<Node>()
+            .and_modify(|mut nd| nd.flex_grow = 1.0);
+        });
         // The step editor.
         let head = match e.index {
             Some(i) => tr_with("asm-explode-change-step", &[("step", &(i + 1).to_string())]),
@@ -1109,6 +1208,7 @@ fn button(world: &mut World, n: &str) {
             ui.fraction = 1.0;
         }
         "explode-step-add" => commit_step(world),
+        "explode-auto" => auto_explode(world),
         "explode-kind-move" | "explode-kind-rotate" => {
             if let Some(e) = world.resource_mut::<ExplodeUi>().editing.as_mut() {
                 let rotate = n == "explode-kind-rotate";
@@ -1221,6 +1321,34 @@ fn on_trails(ev: On<CheckboxChange>, q: Query<&Name>, mut commands: Commands) {
             set_view(world, v);
         }
     });
+}
+
+/// Auto explode's Scale: a plain number from −100 to 100, not 0; anything else is refused and
+/// shown in red (the scale stays what it was).
+fn on_auto_factor(
+    ev: On<NumberFieldCommit>,
+    q: Query<&Name>,
+    mut q_state: Query<&mut cadrs_ui::NumberFieldState>,
+    mut ui: ResMut<ExplodeUi>,
+) {
+    if q.get(ev.entity).map(|n| n.as_str()) != Ok("explode-auto-factor") {
+        return;
+    }
+    let v = ev
+        .text
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| *v != 0.0 && explode::AUTO_FACTOR_RANGE.contains(v));
+    if let Ok(mut st) = q_state.get_mut(ev.entity) {
+        st.error = v.is_none();
+        if v.is_none() {
+            st.text = ev.text.clone();
+        }
+    }
+    if let (Some(v), Some(e)) = (v, ui.editing.as_mut()) {
+        e.auto_factor = v;
+    }
 }
 
 fn on_amount(ev: On<NumberFieldCommit>, q: Query<&Name>, mut commands: Commands) {
