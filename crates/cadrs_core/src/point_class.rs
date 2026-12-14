@@ -8,7 +8,8 @@
 //! - A point on the boundary comes with every face that holds it, by its persistent name, with
 //!   the outward unit normal of each there: one face inside a face, the faces that meet there on
 //!   an edge or at a vertex. Pieces of one named face (the kernel splits a face across a seam)
-//!   are given once.
+//!   are given once. A face with no persistent name (none a rebuild makes) is left out, and the
+//!   normal is left out where the face has none (a cone's tip, a ball's pole).
 //! - Only solids are classified: a surface has no inside, and a part with no exact body (a
 //!   derived board's component, a gear drawn as a mesh) has nothing exact to classify against.
 //!   An imported mesh (STL) is a solid of flat faces and is classified against those.
@@ -17,6 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::document::Feature;
 use crate::ids::PartId;
+#[cfg(feature = "brep")]
+use cadrs_kernel::FaceId;
 use cadrs_kernel::PointClass;
 use cadrs_kernel::naming::FaceName;
 
@@ -36,13 +39,14 @@ pub struct Classified {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OnFace {
     pub face: FaceName,
-    /// The face's outward unit normal at the point.
-    pub normal: [f64; 3],
+    /// The face's outward unit normal at the point; `None` where the surface has none there.
+    pub normal: Option<[f64; 3]>,
 }
 
 /// Classifies `points` (in the Part Studio's coordinates, mm) against `part` of the Part Studio
 /// whose features are `features`, on the kernel thread (see the module docs). An error for a
-/// part that is gone, a surface, one with no exact body, or points [`check_points`] refuses.
+/// part that is gone, a surface, one with no exact body ([`crate::rebuild::Rebuilder::exact_solid`]'s,
+/// worded to follow the part's name), or points [`check_points`] refuses.
 /// `None` from the job: the kernel stopped.
 pub fn classify(
     features: Vec<Feature>,
@@ -91,6 +95,9 @@ pub fn check_points(points: &[[f64; 3]]) -> Result<(), String> {
 }
 
 #[cfg(feature = "brep")]
+use std::collections::HashMap;
+
+#[cfg(feature = "brep")]
 fn classify_on(
     r: &mut crate::rebuild::Rebuilder,
     features: &[Feature],
@@ -98,6 +105,7 @@ fn classify_on(
     points: &[[f64; 3]],
 ) -> Result<Vec<Classified>, String> {
     use nalgebra::Point3;
+    use std::collections::BTreeMap;
     let (body, names) = r.exact_solid(features, part)?;
     let k = r.kernel();
     let at: Vec<Point3<f64>> = points.iter().map(|p| Point3::from(*p)).collect();
@@ -105,28 +113,40 @@ fn classify_on(
     let classes = k
         .classify_faces(body, &at, tol)
         .map_err(|e| e.to_string())?;
-    classes
+    // The normals face by face, all of a face's points in one query.
+    let mut on: BTreeMap<FaceId, Vec<usize>> = BTreeMap::new();
+    for (i, (_, ids)) in classes.iter().enumerate() {
+        for id in ids {
+            on.entry(*id).or_default().push(i);
+        }
+    }
+    let mut normals: HashMap<(FaceId, usize), Option<[f64; 3]>> = HashMap::new();
+    for (id, pts) in on {
+        let q: Vec<Point3<f64>> = pts.iter().map(|&i| at[i]).collect();
+        let ns = k.face_normals_at(body, id, &q).map_err(|e| e.to_string())?;
+        for (i, n) in pts.into_iter().zip(ns) {
+            let unit = n.try_normalize(1e-12).map(|n| [n.x, n.y, n.z]);
+            normals.insert((id, i), unit);
+        }
+    }
+    Ok(classes
         .into_iter()
-        .zip(&at)
-        .map(|((class, ids), p)| {
+        .enumerate()
+        .map(|(i, (class, ids))| {
             let mut faces: Vec<OnFace> = Vec::with_capacity(ids.len());
             for id in ids {
                 let Some(face) = names.face(id) else { continue };
                 if faces.iter().any(|f| f.face == face) {
                     continue;
                 }
-                let n = k
-                    .face_normals_at(body, id, &[*p])
-                    .map_err(|e| e.to_string())?[0];
-                let n = n.try_normalize(0.0).unwrap_or(n);
                 faces.push(OnFace {
                     face,
-                    normal: [n.x, n.y, n.z],
+                    normal: normals.get(&(id, i)).copied().flatten(),
                 });
             }
-            Ok(Classified { class, faces })
+            Classified { class, faces }
         })
-        .collect()
+        .collect())
 }
 
 #[cfg(not(feature = "brep"))]
@@ -152,5 +172,39 @@ mod tests {
         assert!(e.contains("at most 256"), "{e}");
         assert!(check_points(&[[0.0, f64::NAN, 0.0]]).is_err());
         assert!(check_points(&[[f64::INFINITY, 0.0, 0.0]]).is_err());
+    }
+
+    /// The answer comes back from the kernel process as it went (a face's name, a missing
+    /// normal), as the process encodes it.
+    #[test]
+    fn an_answer_survives_the_kernel_process() {
+        use cadrs_kernel::naming::FaceOrigin;
+        let face = FaceName::new(
+            uuid::Uuid::from_u128(7),
+            FaceOrigin::Cap {
+                region: 3,
+                end: false,
+            },
+        );
+        let answer: Result<Vec<Classified>, String> = Ok(vec![
+            Classified {
+                class: PointClass::Inside,
+                faces: vec![],
+            },
+            Classified {
+                class: PointClass::OnBoundary,
+                faces: vec![
+                    OnFace {
+                        face,
+                        normal: Some([0.0, 0.0, 1.0]),
+                    },
+                    OnFace { face, normal: None },
+                ],
+            },
+        ]);
+        let bytes = crate::rebuild::process::encode(&answer).unwrap();
+        let back: Result<Vec<Classified>, String> =
+            crate::rebuild::process::decode(&bytes).unwrap();
+        assert_eq!(back, answer);
     }
 }

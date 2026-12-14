@@ -6888,8 +6888,8 @@ impl Rebuilder {
 
     /// `part`'s own exact solid body after `features` (rebuilt first, from the cache where it
     /// can be) and its names, where it was made: to query, not to keep or release (the rebuild
-    /// cache owns it). An error for a part that is gone, a surface, or one with no exact body
-    /// (a derived board's component, a mesh gear).
+    /// cache owns it). An error (worded to follow the part's name) for a part that is gone, a
+    /// surface, or one with no exact body (a derived board's component, a mesh gear).
     pub fn exact_solid(
         &mut self,
         features: &[Feature],
@@ -6899,16 +6899,11 @@ impl Rebuilder {
         let p = self
             .last
             .part(part)
-            .ok_or_else(|| "the part no longer exists".to_string())?;
+            .ok_or_else(|| "it no longer exists".to_string())?;
         if p.part.kind != PartKind::Solid {
-            return Err(format!(
-                "{} is a surface: only solids have an inside",
-                p.part.name
-            ));
+            return Err("it is a surface: only solids have an inside".into());
         }
-        let body = p
-            .body
-            .ok_or_else(|| format!("{} has no exact body, only a mesh", p.part.name))?;
+        let body = p.body.ok_or("it has no exact body, only a display mesh")?;
         Ok((body, p.names.clone()))
     }
 

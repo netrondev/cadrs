@@ -2052,11 +2052,26 @@ impl<'a> Classifier<'a> {
 
     /// Inside / outside / on the boundary of the body's solids (on a face within `tol`).
     pub fn classify(&self, p: &P3, tol: f64) -> crate::PointClass {
+        self.place(p, tol, false).0
+    }
+
+    /// [`Self::classify`] with, for a point on the boundary, the faces that hold it in the body's
+    /// face order: one for a point inside a face, the faces meeting there for a point on an edge
+    /// or a vertex. Every boundary point has at least one (a whole ball, settled by its
+    /// distance, its one face). Points inside or outside have none.
+    pub fn classify_with_faces(&self, p: &P3, tol: f64) -> (crate::PointClass, Vec<usize>) {
+        self.place(p, tol, true)
+    }
+
+    /// [`Self::classify`], and with `all` the boundary faces of [`Self::classify_with_faces`]
+    /// (without, the search stops at the first face that holds the point and returns none).
+    fn place(&self, p: &P3, tol: f64, all: bool) -> (crate::PointClass, Vec<usize>) {
+        use crate::PointClass::{Inside, OnBoundary, Outside};
         POINTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tol = tol.max(tol::ROUNDOFF);
         // Past the body's box (and the tolerance asked): outside, no ray needed.
         if !self.hold.grow(tol).contains(p) {
-            return crate::PointClass::Outside;
+            return (Outside, Vec::new());
         }
         // A whole ball or ring torus (one closed face, the whole surface): its signed distance
         // settles every point, on the boundary within the tolerance.
@@ -2072,11 +2087,11 @@ impl<'a> Classifier<'a> {
         {
             let d = d * sign;
             return if d > tol {
-                crate::PointClass::Outside
+                (Outside, Vec::new())
             } else if d < -tol {
-                crate::PointClass::Inside
+                (Inside, Vec::new())
             } else {
-                crate::PointClass::OnBoundary
+                (OnBoundary, if all { vec![0] } else { Vec::new() })
             };
         }
         // A convex body: inside every face's surface is inside, outside any is outside; only a
@@ -2091,10 +2106,10 @@ impl<'a> Classifier<'a> {
                 )
             });
             if d > tol {
-                return crate::PointClass::Outside;
+                return (Outside, Vec::new());
             }
             if d < -tol {
-                return crate::PointClass::Inside;
+                return (Inside, Vec::new());
             }
         }
         let mut near = {
@@ -2103,31 +2118,26 @@ impl<'a> Classifier<'a> {
             self.tree.query(&at.grow(tol))
         };
         near.sort_unstable();
-        if near.into_iter().any(|fi| self.holds(fi, p, tol)) {
-            return crate::PointClass::OnBoundary;
+        near.dedup();
+        if !all {
+            if near.iter().any(|&fi| self.holds(fi, p, tol)) {
+                return (OnBoundary, Vec::new());
+            }
+        } else {
+            let holding: Vec<usize> = near
+                .iter()
+                .copied()
+                .filter(|&fi| self.holds(fi, p, tol))
+                .collect();
+            if !holding.is_empty() {
+                return (OnBoundary, holding);
+            }
         }
         if self.parity_inside(p) {
-            crate::PointClass::Inside
+            (Inside, Vec::new())
         } else {
-            crate::PointClass::Outside
+            (Outside, Vec::new())
         }
-    }
-
-    /// The faces that hold `p` within `tol`, in the body's face order: one for a point inside a
-    /// face, the faces meeting there for a point on an edge or a vertex, none off the boundary.
-    /// A point [`Self::classify`] finds [`crate::PointClass::OnBoundary`] has at least one.
-    pub fn boundary_faces(&self, p: &P3, tol: f64) -> Vec<usize> {
-        let tol = tol.max(tol::ROUNDOFF);
-        if !self.hold.grow(tol).contains(p) {
-            return Vec::new();
-        }
-        let mut at = Bbox::empty();
-        at.add(p);
-        let mut near = self.tree.query(&at.grow(tol));
-        near.sort_unstable();
-        near.dedup();
-        near.retain(|&fi| self.holds(fi, p, tol));
-        near
     }
 
     /// Whether face `fi` holds `p`: the point within `tol` of its surface, over the face's
@@ -2595,7 +2605,7 @@ mod ruled_ray_tests {
     }
 }
 
-/// [`Classifier::boundary_faces`] through [`crate::Kernel::classify_faces`].
+/// [`Classifier::classify_with_faces`] through [`crate::Kernel::classify_faces`].
 #[cfg(test)]
 mod boundary_face_tests {
     use crate::native::NativeKernel;
