@@ -2,11 +2,12 @@
 // assembly", 17 instances). The core maths is asserted in `cadrs_core::assembly::explode`'s
 // tests (`auto_steps_*`).
 // 01 Add exploded view: the editor with Auto explode and its Scale (1).
-// 02 Scale 1.5, Auto explode: one Move step per instance off the cylinder's common centre (the
-//    caps and rod out along its axis, the tie rods and mounts out to the side), shown at 100 %
-//    with trail lines; the steps are listed like hand-made ones.
-// 03 Done: the view row with its steps, shown at 100 %; the slider plays the steps one after
-//    another like any view's.
+// 02 Scale 1.5, Auto explode: 17 Move steps, one per instance, off the cylinder's common centre
+//    (the caps, plate, piston and O-rings out along its axis, the four tie rods out sideways,
+//    their steps "Own direction 2.044 in"), shown at 100 % with trail lines.
+// 03 Step 10 (a tie rod) clicked and 3 in typed: Update step keeps its own direction (it still
+//    reads "Own direction", no axis lit), the rod further out.
+// 04 Ctrl+Z twice: the update, then the whole Auto explode undone in one step (no steps).
 Scenario(
     start: Some("document"),
     steps: [
@@ -27,13 +28,27 @@ Scenario(
         Key("Enter"),
         ExpectText("explode-auto-factor", "1.5"),
         Click(ui("explode-auto")),
-        WaitFor("exploded-step-2"),
+        WaitFor("exploded-step-17"),
+        ExpectText("exploded-step-10-motion", "Own direction 2.044 in"),
+        ExpectText("exploded-step-1-motion", "Z "),
         Hover(world(-172.7, 559.9)),
         Wait(3),
         Screenshot("02-auto-exploded"),
-        Click(ui("exploded-view-done")),
+        Click(ui("exploded-step-10")),
+        Click(ui("explode-amount-field")),
+        Key("Ctrl+A"),
+        Type("3 in"),
+        Key("Enter"),
+        ExpectText("exploded-step-10-motion", "Own direction 3"),
         Hover(world(-172.7, 559.9)),
         Wait(3),
-        Screenshot("03-done"),
+        Screenshot("03-oblique-step-updated"),
+        Key("Ctrl+Z"),
+        ExpectText("exploded-step-10-motion", "Own direction 2.044 in"),
+        Key("Ctrl+Z"),
+        ExpectText("exploded-views-panel", "No steps yet"),
+        Hover(world(-172.7, 559.9)),
+        Wait(3),
+        Screenshot("04-undone-in-one-step"),
     ],
 )

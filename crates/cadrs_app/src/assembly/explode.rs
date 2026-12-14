@@ -19,9 +19,10 @@
 //!   radially away from the mean of the instances' assembled centres by the scale times its
 //!   distance from it ([`cadrs_core::assembly::explode::auto_steps`]). One undo step; the steps
 //!   are then edited, reordered or deleted like hand-made ones. Greyed with fewer than two
-//!   instances to spread. A step along none of X, Y, Z reads "Outward 12 mm"; loaded into the
-//!   editor it keeps its direction (no axis lit) while its distance changes, until an axis is
-//!   chosen or the triad dragged.
+//!   instances with geometry; when it still can't spread them (all on one point) a toast says
+//!   why. Pressing it again adds another set of steps after the first. A step along none of X,
+//!   Y, Z reads "Own direction 12 mm"; loaded into the editor it keeps its direction (no axis
+//!   lit) while its distance changes, until an axis is chosen or the triad dragged.
 //!
 //! Names: `exploded-views-panel`, `exploded-view-add`, rows `exploded-view-row-<k>` (menu items
 //! `exploded-view-edit`, `…-rename`, `…-delete`), `exploded-view-slider`,
@@ -258,29 +259,23 @@ fn centre_of(cache: &PartCache, instances: &[InstanceId]) -> Option<Vec3> {
     (lo.x <= hi.x).then(|| (lo + hi) / 2.0)
 }
 
-/// The middle of an instance's source part (its own coordinates), for trails.
-fn anchor_of(doc: &ActiveDocument, parts: &mut super::AssemblyParts, id: InstanceId) -> [f64; 3] {
-    own_middle(doc, parts, id).unwrap_or([0.0; 3])
-}
-
-/// The middle of the bounding box of an instance's parts in its own coordinates; `None` without
-/// geometry.
-fn own_middle(
+/// The middle of the bounding box of each top-level instance's parts, in its own coordinates
+/// (for trails, and Auto explode's centres): one pass over the assembly's occurrences. An
+/// instance without geometry has none.
+fn own_middles(
     doc: &ActiveDocument,
     parts: &mut super::AssemblyParts,
-    id: InstanceId,
-) -> Option<[f64; 3]> {
-    let asm = super::active_model(doc)?;
-    let mut lo = [f64::MAX; 3];
-    let mut hi = [f64::MIN; 3];
-    for o in cadrs_core::assembly::structure::occurrences(&doc.doc, asm)
-        .into_iter()
-        .filter(|o| o.top == id)
-    {
+) -> HashMap<InstanceId, [f64; 3]> {
+    let Some(asm) = super::active_model(doc) else {
+        return HashMap::new();
+    };
+    let mut boxes: HashMap<InstanceId, ([f64; 3], [f64; 3])> = HashMap::new();
+    for o in cadrs_core::assembly::structure::occurrences(&doc.doc, asm) {
         let Some(b) = parts.build(&doc.doc, o.element) else {
             continue;
         };
         let Some(p) = b.part(o.part) else { continue };
+        let (lo, hi) = boxes.entry(o.top).or_insert(([f64::MAX; 3], [f64::MIN; 3]));
         for q in &p.solid.positions {
             let w = o.in_top.apply(*q);
             for k in 0..3 {
@@ -289,7 +284,11 @@ fn own_middle(
             }
         }
     }
-    (lo[0] <= hi[0]).then(|| [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0))
+    boxes
+        .into_iter()
+        .filter(|(_, (lo, hi))| lo[0] <= hi[0])
+        .map(|(id, (lo, hi))| (id, [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0)))
+        .collect()
 }
 
 /// The assembled centres (assembly coordinates) of the top-level instances Auto explode spreads
@@ -302,14 +301,14 @@ fn auto_centres(world: &mut World) -> Vec<(InstanceId, [f64; 3])> {
     else {
         return Vec::new();
     };
-    world.resource_scope(|world, mut parts: Mut<super::AssemblyParts>| {
-        let doc = world.resource::<ActiveDocument>();
-        asm.instances
-            .iter()
-            .filter(|i| !i.suppressed)
-            .filter_map(|i| Some((i.id, i.pose.apply(own_middle(doc, &mut parts, i.id)?))))
-            .collect()
-    })
+    let middles = world.resource_scope(|world, mut parts: Mut<super::AssemblyParts>| {
+        own_middles(world.resource::<ActiveDocument>(), &mut parts)
+    });
+    asm.instances
+        .iter()
+        .filter(|i| !i.suppressed)
+        .filter_map(|i| Some((i.id, i.pose.apply(*middles.get(&i.id)?))))
+        .collect()
 }
 
 /// Auto explode (#847): the active view gains one Move step per instance, as one undo step.
@@ -331,7 +330,11 @@ fn auto_explode(world: &mut World) {
             v.steps.extend(steps);
             set_view(world, v);
         }
-        Err(e) => warn!("auto explode: {e}"),
+        // Shown, not only logged: the click otherwise does nothing visible.
+        Err(e) => crate::linked::error_toast(
+            world,
+            tr_with("asm-explode-auto-failed", &[("reason", &e.to_string())]),
+        ),
     }
 }
 
@@ -594,13 +597,13 @@ fn step_label(world: &World, st: &ExplodeStep) -> (String, String) {
             .unwrap_or(0)]
     };
     let what = match st.motion {
-        // An Auto explode step's own direction (#847): "Outward 12 mm".
+        // A step along its own direction, as Auto explode makes (#847): "Own direction 12 mm".
         ExplodeMotion::Translate {
             direction,
             distance,
         } if oblique(direction) => format!(
             "{} {}",
-            tr("asm-explode-outward"),
+            tr("asm-explode-own-direction"),
             length_text(&units, distance)
         ),
         ExplodeMotion::Translate {
@@ -726,14 +729,7 @@ fn rebuild(world: &mut World) {
         .as_ref()
         .map(|e| cadrs_core::hole::fmt(e.auto_factor))
         .unwrap_or_default();
-    let auto_ok = edit.is_some()
-        && asm
-            .instances
-            .iter()
-            .filter(|i| !i.suppressed)
-            .take(2)
-            .count()
-            == 2;
+    let auto_ok = edit.is_some() && auto_centres(world).len() >= 2;
     let key = PanelKey(format!(
         "{:?}|{:?}|{:.4}|{:?}|{:?}|{:?}|{}|{auto_text}|{auto_ok}",
         asm.exploded_views
@@ -1369,23 +1365,26 @@ fn on_trails(ev: On<CheckboxChange>, q: Query<&Name>, mut commands: Commands) {
     });
 }
 
-/// Auto explode's Scale: a plain number from −100 to 100, not 0; anything else is refused and
-/// shown in red (the scale stays what it was).
+/// Auto explode's Scale: a number, expression or variable from −100 to 100, not 0; anything
+/// else is refused and shown in red (the scale stays what it was).
 fn on_auto_factor(
     ev: On<NumberFieldCommit>,
     q: Query<&Name>,
     mut q_state: Query<&mut cadrs_ui::NumberFieldState>,
     mut ui: ResMut<ExplodeUi>,
+    units: Res<crate::WorkspaceUnits>,
+    vars: Option<Res<crate::variables_ui::ActiveVariables>>,
 ) {
     if q.get(ev.entity).map(|n| n.as_str()) != Ok("explode-auto-factor") {
         return;
     }
-    let v = ev
-        .text
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|v| *v != 0.0 && explode::AUTO_FACTOR_RANGE.contains(v));
+    // A number, an expression or a variable, as the other unitless factor fields take.
+    let v = match vars {
+        Some(vars) => vars.eval(&units.0, &ev.text, Quantity::Count),
+        None => units.0.eval(&ev.text, Quantity::Count),
+    }
+    .ok()
+    .filter(|v| *v != 0.0 && explode::AUTO_FACTOR_RANGE.contains(v));
     if let Ok(mut st) = q_state.get_mut(ev.entity) {
         st.error = v.is_none();
         if v.is_none() {
@@ -1557,13 +1556,11 @@ fn compute_draw(world: &mut World) {
             .iter()
             .flat_map(|s| s.instances.iter().copied())
             .collect();
-        let anchors: HashMap<InstanceId, [f64; 3]> =
+        let mut anchors: HashMap<InstanceId, [f64; 3]> =
             world.resource_scope(|world, mut parts: Mut<super::AssemblyParts>| {
-                let doc = world.resource::<ActiveDocument>();
-                ids.iter()
-                    .map(|i| (*i, anchor_of(doc, &mut parts, *i)))
-                    .collect()
+                own_middles(world.resource::<ActiveDocument>(), &mut parts)
             });
+        anchors.retain(|i, _| ids.contains(i));
         for l in explode::trails(&asm, &v, t, |i| {
             anchors.get(&i).copied().unwrap_or([0.0; 3])
         }) {
