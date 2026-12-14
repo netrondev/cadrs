@@ -19,7 +19,9 @@
 //!   radially away from the mean of the instances' assembled centres by the scale times its
 //!   distance from it ([`cadrs_core::assembly::explode::auto_steps`]). One undo step; the steps
 //!   are then edited, reordered or deleted like hand-made ones. Greyed with fewer than two
-//!   instances to spread.
+//!   instances to spread. A step along none of X, Y, Z reads "Outward 12 mm"; loaded into the
+//!   editor it keeps its direction (no axis lit) while its distance changes, until an axis is
+//!   chosen or the triad dragged.
 //!
 //! Names: `exploded-views-panel`, `exploded-view-add`, rows `exploded-view-row-<k>` (menu items
 //! `exploded-view-edit`, `…-rename`, `…-delete`), `exploded-view-slider`,
@@ -124,6 +126,10 @@ pub struct StepEdit {
     pub amount: f64,
     /// Auto explode's scale factor (#847).
     pub auto_factor: f64,
+    /// A loaded Move step's own direction when it is along none of X, Y, Z (an Auto explode
+    /// step, #847): kept, with `amount` along it, until an axis is chosen or the triad dragged,
+    /// so changing its distance doesn't turn it onto an axis.
+    pub direction: Option<[f64; 3]>,
 }
 
 impl Default for StepEdit {
@@ -135,6 +141,7 @@ impl Default for StepEdit {
             axis: 0,
             amount: 0.0,
             auto_factor: 1.0,
+            direction: None,
         }
     }
 }
@@ -198,6 +205,9 @@ fn active_view(world: &World) -> Option<ExplodedView> {
 fn edit_motion(e: &StepEdit, centre: Vec3) -> ExplodeMotion {
     let mut a = [0.0; 3];
     a[e.axis.min(2)] = 1.0;
+    if let Some(d) = e.direction.filter(|_| !e.rotate) {
+        a = d;
+    }
     if e.rotate {
         ExplodeMotion::Rotate {
             point: [centre.x as f64, centre.y as f64, centre.z as f64],
@@ -406,6 +416,9 @@ fn triad_drag(
     };
     let mut a0 = [0.0f32; 3];
     a0[e.axis] = e.amount as f32;
+    if let Some(d) = e.direction {
+        a0 = d.map(|v| (v * e.amount) as f32);
+    }
     let origin = c - Vec3::from_array(a0);
     let v = view.view;
     let len = 70.0 * v.scale;
@@ -439,7 +452,11 @@ fn triad_drag(
                 if let Some((k, ax)) = hit
                     && let Some(t) = along(*ax, pos)
                 {
-                    let amount = if k == e.axis { e.amount } else { 0.0 };
+                    let amount = if k == e.axis && e.direction.is_none() {
+                        e.amount
+                    } else {
+                        0.0
+                    };
                     ui.drag = Some((k, t - amount, amount));
                     grab.0 = true;
                 }
@@ -450,6 +467,7 @@ fn triad_drag(
                     && let Some(ed) = ui.editing.as_mut()
                 {
                     ed.axis = k;
+                    ed.direction = None;
                     ed.amount = ((t - start) * 100.0).round() / 100.0;
                 }
             }
@@ -576,6 +594,15 @@ fn step_label(world: &World, st: &ExplodeStep) -> (String, String) {
             .unwrap_or(0)]
     };
     let what = match st.motion {
+        // An Auto explode step's own direction (#847): "Outward 12 mm".
+        ExplodeMotion::Translate {
+            direction,
+            distance,
+        } if oblique(direction) => format!(
+            "{} {}",
+            tr("asm-explode-outward"),
+            length_text(&units, distance)
+        ),
         ExplodeMotion::Translate {
             direction,
             distance,
@@ -716,7 +743,8 @@ fn rebuild(world: &mut World) {
         active,
         ui.fraction,
         steps,
-        edit.as_ref().map(|e| (e.index, e.rotate, e.axis)),
+        edit.as_ref()
+            .map(|e| (e.index, e.rotate, e.axis, e.direction.is_some())),
         edit_items,
         amount_text
     ));
@@ -1079,7 +1107,7 @@ fn rebuild(world: &mut World) {
                             .label(a.to_uppercase())
                             .small()
                             .ghost()
-                            .selected(e.axis == k)
+                            .selected(e.axis == k && e.direction.is_none())
                             .build(&t),
                     )
                     .insert(Tooltip::new(tr_with(
@@ -1215,6 +1243,7 @@ fn button(world: &mut World, n: &str) {
                 if e.rotate != rotate {
                     e.rotate = rotate;
                     e.amount = 0.0;
+                    e.direction = None;
                 }
             }
         }
@@ -1225,6 +1254,7 @@ fn button(world: &mut World, n: &str) {
                     "explode-axis-y" => 1,
                     _ => 2,
                 };
+                e.direction = None;
             }
         }
         _ => {
@@ -1257,7 +1287,16 @@ fn step_action(world: &mut World, k: usize, action: &str) {
         }
         "select" => {
             let st = v.steps[k].clone();
+            let mut free = None;
             let (rotate, axis, amount) = match st.motion {
+                // An oblique Move keeps its direction and its distance along it.
+                ExplodeMotion::Translate {
+                    direction,
+                    distance,
+                } if oblique(direction) => {
+                    free = Some(direction);
+                    (false, dominant(direction), distance)
+                }
                 ExplodeMotion::Translate {
                     direction,
                     distance,
@@ -1283,6 +1322,7 @@ fn step_action(world: &mut World, k: usize, action: &str) {
                     axis,
                     amount,
                     auto_factor: e.auto_factor,
+                    direction: free,
                 };
             }
             return;
@@ -1293,6 +1333,11 @@ fn step_action(world: &mut World, k: usize, action: &str) {
         e.index = None;
     }
     set_view(world, v);
+}
+
+/// A direction along none of X, Y, Z (more than one component off zero).
+fn oblique(a: [f64; 3]) -> bool {
+    a.iter().filter(|v| v.abs() > 1e-9).count() > 1
 }
 
 fn dominant(a: [f64; 3]) -> usize {

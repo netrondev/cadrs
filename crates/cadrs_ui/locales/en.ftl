@@ -3556,6 +3556,9 @@ asm-explode-add-step = Add step
 # A button (#847): fills the exploded view with steps that move every instance away from the
 # instances' common centre.
 asm-explode-auto = Auto explode
+# A step's motion in the step list when it moves along its own direction (not X, Y or Z), as
+# Auto explode makes: "Outward 12 mm".
+asm-explode-outward = Outward
 asm-explode-auto-tip = Add one step per instance, moving it away from the common center of the instances by the scale times its distance from it
 # A short field label: the factor Auto explode multiplies each instance's distance from the
 # centre by (1 doubles the spread; negative pulls the instances in).
