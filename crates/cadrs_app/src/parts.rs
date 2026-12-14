@@ -1044,6 +1044,11 @@ pub struct PartCache {
     /// Parts made transparent from the Parts list (Make transparent…): a view state, as
     /// Isolate, not saved and not undone.
     pub transparent: HashSet<PartId>,
+    /// The View options menu's Colour parts differently, on the tab shown (issue #788,
+    /// [`crate::view_options::DistinctColours`]): each part drawn in a colour of its own
+    /// ([`Self::distinct_base`]) instead of its appearances. Change with
+    /// [`Self::set_distinct`].
+    pub distinct: bool,
     /// Derived boards shown as their layout: their
     /// components are not drawn or picked (`cadrs_app_eda`'s `board_in_studio` keeps this).
     pub layout_hidden: HashSet<PartId>,
@@ -1312,10 +1317,12 @@ impl PartCache {
     }
 
     /// True if the part is coloured as its seed is and by nothing of its own: no settings,
-    /// no tint, not see-through, no appearance being tried. The parts of one seed that are
-    /// have one look ([`Self::bases`] the same for each, but for their palette colour).
+    /// no tint, not see-through, no appearance being tried, not coloured apart
+    /// ([`Self::distinct`]). The parts of one seed that are have one look ([`Self::bases`] the
+    /// same for each, but for their palette colour).
     pub(crate) fn plain_look(&self, part: &Part) -> bool {
-        part.source.is_none()
+        !self.distinct
+            && part.source.is_none()
             && part.derived.is_none()
             && (self.tints.is_empty() || !self.tints.contains_key(&part.id))
             && (self.transparent.is_empty() || !self.transparent.contains(&part.id))
@@ -1824,6 +1831,35 @@ impl PartCache {
         }
     }
 
+    /// Turns Colour parts differently on or off (issue #788): the part meshes are made again
+    /// in their new colours, and nothing in the document changes.
+    pub fn set_distinct(&mut self, on: bool) {
+        if self.distinct != on {
+            self.distinct = on;
+            self.generation += 1;
+        }
+    }
+
+    /// The colour of the `n`-th part while Colour parts differently is on: the `n`-th of
+    /// [`cadrs_core::appearance::distinct`], as opaque as the part's own appearance (`props`
+    /// its settings) and see-through if it was made transparent, so a see-through part stays
+    /// one to look and to pick through. `n` is the part's place in [`Self::parts`] (an
+    /// assembly's instance or a Part Studio's part each have one), so hiding or showing a part
+    /// leaves the others' colours as they are.
+    pub fn distinct_base(
+        &self,
+        n: usize,
+        part: &Part,
+        props: &[cadrs_core::PartProps],
+    ) -> FaceBase {
+        let mut base = FaceBase::of(cadrs_core::appearance::distinct(n as u32));
+        base.alpha = cadrs_core::appearance::part_appearance(part, props).alpha as f32 / 255.0;
+        if self.transparent.contains(&part.id) {
+            base.alpha = base.alpha.min(TRANSPARENT_ALPHA);
+        }
+        base
+    }
+
     /// Makes parts transparent or opaque again (the Parts list's Make transparent… / Make
     /// opaque).
     pub fn set_transparent(&mut self, parts: &[PartId], on: bool) {
@@ -1918,7 +1954,10 @@ impl PartCache {
     }
 
     /// Every face's base colour (PS9). The Add preview's body takes the colour of the part it
-    /// joins (else the next palette colour), as the part it becomes.
+    /// joins (else the next palette colour), as the part it becomes. A tinted part (P3B.9)
+    /// keeps its tint; otherwise, while Colour parts differently is on, every face takes the
+    /// part's colour of its own ([`Self::distinct_base`]), whatever the face, feature or part
+    /// appearances say.
     pub fn bases(&self, part: &Part) -> Vec<FaceBase> {
         if self.tool.iter().any(|t| t.id == part.id) {
             let joined = self
@@ -1938,6 +1977,12 @@ impl PartCache {
                 t.alpha
             };
             return vec![FaceBase { alpha, ..*t }; part.solid.names().faces.len()];
+        }
+        if self.distinct
+            && let Some(n) = self.place_of(part.id)
+        {
+            let base = self.distinct_base(n, part, self.props_for(part));
+            return vec![base; part.solid.names().faces.len()];
         }
         // (Without a live preview, the part's own settings: see [`Self::props_for`].)
         let mut bases = match self.looks_now() {
@@ -8229,6 +8274,77 @@ mod tests {
         cache.props.clear();
         assert!(!cache.is_hidden_part(a.id));
         assert_eq!(cache.shown().count(), 2);
+    }
+
+    /// Issue #788: Colour parts differently draws each part in a colour of its own, over its
+    /// own, a feature's and a face's appearances; a see-through part (its appearance's or made
+    /// transparent) stays see-through, a tint stays; turned off, the appearances show again,
+    /// and the settings were never touched.
+    #[test]
+    fn colour_parts_differently_overrides_appearances_while_on() {
+        use cadrs_core::appearance::{Appearance, distinct};
+        let circle = cadrs_sketch::SketchOp::AddCircle {
+            center: cadrs_sketch::Vec2::new(0.0, 0.0),
+            radius: 10.0,
+            construction: false,
+        };
+        let parts = extruded(circle, &[10.0, 20.0, 30.0]);
+        let (grey, red) = (Appearance::rgb(120, 120, 120), Appearance::rgb(200, 0, 0));
+        // All three the same grey, the first with a red face of its own, the second's feature
+        // red and the third half see-through.
+        let mut props: Vec<_> = parts
+            .iter()
+            .map(|p| cadrs_core::document::PartProps {
+                appearance: Some(grey),
+                ..cadrs_core::document::PartProps::new(p.id)
+            })
+            .collect();
+        props[0].faces = vec![(parts[0].solid.names().faces[0].name, red)];
+        let clear = grey.with_alpha(128);
+        props[2].appearance = Some(clear);
+        let mut cache = PartCache {
+            parts: parts.clone().into(),
+            appearances: vec![(parts[1].feature, red)],
+            ..Default::default()
+        };
+        cache.props.set(props.clone());
+        let looks = |c: &PartCache| parts.iter().map(|p| c.bases(p)).collect::<Vec<_>>();
+        let before = looks(&cache);
+        assert_eq!(before[0][0], FaceBase::of(red));
+        assert!(before[1].iter().all(|b| *b == FaceBase::of(red)));
+        assert!(before[2].iter().all(|b| *b == FaceBase::of(clear)));
+
+        let generation = cache.generation;
+        cache.set_distinct(true);
+        assert!(cache.generation > generation, "the meshes are made again");
+        for (i, (part, bases)) in parts.iter().zip(looks(&cache)).enumerate() {
+            assert!(!cache.plain_look(part));
+            assert_eq!(bases.len(), part.solid.names().faces.len());
+            let alpha = if i == 2 { 128 } else { 255 };
+            let want = FaceBase::of(distinct(i as u32).with_alpha(alpha));
+            assert!(bases.iter().all(|b| *b == want), "part {i}: {bases:?}");
+        }
+
+        // Made transparent: its colour, see-through. Tinted (Check interference): the tint.
+        cache.set_transparent(&[parts[1].id], true);
+        let tint = FaceBase::of(Appearance::rgb(255, 0, 255));
+        cache.set_tints(HashMap::from([(parts[2].id, tint)]));
+        let now = looks(&cache);
+        assert_eq!(now[1][0].rgb, FaceBase::of(distinct(1)).rgb);
+        assert_eq!(now[1][0].alpha, TRANSPARENT_ALPHA);
+        assert!(now[2].iter().all(|b| *b == tint));
+
+        cache.set_transparent(&[parts[1].id], false);
+        cache.set_tints(HashMap::new());
+        let generation = cache.generation;
+        cache.set_distinct(false);
+        assert!(cache.generation > generation);
+        assert_eq!(looks(&cache), before);
+        assert_eq!(cache.props.to_vec(), props);
+        // Setting it as it is changes nothing.
+        let generation = cache.generation;
+        cache.set_distinct(false);
+        assert_eq!(cache.generation, generation);
     }
 
     /// Issue 400: the parts a pick can land on are those near the pointer, found once for

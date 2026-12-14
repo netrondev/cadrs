@@ -7,6 +7,8 @@
 //!   feature's appearance colours the faces that feature made; a face's appearance colours that
 //!   face (PS9.4). The most specific wins: face, then feature, then part.
 //! - A sketch's appearance colours its curves (PS9.5).
+//! - The View options menu's Colour parts differently draws every part in a colour of
+//!   [`distinct`]'s instead, whatever its appearances, for as long as it is on (issue #788).
 //!
 //! Appearances are stored in the Part Studio ([`crate::PartProps`], and the element's
 //! feature appearances), outside the feature list, so changing one doesn't rebuild anything.
@@ -161,6 +163,33 @@ pub fn palette(n: u32) -> Appearance {
     PALETTE[(n % PALETTE.len() as u32) as usize]
 }
 
+/// The hues [`distinct`] leaves out (degrees): the selection's amber (`warm` in the app's
+/// `parts`), so no part looks selected.
+pub const DISTINCT_SKIPPED_HUES: std::ops::Range<f32> = 15.0..65.0;
+
+/// The saturation and value of [`distinct`]'s colours: soft, pale and strong. All light
+/// enough for black edges to read.
+const DISTINCT_TONES: [(f32, f32); 3] = [(0.5, 0.95), (0.35, 0.95), (0.6, 0.9)];
+
+/// The colour of the `n`-th part (0-based) while the View options menu's Colour parts
+/// differently is on (issue #788): a temporary look that is never stored.
+///
+/// The hues step round the colour circle (less the amber of [`DISTINCT_SKIPPED_HUES`]) by the
+/// golden ratio, from blue, so each colour is far from the ones just before it and the
+/// sequence never cycles as [`PALETTE`]'s eight do. The tone ([`DISTINCT_TONES`]) steps by
+/// √2, out of step with the hues, so two colours whose hues come close mostly differ in tone
+/// (a tone that went in turn would repeat with the hues every 21 colours). Opaque.
+pub fn distinct(n: u32) -> Appearance {
+    const HUE_STEP: f64 = 0.618_033_988_749_894_8; // 1/φ
+    let n = n as f64;
+    let span = 360.0 - (DISTINCT_SKIPPED_HUES.end - DISTINCT_SKIPPED_HUES.start);
+    let t = (0.5 + n * HUE_STEP).fract() as f32;
+    let hue = (DISTINCT_SKIPPED_HUES.end + t * span).rem_euclid(360.0);
+    let tone = ((n * std::f64::consts::SQRT_2).fract() * DISTINCT_TONES.len() as f64) as usize;
+    let (s, v) = DISTINCT_TONES[tone.min(DISTINCT_TONES.len() - 1)];
+    Appearance::from_hsv(hue, s, v)
+}
+
 /// A part's appearance: its own, else (a pattern's or mirror's copy, P3.8, PS9.6) its seed
 /// part's, else its palette colour (a copy has its seed's palette entry).
 pub fn part_appearance(part: &Part, props: &[PartProps]) -> Appearance {
@@ -296,6 +325,36 @@ mod tests {
             Appearance::from_hsv(240.0, 1.0, 0.5),
             Appearance::rgb(0, 0, 128)
         );
+    }
+
+    #[test]
+    fn distinct_colours_stay_apart() {
+        let colours: Vec<Appearance> = (0..24).map(distinct).collect();
+        let gap = |a: &Appearance, b: &Appearance| {
+            a.rgb
+                .iter()
+                .zip(b.rgb)
+                .map(|(x, y)| (*x as f32 - y as f32).powi(2))
+                .sum::<f32>()
+                .sqrt()
+        };
+        for (i, a) in colours.iter().enumerate() {
+            assert!(a.is_opaque(), "{i}: {a:?}");
+            let [h, s, v] = a.hsv();
+            assert!(!DISTINCT_SKIPPED_HUES.contains(&h), "{i}: amber hue {h}");
+            assert!(s >= 0.3 && v >= 0.9, "{i}: too grey or dark {a:?}");
+            // Neighbours in the list (parts made or placed one after another) differ most.
+            if i > 0 {
+                let d = gap(&colours[i - 1], a);
+                assert!(d > 120.0, "{} and {i} only {d} apart", i - 1);
+            }
+            // Three times the palette's eight, no two alike.
+            for (j, b) in colours.iter().enumerate().take(i) {
+                let d = gap(a, b);
+                assert!(d > 25.0, "{j} and {i} only {d} apart");
+            }
+        }
+        assert_eq!(distinct(5), distinct(5));
     }
 
     #[test]

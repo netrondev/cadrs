@@ -1549,6 +1549,8 @@ pub struct ViewMenuState {
     pub sketching: bool,
     /// Sketch points snap to the grid (issue #140).
     pub snap_to_grid: bool,
+    /// Colour parts differently is on in the tab (issue #788).
+    pub distinct: bool,
 }
 
 impl ViewMenuState {
@@ -1582,6 +1584,7 @@ impl ViewMenuState {
             snap_to_grid: world
                 .get_resource::<crate::preferences_ui::LocalPreferences>()
                 .is_some_and(|p| p.0.snap_to_grid),
+            distinct: crate::view_options::distinct_colours(world),
         }
     }
 }
@@ -1649,6 +1652,13 @@ fn view_menu(st: ViewMenuState) -> cadrs_ui::Menu {
             I::new("view-tangent-edges", tr("view-menu-tangent-edges"))
                 .icon("check")
                 .submenu(vec![]),
+        )
+        .item(
+            check(
+                st.distinct,
+                I::new("view-distinct-colours", tr("view-menu-colour-parts")),
+            )
+            .disabled(!st.modeling),
         )
         .separator()
         .item(I::new("view-high-quality", tr("view-menu-high-quality")).disabled(true))
@@ -1745,6 +1755,12 @@ fn on_view_menu(ev: On<cadrs_ui::MenuAction>, view: Res<ViewportView>, mut comma
         }
         "view-section-item" => {
             commands.queue(crate::section_view::toggle);
+        }
+        "view-distinct-colours" => {
+            commands.queue(|world: &mut World| {
+                let on = !crate::view_options::distinct_colours(world);
+                crate::view_options::set_distinct_colours(world, on);
+            });
         }
         _ => {}
     }

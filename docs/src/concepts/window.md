@@ -342,9 +342,15 @@ the standard views, the camera and the shading.
 - **Perspective view**, **Keep camera up** and **Walk mode** change how the camera behaves.
 - The shading: **Shaded with edges**, **Shaded without edges**, **Shaded with hidden edges** or
   **Translucent**, or a line drawing with **Hidden edges removed** or **Hidden edges visible**.
+- **Colour parts differently** draws each part of a Part Studio, or each instance of an
+  assembly, in a colour of its own while it is checked, whatever appearances the parts and
+  their faces have. It tells apart parts that are all one colour, such as imported parts or
+  several instances of one part. Nothing in the document changes and there is nothing to undo:
+  uncheck it and the parts show their own appearances again. While a Draft analysis, Curvature
+  or Zebra stripes is on, that analysis colours the faces instead.
 - **Section view…** cuts the model by a plane.
 
-The shading is kept for each tab on its own. In walk mode <kbd>W</kbd> and <kbd>S</kbd> walk
+The shading and Colour parts differently are kept for each tab on its own. In walk mode <kbd>W</kbd> and <kbd>S</kbd> walk
 forward and back, <kbd>A</kbd> and <kbd>D</kbd> to the sides, <kbd>Q</kbd> and <kbd>E</kbd> go
 down and up, and the mouse looks round; <kbd>Esc</kbd> leaves it. The keys for the standard
 views are under [Keyboard shortcuts](../reference/keyboard-shortcuts.md#3d-view).

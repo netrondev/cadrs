@@ -368,6 +368,19 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         let e = world.resource::<crate::assembly::mates_list::MateErrors>();
         return Ok((e.unsatisfied.len() + e.lost.len()) as f64);
     }
+    // `part-colours`: how many colours the shown parts are drawn in, their faces' base
+    // colours counted once each (issue #788's Colour parts differently).
+    if what == "part-colours" {
+        let cache = world.resource::<crate::parts::PartCache>();
+        let mut colours: Vec<[u32; 4]> = cache
+            .shown()
+            .flat_map(|p| cache.bases(p))
+            .map(|b| [b.rgb[0], b.rgb[1], b.rgb[2], b.alpha].map(f32::to_bits))
+            .collect();
+        colours.sort_unstable();
+        colours.dedup();
+        return Ok(colours.len() as f64);
+    }
     if what == "undo-steps" {
         return world
             .get_resource::<ActiveDocument>()

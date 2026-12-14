@@ -1544,9 +1544,15 @@ impl PartBatches {
     /// part.
     fn rebuild_groups(&mut self, cache: &PartCache, old: &mut HashMap<MeshKey, BatchMesh>) {
         self.apart_seen = (cache.apart_version, cache.group_apart.clone());
+        // Colour parts differently (issue #788): a group's parts are numbered on from the
+        // parts', each its own colour, which is the same at every placement of the group (a
+        // placement has one mesh for each of the group's parts).
+        let mut distinct_n = cache.parts.len();
         for (gi, g) in cache.groups.iter().enumerate() {
             let mut meshes = Vec::with_capacity(g.parts.len());
             for part in g.parts.iter() {
+                let n = distinct_n;
+                distinct_n += 1;
                 let props = g.props.iter().find(|p| p.part == part.id);
                 let Some((seed, offset)) = part.solid.placement() else {
                     meshes.push(u32::MAX);
@@ -1558,7 +1564,12 @@ impl PartBatches {
                     meshes.push(u32::MAX);
                     continue;
                 }
-                let bases = crate::parts::face_bases(part, &g.props, &cache.appearances);
+                let bases = if cache.distinct {
+                    let base = cache.distinct_base(n, part, &g.props);
+                    vec![base; part.solid.names().faces.len()]
+                } else {
+                    crate::parts::face_bases(part, &g.props, &cache.appearances)
+                };
                 if bases.iter().any(|b| b.alpha < 1.0) {
                     meshes.push(u32::MAX);
                     continue;
