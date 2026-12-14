@@ -124,13 +124,15 @@ left also what it touches. <kbd>Ctrl</kbd>+<kbd>A</kbd> selects everything, and
 <kbd>Ctrl</kbd>+<kbd>C</kbd> copies the selected curves and points, with the constraints and
 dimensions among them, and <kbd>Ctrl</kbd>+<kbd>X</kbd> cuts them (copies, then deletes, as one
 undo step); the sketch's right-click menu offers **Copy** and **Cut** too.
-<kbd>Ctrl</kbd>+<kbd>V</kbd> pastes them into this sketch or another, centred on the pointer.
-Constraints and dimensions that tie the copied geometry to anything else, the origin and the
-axes included, are left behind, so the pasted copy is free to place and constrain again.
-Selected dimensions and constraints come only with their geometry, and a point selected
-without the line it ends is neither copied nor cut. Texts and sketch patterns in the selection
-aren't copied yet. A whole sketch is copied with **Copy
-sketch** in the feature list's context menu.
+<kbd>Ctrl</kbd>+<kbd>V</kbd> pastes them into this sketch or another, centred on the pointer
+when it is over the sketch plane and otherwise where they were (in the sketch they came from,
+on top of the originals). Constraints and dimensions that tie the copied geometry to anything
+else, the origin and the axes included, are left behind, so the pasted copy is free to place
+and constrain again; formulas typed into the copied dimensions are left too (their values
+stay). Selected dimensions and constraints come only with their geometry. Unlike
+<kbd>Delete</kbd>, Cut leaves a line whose end alone was selected (a box that the line leaves):
+that point is neither copied nor cut. Texts and sketch patterns in the selection aren't copied
+yet. A whole sketch is copied with **Copy sketch** in the feature list's context menu.
 
 Drag a point or a line to move it, or a circle or arc to change its radius; constraints and
 dimensions hold while you drag.

@@ -3,10 +3,11 @@
 // 01 the two circles and their dimension.
 // 02 both circles box-selected, Ctrl+C: "Selection copied".
 // 03 Ctrl+V twice, the pointer lower each time: three pairs, each with its own dimension.
-// 04 the first copy's dimension set to 60: its left circle moves out to x = -40 (the dimension drives
-//    the copy, not the original).
+// 04 the first copy's dimension set to 60: its left circle moves out to x = -40 (the
+//    dimension drives the copy; the original pair, drawn above it, stays 40 apart).
 // 05 the right-click menu in the sketch, with the third pair selected: Copy and Cut.
 // 06 Cut: the third pair and its dimension gone, as one undo step (07 Ctrl+Z brings them back).
+// Then the same pair cut with Ctrl+X, and pasted back with Ctrl+V.
 Scenario(
     start: Some("document"),
     steps: [
@@ -80,5 +81,14 @@ Scenario(
         Hover(world(123.1, -81.8)),
         Wait(2),
         Screenshot("07-undo-brings-the-cut-back"),
+        DragWorld(-40, -60, 40, -25),
+        Key("Ctrl+X"),
+        ExpectText("sketch-copied-toast", "Selection cut"),
+        ExpectValue("sketch-circles", 4),
+        ExpectValue("sketch-dimensions", 2),
+        MoveWorld(0, -40),
+        Key("Ctrl+V"),
+        ExpectValue("sketch-circles", 6),
+        ExpectValue("sketch-dimensions", 3),
     ],
 )

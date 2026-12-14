@@ -109,9 +109,10 @@ pub fn copyable_selection(
 /// Ctrl+C (or with `cut` Ctrl+X) while a sketch is edited, and the sketch menu's Copy and
 /// Cut (#804): the selected curves and points, with the constraints and dimensions among them
 /// ([`cadrs_sketch::edit::extract`]), go to the sketch clipboard for Ctrl+V. Cut then deletes
-/// those curves and points, as one undo step; selected dimensions and constraints go only
-/// with their geometry, and points that hold curves left behind stay. Texts and sketch
-/// patterns in the selection are left out; with no curve or point to copy, nothing happens.
+/// those curves and points, as one undo step (the clipboard is only set once it has); selected
+/// dimensions and constraints go only with their geometry, and points that hold curves left
+/// behind stay. Texts and sketch patterns in the selection are left out; with no curve or point
+/// to copy, nothing happens.
 pub fn copy_selection(world: &mut World, cut: bool) {
     let Some(session) = world.get_resource::<SketchSession>() else {
         return;
@@ -129,14 +130,6 @@ pub fn copy_selection(world: &mut World, cut: bool) {
         return;
     }
     let copy = cadrs_sketch::edit::extract(sketch, &curves, &points);
-    let name = world
-        .get_resource::<ActiveDocument>()
-        .and_then(|d| Some(d.doc.element(element)?.feature(feature)?.name.clone()))
-        .unwrap_or_default();
-    world.resource_mut::<SketchClipboard>().0 = Some((name, copy));
-    if let Some(mut tabs) = world.get_resource_mut::<crate::tab_clipboard::TabClipboard>() {
-        tabs.local_copy = true;
-    }
     if cut {
         let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
             return;
@@ -161,6 +154,14 @@ pub fn copy_selection(world: &mut World, cut: bool) {
             .resource_mut::<crate::sketch_tools::SketchSelection>()
             .0
             .clear();
+    }
+    let name = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| Some(d.doc.element(element)?.feature(feature)?.name.clone()))
+        .unwrap_or_default();
+    world.resource_mut::<SketchClipboard>().0 = Some((name, copy));
+    if let Some(mut tabs) = world.get_resource_mut::<crate::tab_clipboard::TabClipboard>() {
+        tabs.local_copy = true;
     }
     let theme = world.resource::<Theme>().clone();
     let key = if cut {
@@ -218,9 +219,10 @@ fn paste_shortcut(
             let offset = cursor
                 .and_then(|c| bounds_center(&sketch).map(|m| c - m))
                 .unwrap_or(SVec2::ZERO);
-            let before: Vec<cadrs_sketch::CurveId> = crate::sketch_tools::world_sketch(world)
-                .map(|g| g.curves.keys().collect())
-                .unwrap_or_default();
+            let (before, before_points): (Vec<cadrs_sketch::CurveId>, Vec<cadrs_sketch::PointId>) =
+                crate::sketch_tools::world_sketch(world)
+                    .map(|g| (g.curves.keys().collect(), g.points.keys().collect()))
+                    .unwrap_or_default();
             let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
                 return;
             };
@@ -236,13 +238,18 @@ fn paste_shortcut(
                 warn!("cannot paste the sketch: {e}");
                 return;
             }
-            // The pasted curves are selected.
+            // The pasted curves are selected, and pasted points of no curve (#804: a copied
+            // selection may have lone points).
             let pasted: Vec<cadrs_sketch::SketchEntity> = crate::sketch_tools::world_sketch(world)
                 .map(|g| {
-                    g.curves
+                    let curves = g.curves.keys().filter(|k| !before.contains(k));
+                    let points = g
+                        .points
                         .keys()
-                        .filter(|k| !before.contains(k))
+                        .filter(|p| !before_points.contains(p) && g.curves_at(*p).next().is_none());
+                    curves
                         .map(cadrs_sketch::SketchEntity::Curve)
+                        .chain(points.map(cadrs_sketch::SketchEntity::Point))
                         .collect()
                 })
                 .unwrap_or_default();

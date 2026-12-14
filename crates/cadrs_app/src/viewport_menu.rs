@@ -414,8 +414,16 @@ pub fn open_sketch_menu(world: &mut World, at: Vec2) {
             tr_with("sketch-menu-confirm-named", &[("name", &name)]),
         ))
         .separator()
-        .item(MenuItem::new("sketch-menu-copy-selection", tr("common-copy")).disabled(nothing))
-        .item(MenuItem::new("sketch-menu-cut-selection", tr("common-cut")).disabled(nothing))
+        .item(
+            MenuItem::new("sketch-menu-copy-selection", tr("common-copy"))
+                .shortcut("Ctrl+C")
+                .disabled(nothing),
+        )
+        .item(
+            MenuItem::new("sketch-menu-cut-selection", tr("common-cut"))
+                .shortcut("Ctrl+X")
+                .disabled(nothing),
+        )
         .item(MenuItem::new("sketch-menu-copy", tr("sketch-menu-copy")).planned())
         .separator()
         .item(MenuItem::new(

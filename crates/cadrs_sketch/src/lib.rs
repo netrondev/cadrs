@@ -2122,6 +2122,26 @@ pub(crate) fn curve_points(kind: &CurveKind) -> Vec<PointId> {
 mod tests {
     use super::*;
 
+    /// #804: `map_refs` sends the origin an `OriginAligned` dimension measures from through the
+    /// point mapper, and `map_ids` keeps it as before.
+    #[test]
+    fn origin_and_axes_go_through_the_mappers() {
+        let mut s = Sketch::new();
+        let p = s.add_point(Vec2::new(3.0, 4.0));
+        let d = DimensionKind::OriginAligned { p };
+        let no_origin = |r: PointRef| (r != PointRef::Origin).then_some(r);
+        let keep = |c: CurveRef| Some(c);
+        assert_eq!(d.map_refs(no_origin, keep), None);
+        assert_eq!(d.map_ids(Some, Some), Some(d));
+        let to_axis = DimensionKind::PointLine {
+            p: PointRef::Point(p),
+            line: CurveRef::XAxis,
+        };
+        let no_axes = |c: CurveRef| matches!(c, CurveRef::Curve(_)).then_some(c);
+        assert_eq!(to_axis.map_refs(Some, no_axes), None);
+        assert_eq!(to_axis.map_ids(Some, Some), Some(to_axis));
+    }
+
     #[test]
     fn add_and_remove_line() {
         let mut s = Sketch::new();
