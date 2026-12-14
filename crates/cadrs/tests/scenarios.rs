@@ -3077,6 +3077,13 @@ fn scenario_image_placement() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_image_opacity_flip() {
+    // Issue #806: the dialog's Opacity (typed in percent, checked by the scenario) and Flip.
+    run_scenario("image_opacity_flip");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_cam_studio_mill() {
     // CAM Studio on a Fanuc mill: the posted program and its setup sheet.
     if run_scenario("cam_studio_mill").is_none() {

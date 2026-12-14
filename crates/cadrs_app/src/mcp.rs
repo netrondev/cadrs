@@ -2440,7 +2440,8 @@ fn type_defaults(t: &FeatureType) -> Value {
         }),
         ("Image", _) => json!({
             "file": "", "plane": "Top", "plane_feature": null, "center": [0.0, 0.0],
-            "width": null, "height": null, "dpi": null, "rotation": 0.0,
+            "width": null, "height": null, "dpi": null, "rotation": 0.0, "opacity": 1.0,
+            "flip": false,
         }),
         (_, Some(make)) => {
             let mut v = serde_json::to_value(make()).unwrap_or(Value::Null);
@@ -2816,7 +2817,8 @@ fn variable_feature(
 /// An Image from add_feature's params: {"file": a PNG, JPEG or GIF path, "plane": "Top" |
 /// "Front" | "Right" or "plane_feature": a Plane feature's name, "center": [u, v] mm, its size
 /// as "width" and/or "height" mm (one keeps the picture's aspect) or "dpi" (a scan's: its pixels
-/// at that resolution), "rotation": degrees counter-clockwise}.
+/// at that resolution), "rotation": degrees counter-clockwise, "opacity": 0 (clear) to 1,
+/// "flip": mirrored left to right}.
 fn image_feature(
     d: &ActiveDocument,
     element: ElementId,
@@ -2881,6 +2883,17 @@ fn image_feature(
         return Err("width and height must be above 0".into());
     }
     x.rotation = num("rotation").unwrap_or(0.0);
+    x.opacity = match p.get("opacity") {
+        None | Some(Value::Null) => 1.0,
+        Some(v) => v
+            .as_f64()
+            .filter(|o| (0.0..=1.0).contains(o))
+            .ok_or("opacity: 0 (clear) to 1 (opaque)")?,
+    };
+    x.flip = match p.get("flip") {
+        None | Some(Value::Null) => false,
+        Some(v) => v.as_bool().ok_or("flip: true or false")?,
+    };
     Ok(FeatureKind::Image(x))
 }
 
@@ -5229,6 +5242,24 @@ mod tests {
             panic!("an Image last");
         };
         assert_eq!((x.width, x.height, x.plane), (40.0, 20.0, PlaneRef::Top));
+        assert_eq!((x.opacity, x.flip), (1.0, false));
+        // Half clear and mirrored; an opacity beyond 0 to 1 is refused.
+        add_feature(
+            &mut world,
+            &p(json!({ "type": "Image", "params": { "file": file, "opacity": 0.5, "flip": true } })),
+        )
+        .unwrap();
+        let features = studio_features(&world, None).unwrap();
+        let FeatureKind::Image(x) = &features.last().unwrap().kind else {
+            panic!("an Image last");
+        };
+        assert_eq!((x.opacity, x.flip), (0.5, true));
+        let e = add_feature(
+            &mut world,
+            &p(json!({ "type": "Image", "params": { "file": file, "opacity": 50 } })),
+        )
+        .unwrap_err();
+        assert!(e.contains("opacity"), "{e}");
         std::fs::remove_dir_all(&dir).ok();
 
         let e = add_feature(&mut world, &p(json!({ "type": "Ribbon" }))).unwrap_err();

@@ -473,6 +473,26 @@ feature list to change its file or options later. To make a new document or new 
 file, or keep a STEP assembly's structure, see
 [Importing and exporting](../concepts/import-export.md).
 
+## Image
+
+Image puts a PNG, JPEG or GIF picture on a plane or a flat face, to trace over in a sketch or to
+check a model against. Drop the file on the Part Studio (not while a sketch is open): it comes in
+as "Image 1", its longer side 100 mm, on the default plane that faces the view, and is a flat
+surface part named after the file. Double-click it in the feature list, or the picture in the
+view, to change it:
+
+- **Plane**: click another plane, Plane feature or flat face to move the picture there.
+- **X**, **Y**: where its centre is on the plane.
+- **Width**, **Height**, with **Keep aspect ratio** to change both together.
+- **Rotation**: its turn about its centre.
+- **Flip** mirrors the picture left to right, as for a photo taken from the back of a part. Its
+  outline stays where it is.
+- **Opacity**, from 100 % (as the file is) down to 0 % (clear), lets what is behind the picture
+  show through: about 50 % keeps the curves of a sketch drawn over a scan easy to see.
+
+In the view, drag the picture to move it, a corner to size it and the round handle above it to
+turn it.
+
 ## Add custom features
 
 A custom feature is a Part Studio used as a feature in another one: a slot, a counterbored

@@ -1,0 +1,38 @@
+// Image opacity and flip (issue #806): fixtures/logo.png dropped as "Image 1", then laid on the
+// top face of the 100 × 10 × 10 mm beam (`simulation-beam`) from its dialog.
+// 01 The dialog with Flip and Opacity; the picture, opaque, hides the beam under it.
+// 02 Opacity 50 typed: the beam shows through the picture (and its surface fades with it).
+// 03 Flip checked: the picture mirrored left to right in the same outline (the gear now on the
+//    right, the bars on the left).
+// 04 Accepted and turned: still half clear and mirrored.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("simulation-beam"),
+        Custom("view 0 90"),
+        Wait(10),
+        Custom("drop-file fixtures/logo.png"),
+        Wait(20),
+        DoubleClick(ui("feature-image-1")),
+        WaitFor("image-dialog"),
+        Click(xyz(50, 5, 10)),
+        Wait(15),
+        Screenshot("01-dialog-opaque-on-beam"),
+        Click(ui("image-opacity-field")),
+        Key("Ctrl+A"),
+        Type("50"),
+        Key("Enter"),
+        Wait(15),
+        ExpectText("image-opacity-field", "50 %"),
+        Screenshot("02-half-opacity"),
+        Click(ui("image-flip-checkbox")),
+        Wait(15),
+        Screenshot("03-flipped"),
+        Click(ui("image-dialog-accept")),
+        Wait(10),
+        Custom("view -30 25"),
+        Wait(15),
+        Screenshot("04-turned"),
+    ],
+)
