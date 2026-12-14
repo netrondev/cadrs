@@ -3212,10 +3212,12 @@ model-measure-pcd-value = Pitch circle: Ø{ $value }
 model-measure-pattern-center = Center { $axis }
 # The even distance between neighbouring holes.
 model-measure-pitch = Pitch
-# { $value } is the distance or angle with its unit.
+# { $value } is the distance with its unit.
 model-measure-pitch-value = Pitch: { $value }
 # The even angle between neighbouring holes round a ring.
 model-measure-pitch-angle = Pitch angle
+# { $value } is the angle with its unit.
+model-measure-pitch-angle-value = Pitch angle: { $value }
 # How far a row of holes reaches, or how far round a ring.
 model-measure-span = Span
 # The gap between two neighbouring holes; { $from } and { $to } are their numbers.

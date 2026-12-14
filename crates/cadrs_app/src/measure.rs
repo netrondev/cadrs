@@ -221,14 +221,17 @@ pub fn summary(m: &Measurement, units: &Units) -> Vec<String> {
                 &[("value", &units.fixed_length(d))],
             ));
         }
-        let pitch = match (p.pitch_angle(), p.pitch) {
-            (Some(a), _) => Some(degrees(units, a)),
-            (None, Some(g)) => Some(units.fixed_length(g)),
-            (None, None) => None,
-        };
-        match pitch {
-            Some(v) => out.push(tr_with("model-measure-pitch-value", &[("value", &v)])),
-            None => out.push(tr_with(
+        // A ring's even spacing reads as its angle, a row's as its distance.
+        match (p.pitch_angle(), p.pitch) {
+            (Some(a), _) => out.push(tr_with(
+                "model-measure-pitch-angle-value",
+                &[("value", &degrees(units, a))],
+            )),
+            (None, Some(g)) => out.push(tr_with(
+                "model-measure-pitch-value",
+                &[("value", &units.fixed_length(g))],
+            )),
+            (None, None) => out.push(tr_with(
                 "model-measure-uneven-value",
                 &[("count", &p.odd.len().to_string())],
             )),
@@ -364,7 +367,13 @@ fn pattern_rows(p: &HolePattern, units: &Units, out: &mut Vec<Row>) {
             .zip(center.into_iter().zip([RED, GREEN, BLUE]))
         {
             let label = tr_with("model-measure-pattern-center", &[("axis", label)]);
-            out.push(row(name, label, units.fixed_length(v), Some(color)));
+            // (To the circle's size: a fit's last digits are noise, not "−3.2e-11 mm".)
+            out.push(row(
+                name,
+                label,
+                units.fixed_length_of(v, 2.0 * radius),
+                Some(color),
+            ));
         }
     }
     let ring = !p.angles.is_empty();
@@ -875,11 +884,8 @@ fn draw_pattern(p: &HolePattern, g: &mut Gizmos<MeasureGizmos>) {
     let [r, gr, b] = AMBER;
     let amber = Color::srgb_u8(r, gr, b);
     let k = p.centers.len();
-    let size = match p.shape {
-        PatternShape::Circle { radius, .. } => radius,
-        PatternShape::Line { from, to } => Vec3::distance(v3(from), v3(to)) as f64 / 2.0,
-    };
-    let tick = (size * 0.06) as f32;
+    // The crosses: a fifth of the closest two holes' gap.
+    let tick = (p.gaps.iter().copied().fold(f64::INFINITY, f64::min) * 0.2) as f32;
     let normal = v3(p.axis).normalize_or(Vec3::Z);
     for i in 0..p.gaps.len() {
         let color = if p.odd.contains(&i) { amber } else { line };
@@ -1031,10 +1037,10 @@ mod tests {
             summary(&m, &u),
             vec![
                 "Pitch circle: \u{d8}80.000 mm".to_string(),
-                "Pitch: 60.000\u{b0}".to_string()
+                "Pitch angle: 60.000\u{b0}".to_string()
             ]
         );
-        // Two left out, not side by side: the 120° gap is odd, amber.
+        // Two left out, not side by side: a ring of 4, its two 120° gaps odd, amber.
         let m = pattern(&[0.0, 60.0, 180.0, 240.0]);
         let r = rows(&m, &u);
         assert_eq!(value(&r, "measure-pattern"), "Arc of 4 holes");
@@ -1051,7 +1057,7 @@ mod tests {
             summary(&m, &u),
             vec![
                 "Pitch circle: \u{d8}80.000 mm".to_string(),
-                "Uneven gaps: 1 odd".to_string()
+                "Uneven gaps: 2 odd".to_string()
             ]
         );
     }
