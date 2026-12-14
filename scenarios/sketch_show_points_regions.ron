@@ -1,0 +1,57 @@
+// #797: the sketch dialog's Show points and Show regions switches, on a sketch on Top: an
+// 80 × 50 rectangle round a circle, with the circle's Ø30 dimension placed over the shaded
+// region.
+// 01 both on (the default): the corner and centre points, the grey regions, the Ø30 value
+//    knocking out the grey under it.
+// 02 Show points off: the point markers are gone; the curves, regions and dimension are not.
+// 03 the pointer over the top right corner: its point shows (hovered), so it can be picked.
+// 04 Show regions off as well: the grey shading is gone, the Ø30 value now knocks out the plane
+//    under it; the curves and dimension are unchanged.
+// 05 both on again: as 01.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Click(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Click(ui("feature-top")),
+        Key("N"),
+        Key("P"),
+        Key("G"),
+        ClickWorld(-40, -25),
+        ClickWorld(40, 25),
+        Key("Escape"),
+        Key("C"),
+        ClickWorld(0, 0),
+        ClickWorld(15, 0),
+        Key("Escape"),
+        Key("Escape"),
+        Key("D"),
+        Click(world(15, 0)),
+        MoveWorld(-22, 14),
+        Wait(2),
+        Click(world(-22, 14)),
+        Type("30"),
+        Key("Enter"),
+        Key("Escape"),
+        Hover(world(90, -60)),
+        Wait(3),
+        Screenshot("01-points-and-regions-shown"),
+        Click(ui("sketch-show-points")),
+        Hover(world(90, -60)),
+        Wait(3),
+        Screenshot("02-show-points-off"),
+        Hover(world(40, 25)),
+        Wait(3),
+        Screenshot("03-hovered-point-still-shows"),
+        Click(ui("sketch-show-regions")),
+        Hover(world(90, -60)),
+        Wait(3),
+        Screenshot("04-show-regions-off"),
+        Click(ui("sketch-show-points")),
+        Click(ui("sketch-show-regions")),
+        Hover(world(90, -60)),
+        Wait(3),
+        Screenshot("05-both-on-again"),
+    ],
+)

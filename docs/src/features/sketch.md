@@ -37,7 +37,7 @@ is, turn off **View normal to the sketch plane** in
 
 ## The sketch dialog
 
-Besides the plane, the dialog has four options:
+Besides the plane, the dialog has six options:
 
 - **Disable imprinting:** on a part face, the face's edges normally become part of the sketch, so
   what you draw splits the face into regions. Tick this to keep the face's edges out.
@@ -45,9 +45,14 @@ Besides the plane, the dialog has four options:
 - **Show expressions:** shows a dimension's expression (such as `#width / 2`) instead of its
   value.
 - **Show errors:** highlights constraints that are in conflict.
+- **Show points:** shows the point markers. Turn it off to read a sketch with many points, such
+  as an inserted drawing: a point still shows while the pointer is over it or it is selected, so
+  you can still pick and drag it.
+- **Show regions:** shades the closed regions grey. Turn it off to see the model clearly
+  through the sketch. The regions are still there: you can still extrude them.
 
-The display options are remembered from one sketch to the next, except **Show expressions**,
-which starts off each time.
+The display options only change what the sketch shows: nothing is solved again. They are
+remembered from one sketch to the next, except **Show expressions**, which starts off each time.
 
 Under the options, a status line says how well the sketch is
 [defined](#fully-and-under-defined-geometry): **Fully defined**, or **Under defined** with the

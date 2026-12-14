@@ -2113,6 +2113,10 @@ sketch-disable-imprinting = Disable imprinting
 sketch-show-constraints = Show constraints
 sketch-show-expressions = Show expressions
 sketch-show-errors = Show errors
+# Hides the edited sketch's point markers; a point still shows while hovered or selected.
+sketch-show-points = Show points
+# Hides the grey shading of the edited sketch's closed regions (the regions still work).
+sketch-show-regions = Show regions
 # The sketch dialog's status line: how much of the sketch the constraints and dimensions pin.
 sketch-status-fully-defined = Fully defined
 # A degree of freedom is one way the sketch can still move.

@@ -1351,15 +1351,19 @@ fn draw_sketches(
             let e = SketchEntity::Point(id);
             let hovered =
                 hover.0 == Some(e) || hot_points.contains(&id) || pattern_hot_points.contains(&id);
-            if reference_points.contains(&id) && !hovered && !selection.contains(e) && !picked(e) {
+            let selected_point = selection.contains(e);
+            let is_sel =
+                selected_point || sel_points.contains(&id) || pattern_sel_points.contains(&id);
+            if !point_marker_shown(
+                &settings,
+                reference_points.contains(&id),
+                hovered || selected_point || picked(e),
+            ) {
                 continue;
             }
             let (color, r) = if hovered {
                 (hover_core(), POINT)
-            } else if selection.contains(e)
-                || sel_points.contains(&id)
-                || pattern_sel_points.contains(&id)
-            {
+            } else if is_sel {
                 (selected(), SELECTED_POINT)
             } else if sketch.point_is_orphaned(id) {
                 (conflict(), POINT)
@@ -1683,14 +1687,16 @@ fn draw_sketches(
         glyphs.append(&mut new_overlay.glyphs);
         new_overlay.glyphs = glyphs;
         // Dimensions (a dragged label where it is being dragged to).
-        // Dimension values knock out what is under them: the region fill, or the plane.
+        // Dimension values knock out what is under them: the region fill (unless Show regions
+        // hides it), or the plane.
         let plane_rect = session.as_ref().map(|s| (s.plane_center, s.plane_extent));
-        let regs: &[cadrs_sketch::Region] =
-            if sketch.dimensions.is_empty() && dim_tool.preview.is_none() {
-                &[]
-            } else {
-                region_cache.get(sketch)
-            };
+        let regs: &[cadrs_sketch::Region] = if !settings.show_regions
+            || sketch.dimensions.is_empty() && dim_tool.preview.is_none()
+        {
+            &[]
+        } else {
+            region_cache.get(sketch)
+        };
         let knock = |p: SVec2| {
             if regs.iter().any(|r| r.contains(p)) {
                 fill()
@@ -3361,6 +3367,13 @@ fn draw_accepted(
     }
 }
 
+/// Whether the edited sketch's point is drawn: outside geometry's points (brought in with Use or
+/// by a constraint), and every point while Show points is off (#797), only while `highlighted`
+/// (hovered, selected or picked by a tool), so a hidden point can still be found and picked.
+fn point_marker_shown(settings: &SketchViewSettings, reference: bool, highlighted: bool) -> bool {
+    highlighted || (settings.show_points && !reference)
+}
+
 /// The points drawn as hollow rings: centre-point rectangle centres (a Center constraint) and
 /// [`Sketch::hollow_point`]s, found in one pass over the curves and constraints.
 fn ring_points(s: &Sketch) -> std::collections::HashSet<cadrs_sketch::PointId> {
@@ -3451,6 +3464,8 @@ fn sync_fills(
     mut materials: ResMut<Assets<StandardMaterial>>,
     session: Option<Res<SketchSession>>,
     text_editing: Res<crate::sketch_text::TextEditing>,
+    settings: Res<SketchViewSettings>,
+    mut q_visibility: Query<&mut Visibility, With<SketchFill>>,
     mut commands: Commands,
 ) {
     let Some(doc) = doc else {
@@ -3627,6 +3642,33 @@ fn sync_fills(
             commands.entity(e).try_despawn();
         }
     }
+    // Show regions off (#797): the edited sketch's fill and its copy over the parts are hidden.
+    // The meshes are kept, so turning it on again shows them at once.
+    let hidden = (!settings.show_regions)
+        .then(|| session.as_deref().map(|s| s.feature))
+        .flatten();
+    let fills = cache.fills.iter().map(|(f, (.., e, _))| (*f, *e));
+    for (f, e) in fills.chain(cache.overlay) {
+        let want = fill_visibility(hidden, f);
+        match q_visibility.get_mut(e) {
+            Ok(mut v) => {
+                v.set_if_neq(want);
+            }
+            // Spawned this frame.
+            Err(_) => {
+                commands.entity(e).insert(want);
+            }
+        }
+    }
+}
+
+/// A sketch fill's visibility: hidden for the sketch whose regions Show regions hides (#797).
+fn fill_visibility(hidden: Option<FeatureId>, sketch: FeatureId) -> Visibility {
+    if hidden == Some(sketch) {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    }
 }
 
 /// The tint over the closed regions of the sketch under the pointer in the view.
@@ -3639,11 +3681,18 @@ struct SketchHoverFill;
 fn sync_hover_fill(
     highlight: Res<crate::viewport::PlaneHighlight>,
     cache: Res<FillCache>,
+    session: Option<Res<SketchSession>>,
+    settings: Res<SketchViewSettings>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut q: Query<(Entity, &mut Mesh3d, &mut Visibility, &RenderLayers), With<SketchHoverFill>>,
     mut commands: Commands,
 ) {
     let target = highlight.viewport.and_then(|p| p.sketch()).and_then(|f| {
+        // No tint over a fill Show regions hides (#797).
+        let editing = session.as_deref().is_some_and(|s| s.feature == f);
+        if editing && !settings.show_regions {
+            return None;
+        }
         let (.., mesh) = cache.fills.get(&f)?;
         let layer = cache
             .layers
@@ -4041,6 +4090,32 @@ fn sync_box_select(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #797: with Show points off a point is drawn only while hovered, selected or picked; an
+    /// outside geometry's point never shows otherwise, whatever the switch.
+    #[test]
+    fn show_points_hides_markers_but_not_highlights() {
+        let on = SketchViewSettings::default();
+        let off = SketchViewSettings {
+            show_points: false,
+            ..on
+        };
+        assert!(point_marker_shown(&on, false, false));
+        assert!(!point_marker_shown(&off, false, false));
+        assert!(point_marker_shown(&off, false, true));
+        assert!(!point_marker_shown(&on, true, false));
+        assert!(point_marker_shown(&on, true, true));
+        assert!(point_marker_shown(&off, true, true));
+    }
+
+    /// #797: Show regions off hides only the edited sketch's fill; others stay shown.
+    #[test]
+    fn show_regions_hides_only_the_edited_sketchs_fill() {
+        let (edited, other) = (FeatureId::from_u128(1), FeatureId::from_u128(2));
+        assert_eq!(fill_visibility(Some(edited), edited), Visibility::Hidden);
+        assert_eq!(fill_visibility(Some(edited), other), Visibility::Inherited);
+        assert_eq!(fill_visibility(None, edited), Visibility::Inherited);
+    }
 
     /// A point's square is as tall (its line's width) as it is long, and as wide as the round
     /// dot of a point that is not coincident.
