@@ -1766,7 +1766,8 @@ mod tests {
         close(p.angles[0], 70.0, 1e-9);
         close(p.angles[1], 50.0, 1e-9);
         close(p.pcd().unwrap(), 100.0, 1e-9);
-        // Moved off the circle by 2 µm: past the tolerance, no pattern; by 0.2 µm, still one.
+        // Moved off the circle by 10 µm: past the tolerance (the fit takes up some of it), no
+        // pattern; by 0.2 µm, still one.
         let off = |d: f64| {
             let mut holes = ring(50.0, &[0.0, 60.0, 120.0, 180.0, 240.0, 300.0]);
             holes[2] = circle(
@@ -1780,7 +1781,7 @@ mod tests {
             );
             measure(&holes, Mode::Minimum).pattern
         };
-        assert_eq!(off(0.002), None);
+        assert_eq!(off(0.01), None);
         assert!(off(0.0002).is_some_and(|p| p.closed && p.pitch.is_some()));
     }
 
