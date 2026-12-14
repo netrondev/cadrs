@@ -905,6 +905,8 @@ impl Replay<'_> {
                 features: earlier,
                 suppressed: true,
                 label: "Suppress".into(),
+                cascade: Default::default(),
+                parents: None,
             });
         }
         let id = FeatureId::new();
@@ -981,6 +983,8 @@ impl Replay<'_> {
                 features: earlier,
                 suppressed: true,
                 label: "Suppress".into(),
+                cascade: Default::default(),
+                parents: None,
             });
         }
         let id = FeatureId::new();
@@ -3008,6 +3012,8 @@ impl Replay<'_> {
             features: vec![m, del],
             suppressed: true,
             label: "Suppress".into(),
+            cascade: Default::default(),
+            parents: None,
         });
         fr.notes
             .push("no plane of it mirrors the body to SolidWorks' place".into());

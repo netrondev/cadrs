@@ -1824,6 +1824,8 @@ impl<'a> Importer<'a> {
                     features: made,
                     suppressed: true,
                     label: "Suppress".into(),
+                    cascade: Default::default(),
+                    parents: None,
                 });
                 (self.body_part, self.part_of, self.owner) = before;
                 Ok(self.stand_in(&o.name, &why, &into, Vec::new()))

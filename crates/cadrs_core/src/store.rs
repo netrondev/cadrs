@@ -954,6 +954,7 @@ mod migrate {
                         curve_appearances: Vec::new(),
                         folders: Vec::new(),
                         suppressed: Vec::new(),
+                        taken_along: Vec::new(),
                         rollback: None,
                         part_folders: Vec::new(),
                         node_layout: None,

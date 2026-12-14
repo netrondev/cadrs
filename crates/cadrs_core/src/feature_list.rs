@@ -325,6 +325,86 @@ pub fn children(features: &[Feature], id: FeatureId) -> Vec<FeatureId> {
         .collect()
 }
 
+/// Each feature's parents, worked out once for the whole list: [`parent_map`] from the
+/// references, [`parent_map_with`] with what the rebuild knows.
+pub type ParentMap = HashMap<FeatureId, Vec<FeatureId>>;
+
+/// [`parents`] of every feature in `features`.
+pub fn parent_map(features: &[Feature]) -> ParentMap {
+    features
+        .iter()
+        .map(|f| (f.id, parents(features, f.id)))
+        .collect()
+}
+
+/// [`parents_with`] of every feature in `features`.
+pub fn parent_map_with(
+    features: &[Feature],
+    parts: &[Part],
+    uses: &HashMap<FeatureId, Vec<FeatureId>>,
+) -> ParentMap {
+    features
+        .iter()
+        .map(|f| (f.id, parents_with(features, parts, uses, f.id)))
+        .collect()
+}
+
+/// Every feature that depends on one of `ids`, directly or through others (#851): their
+/// children in `parents_of`, those features' children, and so on. In list order, without `ids`
+/// themselves. Suppressing a feature leaves each of these without something it needs.
+pub fn dependents(
+    features: &[Feature],
+    parents_of: &ParentMap,
+    ids: &[FeatureId],
+) -> Vec<FeatureId> {
+    let mut hit: Vec<FeatureId> = ids.to_vec();
+    // Parents come before their children in a list that builds, so the first pass in list
+    // order finds them all; a reference to a feature further down (one in error) takes another.
+    loop {
+        let mut grew = false;
+        for f in features {
+            if !hit.contains(&f.id)
+                && parents_of
+                    .get(&f.id)
+                    .is_some_and(|ps| ps.iter().any(|p| hit.contains(p)))
+            {
+                hit.push(f.id);
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    hit.retain(|f| !ids.contains(f));
+    in_list_order(features, hit)
+}
+
+/// Every feature one of `ids` depends on, directly or through others (#851): their parents in
+/// `parents_of`, those features' parents, and so on. In list order, without `ids` themselves.
+pub fn prerequisites(
+    features: &[Feature],
+    parents_of: &ParentMap,
+    ids: &[FeatureId],
+) -> Vec<FeatureId> {
+    let mut seen: Vec<FeatureId> = Vec::new();
+    let mut todo: Vec<FeatureId> = ids.to_vec();
+    while let Some(f) = todo.pop() {
+        for p in parents_of.get(&f).into_iter().flatten() {
+            if !seen.contains(p) && !ids.contains(p) {
+                seen.push(*p);
+                todo.push(*p);
+            }
+        }
+    }
+    in_list_order(features, seen)
+}
+
+fn in_list_order(features: &[Feature], mut ids: Vec<FeatureId>) -> Vec<FeatureId> {
+    ids.sort_by_key(|x| features.iter().position(|f| f.id == *x));
+    ids
+}
+
 /// [`parents`] with what the rebuild knows (P3.11, PS11.2): a feature that changed a part it
 /// doesn't name (an Add or Remove whose merge scope it found by itself, a hole's default scope)
 /// also has the feature that made that part as a parent. `parts` are the built parts, each with

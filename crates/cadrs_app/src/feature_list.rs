@@ -4,7 +4,10 @@
 //!   ghost shows where it goes) or the menu's *Roll to here* / *Roll to end* moves
 //!   it ([`SetRollback`], one undo step); the features below it are not built and are greyed.
 //! - **Suppress / Unsuppress** (menu): through [`SetSuppressed`]; a suppressed feature is
-//!   greyed and struck through, and not built.
+//!   greyed and struck through, and not built. **Suppress with dependents** (#851) also
+//!   suppresses every feature that depends on it; **Unsuppress with dependents** brings back the
+//!   suppressed features it needs and the ones its suppression took along (Restore state), and
+//!   **Unsuppress with all dependents** every suppressed dependent (All features).
 //! - **Show dependencies** (PS11.2, menu): the feature's parents (above, amber) and children
 //!   (below, green) are highlighted, with a legend under the header; Esc or its ✕ ends it.
 //! - **Dialog preview slider** (PS13.2): the slider in every feature dialog's footer switches
@@ -12,7 +15,7 @@
 //!   half). **Final** (PS13.3) shows only when the edited feature isn't the last one built.
 
 use bevy::prelude::*;
-use cadrs_core::commands::{SetRollback, SetSuppressed};
+use cadrs_core::commands::{Cascade, SetRollback, SetSuppressed};
 use cadrs_core::{ElementId, FeatureId};
 use cadrs_ui::i18n::{Translated, tr};
 use cadrs_ui::prelude::*;
@@ -404,9 +407,24 @@ pub fn menu_targets(world: &World, id: FeatureId) -> Vec<FeatureId> {
     }
 }
 
-/// Suppresses (or unsuppresses) the menu's features (one undo step).
-pub fn set_suppressed(world: &mut World, id: FeatureId, suppressed: bool) {
+/// Suppresses (or unsuppresses) the menu's features (one undo step). With a `cascade` (#851),
+/// Suppress with dependents takes the features that depend on them along, and Unsuppress with
+/// dependents brings back what they need and what their suppression took along (or, with
+/// [`Cascade::AllFeatures`], every suppressed dependent).
+pub fn set_suppressed(world: &mut World, id: FeatureId, suppressed: bool, cascade: Cascade) {
     let targets = menu_targets(world, id);
+    // The dependencies as the last build knows them, as Show dependencies draws them.
+    let parents = (cascade != Cascade::Only)
+        .then(|| {
+            let cache = world.get_resource::<PartCache>()?;
+            let doc = world.get_resource::<ActiveDocument>()?;
+            Some(cadrs_core::feature_list::parent_map_with(
+                doc.active_element()?.features(),
+                &cache.parts,
+                &cache.uses,
+            ))
+        })
+        .flatten();
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
@@ -418,12 +436,19 @@ pub fn set_suppressed(world: &mut World, id: FeatureId, suppressed: bool) {
         [one] => el.feature(*one).map(|f| f.name.clone()).unwrap_or_default(),
         many => format!("{} features", many.len()),
     };
-    let verb = if suppressed { "Suppress" } else { "Unsuppress" };
+    let verb = match (suppressed, cascade) {
+        (true, Cascade::Only) => "Suppress",
+        (true, _) => "Suppress with dependents",
+        (false, Cascade::Only) => "Unsuppress",
+        (false, _) => "Unsuppress with dependents",
+    };
     let _ = doc.execute(&SetSuppressed {
         element,
         features: targets,
         suppressed,
         label: format!("{verb} {what}"),
+        cascade,
+        parents,
     });
 }
 

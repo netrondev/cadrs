@@ -1,0 +1,63 @@
+// #851: Suppress with dependents, on the bracket stand-in (`bracket` set-up command; see
+// course_ps11_dependencies). Default geometry is closed so the whole list fits.
+// 01 Fillet 2 suppressed by itself (plain Suppress), then right-click Sketch 1: the menu's
+//    "Suppress with dependents" under Suppress.
+// 02 Sketch 1 suppressed with dependents: the plate (Extrude 1), the ten bosses in the closed
+//    Bosses folder (they join the plate) and Fillet 1 are suppressed with it, nothing is in
+//    error; Fillet 2 stays suppressed. Only Sketch 2 shows in the view.
+// 03 right-click Sketch 1: "Unsuppress", "Unsuppress with dependents", "Unsuppress with all
+//    dependents".
+// 04 Unsuppress with dependents (Restore state): the plate, bosses and Fillet 1 are back;
+//    Fillet 2, suppressed on its own before, stays suppressed.
+// 05 Ctrl+Z (one undo step), then Unsuppress with all dependents: Fillet 2 is back too.
+// 06 Sketch 1 suppressed with dependents again, then Fillet 1 unsuppressed with dependents:
+//    the features it needs (Sketch 1, Extrude 1) come back with it; the bosses, which Fillet 1
+//    doesn't need, stay suppressed.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("bracket"),
+        Key("P"),
+        Key("Numpad0"),
+        Key("F"),
+        Click(ui_at("feature-default-geometry", 0.05, 0.5)),
+        RightClick(ui("feature-fillet-2")),
+        WaitFor("feature-context-menu"),
+        Click(ui("feature-suppress")),
+        RightClick(ui("feature-sketch-1")),
+        WaitFor("feature-context-menu"),
+        Hover(ui("feature-suppress-with-dependents")),
+        Wait(3),
+        Screenshot("01-suppress-with-dependents-menu"),
+        Click(ui("feature-suppress-with-dependents")),
+        Hover(world(100.5, -8)),
+        Wait(3),
+        Screenshot("02-suppressed-with-dependents"),
+        RightClick(ui("feature-sketch-1")),
+        WaitFor("feature-context-menu"),
+        Hover(ui("feature-unsuppress-restore")),
+        Wait(3),
+        Screenshot("03-unsuppress-menu"),
+        Click(ui("feature-unsuppress-restore")),
+        Hover(world(100.5, -8)),
+        Wait(3),
+        Screenshot("04-restore-state"),
+        Key("Ctrl+Z"),
+        RightClick(ui("feature-sketch-1")),
+        WaitFor("feature-context-menu"),
+        Click(ui("feature-unsuppress-all")),
+        Hover(world(100.5, -8)),
+        Wait(3),
+        Screenshot("05-all-features"),
+        RightClick(ui("feature-sketch-1")),
+        WaitFor("feature-context-menu"),
+        Click(ui("feature-suppress-with-dependents")),
+        RightClick(ui("feature-fillet-1")),
+        WaitFor("feature-context-menu"),
+        Click(ui("feature-unsuppress-restore")),
+        Hover(world(100.5, -8)),
+        Wait(3),
+        Screenshot("06-prerequisites-come-back"),
+    ],
+)

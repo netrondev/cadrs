@@ -722,6 +722,8 @@ impl<'a> Importer<'a> {
                 features: vec![id],
                 suppressed: true,
                 label: "Suppress".into(),
+                cascade: Default::default(),
+                parents: None,
             });
             (self.body_part, self.part_of, self.owner) = before;
             return Ok(Outcome::Partial(if after_tip {
@@ -766,6 +768,8 @@ impl<'a> Importer<'a> {
             features: vec![id],
             suppressed: true,
             label: "Suppress".into(),
+            cascade: Default::default(),
+            parents: None,
         });
         self.built.remove(name);
         Ok(self.stand_in(name, &why, &into, replaces))
