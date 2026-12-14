@@ -1200,10 +1200,10 @@ impl Cadrs {
         a point on a cylinder's wall is \"on\". Points are in the Part Studio's coordinates (mm), \
         1 to 256 a call. A point \"on\" the part comes with \"faces\": every face it is on, in \
         list_faces order, each with its \"ref\" as list_faces gives it and its outward unit \
-        \"normal\" there (left out where the surface has none, at a cone's tip): one face, or \
-        the faces meeting there on an edge or a vertex. \"face\" and \"normal\" repeat the \
-        first. Read only. Surfaces and parts with no exact body (a derived board's components) \
-        are refused."
+        \"normal\" there (to 1e-12; left out where the surface has none, at a cone's tip): one \
+        face, or the faces meeting there on an edge or a vertex. \"face\" and \"normal\" repeat \
+        the first. Read only. Surfaces and parts with no exact body (a derived board's \
+        components) are refused."
     )]
     async fn classify_points(
         &self,

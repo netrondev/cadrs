@@ -39,7 +39,8 @@ pub struct Classified {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OnFace {
     pub face: FaceName,
-    /// The face's outward unit normal at the point; `None` where the surface has none there.
+    /// The face's outward unit normal at the point, each component to 1e-12 (so an axis reads
+    /// exactly, with no -0); `None` where the surface has none there.
     pub normal: Option<[f64; 3]>,
 }
 
@@ -124,7 +125,7 @@ fn classify_on(
         let q: Vec<Point3<f64>> = pts.iter().map(|&i| at[i]).collect();
         let ns = k.face_normals_at(body, id, &q).map_err(|e| e.to_string())?;
         for (i, n) in pts.into_iter().zip(ns) {
-            let unit = n.try_normalize(1e-12).map(|n| [n.x, n.y, n.z]);
+            let unit = n.try_normalize(1e-12).map(|n| [n.x, n.y, n.z].map(snap));
             normals.insert((id, i), unit);
         }
     }
@@ -146,6 +147,13 @@ fn classify_on(
             Classified { class, faces }
         })
         .collect())
+}
+
+/// `x` to 1e-12, and 0 for -0: a normal's rounding noise dropped.
+#[cfg(feature = "brep")]
+fn snap(x: f64) -> f64 {
+    let r = (x * 1e12).round() / 1e12;
+    if r == 0.0 { 0.0 } else { r }
 }
 
 #[cfg(not(feature = "brep"))]
@@ -171,6 +179,16 @@ mod tests {
         assert!(e.contains("at most 256"), "{e}");
         assert!(check_points(&[[0.0, f64::NAN, 0.0]]).is_err());
         assert!(check_points(&[[f64::INFINITY, 0.0, 0.0]]).is_err());
+    }
+
+    #[cfg(feature = "brep")]
+    #[test]
+    fn normals_lose_their_rounding_noise() {
+        assert_eq!(snap(-2.4492935982947064e-16), 0.0);
+        assert!(snap(-0.0).is_sign_positive());
+        assert_eq!(snap(1.0 - 1e-15), 1.0);
+        let r = snap(std::f64::consts::FRAC_1_SQRT_2);
+        assert!((r - std::f64::consts::FRAC_1_SQRT_2).abs() <= 1e-12, "{r}");
     }
 
     /// The answer comes back from the kernel process as it went (a face's name, a missing
