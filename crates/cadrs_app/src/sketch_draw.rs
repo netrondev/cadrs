@@ -1354,11 +1354,11 @@ fn draw_sketches(
             let selected_point = selection.contains(e);
             let is_sel =
                 selected_point || sel_points.contains(&id) || pattern_sel_points.contains(&id);
-            if !point_marker_shown(
-                &settings,
-                reference_points.contains(&id),
-                hovered || selected_point || picked(e),
-            ) {
+            let reference = reference_points.contains(&id);
+            // A selected curve's ends count as selected; outside geometry's points only when
+            // selected themselves (as before #797).
+            let selected = if reference { selected_point } else { is_sel };
+            if !point_marker_shown(&settings, reference, hovered || selected || picked(e)) {
                 continue;
             }
             let (color, r) = if hovered {
@@ -1691,7 +1691,7 @@ fn draw_sketches(
         // hides it), or the plane.
         let plane_rect = session.as_ref().map(|s| (s.plane_center, s.plane_extent));
         let regs: &[cadrs_sketch::Region] = if !settings.show_regions
-            || sketch.dimensions.is_empty() && dim_tool.preview.is_none()
+            || (sketch.dimensions.is_empty() && dim_tool.preview.is_none())
         {
             &[]
         } else {
@@ -3367,9 +3367,10 @@ fn draw_accepted(
     }
 }
 
-/// Whether the edited sketch's point is drawn: outside geometry's points (brought in with Use or
-/// by a constraint), and every point while Show points is off (#797), only while `highlighted`
-/// (hovered, selected or picked by a tool), so a hidden point can still be found and picked.
+/// Whether a point of the edited sketch is drawn: always while `highlighted` (hovered, selected,
+/// or picked by a tool), so a hidden point can still be found and picked; otherwise only the
+/// sketch's own points (not outside geometry's, brought in with Use or by a constraint), and
+/// only while Show points is on (#797).
 fn point_marker_shown(settings: &SketchViewSettings, reference: bool, highlighted: bool) -> bool {
     highlighted || (settings.show_points && !reference)
 }
@@ -3520,6 +3521,11 @@ fn sync_fills(
             })
         })
         .clone();
+    // Show regions off (#797): the edited sketch's fill and its copy over the parts are hidden.
+    // The meshes are kept, so turning it on again shows them at once.
+    let hidden = (!settings.show_regions)
+        .then(|| session.as_deref().map(|s| s.feature))
+        .flatten();
     let mut live: Vec<FeatureId> = Vec::new();
     if let Some(el) = doc.active_element() {
         for f in parts.shown_sketches(el.features(), session.as_deref().map(|s| s.feature)) {
@@ -3591,6 +3597,7 @@ fn sync_fills(
                     Mesh3d(handle.clone()),
                     MeshMaterial3d(fill_material),
                     Transform::IDENTITY,
+                    fill_visibility(hidden, f.id),
                     RenderLayers::layer(layer),
                     DespawnOnExit(AppState::Document),
                 ))
@@ -3621,6 +3628,7 @@ fn sync_fills(
                         Mesh3d(handle),
                         MeshMaterial3d(overlay_material.clone()),
                         Transform::IDENTITY,
+                        fill_visibility(hidden, f),
                         RenderLayers::layer(OVERLAY_LAYER),
                         DespawnOnExit(AppState::Document),
                     ))
@@ -3642,22 +3650,11 @@ fn sync_fills(
             commands.entity(e).try_despawn();
         }
     }
-    // Show regions off (#797): the edited sketch's fill and its copy over the parts are hidden.
-    // The meshes are kept, so turning it on again shows them at once.
-    let hidden = (!settings.show_regions)
-        .then(|| session.as_deref().map(|s| s.feature))
-        .flatten();
+    // The fills spawned before this frame follow Show regions (new ones are spawned with it).
     let fills = cache.fills.iter().map(|(f, (.., e, _))| (*f, *e));
     for (f, e) in fills.chain(cache.overlay) {
-        let want = fill_visibility(hidden, f);
-        match q_visibility.get_mut(e) {
-            Ok(mut v) => {
-                v.set_if_neq(want);
-            }
-            // Spawned this frame.
-            Err(_) => {
-                commands.entity(e).insert(want);
-            }
+        if let Ok(mut v) = q_visibility.get_mut(e) {
+            v.set_if_neq(fill_visibility(hidden, f));
         }
     }
 }
@@ -4106,6 +4103,97 @@ mod tests {
         assert!(!point_marker_shown(&on, true, false));
         assert!(point_marker_shown(&on, true, true));
         assert!(point_marker_shown(&off, true, true));
+    }
+
+    /// #797: `sync_fills` keeps the edited sketch's fill and its copy over the parts hidden
+    /// while Show regions is off, whether they are spawned with it off or it is turned off
+    /// later, shows them again when it is turned on, and shows the fill once the sketch is left.
+    #[test]
+    fn show_regions_hides_the_edited_sketchs_fills() {
+        use cadrs_core::Document;
+        use cadrs_core::commands::EditSketch;
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::state::app::StatesPlugin,
+            AssetPlugin::default(),
+        ));
+        app.init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_state::<AppState>()
+            .add_sub_state::<crate::sketch::PartStudioMode>()
+            .init_resource::<crate::viewport::Selection>()
+            .init_resource::<ViewportView>()
+            .init_resource::<ViewportRect>()
+            .init_resource::<ActiveSketchTool>()
+            .init_resource::<crate::parts::PartCache>()
+            .init_resource::<crate::sketch_text::TextEditing>()
+            .init_resource::<FillCache>()
+            .insert_resource(SketchViewSettings {
+                show_regions: false,
+                ..default()
+            })
+            .insert_resource(Theme::default())
+            .insert_resource(ActiveDocument::new(Document::new("Doc")))
+            .add_systems(Update, sync_fills);
+        let w = app.world_mut();
+        crate::sketch::begin_sketch_on(w, Some(PlaneRef::Top));
+        let s = w.resource::<SketchSession>().clone();
+        w.resource_mut::<ActiveDocument>()
+            .execute(&EditSketch {
+                element: s.element,
+                feature: s.feature,
+                op: cadrs_sketch::SketchOp::AddPolyline {
+                    points: vec![
+                        SVec2::new(0.0, 0.0),
+                        SVec2::new(20.0, 0.0),
+                        SVec2::new(20.0, 10.0),
+                        SVec2::new(0.0, 10.0),
+                    ],
+                    closed: true,
+                    construction: false,
+                    label: "Add rectangle",
+                },
+            })
+            .unwrap();
+        let fills = |app: &mut App| -> Vec<(String, Visibility)> {
+            let mut q = app
+                .world_mut()
+                .query_filtered::<(&Name, &Visibility), With<SketchFill>>();
+            let mut v: Vec<_> = q
+                .iter(app.world())
+                .map(|(n, v)| (n.as_str().to_owned(), *v))
+                .collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v
+        };
+        let both = |v: Visibility| {
+            vec![
+                ("sketch-fill".to_owned(), v),
+                ("sketch-fill-over-parts".to_owned(), v),
+            ]
+        };
+        // Spawned with Show regions off.
+        app.update();
+        assert_eq!(fills(&mut app), both(Visibility::Hidden));
+        // Turned on, then off again.
+        app.world_mut()
+            .resource_mut::<SketchViewSettings>()
+            .show_regions = true;
+        app.update();
+        assert_eq!(fills(&mut app), both(Visibility::Inherited));
+        app.world_mut()
+            .resource_mut::<SketchViewSettings>()
+            .show_regions = false;
+        app.update();
+        assert_eq!(fills(&mut app), both(Visibility::Hidden));
+        // The sketch left: its fill shows (the copy over the parts is gone), the switch still off.
+        app.world_mut().remove_resource::<SketchSession>();
+        app.update();
+        assert_eq!(
+            fills(&mut app),
+            vec![("sketch-fill".to_owned(), Visibility::Inherited)]
+        );
     }
 
     /// #797: Show regions off hides only the edited sketch's fill; others stay shown.

@@ -4,9 +4,11 @@
 // 01 both on (the default): the corner points and the circle's centre, the grey regions.
 // 02 Show points off: the point markers are gone; the curves, regions and dimension are not.
 // 03 the pointer over the top right corner: its point shows (hovered), so it can be picked.
-// 04 Show regions off as well: the grey shading is gone; the curves, the dimension and the
+// 04 the hidden corner dragged from (40, 25) to (50, 35): the rectangle follows (its right
+//    edge at x = 50 is checked).
+// 05 Show regions off as well: the grey shading is gone; the curves, the dimension and the
 //    constraint glyphs are unchanged.
-// 05 both on again: as 01.
+// 06 both on again: the points and the shading are back.
 Scenario(
     start: Some("document"),
     steps: [
@@ -43,14 +45,19 @@ Scenario(
         Hover(world(40, 25)),
         Wait(3),
         Screenshot("03-hovered-point-still-shows"),
+        DragWorld(40, 25, 50, 35),
+        ExpectNear("sketch-max-x", 50, 0.5),
+        Hover(world(90, -60)),
+        Wait(3),
+        Screenshot("04-hidden-point-dragged"),
         Click(ui("sketch-show-regions")),
         Hover(world(90, -60)),
         Wait(3),
-        Screenshot("04-show-regions-off"),
+        Screenshot("05-show-regions-off"),
         Click(ui("sketch-show-points")),
         Click(ui("sketch-show-regions")),
         Hover(world(90, -60)),
         Wait(3),
-        Screenshot("05-both-on-again"),
+        Screenshot("06-both-on-again"),
     ],
 )
