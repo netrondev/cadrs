@@ -37,7 +37,7 @@ is, turn off **View normal to the sketch plane** in
 
 ## The sketch dialog
 
-Besides the plane, the dialog has four options:
+Besides the plane, the dialog has five options:
 
 - **Disable imprinting:** on a part face, the face's edges normally become part of the sketch, so
   what you draw splits the face into regions. Tick this to keep the face's edges out.
@@ -45,6 +45,8 @@ Besides the plane, the dialog has four options:
 - **Show expressions:** shows a dimension's expression (such as `#width / 2`) instead of its
   value.
 - **Show errors:** highlights constraints that are in conflict.
+- **Show curvature combs:** draws a curvature comb on the curves (see
+  [Curvature combs](#curvature-combs)).
 
 The display options are remembered from one sketch to the next, except **Show expressions**,
 which starts off each time.
@@ -331,6 +333,26 @@ The diagnostics button at the bottom of the sketch dialog opens two panels:
   With **Automatically select constraints** off, it lists only what the selected geometry uses.
   Hover a row to highlight its geometry; each row's trash deletes it, and **Delete all** deletes
   every row the filters show.
+
+### Curvature combs
+
+Tick **Show curvature combs** in the sketch dialog to see how the curvature of the sketch's
+curves changes along them. Each curve gets a comb: 40 teeth spread evenly along it, each standing
+square to the curve on the side away from its centre of curvature, as long as the curve is
+curved there, with a line joining their tips. A smooth line through the tips means the curvature
+changes smoothly; a jump or a kink shows where it doesn't. Where a curve bends the other way,
+the teeth cross to its other side. An arc or a circle has teeth all the same length, and a line
+has none.
+
+With curves selected, only they get combs (a construction curve too); with none selected, every
+arc, circle, ellipse, Bézier curve and spline that isn't construction geometry does. All the
+combs shown share one scale, so their tooth lengths compare: the longest tooth is a fifth of the
+size of the combed curves. The combs follow the sketch as you edit it, so drag a spline's point
+or handle and watch its comb to shape it.
+
+The curvature is taken from the curve itself, not from the line drawn on screen. The setting is
+remembered from one sketch to the next. To comb a part's edges, use
+[Analysis tools](../concepts/window.md#analysis-tools) › **Curvature combs**.
 
 ## Finishing a sketch
 

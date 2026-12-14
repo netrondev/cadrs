@@ -363,6 +363,8 @@ pub struct SketchViewSettings {
     pub show_constraints: bool,
     pub show_expressions: bool,
     pub show_errors: bool,
+    /// Curvature combs on the sketch's curves ([`crate::sketch_combs`]).
+    pub show_combs: bool,
 }
 
 impl Default for SketchViewSettings {
@@ -371,6 +373,7 @@ impl Default for SketchViewSettings {
             show_constraints: true,
             show_expressions: false,
             show_errors: true,
+            show_combs: false,
         }
     }
 }
@@ -421,6 +424,7 @@ enum SketchOption {
     ShowConstraints,
     ShowExpressions,
     ShowErrors,
+    ShowCombs,
 }
 
 /// A button of the sketch toolbar: disabled until the sketch has a plane (and always, for a
@@ -1628,6 +1632,7 @@ fn on_checkbox(
         SketchOption::ShowConstraints => settings.show_constraints = ev.checked,
         SketchOption::ShowExpressions => settings.show_expressions = ev.checked,
         SketchOption::ShowErrors => settings.show_errors = ev.checked,
+        SketchOption::ShowCombs => settings.show_combs = ev.checked,
     }
 }
 
@@ -2284,6 +2289,7 @@ fn sync_sketch_dialog(
                 SketchOption::ShowConstraints => settings.show_constraints,
                 SketchOption::ShowExpressions => settings.show_expressions,
                 SketchOption::ShowErrors => settings.show_errors,
+                SketchOption::ShowCombs => settings.show_combs,
             };
             if c.checked != checked {
                 c.checked = checked;
@@ -2452,6 +2458,12 @@ fn sketch_card(
                             "sketch-show-errors",
                             SketchOption::ShowErrors,
                             settings.show_errors,
+                        ),
+                        (
+                            "sketch-show-curvature-combs",
+                            "sketch-show-curvature-combs",
+                            SketchOption::ShowCombs,
+                            settings.show_combs,
                         ),
                     ] {
                         c.spawn((

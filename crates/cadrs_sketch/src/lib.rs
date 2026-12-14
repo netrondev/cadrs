@@ -17,6 +17,7 @@
 //! - [`solve`]: the constraint solver, degree-of-freedom analysis and dragging (M6). Driving
 //!   dimensions are equations too.
 
+pub mod comb;
 pub mod constraint;
 pub mod diagnostics;
 pub mod dimension;

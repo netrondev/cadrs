@@ -226,7 +226,9 @@ check their shape. Each one changes only what you see, and is kept for each tab 
 - **Curvature** colours the faces by how curved they are, from flat (blue) to the most curved
   (red).
 - **Curvature combs** draws a comb on each selected edge, or on every curved edge when none is
-  selected. Its teeth are as long as the edge is curved there.
+  selected. Its teeth are as long as the edge is curved there. To comb a sketch's curves while
+  you edit it, use the sketch dialog's
+  [Show curvature combs](../features/sketch.md#curvature-combs).
 - **Zebra stripes** paints black and white bands on the parts. The bands kink where two faces
   don't meet smoothly.
 

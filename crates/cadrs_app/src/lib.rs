@@ -150,6 +150,7 @@ pub mod shortcuts;
 pub mod side_panel;
 pub mod simulation_area;
 pub mod sketch;
+pub mod sketch_combs;
 pub mod sketch_constrain;
 pub mod sketch_diagnostics;
 pub mod sketch_dimension;
@@ -1052,6 +1053,7 @@ impl Plugin for CadrsAppPlugin {
                 sketch::SketchPlugin,
                 sketch_tools::SketchToolsPlugin,
                 sketch_draw::SketchDrawPlugin,
+                sketch_combs::SketchCombsPlugin,
                 sketch_constrain::SketchConstrainPlugin,
                 sketch_dimension::SketchDimensionPlugin,
                 viewport::ViewportPlugin,

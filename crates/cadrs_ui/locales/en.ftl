@@ -2113,6 +2113,8 @@ sketch-disable-imprinting = Disable imprinting
 sketch-show-constraints = Show constraints
 sketch-show-expressions = Show expressions
 sketch-show-errors = Show errors
+# Draws curvature combs on the sketch's curves: teeth along a curve, as long as its curvature.
+sketch-show-curvature-combs = Show curvature combs
 # The sketch dialog's status line: how much of the sketch the constraints and dimensions pin.
 sketch-status-fully-defined = Fully defined
 # A degree of freedom is one way the sketch can still move.
