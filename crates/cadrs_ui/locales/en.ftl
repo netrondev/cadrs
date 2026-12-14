@@ -2113,7 +2113,8 @@ sketch-disable-imprinting = Disable imprinting
 sketch-show-constraints = Show constraints
 sketch-show-expressions = Show expressions
 sketch-show-errors = Show errors
-# Hides the edited sketch's point markers; a point still shows while hovered or selected.
+# Hides the edited sketch's point markers; a point still shows while hovered or selected,
+# and a selected curve's points show.
 sketch-show-points = Show points
 # Hides the grey shading of the edited sketch's closed regions (the regions still work).
 sketch-show-regions = Show regions
