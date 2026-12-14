@@ -11,7 +11,7 @@
 //!   alike; without materials, a uniform density): the centre stays, the inertia scales. Both
 //!   are the panel's settings for this measurement, not saved with the document (as a view
 //!   setting; nothing in the document changes).
-//! - #842: **Inertia about**: click the field, then a vertex, a mate connector, a face or edge (its
+//! - #842: **Inertia about point**: click the field, then a vertex, a mate connector, a face or edge (its
 //!   implicit connector's origin) or the origin; the inertia grid is then about that point
 //!   (parallel axes, `cadrs_core::parts::MassOptions::about`), along the reference frame's axes
 //!   when there is one, and its heading says so. Empty, it is about the centre of mass.
@@ -241,9 +241,14 @@ enum Value {
     Axis(usize),
 }
 
-/// The panel's heading for the inertia grid (`false`) or for the principal moments (`true`).
-#[derive(Component)]
-struct InertiaHeading(bool);
+/// One of the panel's two inertia headings, kept in the panel's units.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+enum InertiaHeading {
+    /// The inertia grid's, about the centre of mass or the Inertia about point.
+    Grid,
+    /// The principal moments' (#842).
+    Principal,
+}
 
 #[derive(Component)]
 struct PartsField;
@@ -823,19 +828,21 @@ fn heading(p: &mut ChildSpawner, t: &Theme, id: &str, label: &str) {
     })
     .with_children(|r| {
         let mut text = r.spawn(t.text(label.to_string(), 11.5, FontWeight::MEDIUM, t.foreground));
-        if id == "inertia" || id == "principal" {
-            text.insert((
-                InertiaHeading(id == "principal"),
-                Name::new(format!("mass-{id}-heading")),
-            ));
+        let kind = match id {
+            "inertia" => Some(InertiaHeading::Grid),
+            "principal" => Some(InertiaHeading::Principal),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            text.insert((kind, Name::new(format!("mass-{id}-heading"))));
         }
     });
 }
 
 /// The inertia grid's heading in the workspace units: "(kg mm²)" as in `ex1-step6.png`, and
 /// "(in² lb)" in inches and pounds as in `ex2-step10.png`; "about the point" while the Inertia
-/// about field has one, and the principal moments' heading with `principal` (#842).
-fn inertia_heading(units: &Units, about: bool, principal: bool) -> String {
+/// about field has a point that resolves (#842), and the principal moments' heading.
+fn inertia_heading(units: &Units, kind: InertiaHeading, about: bool) -> String {
     use cadrs_sketch::units::LengthUnit;
     let l = units.length.symbol();
     let m = units.mass.symbol();
@@ -843,12 +850,10 @@ fn inertia_heading(units: &Units, about: bool, principal: bool) -> String {
         LengthUnit::Inch | LengthUnit::Foot | LengthUnit::Yard => format!("{l}² {m}"),
         _ => format!("{m} {l}²"),
     };
-    let key = if principal {
-        "model-mass-principal-heading"
-    } else if about {
-        "model-mass-inertia-about-heading"
-    } else {
-        "model-mass-inertia-heading"
+    let key = match kind {
+        InertiaHeading::Principal => "model-mass-principal-heading",
+        InertiaHeading::Grid if about => "model-mass-inertia-about-heading",
+        InertiaHeading::Grid => "model-mass-inertia-heading",
     };
     tr_with(key, &[("units", &units)])
 }
@@ -1336,8 +1341,8 @@ fn sync_mass_panel(
                 items,
                 red,
                 (
-                    inertia_heading(&units.0, panel.about.is_some(), false),
-                    inertia_heading(&units.0, false, true),
+                    inertia_heading(&units.0, InertiaHeading::Grid, about.is_some()),
+                    inertia_heading(&units.0, InertiaHeading::Principal, false),
                 ),
                 layout,
                 text,
@@ -1383,7 +1388,9 @@ fn sync_mass_panel(
         }
     }
     for (h, mut t) in &mut q_heading {
-        let heading = inertia_heading(&units.0, panel.about.is_some(), h.0);
+        // The resolved point: one that is gone (its vertex edited away) leaves the grid about
+        // the centre of mass, and the field red.
+        let heading = inertia_heading(&units.0, *h, about.is_some());
         if t.0 != heading {
             t.0 = heading;
         }

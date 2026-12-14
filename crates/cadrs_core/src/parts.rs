@@ -447,12 +447,14 @@ pub struct MassOfMaterial {
 }
 
 impl MassOfMaterial {
-    /// The mass, its centre and its inertia about that centre, with the principal moments.
+    /// The mass, its centre and its inertia about that centre (round-off cleaned, see
+    /// [`clean_tensor`]), with the principal moments.
     fn about_center(
         mass: f64,
         center_of_mass: nalgebra::Point3<f64>,
         inertia: nalgebra::Matrix3<f64>,
     ) -> Self {
+        let inertia = clean_tensor(inertia);
         Self {
             mass,
             center_of_mass,
@@ -462,17 +464,28 @@ impl MassOfMaterial {
     }
 }
 
+/// Round-off (a product of ~1e-12 against moments of ~1e4) reads as zero: entries within 1e-12
+/// of the largest are zeroed.
+fn clean_tensor(t: nalgebra::Matrix3<f64>) -> nalgebra::Matrix3<f64> {
+    let scale = t.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+    t.map(|v| if v.abs() <= 1e-12 * scale { 0.0 } else { v })
+}
+
 /// The principal moments of inertia and their axes (#842): the eigenvalues and eigenvectors of
 /// a symmetric inertia tensor, the axes about which it has no products.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PrincipalInertia {
     /// Smallest first (kg·mm², as the tensor).
     pub moments: [f64; 3],
-    /// Unit axes, `axes[k]` the one of `moments[k]`, in the tensor's coordinates. An axis is
-    /// only defined up to its sign: each is turned so that its largest component is positive,
-    /// so a part lined up with the model's axes reads (1, 0, 0) rather than (−1, 0, 0). Where
-    /// two moments are equal (a cylinder about its side, a cube) any axes in their plane are
-    /// principal; the decomposition then gives the tensor's own axes when it has no products.
+    /// Unit axes, `axes[k]` the one of `moments[k]`, in the tensor's coordinates, a
+    /// right-handed set (`axes[2] = axes[0] × axes[1]`, so they make a rotation, as a robot
+    /// description's inertial frame needs, #762). An axis is only defined up to its sign: the
+    /// first two are turned so that their largest component is positive (the first of two
+    /// within 1e-9 of each other, so a part turned 45° reads the same every time), so a part
+    /// lined up with the model's axes reads (1, 0, 0) rather than (−1, 0, 0); the third follows
+    /// from them and may point down an axis. Where two moments are equal (a cylinder about its
+    /// side, a cube) any axes in their plane are principal; the decomposition then gives the
+    /// tensor's own axes when it has no products.
     pub axes: [nalgebra::Vector3<f64>; 3],
 }
 
@@ -487,14 +500,18 @@ impl PrincipalInertia {
         let scale = eig.eigenvalues.iter().fold(0.0f64, |a, v| a.max(v.abs()));
         let clean = |v: f64, of: f64| if v.abs() <= 1e-12 * of { 0.0 } else { v };
         let moments = order.map(|k| clean(eig.eigenvalues[k], scale));
-        let axes = order.map(|k| {
-            let mut a = eig.eigenvectors.column(k).into_owned().normalize();
-            let big = (0..3).max_by(|i, j| a[*i].abs().total_cmp(&a[*j].abs()));
+        let axis = |k: usize| {
+            let a = eig.eigenvectors.column(k).into_owned().normalize();
+            let max = a.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            let big = (0..3).find(|i| a[*i].abs() >= max - 1e-9);
             if big.is_some_and(|i| a[i] < 0.0) {
-                a = -a;
+                -a
+            } else {
+                a
             }
-            a.map(|v| clean(v, 1.0))
-        });
+        };
+        let (a0, a1) = (axis(order[0]), axis(order[1]));
+        let axes = [a0, a1, a0.cross(&a1)].map(|a| a.map(|v| clean(v, 1.0)));
         Self { moments, axes }
     }
 }
@@ -650,13 +667,11 @@ pub fn mass_report_with(
         central = rot.transpose() * central * rot;
         shown = rot.transpose() * shown * rot;
     }
-    // Round-off (a product of ~1e-12 against moments of ~1e4) reads as zero.
-    let clean = |t: nalgebra::Matrix3<f64>| {
-        let scale = t.iter().fold(0.0f64, |a, v| a.max(v.abs()));
-        t.map(|v| if v.abs() <= 1e-12 * scale { 0.0 } else { v })
-    };
-    x.principal = PrincipalInertia::of(&clean(central));
-    x.inertia = clean(shown);
+    // The frame turns the axes too, so the principal moments are taken again in its coordinates.
+    if opts.reference.is_some() {
+        x.principal = PrincipalInertia::of(&clean_tensor(central));
+    }
+    x.inertia = clean_tensor(shown);
     Some(r)
 }
 
@@ -1442,5 +1457,27 @@ mod tests {
                 close(a[k], w[k]);
             }
         }
+    }
+
+    #[test]
+    fn principal_axes_at_45_degrees_are_stable_and_right_handed() {
+        // Turned 45° the second axis's components tie in size, (−h, h, 0) or (h, −h, 0): the
+        // first of the two decides, so it reads (h, −h, 0) whatever round-off the decomposition
+        // left; the third is the first two's cross product, (h, h, 0) × (h, −h, 0) = −Z.
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let r = Matrix3::new(h, -h, 0.0, h, h, 0.0, 0.0, 0.0, 1.0);
+        let t = r * Matrix3::from_diagonal(&Vector3::new(1.0, 2.0, 3.0)) * r.transpose();
+        let p = PrincipalInertia::of(&t);
+        let want = [
+            Vector3::new(h, h, 0.0),
+            Vector3::new(h, -h, 0.0),
+            -Vector3::z(),
+        ];
+        for (a, w) in p.axes.iter().zip(want) {
+            for k in 0..3 {
+                close(a[k], w[k]);
+            }
+        }
+        close(p.axes[0].cross(&p.axes[1]).dot(&p.axes[2]), 1.0);
     }
 }

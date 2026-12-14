@@ -1948,6 +1948,22 @@ fn mass_properties_inertia_about_a_point_and_principal_moments() {
     for k in 0..3 {
         close(m.principal.moments[k], want[k], 1e-6);
     }
+    // About its corner (200, 100, 50): d = C − P = (−100, −50, −25), |d|² = 13 125, and every
+    // entry of m(|d|² E − d dᵀ) lands in its own place (the scenario's screenshot 02).
+    let corner = nalgebra::Point3::new(200.0, 100.0, 50.0);
+    let shifted = nalgebra::Matrix3::new(
+        25_000.0, -30_000.0, -15_000.0, //
+        -30_000.0, 85_000.0, -7_500.0, //
+        -15_000.0, -7_500.0, 100_000.0,
+    );
+    let about = MassOptions {
+        about: Some(corner),
+        ..opts
+    };
+    let m = mass_report_with(&refs, &[], about).unwrap().mass.unwrap();
+    for (got, want) in m.inertia.iter().zip(shifted.iter()) {
+        close(*got, *want, 1e-6);
+    }
     assert_eq!(
         m.principal.axes,
         [
@@ -1968,13 +1984,33 @@ fn mass_properties_inertia_about_a_point_and_principal_moments() {
     for k in 0..3 {
         close(m.principal.moments[k], want[k], 1e-6);
     }
-    // The model's X is the frame's −v: its largest component made positive, (0, 1, 0).
+    // The model's X is the frame's −v: its largest component made positive, (0, 1, 0); the
+    // model's Y is the frame's u, (1, 0, 0); the third, their cross product, is −n.
     for (a, w) in m.principal.axes.iter().zip([
         nalgebra::Vector3::y(),
         nalgebra::Vector3::x(),
-        nalgebra::Vector3::z(),
+        -nalgebra::Vector3::z(),
     ]) {
         assert!((a - w).norm() < 1e-9, "{a:?} against {w:?}");
+    }
+    // Shifted to the corner and turned: the shift is taken in the model's coordinates, then
+    // turned with the frame, Rᵀ S R with R's columns u, v, n: L11 = Syy, L22 = Sxx,
+    // L12 = −Syx, L13 = Syz, L23 = −Sxz. The principal moments stay the central ones.
+    let both = MassOptions {
+        about: Some(corner),
+        ..turned
+    };
+    let m = mass_report_with(&refs, &[], both).unwrap().mass.unwrap();
+    let want_turned = nalgebra::Matrix3::new(
+        85_000.0, 30_000.0, -7_500.0, //
+        30_000.0, 25_000.0, 15_000.0, //
+        -7_500.0, 15_000.0, 100_000.0,
+    );
+    for (got, w) in m.inertia.iter().zip(want_turned.iter()) {
+        close(*got, *w, 1e-6);
+    }
+    for k in 0..3 {
+        close(m.principal.moments[k], want[k], 1e-6);
     }
 }
 
