@@ -271,7 +271,7 @@ impl RenameVariable {
             }
             let features = el.features();
             let end = shadowed_at(features, &self.from).map_or(features.len(), |k| k + 1);
-            let names_to = |e: &str| variable_names(e).iter().any(|n| *n == self.to);
+            let names_to = |e: &str| variable_names(e).contains(&self.to);
             let uses_to = crate::variables::names_used(features).contains(&self.to)
                 || el.assembly.mates.iter().any(|m| {
                     m.exprs.iter().any(|(_, e)| names_to(e))
