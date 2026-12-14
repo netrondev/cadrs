@@ -9,8 +9,8 @@
 //! closes it.
 //!
 //! In a Part Studio (issue #854), a part's menu in the Parts list has **Check interference**: the
-//! part (or the selected parts it is among) against the studio's other solids as the view shows
-//! them (none past the rollback bar); the panel says "Parts: …" and checks again when the parts
+//! part (or the selected parts it is among) against the studio's other solids as the view has
+//! them (none past the rollback bar; hidden ones too); the panel says "Parts: …" and checks again when the parts
 //! change (a feature edited or suppressed, the rollback bar moved, a variable changed).
 //!
 //! Pairs the kernel could not check (a part it cannot build, an intersection that fails) are
@@ -99,6 +99,7 @@ fn open(world: &mut World, element: ElementId, scope: Scope) {
     });
 }
 
+/// Starts the check, and again when what it is of changes; takes its result when it is done.
 fn poll_check(
     doc: Option<Res<ActiveDocument>>,
     check: Option<ResMut<InterferenceCheck>>,
@@ -108,15 +109,22 @@ fn poll_check(
         return;
     };
     // (Only while its tab is active: the view's parts below are the active tab's. Coming back,
-    // it checks again if they changed meanwhile.)
+    // the view is made again, so it checks again; that also catches a source studio edited
+    // meanwhile.)
     if doc.active != Some(c.element) {
         return;
     }
-    // (With the parts the studio's own features build: an instance can run into one.)
     let Some(el) = doc.doc.element(c.element).filter(|e| e.is_studio()) else {
         return;
     };
-    let Some(asm) = cadrs_core::assembly::structure::child_assembly(&doc.doc, el.id) else {
+    // An assembly's own instances (with the parts a studio's own features build, as ground: an
+    // instance can run into one). A Part Studio's own parts come from its view instead, and
+    // `child_assembly` would find them by a rebuild of its whole feature list.
+    let asm = match c.scope {
+        Scope::Instances(_) => cadrs_core::assembly::structure::child_assembly(&doc.doc, el.id),
+        Scope::Parts(_) => el.studio_assembly().map(std::borrow::Cow::Borrowed),
+    };
+    let Some(asm) = asm else {
         return;
     };
     let version = cache.parts.version();
@@ -152,11 +160,12 @@ fn poll_check(
     }
 }
 
-/// What to check for `scope`: the items, and the instances (occurrences) their pairs are taken
-/// with (every pair when empty). An assembly's top-level instances as asked. A Part Studio's
-/// chosen parts each on its own ([`interference::Item::occurrence`] as its top): a part of a
-/// multi-part instance the studio places is checked, not that whole instance. Chosen parts that
-/// are no longer there (suppressed, deleted) leave nothing to check against, never every pair.
+/// What to check for `scope`: the items, and the top-level instances their pairs are taken with
+/// (every pair when empty). An assembly's top-level instances as asked. A Part Studio's chosen
+/// parts each on its own (every item its own top, made from its view part): one solid of a
+/// multi-part instance the studio places is checked, not that whole instance nor the other
+/// solids of its occurrence. Chosen parts that are no longer there (suppressed, deleted) leave
+/// nothing to check against, never every pair.
 fn plan(
     mut items: Vec<interference::Item>,
     scope: &Scope,
@@ -165,8 +174,9 @@ fn plan(
         Scope::Instances(among) => return (items, among.clone()),
         Scope::Parts(parts) => parts,
     };
+    // (Its occurrence stays: two solids of one occurrence are still not paired.)
     for i in &mut items {
-        i.top = i.occurrence;
+        i.top = cadrs_core::assembly::structure::own_part_instance(i.view_part);
     }
     if parts.is_empty() {
         return (items, Vec::new());
@@ -174,7 +184,7 @@ fn plan(
     let mut among: Vec<InstanceId> = items
         .iter()
         .filter(|i| parts.contains(&i.view_part))
-        .map(|i| i.occurrence)
+        .map(|i| i.top)
         .collect();
     among.sort();
     among.dedup();
@@ -735,11 +745,19 @@ mod tests {
         a.top = InstanceId::from_u128(7);
         b.top = InstanceId::from_u128(7);
         let all = || vec![a.clone(), b.clone(), item(3)];
+        let own = cadrs_core::assembly::structure::own_part_instance;
         let (items, among) = plan(all(), &Scope::Parts(vec![part(1)]));
         assert_eq!(view_parts(&items), vec![part(1), part(2), part(3)]);
-        // Part 1's own occurrence, not its whole instance (whose part 2 is not chosen).
-        assert_eq!(among, vec![InstanceId::from_u128(1)]);
-        assert!(items.iter().all(|i| i.top == i.occurrence));
+        // Part 1 alone, not its whole instance (whose part 2 is not chosen).
+        assert_eq!(among, vec![own(part(1))]);
+        assert!(items.iter().all(|i| i.top == own(i.view_part)));
+        // Two solids of one occurrence (a placed studio's): the chosen one alone, and the two
+        // still one occurrence, never paired with each other.
+        let mut b2 = item(5);
+        b2.occurrence = a.occurrence;
+        let (items, among) = plan(vec![a.clone(), b2, item(3)], &Scope::Parts(vec![part(5)]));
+        assert_eq!(among, vec![own(part(5))]);
+        assert_eq!(items[0].occurrence, items[1].occurrence);
         // Every pair.
         let (items, among) = plan(all(), &Scope::Parts(vec![]));
         assert_eq!(items.len(), 3);

@@ -523,6 +523,56 @@ mod documents {
     }
 
     #[test]
+    fn a_studio_checks_its_own_parts_against_what_it_places() {
+        // Issue #854: a Block placed into "Plate and pin" at its origin (50 × 30 × 20) runs
+        // into the Plate and the Pin; the studio's own parts and the placed one are checked
+        // together, the placed part once although the view lists it among its solids.
+        let mut doc = p3b9::interference_document().unwrap();
+        let block = doc
+            .element(p3b9::INTERFERENCE_ASSEMBLY)
+            .unwrap()
+            .assembly_model()
+            .unwrap()
+            .instance(p3b9::BLOCK_1)
+            .unwrap()
+            .source
+            .clone();
+        let placed = InstanceId::from_u128(0x854);
+        History::default()
+            .execute(
+                &mut doc,
+                &assembly::commands::InsertInstance {
+                    element: p3b9::SIDE_BY_SIDE,
+                    instance: assembly::Instance::new(placed, block, Pose::IDENTITY),
+                },
+            )
+            .unwrap();
+        let mut shown = solids(&doc, p3b9::SIDE_BY_SIDE);
+        shown.push(placed.part_id());
+        let items = interference::studio_items(&doc, p3b9::SIDE_BY_SIDE, &shown);
+        let mut parts: Vec<PartId> = items.iter().map(|i| i.view_part).collect();
+        parts.sort();
+        let mut want = vec![
+            p3b9::SIDE_PLATE,
+            p3b9::SIDE_PIN,
+            p3b9::SIDE_STOP,
+            placed.part_id(),
+        ];
+        want.sort();
+        assert_eq!(parts, want, "each once");
+        let report = interference::check_now(items, vec![placed]).unwrap();
+        assert!(report.unchecked.is_empty(), "{:?}", report.unchecked);
+        let with: Vec<PartId> = report
+            .clashes
+            .iter()
+            .map(|k| if k.a == placed.part_id() { k.b } else { k.a })
+            .collect();
+        assert!(with.contains(&p3b9::SIDE_PLATE), "{:?}", report.clashes);
+        assert!(with.contains(&p3b9::SIDE_PIN), "{:?}", report.clashes);
+        assert!(!with.contains(&p3b9::SIDE_STOP), "{:?}", report.clashes);
+    }
+
+    #[test]
     fn parts_that_only_touch_are_decided_not_unchecked() {
         // Issue #854: an Intersect that fails is now "not checked", so every way two parts can
         // touch must still read as no volume: a Ø8 dowel in a Ø8 hole (cylinder on cylinder),

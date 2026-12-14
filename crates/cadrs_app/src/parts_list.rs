@@ -1452,10 +1452,12 @@ fn on_part_menu_action(
             crate::export_dialog::open_export_dialog(world, parts);
         }),
         "part-interference" => commands.queue(move |world: &mut World| {
-            // (Solids only: a selected surface has no volume to share.)
+            // (The studio's solids only: a selected surface has no volume to share, and an
+            // assembly context's parts are not the studio's.)
             let cache = world.resource::<PartCache>();
             let parts: Vec<PartId> = targets(world, part)
                 .into_iter()
+                .filter(|p| !cadrs_core::assembly::context::is_context(p.feature))
                 .filter(|p| {
                     cache
                         .part(*p)

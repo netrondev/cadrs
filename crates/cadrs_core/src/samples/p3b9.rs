@@ -569,6 +569,14 @@ pub const BLOCK_2_AT: [f64; 3] = [40.0, 10.0, 5.0];
 /// The blocks' and the plate's and pin's shared volumes (mm³).
 pub const BLOCKS_OVERLAP: f64 = 3000.0;
 pub const PIN_OVERLAP: f64 = 90.0 * std::f64::consts::PI;
+/// The Part Studio **Plate and pin** (issue #854): the 60 × 40 × 10 Plate with its Ø8 hole and
+/// the Ø10 Pin through it (z −8…17), sharing [`PIN_OVERLAP`], modelled side by side; and a
+/// 20 × 40 × 10 **Stop** against the plate's +X face (x 60…80), touching it: no volume.
+pub const SIDE_BY_SIDE: ElementId = eid(15);
+/// The parts of [`SIDE_BY_SIDE`].
+pub const SIDE_PLATE: PartId = PartId::new(fid(0x141), 0);
+pub const SIDE_PIN: PartId = PartId::new(fid(0x151), 0);
+pub const SIDE_STOP: PartId = PartId::new(fid(0x161), 0);
 
 /// "Interference (stand-in)": see the module doc.
 pub fn interference_document() -> Result<Document, CommandError> {
@@ -791,15 +799,6 @@ pub fn contact_document() -> Result<Document, CommandError> {
     )?;
     Ok(doc)
 }
-
-/// The Part Studio **Plate and pin** (issue #854): the 60 × 40 × 10 Plate with its Ø8 hole and
-/// the Ø10 Pin through it (z −8…17), sharing [`PIN_OVERLAP`], modelled side by side; and a
-/// 20 × 40 × 10 **Stop** against the plate's +X face (x 60…80), touching it: no volume.
-pub const SIDE_BY_SIDE: ElementId = eid(15);
-/// The parts of [`SIDE_BY_SIDE`].
-pub const SIDE_PLATE: PartId = PartId::new(fid(0x141), 0);
-pub const SIDE_PIN: PartId = PartId::new(fid(0x151), 0);
-pub const SIDE_STOP: PartId = PartId::new(fid(0x161), 0);
 
 // ---------------------------------------------------------------------------------------------
 // Edit in context
