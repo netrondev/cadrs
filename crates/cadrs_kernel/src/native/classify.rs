@@ -2593,15 +2593,20 @@ mod ruled_ray_tests {
             assert!((p - q).abs() < 1e-9, "{x:?} {y:?}");
         }
     }
+}
+
+/// [`Classifier::boundary_faces`] through [`crate::Kernel::classify_faces`].
+#[cfg(test)]
+mod boundary_face_tests {
+    use crate::native::NativeKernel;
+    use crate::{FaceId, Kernel, PointClass, Primitive, SurfaceKind};
+    use nalgebra::{Isometry3, Point3, Vector3};
 
     /// A 20 x 10 x 5 block (`Kernel::classify_faces`): no face for a point inside or outside,
     /// one for a point on a face (with an outward normal), two on an edge and three at a
     /// corner, in face order.
     #[test]
     fn faces_holding_points_of_a_block() {
-        use crate::native::NativeKernel;
-        use crate::{FaceId, Kernel, PointClass, Primitive};
-        use nalgebra::{Point3, Vector3};
         let mut k = NativeKernel::new();
         let block = k
             .primitive(&Primitive::block(
@@ -2630,7 +2635,7 @@ mod ruled_ray_tests {
         let counts: Vec<usize> = c.iter().map(|(_, f)| f.len()).collect();
         assert_eq!(counts, [0, 1, 0, 2, 3, 1]);
         for (_, faces) in &c {
-            assert!(faces.windows(2).all(|w| w[0] < w[1]), "{faces:?}");
+            assert!(faces.windows(2).all(|w| w[0].0 < w[1].0), "{faces:?}");
         }
         let top: FaceId = c[1].1[0];
         assert_eq!(c[5].1, [top]);
@@ -2643,9 +2648,6 @@ mod ruled_ray_tests {
     /// from the axis; one on a ball is on its one face.
     #[test]
     fn faces_holding_points_of_a_cylinder_and_a_ball() {
-        use crate::native::NativeKernel;
-        use crate::{Kernel, PointClass, Primitive, SurfaceKind};
-        use nalgebra::{Point3, Vector3};
         let mut k = NativeKernel::new();
         let rod = k
             .primitive(&Primitive::cylinder(
@@ -2686,9 +2688,6 @@ mod ruled_ray_tests {
     /// A moved body's faces are found as the body's own: the moved top face for a point on it.
     #[test]
     fn faces_holding_points_of_a_moved_body() {
-        use crate::native::NativeKernel;
-        use crate::{Kernel, PointClass, Primitive};
-        use nalgebra::{Isometry3, Point3, Vector3};
         let mut k = NativeKernel::new();
         let block = k
             .primitive(&Primitive::block(
