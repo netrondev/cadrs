@@ -39,7 +39,7 @@ Scenario(
         Wait(3),
         Screenshot("04-click-goes-through-to-the-rod"),
         Key("Escape"),
-        Click(xyz(-28, 0, 165.1)),
+        Click(xyz(12, 24, 165.1)),
         Hover(ui("tab-cylinder-assembly")),
         Wait(3),
         Screenshot("05-nothing-behind-picks-the-top-cap"),
