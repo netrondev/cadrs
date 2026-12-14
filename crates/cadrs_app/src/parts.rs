@@ -1855,7 +1855,7 @@ impl PartCache {
         for (gi, g) in self.groups.iter().enumerate() {
             let n = g.parts.len() as u32;
             // (A placement's parts are its top instance's view parts `first + j + 1`.)
-            let apart = self.group_apart.get(gi).into_iter().flatten();
+            let mut apart = self.group_apart.get(gi).into_iter().flatten();
             let j = apart.find_map(|pi| {
                 let p = g.places.get(*pi as usize)?;
                 let k = id.index.checked_sub(1)?;
