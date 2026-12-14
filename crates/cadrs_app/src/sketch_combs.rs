@@ -1,22 +1,25 @@
 //! Curvature combs in the sketch editor (#856): the sketch dialog's **Show curvature combs**
-//! draws a comb on the selected curves of the sketch being edited, or, with no curve selected,
-//! on every arc, circle, ellipse, Bézier curve and spline that is not construction geometry
-//! ([`cadrs_sketch::comb::combed_curves`]; at most 400 curves). A line has no comb.
+//! draws a comb on the selected curves of the sketch being edited, or, when no curved curve is
+//! selected, on every circle, arc, ellipse, offset ellipse, elliptical arc, Bézier curve and
+//! spline that is not construction geometry ([`cadrs_sketch::comb::combed_curves`]; at most
+//! 400 curves). A line, or a curve straight all along, has no comb.
 //!
 //! The curvature is the curve's own, from its derivatives ([`cadrs_sketch::comb`]), so the comb
 //! does not change with how finely the curve is drawn; each comb has
 //! [`cadrs_sketch::comb::DEFAULT_TEETH`] teeth, evenly spaced along the curve's parameter. All
 //! the combs share one scale ([`cadrs_sketch::comb::auto_scale`]: the longest tooth is a fifth
-//! of the combs' size), so tooth lengths compare across curves. They are drawn from the sketch
-//! as it is each frame, so a comb follows a curve's point or control point while it is dragged.
+//! of the combs' size), so tooth lengths compare across curves. The scale is in the sketch's
+//! millimetres, not screen pixels as the Part Studio's combs ([`crate::analysis`]) are: the
+//! teeth zoom with the curves. They are drawn from the sketch as it is each frame, so a comb
+//! (and the shared scale) follows a curve's point or control point while it is dragged.
 //!
 //! Like the dialog's other display options, it is a view setting: nothing in the document
 //! changes, and it is remembered from one sketch to the next.
 
 use bevy::camera::visibility::RenderLayers;
-use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore};
+use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore, GizmoLineJoint};
 use bevy::prelude::*;
-use cadrs_sketch::comb::{DEFAULT_TEETH, auto_scale, combed_curves, curve_comb};
+use cadrs_sketch::comb::{Comb, DEFAULT_TEETH, auto_scale, combed_curves, combs};
 use cadrs_sketch::{CurveId, PlaneFrame, Sketch, SketchEntity};
 
 use crate::GizmoGroups;
@@ -48,6 +51,9 @@ pub struct SketchCombGizmos;
 fn configure_gizmos(mut store: ResMut<GizmoConfigStore>) {
     let (config, _) = store.config_mut::<SketchCombGizmos>();
     config.line.width = 1.5;
+    // Round joints, as the sketch's lines have: the envelope turns sharply at an ellipse's
+    // major ends.
+    config.line.joints = GizmoLineJoint::Round(4);
     config.depth_bias = -1.0;
     config.render_layers = RenderLayers::layer(OVERLAY_LAYER);
 }
@@ -86,13 +92,18 @@ fn draw_combs(
     ) else {
         return;
     };
+    let Some((combs, scale)) = scaled_combs(sketch, &selected_curves(&selection)) else {
+        return;
+    };
     let frame = map.plane.frame();
-    for line in comb_lines(sketch, &selected_curves(&selection)) {
-        match line {
-            CombLine::Tooth(foot, tip) => g.line(world(&frame, foot), world(&frame, tip), TOOTH),
-            CombLine::Envelope(tips) => {
-                g.linestrip(tips.into_iter().map(|p| world(&frame, p)), ENVELOPE)
-            }
+    for comb in &combs {
+        for t in &comb.teeth {
+            g.line(world(&frame, t.at), world(&frame, t.tip(scale)), TOOTH);
+        }
+        if comb.teeth.len() > 1 {
+            let tips = comb.teeth.iter().map(|t| world(&frame, t.tip(scale)));
+            let back = comb.closed.then(|| world(&frame, comb.teeth[0].tip(scale)));
+            g.linestrip(tips.chain(back), ENVELOPE);
         }
     }
 }
@@ -113,38 +124,14 @@ fn selected_curves(selection: &SketchSelection) -> Vec<CurveId> {
 /// Studio's combs have.
 const MAX_COMBED_CURVES: usize = 400;
 
-/// One line of a comb, in sketch coordinates.
-#[derive(Debug, Clone, PartialEq)]
-enum CombLine {
-    /// A tooth: its foot on the curve and its tip.
-    Tooth(SVec2, SVec2),
-    /// The line through a comb's tips.
-    Envelope(Vec<SVec2>),
-}
-
-/// What is drawn for the combs of `selected` (or of every curved curve; see the module docs),
-/// all at one scale: each comb's teeth, then its envelope. Nothing when no curve is curved.
-fn comb_lines(sketch: &Sketch, selected: &[CurveId]) -> Vec<CombLine> {
-    let combs: Vec<_> = combed_curves(sketch, selected)
-        .into_iter()
-        .take(MAX_COMBED_CURVES)
-        .filter_map(|c| curve_comb(sketch, c, DEFAULT_TEETH))
-        .collect();
-    let Some(scale) = auto_scale(&combs) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for comb in &combs {
-        out.extend(
-            comb.teeth
-                .iter()
-                .map(|t| CombLine::Tooth(t.at, t.tip(scale))),
-        );
-        if comb.teeth.len() > 1 {
-            out.push(CombLine::Envelope(comb.envelope(scale)));
-        }
-    }
-    out
+/// The combs drawn for `selected` (see the module docs) and their one scale. `None` when no
+/// curve is curved.
+fn scaled_combs(sketch: &Sketch, selected: &[CurveId]) -> Option<(Vec<Comb>, f64)> {
+    let mut curves = combed_curves(sketch, selected);
+    curves.truncate(MAX_COMBED_CURVES);
+    let combs = combs(sketch, &curves, DEFAULT_TEETH);
+    let scale = auto_scale(&combs)?;
+    Some((combs, scale))
 }
 
 fn world(frame: &PlaneFrame, p: SVec2) -> Vec3 {
@@ -167,24 +154,17 @@ mod tests {
     }
 
     #[test]
-    fn a_comb_is_its_teeth_and_their_envelope() {
+    fn one_comb_alone_fits_a_fifth_of_its_size() {
         let mut s = Sketch::new();
-        arc(&mut s, 10.0);
-        let lines = comb_lines(&s, &[]);
-        assert_eq!(lines.len(), DEFAULT_TEETH + 1);
-        let Some(CombLine::Envelope(envelope)) = lines.last() else {
-            panic!("the envelope comes last");
-        };
-        assert_eq!(envelope.len(), DEFAULT_TEETH);
-        // One comb alone: its teeth (all as long, an arc's) are a fifth of its size, and the
-        // envelope runs through their tips.
+        let id = arc(&mut s, 10.0);
+        let (combs, scale) = scaled_combs(&s, &[]).unwrap();
+        assert_eq!(combs.len(), 1);
+        assert_eq!(combs[0].curve, id);
+        assert_eq!(combs[0].teeth.len(), DEFAULT_TEETH);
+        // Its teeth (all as long, an arc's) are a fifth of the box around it.
         let size = 10.0 * 2f64.sqrt();
-        for (line, end) in lines[..DEFAULT_TEETH].iter().zip(envelope) {
-            let CombLine::Tooth(foot, tip) = line else {
-                panic!("teeth first");
-            };
-            assert!((foot.distance(*tip) - size / 5.0).abs() < 1e-9);
-            assert_eq!(tip, end);
+        for t in &combs[0].teeth {
+            assert!((t.at.distance(t.tip(scale)) - size / 5.0).abs() < 1e-9);
         }
     }
 
@@ -192,7 +172,7 @@ mod tests {
     fn only_the_selected_curves_are_combed() {
         let mut s = Sketch::new();
         let small = arc(&mut s, 5.0);
-        arc(&mut s, 20.0);
+        let big = arc(&mut s, 20.0);
         let line = s.add_line(SVec2::ZERO, SVec2::new(5.0, 5.0));
         let selection = SketchSelection(vec![
             SketchEntity::Point(s.add_point(SVec2::ZERO)),
@@ -201,15 +181,23 @@ mod tests {
         ]);
         let picked = selected_curves(&selection);
         assert_eq!(picked, vec![line, small]);
-        // The line has no comb: one comb, the small arc's.
-        let lines = comb_lines(&s, &picked);
-        assert_eq!(lines.len(), DEFAULT_TEETH + 1);
-        assert!(lines.iter().all(|l| match l {
-            CombLine::Tooth(foot, _) => (foot.length() - 5.0).abs() < 1e-9,
-            CombLine::Envelope(_) => true,
-        }));
-        // Only lines selected, or none in the sketch: nothing is drawn.
-        assert!(comb_lines(&s, &[line]).is_empty());
-        assert!(comb_lines(&Sketch::new(), &[]).is_empty());
+        // The line has no comb: one comb, the small arc's, its scale fitted to it alone.
+        let (combs, scale) = scaled_combs(&s, &picked).unwrap();
+        assert_eq!(combs.len(), 1);
+        assert_eq!(combs[0].curve, small);
+        let tooth = combs[0].teeth[0];
+        assert!((tooth.at.distance(tooth.tip(scale)) - 5.0 * 2f64.sqrt() / 5.0).abs() < 1e-9);
+        // Only the line selected: every curved curve, as with nothing selected.
+        let (combs, _) = scaled_combs(&s, &[line]).unwrap();
+        let mut shown: Vec<_> = combs.iter().map(|c| c.curve).collect();
+        shown.sort();
+        let mut want = vec![small, big];
+        want.sort();
+        assert_eq!(shown, want);
+        // Nothing curved in the sketch: nothing is drawn.
+        let mut lines = Sketch::new();
+        let only = lines.add_line(SVec2::ZERO, SVec2::new(5.0, 5.0));
+        assert!(scaled_combs(&lines, &[only]).is_none());
+        assert!(scaled_combs(&Sketch::new(), &[]).is_none());
     }
 }
