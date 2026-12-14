@@ -1197,7 +1197,8 @@ impl Preferences {
     /// tabs (2f32305) with Buttons only had every tool at once in its `toolbar_rows` rows: it
     /// reads as [`ToolbarStyle::Rows`] with those rows, the toolbar its user had (#873).
     pub fn from_text(text: &str) -> Option<Self> {
-        /// The key only a file from before the tabs has.
+        /// The key only a file from before the tabs has: the rows are saved as
+        /// `flat_toolbar_rows` since, and `toolbar_rows` is never written again.
         #[derive(Deserialize)]
         struct BeforeTabs {
             #[serde(default, deserialize_with = "some_rows")]
