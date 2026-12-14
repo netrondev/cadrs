@@ -82,8 +82,8 @@ pub fn copy_sketch(world: &mut World, id: FeatureId) {
     world.flush();
 }
 
-/// The selected curves and points of the sketch being edited: what Ctrl+C and Ctrl+X take
-/// (#804).
+/// What Ctrl+C and Ctrl+X take of the selection in sketch `s` (#804): its curves and points,
+/// as far as they can be copied ([`cadrs_sketch::edit::copyable`]).
 pub fn copyable_selection(
     s: &Sketch,
     selection: &[cadrs_sketch::SketchEntity],
@@ -92,25 +92,26 @@ pub fn copyable_selection(
     let curves: Vec<_> = selection
         .iter()
         .filter_map(|e| match *e {
-            E::Curve(c) if s.curves.contains_key(c) => Some(c),
+            E::Curve(c) => Some(c),
             _ => None,
         })
         .collect();
-    let points = selection
+    let points: Vec<_> = selection
         .iter()
         .filter_map(|e| match *e {
-            E::Point(p) if s.points.contains_key(p) => Some(p),
+            E::Point(p) => Some(p),
             _ => None,
         })
         .collect();
-    (curves, points)
+    cadrs_sketch::edit::copyable(s, &curves, &points)
 }
 
 /// Ctrl+C (or with `cut` Ctrl+X) while a sketch is edited, and the sketch menu's Copy and
 /// Cut (#804): the selected curves and points, with the constraints and dimensions among them
 /// ([`cadrs_sketch::edit::extract`]), go to the sketch clipboard for Ctrl+V. Cut then deletes
-/// them as Delete does, as one undo step. Texts and sketch patterns in the selection are left
-/// out; with no curve or point selected, nothing happens.
+/// those curves and points, as one undo step; selected dimensions and constraints go only
+/// with their geometry, and points that hold curves left behind stay. Texts and sketch
+/// patterns in the selection are left out; with no curve or point to copy, nothing happens.
 pub fn copy_selection(world: &mut World, cut: bool) {
     let Some(session) = world.get_resource::<SketchSession>() else {
         return;
@@ -122,23 +123,12 @@ pub fn copy_selection(world: &mut World, cut: bool) {
     let Some(sketch) = crate::sketch_tools::world_sketch(world) else {
         return;
     };
-    let selection = world
-        .resource::<crate::sketch_tools::SketchSelection>()
-        .0
-        .clone();
-    let (curves, points) = copyable_selection(sketch, &selection);
+    let selection = &world.resource::<crate::sketch_tools::SketchSelection>().0;
+    let (curves, points) = copyable_selection(sketch, selection);
     if curves.is_empty() && points.is_empty() {
         return;
     }
     let copy = cadrs_sketch::edit::extract(sketch, &curves, &points);
-    let delete = cut.then(|| {
-        let picked: Vec<_> = curves
-            .iter()
-            .map(|c| cadrs_sketch::SketchEntity::Curve(*c))
-            .chain(points.iter().map(|p| cadrs_sketch::SketchEntity::Point(*p)))
-            .collect();
-        crate::sketch_tools::selection_delete_op(sketch, &picked)
-    });
     let name = world
         .get_resource::<ActiveDocument>()
         .and_then(|d| Some(d.doc.element(element)?.feature(feature)?.name.clone()))
@@ -147,11 +137,7 @@ pub fn copy_selection(world: &mut World, cut: bool) {
     if let Some(mut tabs) = world.get_resource_mut::<crate::tab_clipboard::TabClipboard>() {
         tabs.local_copy = true;
     }
-    if let Some(op) = delete {
-        world
-            .resource_mut::<crate::sketch_tools::SketchSelection>()
-            .0
-            .clear();
+    if cut {
         let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
             return;
         };
@@ -159,12 +145,22 @@ pub fn copy_selection(world: &mut World, cut: bool) {
         if let Err(e) = doc.execute(&EditSketch {
             element,
             feature,
-            op,
+            op: SketchOp::Delete {
+                curves,
+                points,
+                dimensions: vec![],
+                constraints: vec![],
+            },
         }) {
             warn!("cannot cut the selection: {e}");
             return;
         }
+        // Already one step: this names it "Cut" in the undo history, not "Delete".
         doc.squash_since(mark, "Cut");
+        world
+            .resource_mut::<crate::sketch_tools::SketchSelection>()
+            .0
+            .clear();
     }
     let theme = world.resource::<Theme>().clone();
     let key = if cut {

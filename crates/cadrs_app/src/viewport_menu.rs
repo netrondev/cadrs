@@ -415,7 +415,7 @@ pub fn open_sketch_menu(world: &mut World, at: Vec2) {
         ))
         .separator()
         .item(MenuItem::new("sketch-menu-copy-selection", tr("common-copy")).disabled(nothing))
-        .item(MenuItem::new("sketch-menu-cut-selection", tr("sketch-menu-cut")).disabled(nothing))
+        .item(MenuItem::new("sketch-menu-cut-selection", tr("common-cut")).disabled(nothing))
         .item(MenuItem::new("sketch-menu-copy", tr("sketch-menu-copy")).planned())
         .separator()
         .item(MenuItem::new(

@@ -1625,35 +1625,54 @@ pub fn paste(dst: &mut Sketch, src: &Sketch, offset: Vec2) -> Vec<CurveId> {
     curves.values().copied().collect()
 }
 
-/// The part of `src` made of `curves` and `points`, as a sketch of its own, for the sketch
-/// clipboard (#804: Ctrl+C and Ctrl+X on a selection, pasted with [`paste`]). It keeps the
-/// curves with every point that defines them (a spline's through points too) and the points
-/// picked on their own, under the same ids, and the constraints and dimensions that refer to
-/// nothing else. Those that also refer to geometry left behind, to the origin or to a sketch
-/// axis are dropped, so the copy is free to be placed and constrained again; so are Use and
-/// Pierce links, text boxes' aspect ties and sketch patterns, which [`paste`] leaves behind
-/// too. Ids that aren't in `src` are ignored.
-pub fn extract(src: &Sketch, curves: &[CurveId], points: &[PointId]) -> Sketch {
-    let curves: HashSet<CurveId> = curves
+/// What of the picked `curves` and `points` can be copied out of `src` (#804; see
+/// [`extract`]), and so what Cut deletes: the curves that exist, but not a text's box (the text
+/// isn't copied, and would go with its box), and the points that hold no curve left behind (a
+/// box select picks the end of a line that leaves the box; copying the point would paste a
+/// stray point, and deleting it would delete the line).
+pub fn copyable(
+    src: &Sketch,
+    curves: &[CurveId],
+    points: &[PointId],
+) -> (Vec<CurveId>, Vec<PointId>) {
+    let curves: Vec<CurveId> = curves
         .iter()
         .copied()
         .filter(|c| src.curves.contains_key(*c))
+        .filter(|c| !src.texts.values().any(|t| t.lines.contains(c)))
         .collect();
-    let points: HashSet<PointId> = points
+    let points = points
         .iter()
         .copied()
         .filter(|p| src.points.contains_key(*p))
+        .filter(|p| src.curves_at(*p).all(|c| curves.contains(&c)))
+        .collect();
+    (curves, points)
+}
+
+/// The part of `src` made of `curves` and `points` (those [`copyable`] keeps), as a sketch of
+/// its own, for the sketch clipboard (#804: Ctrl+C and Ctrl+X on a selection, pasted with
+/// [`paste`]). It keeps the curves with every point that defines them (a spline's through
+/// points too) and the points picked on their own, under the same ids, and the constraints and
+/// dimensions that refer to nothing else. Those that also refer to geometry left behind, to the
+/// origin or to a sketch axis are dropped, so the copy is free to be placed and constrained
+/// again (an Equal to a curve left behind too, for now). So are what [`paste`] leaves behind:
+/// Use and Pierce links, text boxes' aspect ties and sketch patterns; and a polygon's side
+/// count, which only the Polygon tool's own construction keeps.
+pub fn extract(src: &Sketch, curves: &[CurveId], points: &[PointId]) -> Sketch {
+    let (curves, points) = copyable(src, curves, points);
+    let curves: HashSet<CurveId> = curves.into_iter().collect();
+    let points: HashSet<PointId> = points
+        .into_iter()
         .chain(curves.iter().flat_map(|c| src.curve_points(*c)))
         .collect();
-    let pt = |p: PointId| points.contains(&p).then_some(p);
-    let cv = |c: CurveId| curves.contains(&c).then_some(c);
     // Only the copied geometry: the origin and the axes are outside it.
     let pref = |p: PointRef| match p {
-        PointRef::Point(k) => pt(k).map(PointRef::Point),
+        PointRef::Point(k) => points.contains(&k).then_some(p),
         PointRef::Origin => None,
     };
     let cref = |c: CurveRef| match c {
-        CurveRef::Curve(k) => cv(k).map(CurveRef::Curve),
+        CurveRef::Curve(k) => curves.contains(&k).then_some(c),
         CurveRef::XAxis | CurveRef::YAxis => None,
     };
     let mut out = src.clone();
@@ -1670,38 +1689,23 @@ pub fn extract(src: &Sketch, curves: &[CurveId], points: &[PointId]) -> Sketch {
                 | ConstraintOf::PatternedRadius(..)
         ) && c.map(pref, cref).is_some()
     });
-    out.dimensions
-        .retain(|_, d| !grounded(&d.kind) && d.kind.map_ids(pt, cv).is_some());
+    out.dimensions.retain(|_, d| {
+        !matches!(d.kind, DimensionKind::Sides { .. }) && d.kind.map_refs(pref, cref).is_some()
+    });
     let (constraints, dimensions) = (&out.constraints, &out.dimensions);
     out.quiet
         .constraints
         .retain(|k| constraints.contains_key(*k));
     out.quiet.points.retain(|k| points.contains(k));
     out.expressions.retain(|(k, _)| dimensions.contains_key(*k));
-    out.carriers.retain(|k, _| curves.contains(&k));
-    out.references.curves.retain(|k| curves.contains(k));
-    out.references.points.retain(|k| points.contains(k));
+    // The copy is free geometry: nothing of it is used from outside the sketch.
+    out.carriers.clear();
+    out.references = Default::default();
     out.texts.clear();
     out.patterns.clear();
     out.imprint.clear();
     out.broken.clear();
     out
-}
-
-/// True if a dimension measures from the origin or a sketch axis (which [`extract`] leaves
-/// behind).
-fn grounded(kind: &DimensionKind) -> bool {
-    let axis = |c: CurveRef| !matches!(c, CurveRef::Curve(_));
-    match *kind {
-        DimensionKind::OriginAligned { .. } => true,
-        DimensionKind::PointLine { p, line } | DimensionKind::Diametral { p, line } => {
-            p == PointRef::Origin || axis(line)
-        }
-        DimensionKind::PointCircle { p, .. } => p == PointRef::Origin,
-        DimensionKind::Angle { a, b, .. } => axis(a) || axis(b),
-        DimensionKind::LineCircle { line, .. } => axis(line),
-        _ => false,
-    }
 }
 
 #[cfg(test)]
@@ -1849,11 +1853,22 @@ mod paste_tests {
     }
 
     /// #804: a spline comes with its through points, and a point picked on its own with
-    /// nothing else; a constraint on a curve left behind doesn't come along.
+    /// nothing else. What ties the copy to the rest stays behind: a box select's end of a line
+    /// that leaves the box (deleting it would delete the line), a text's box, an Equal to a
+    /// circle left behind and a point held on the X axis.
     #[test]
-    fn extract_takes_defining_points_and_lone_points() {
+    fn extract_takes_defining_points_and_leaves_ties_behind() {
         let v = Vec2::new;
         let mut s = Sketch::new();
+        crate::SketchOp::AddText {
+            origin: v(0.0, -30.0),
+            dir: v(1.0, 0.0),
+            height: 10.0,
+            style: crate::text::TextStyle::new("A"),
+        }
+        .apply(&mut s)
+        .unwrap();
+        let text_box = s.texts.values().next().unwrap().lines;
         let spline = s
             .add_spline(
                 &[v(0.0, 0.0), v(5.0, 3.0), v(10.0, 0.0)],
@@ -1864,28 +1879,69 @@ mod paste_tests {
             )
             .unwrap();
         let lone = s.add_point(v(20.0, 20.0));
-        let other = s.add_point(v(30.0, 20.0));
+        let end = s.add_point(v(30.0, 20.0));
+        let other = s.add_point(v(50.0, 20.0));
         let line = s.curves.insert(Curve {
-            kind: CurveKind::Line { a: lone, b: other },
+            kind: CurveKind::Line { a: end, b: other },
             construction: false,
         });
         s.constraints
             .insert(ConstraintOf::Horizontal(crate::Orient::Line(
                 CurveRef::Curve(line),
             )));
-        let copy = extract(&s, &[spline], &[lone]);
-        assert_eq!(copy.curves.len(), 1);
+        let circle = |s: &mut Sketch, x: f64| {
+            let center = s.add_point(v(x, 0.0));
+            s.curves.insert(Curve {
+                kind: CurveKind::Circle {
+                    center,
+                    radius: 2.0,
+                },
+                construction: false,
+            })
+        };
+        let (kept, left) = (circle(&mut s, 40.0), circle(&mut s, 60.0));
+        let kept_center = s.curve_points(kept)[0];
+        s.constraints.insert(ConstraintOf::Equal(
+            CurveRef::Curve(kept),
+            CurveRef::Curve(left),
+        ));
+        s.constraints.insert(ConstraintOf::PointOnCurve(
+            PointRef::Point(kept_center),
+            CurveRef::XAxis,
+        ));
+
+        let picked_curves = [spline, kept, text_box[0]];
+        let (curves, points) = copyable(&s, &picked_curves, &[lone, end]);
+        assert_eq!(curves, vec![spline, kept], "not the text's box");
+        assert_eq!(points, vec![lone], "not the line's end");
+        let copy = extract(&s, &picked_curves, &[lone, end]);
+        assert_eq!(copy.curves.len(), 2);
         assert_eq!(
             copy.points.len(),
-            4,
-            "the spline's three points and the lone one"
+            5,
+            "the spline's three points, the circle's centre and the lone point"
         );
-        assert!(copy.points.contains_key(lone));
-        assert!(copy.constraints.is_empty());
+        assert!(copy.points.contains_key(lone) && !copy.points.contains_key(end));
+        assert!(copy.constraints.is_empty(), "{:?}", copy.constraints);
+        assert!(copy.texts.is_empty());
+
+        // Cut deletes what was copied: the line keeps its end.
+        let mut cut = s.clone();
+        SketchOp::Delete {
+            curves,
+            points,
+            dimensions: vec![],
+            constraints: vec![],
+        }
+        .apply(&mut cut)
+        .unwrap();
+        assert!(cut.curves.contains_key(line) && cut.points.contains_key(end));
+        assert_eq!(cut.texts.len(), 1);
+
         let mut dst = Sketch::new();
         paste(&mut dst, &copy, Vec2::ZERO);
-        assert_eq!(dst.curves.len(), 1);
-        assert_eq!(dst.points.len(), 4);
+        assert_eq!(dst.curves.len(), 2);
+        assert_eq!(dst.points.len(), 5);
         assert!(dst.point_at(v(5.0, 3.0), 1e-9).is_some());
     }
 }

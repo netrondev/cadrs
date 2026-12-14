@@ -3008,6 +3008,7 @@ fn sketch_edit_keys(
     let typing = focus.get().is_some_and(|e| q_fields.contains(e));
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     let Some(s) = session.as_deref() else {
         keys_in.clear();
         return;
@@ -3043,8 +3044,9 @@ fn sketch_edit_keys(
                     }
                 }
                 // Ctrl+C and Ctrl+X put the selected curves and points on the sketch
-                // clipboard (#804); Ctrl+X deletes them too.
-                KeyCode::KeyC | KeyCode::KeyX if !shift && !k.repeat => {
+                // clipboard (#804); Ctrl+X deletes them too. Not with Shift or Alt, as the
+                // Part Studio's Ctrl+C.
+                KeyCode::KeyC | KeyCode::KeyX if !shift && !alt && !k.repeat => {
                     let cut = k.shortcut_code() == KeyCode::KeyX;
                     commands.queue(move |world: &mut World| {
                         crate::feature_menu::copy_selection(world, cut)
@@ -3056,10 +3058,43 @@ fn sketch_edit_keys(
         }
         match k.shortcut_code() {
             KeyCode::Delete | KeyCode::Backspace if !selection.0.is_empty() => {
-                let op = sketch.map(|sk| selection_delete_op(sk, &selection.0));
+                let mut curves = Vec::new();
+                let mut points = Vec::new();
+                let mut dimensions = Vec::new();
+                let mut constraints = Vec::new();
+                let mut patterns = Vec::new();
+                for e in &selection.0 {
+                    match *e {
+                        SketchEntity::Pattern(p) => patterns.push(p),
+                        SketchEntity::Curve(c) => curves.push(c),
+                        SketchEntity::Point(p) => points.push(p),
+                        SketchEntity::Dimension(d) => dimensions.push(d),
+                        SketchEntity::Constraint(c) => constraints.push(c),
+                        // A text goes with its box (S16).
+                        SketchEntity::Text(t) => {
+                            if let Some(tx) = sketch.and_then(|s| s.texts.get(t)) {
+                                curves.push(tx.lines[0]);
+                            }
+                        }
+                        // The origin, part vertices and the axes cannot be deleted.
+                        SketchEntity::Origin
+                        | SketchEntity::Link(_)
+                        | SketchEntity::XAxis
+                        | SketchEntity::YAxis => {}
+                    }
+                }
+                // A point selected together with its curve goes with the curve; on its own,
+                // deleting a point deletes the curves it holds together.
+                if let Some(sk) = sketch {
+                    points.retain(|p| !sk.curves_at(*p).any(|c| curves.contains(&c)));
+                }
                 selection.0.clear();
-                if let Some(op) = op {
-                    execute(&mut commands, target, op);
+                if let Some(sk) = sketch {
+                    execute(
+                        &mut commands,
+                        target,
+                        delete_op(sk, curves, points, dimensions, constraints, &patterns),
+                    );
                 }
             }
             KeyCode::KeyQ if !shift => commands.queue(toggle_construction),
@@ -3083,40 +3118,6 @@ fn sketch_edit_keys(
             _ => {}
         }
     }
-}
-
-/// The edit Delete (and Ctrl+X, #804) makes of the selected entities `selection`, one undo
-/// step (see [`delete_op`]).
-pub fn selection_delete_op(s: &Sketch, selection: &[SketchEntity]) -> SketchOp {
-    let mut curves = Vec::new();
-    let mut points = Vec::new();
-    let mut dimensions = Vec::new();
-    let mut constraints = Vec::new();
-    let mut patterns = Vec::new();
-    for e in selection {
-        match *e {
-            SketchEntity::Pattern(p) => patterns.push(p),
-            SketchEntity::Curve(c) => curves.push(c),
-            SketchEntity::Point(p) => points.push(p),
-            SketchEntity::Dimension(d) => dimensions.push(d),
-            SketchEntity::Constraint(c) => constraints.push(c),
-            // A text goes with its box (S16).
-            SketchEntity::Text(t) => {
-                if let Some(tx) = s.texts.get(t) {
-                    curves.push(tx.lines[0]);
-                }
-            }
-            // The origin, part vertices and the axes cannot be deleted.
-            SketchEntity::Origin
-            | SketchEntity::Link(_)
-            | SketchEntity::XAxis
-            | SketchEntity::YAxis => {}
-        }
-    }
-    // A point selected together with its curve goes with the curve; on its own, deleting a
-    // point deletes the curves it holds together.
-    points.retain(|p| !s.curves_at(*p).any(|c| curves.contains(&c)));
-    delete_op(s, curves, points, dimensions, constraints, &patterns)
 }
 
 /// The edit Delete makes of what is selected, one undo step: the curves, points, dimensions

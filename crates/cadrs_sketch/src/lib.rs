@@ -951,20 +951,43 @@ impl DimensionKind {
         pt: impl Fn(PointId) -> Option<PointId>,
         cv: impl Fn(CurveId) -> Option<CurveId>,
     ) -> Option<Self> {
+        self.map_refs(
+            |p| match p {
+                PointRef::Point(k) => pt(k).map(PointRef::Point),
+                PointRef::Origin => Some(PointRef::Origin),
+            },
+            |c| match c {
+                CurveRef::Curve(k) => cv(k).map(CurveRef::Curve),
+                other => Some(other),
+            },
+        )
+    }
+
+    /// The dimension with everything it measures passed through `pref` and `cref` (`None` if
+    /// one isn't mapped): its points and the origin (which [`DimensionKind::OriginAligned`]
+    /// measures from) through `pref`, its curves and the sketch axes through `cref`. A point
+    /// or curve must map to a point or curve.
+    pub fn map_refs(
+        self,
+        pref: impl Fn(PointRef) -> Option<PointRef>,
+        cref: impl Fn(CurveRef) -> Option<CurveRef>,
+    ) -> Option<Self> {
         use DimensionKind as K;
-        let pref = |p: PointRef| match p {
-            PointRef::Point(k) => pt(k).map(PointRef::Point),
-            PointRef::Origin => Some(PointRef::Origin),
+        let pt = |p: PointId| match pref(PointRef::Point(p)) {
+            Some(PointRef::Point(q)) => Some(q),
+            _ => None,
         };
-        let cref = |c: CurveRef| match c {
-            CurveRef::Curve(k) => cv(k).map(CurveRef::Curve),
-            other => Some(other),
+        let cv = |c: CurveId| match cref(CurveRef::Curve(c)) {
+            Some(CurveRef::Curve(k)) => Some(k),
+            _ => None,
         };
         match self {
             K::Horizontal { a, b } => pt(a).zip(pt(b)).map(|(a, b)| K::Horizontal { a, b }),
             K::Vertical { a, b } => pt(a).zip(pt(b)).map(|(a, b)| K::Vertical { a, b }),
             K::Aligned { a, b } => pt(a).zip(pt(b)).map(|(a, b)| K::Aligned { a, b }),
-            K::OriginAligned { p } => pt(p).map(|p| K::OriginAligned { p }),
+            K::OriginAligned { p } => pref(PointRef::Origin)
+                .and(pt(p))
+                .map(|p| K::OriginAligned { p }),
             K::Diameter { curve } => cv(curve).map(|curve| K::Diameter { curve }),
             K::Radius { curve } => cv(curve).map(|curve| K::Radius { curve }),
             K::PointLine { p, line } => pref(p)

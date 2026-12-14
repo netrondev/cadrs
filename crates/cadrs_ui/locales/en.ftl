@@ -18,6 +18,8 @@ common-rename = Rename
 common-rename-ellipsis = Rename…
 common-edit-ellipsis = Edit…
 common-copy = Copy
+# Copies the selection to the clipboard, then deletes it (Ctrl+X).
+common-cut = Cut
 common-paste = Paste
 common-undo = Undo
 common-redo = Redo
@@ -2242,8 +2244,6 @@ view-ctx-hide-all-planes = Hide all planes
 # The sketch's context menu while it is edited; { $name } is the sketch's name.
 sketch-menu-confirm-named = Confirm { $name }
 sketch-menu-copy = Copy sketch
-# Copies the curves and points selected in the sketch, then deletes them (Ctrl+X).
-sketch-menu-cut = Cut
 sketch-menu-show-all = Show all
 sketch-menu-select-other = Select other…
 sketch-menu-normal-to-plane = View normal to sketch plane
