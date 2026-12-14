@@ -45,6 +45,10 @@ arrangement, on this computer.
 With Preferences › Interface › **Toolbar style** › **Hide buttons**, the toolbar's buttons and
 the tabs over them are hidden, for more room for the document, and the pop-up has the tools.
 
+With **Toolbar style** › **All buttons in rows**, the toolbar has no tabs: every tool of the
+studio shows at once, as icons in rows (two unless **Toolbar rows** says otherwise), as the
+toolbar was before it had tabs.
+
 ## Comments
 
 Comments opens the Comments panel beside the feature list, where the people working on a
