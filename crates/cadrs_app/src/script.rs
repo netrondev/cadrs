@@ -369,8 +369,9 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         return Ok((e.unsatisfied.len() + e.lost.len()) as f64);
     }
     // `part-colours`: how many colours the shown parts are drawn in, their faces' base
-    // colours counted once each; `colour-parts-differently`: 1 while the parts shown are
-    // coloured apart, else 0 (issue #788).
+    // colours counted once each (the parts of the list: a big assembly's groups are not
+    // counted); `colour-parts-differently`: 1 while the parts shown are coloured apart, else 0
+    // (issue #788).
     if what == "colour-parts-differently" {
         return Ok(world.resource::<crate::parts::PartCache>().distinct as u8 as f64);
     }

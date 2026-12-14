@@ -874,6 +874,10 @@ fn next_uid() -> u64 {
 enum Look {
     Seed(u32),
     Own(u64),
+    /// Colour parts differently's colour `n` ([`PartCache::distinct_number`], less
+    /// [`cadrs_core::appearance::DISTINCT_COUNT`]'s cycles) of a part with no look of its
+    /// own: a seed's placements share a mesh for each colour.
+    Distinct(u32),
 }
 
 /// A seed, its look, and the pose its mesh is moved by (0: none; a group's part, moved into
@@ -1440,7 +1444,12 @@ impl PartBatches {
             }
             let ptr = Arc::as_ptr(seed) as usize;
             let plain = cache.plain_look(part) && (no_ghosts || !ghosts.faded(part.id));
-            let (key, bases) = if plain {
+            let (key, bases) = if plain && cache.distinct {
+                // (Its colours are made once, with the mesh: not for each of the placements.)
+                let n = cache.distinct_number(part.id).unwrap_or(0) as u32;
+                let look = Look::Distinct(n % cadrs_core::appearance::DISTINCT_COUNT);
+                ((ptr, look, 0), None)
+            } else if plain {
                 ((ptr, Look::Seed(part.palette), 0), None)
             } else {
                 let bases = crate::parts::ghosted_bases(cache, input.over, ghosts, part);
@@ -1544,15 +1553,14 @@ impl PartBatches {
     /// part.
     fn rebuild_groups(&mut self, cache: &PartCache, old: &mut HashMap<MeshKey, BatchMesh>) {
         self.apart_seen = (cache.apart_version, cache.group_apart.clone());
-        // Colour parts differently (issue #788): each of a group's parts in its own colour
-        // ([`PartCache::distinct_number`]: the groups' parts come first), the same at every
-        // placement of the group (a placement has one mesh for each of the group's parts).
-        let mut distinct_n = 0;
         for (gi, g) in cache.groups.iter().enumerate() {
             let mut meshes = Vec::with_capacity(g.parts.len());
-            for part in g.parts.iter() {
-                let n = distinct_n;
-                distinct_n += 1;
+            // Colour parts differently (issue #788): each of a group's parts in its own colour,
+            // the same at every placement of the group (a placement has one mesh for each of
+            // the group's parts), and the same as a placement drawn on its own gives it.
+            let first = cache.distinct_group_start(gi);
+            for (j, part) in g.parts.iter().enumerate() {
+                let n = first + j;
                 let props = g.props.iter().find(|p| p.part == part.id);
                 let Some((seed, offset)) = part.solid.placement() else {
                     meshes.push(u32::MAX);
@@ -2704,6 +2712,87 @@ mod tests {
         cache.parts = parts.into();
         cache.props.set(props);
         cache
+    }
+
+    /// Issue #788: coloured apart, a big assembly's placements of one part are still batched,
+    /// one mesh for each colour (no more than the colours there are), and each placement is in
+    /// the mesh of its own colour; turned off, back to their one look.
+    #[test]
+    fn coloured_apart_the_placements_share_a_mesh_for_each_colour() {
+        use crate::parts::{PartGhosts, PartOverride};
+        use cadrs_core::appearance::{DISTINCT_COUNT, distinct};
+        let n = BATCH_FROM + 400;
+        let mut cache = bench_cache(n);
+        let (over, ghosts) = (PartOverride::default(), PartGhosts::default());
+        let none: HashSet<PartId> = HashSet::new();
+        let nothing = SelectedParts {
+            all: false,
+            parts: HashSet::new(),
+        };
+        let mut b = PartBatches::default();
+        let sync = |b: &mut PartBatches, cache: &PartCache| {
+            b.sync(BatchInput {
+                cache,
+                over: &over,
+                ghosts: &ghosts,
+                excluded: &[],
+                allowed: true,
+                apart: &none,
+                selected: &nothing,
+                hovered: &none,
+                pointed: &none,
+                shaded: true,
+                marks: 1,
+            });
+        };
+        sync(&mut b, &cache);
+        let seeds = |b: &PartBatches| {
+            b.meshes
+                .iter()
+                .map(|m| Arc::as_ptr(&m.seed) as usize)
+                .collect::<HashSet<_>>()
+        };
+        let plain = b.mesh_count();
+        assert!(
+            plain > 0 && b.held() == n,
+            "{plain} meshes, {} held",
+            b.held()
+        );
+
+        cache.set_distinct(true);
+        sync(&mut b, &cache);
+        assert_eq!(b.held(), n, "still all batched");
+        let colours: Vec<[f32; 3]> = (0..DISTINCT_COUNT)
+            .map(|k| FaceBase::of(distinct(k)).rgb)
+            .collect();
+        assert!(b.mesh_count() <= seeds(&b).len() * DISTINCT_COUNT as usize);
+        // (A placement with settings of its own has a look of its own, in its colour too.)
+        assert!(
+            b.meshes
+                .iter()
+                .any(|m| matches!(m.key.1, Look::Distinct(_)))
+        );
+        for m in &b.meshes {
+            if let Look::Distinct(k) = m.key.1 {
+                assert!(m.bases.iter().all(|f| f.rgb == colours[k as usize]));
+            }
+            assert!(colours.contains(&m.bases[0].rgb), "{:?}", m.key.1);
+        }
+        // Each placement is drawn from the mesh of its colour.
+        for (i, part) in cache.parts.iter().enumerate() {
+            let at = b.chunk_of[i];
+            let mesh = &b.meshes[b.chunks[at as usize].mesh as usize];
+            assert_eq!(mesh.bases.first(), cache.bases(part).first(), "part {i}");
+        }
+
+        cache.set_distinct(false);
+        sync(&mut b, &cache);
+        assert_eq!(b.mesh_count(), plain);
+        assert!(
+            !b.meshes
+                .iter()
+                .any(|m| matches!(m.key.1, Look::Distinct(_)))
+        );
     }
 
     /// Through `sync`, on the benchmark's assembly: each placement says who outlines its

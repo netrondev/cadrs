@@ -306,11 +306,15 @@ pub(crate) fn ghosted_bases(
 ) -> Vec<FaceBase> {
     // P3I.2 judge: the edited feature's preview reads as one model (a Sheet metal model's
     // several parts, as Onshape's one translucent sheet): all in its first part's colour.
-    let mut bases = match cache
-        .parts
-        .iter()
-        .find(|p| over.previews(p) && p.feature == part.feature)
-    {
+    // (No feature edited, no preview: the parts aren't looked through, as a big assembly's
+    // batches ask this of each of their parts.)
+    let first = over.editing.and_then(|_| {
+        cache
+            .parts
+            .iter()
+            .find(|p| over.previews(p) && p.feature == part.feature)
+    });
+    let mut bases = match first {
         Some(first) if over.previews(part) && first.id != part.id => {
             let b = cache.bases(first).first().copied();
             match b {
@@ -1317,14 +1321,12 @@ impl PartCache {
     }
 
     /// True if the part is coloured as its seed is and by nothing of its own: no settings,
-    /// no tint, not see-through, no appearance being tried, not coloured apart
-    /// ([`Self::distinct`]). The parts of one seed that are have one look ([`Self::bases`] the
-    /// same for each, but for their palette colour). (Coloured apart, a seed's placements
-    /// still share a mesh for each colour they take: there are
-    /// [`cadrs_core::appearance::DISTINCT_COUNT`] at most.)
+    /// no tint, not see-through, no appearance being tried. The parts of one seed that are
+    /// have one look ([`Self::bases`] the same for each, but for their palette colour, or
+    /// while Colour parts differently is on, [`Self::distinct`], their colour of
+    /// [`cadrs_core::appearance::distinct`]'s).
     pub(crate) fn plain_look(&self, part: &Part) -> bool {
-        !self.distinct
-            && part.source.is_none()
+        part.source.is_none()
             && part.derived.is_none()
             && (self.tints.is_empty() || !self.tints.contains_key(&part.id))
             && (self.transparent.is_empty() || !self.transparent.contains(&part.id))
@@ -1851,7 +1853,6 @@ impl PartCache {
     /// keeps its group part's colour, and as those come after the others in the list, they
     /// don't renumber them. Adding or deleting a part does renumber the parts after it.
     pub fn distinct_number(&self, id: PartId) -> Option<usize> {
-        let mut first = 0;
         for (gi, g) in self.groups.iter().enumerate() {
             let n = g.parts.len() as u32;
             // (A placement's parts are its top instance's view parts `first + j + 1`.)
@@ -1863,11 +1864,18 @@ impl PartCache {
                     .then(|| (k - p.first) as usize)
             });
             if let Some(j) = j {
-                return Some(first + j);
+                return Some(self.distinct_group_start(gi) + j);
             }
-            first += n as usize;
         }
-        self.place_of(id).map(|at| first + at)
+        let loose = self.distinct_group_start(self.groups.len());
+        self.place_of(id).map(|at| loose + at)
+    }
+
+    /// The number ([`Self::distinct_number`]) of group `gi`'s first part, its others following
+    /// on: the parts of the groups before it come first (all the groups' parts for `gi` past
+    /// the last group: where the loose parts start).
+    pub fn distinct_group_start(&self, gi: usize) -> usize {
+        self.groups.iter().take(gi).map(|g| g.parts.len()).sum()
     }
 
     /// The colour of the `n`-th part ([`Self::distinct_number`]) while Colour parts
@@ -1982,7 +1990,8 @@ impl PartCache {
     }
 
     /// Every face's base colour (PS9). The Add preview's body takes the colour of the part it
-    /// joins (else the next palette colour), as the part it becomes. A tinted part (P3B.9)
+    /// joins (else the next palette colour), as the part it becomes (coloured apart, the
+    /// joined part's colour of its own). A tinted part (P3B.9)
     /// keeps its tint; otherwise, while Colour parts differently is on, every face takes the
     /// part's colour of its own ([`Self::distinct_base`]), whatever the face, feature or part
     /// appearances say, the Edit appearance dialog's live colour too (it shows once the toggle
@@ -1993,11 +2002,17 @@ impl PartCache {
                 .contacts
                 .get(&part.feature)
                 .and_then(|c| c.touches.iter().find_map(|id| self.part(*id)));
-            let a = match joined {
-                Some(p) => cadrs_core::appearance::part_appearance(p, &self.props_now()),
-                None => cadrs_core::appearance::palette(self.parts.len() as u32),
+            use cadrs_core::appearance::part_appearance as appearance_of;
+            let base = match joined {
+                // (Coloured apart, in the joined part's colour.)
+                Some(p) if self.distinct => match self.distinct_number(p.id) {
+                    Some(n) => self.distinct_base(n, p, self.props_for(p)),
+                    None => FaceBase::of(appearance_of(p, &self.props_now())),
+                },
+                Some(p) => FaceBase::of(appearance_of(p, &self.props_now())),
+                None => FaceBase::of(cadrs_core::appearance::palette(self.parts.len() as u32)),
             };
-            return vec![FaceBase::of(a); part.solid.names().faces.len()];
+            return vec![base; part.solid.names().faces.len()];
         }
         if let Some(t) = self.tints.get(&part.id) {
             let alpha = if self.transparent.contains(&part.id) {
@@ -3212,7 +3227,8 @@ const SELECTED_BASE: [f32; 3] = [241.0, 180.0, 70.0];
 const SELECTED_DEEP: [f32; 3] = [226.0, 112.0, 16.0];
 
 /// True if a colour is close to the selection's amber: a yellow-to-orange hue with some colour
-/// in it.
+/// in it. (Colour parts differently's colours keep clear of these hues:
+/// [`cadrs_core::appearance::DISTINCT_SKIPPED_HUES`] is this range and a margin.)
 pub fn warm(base: FaceBase) -> bool {
     let [r, g, b] = base.rgb.map(|v| v / 255.0);
     let max = r.max(g).max(b);
@@ -8351,7 +8367,6 @@ mod tests {
         cache.set_distinct(true);
         assert!(cache.generation > generation, "the meshes are made again");
         for (i, (part, bases)) in parts.iter().zip(looks(&cache)).enumerate() {
-            assert!(!cache.plain_look(part));
             assert_eq!(bases.len(), part.solid.names().faces.len());
             let alpha = if i == 2 { 128 } else { 255 };
             let want = FaceBase::of(distinct(i as u32).with_alpha(alpha));

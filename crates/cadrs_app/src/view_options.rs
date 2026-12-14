@@ -148,7 +148,7 @@ pub fn set_render_mode(world: &mut World, mode: RenderMode) {
 
 /// Colour parts differently (issue #788): the tabs whose parts are drawn each in a colour of its
 /// own. A view state, as the render mode: not saved in the document and not undone; forgotten
-/// when the document closes.
+/// when the document closes (a deleted tab's id stays till then, never shown again).
 #[derive(Resource, Debug, Default)]
 pub struct DistinctColours(pub std::collections::HashSet<ElementId>);
 
