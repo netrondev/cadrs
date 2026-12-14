@@ -1357,8 +1357,8 @@ fn draw_sketches(
             let reference = reference_points.contains(&id);
             // A selected curve's ends count as selected; outside geometry's points only when
             // selected themselves (as before #797).
-            let selected = if reference { selected_point } else { is_sel };
-            if !point_marker_shown(&settings, reference, hovered || selected || picked(e)) {
+            let shown_selected = if reference { selected_point } else { is_sel };
+            if !point_marker_shown(&settings, reference, hovered || shown_selected || picked(e)) {
                 continue;
             }
             let (color, r) = if hovered {
