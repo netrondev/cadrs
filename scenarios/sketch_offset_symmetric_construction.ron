@@ -3,8 +3,9 @@
 // 02 the Offset tool with S: the prompt says it offsets to both sides; the line picked, the
 //    preview shows both sides' copies at the cursor's distance and no side arrow.
 // 03 placed and 6 typed: a copy 6 above and 6 below the line, one Offset dimension driving both.
-// 04 Q as well (a fresh Offset use): the prompt says both sides as construction; the rectangle's
-//    chain picked by a drag, previewed inside and outside it.
+// 04 a fresh Offset use: the rectangle's chain picked by a drag, then Q as well: the prompt says
+//    both sides as construction, the picked rectangle itself stays regular geometry, and the
+//    preview is inside and outside it.
 // 05 placed and 4 typed: dashed (construction) rectangles 4 inside and 4 outside it, meeting at
 //    their corners, one dimension.
 Scenario(
@@ -30,7 +31,7 @@ Scenario(
         Screenshot("01-line-and-rectangle"),
         Key("O"),
         Key("S"),
-        ExpectText("offset-prompt", "Offset to both sides. S to offset to one side."),
+        ExpectText("offset-prompt", "Offset to both sides. S for one side."),
         Click(world(-35, 25)),
         MoveWorld(-30, 31),
         Wait(3),
@@ -43,11 +44,6 @@ Scenario(
         Screenshot("03-line-offset-6-both-sides"),
         Key("Escape"),
         Key("O"),
-        Key("Q"),
-        ExpectText(
-            "offset-prompt",
-            "Offset to both sides as construction geometry. S for one side, Q for regular geometry.",
-        ),
         Press(world(30, 5)),
         MoveWorld(30, 2),
         Wait(2),
@@ -55,6 +51,11 @@ Scenario(
         Wait(2),
         Release,
         Wait(2),
+        Key("Q"),
+        ExpectText(
+            "offset-prompt",
+            "Offset to both sides as construction geometry. S for one side, Q for regular geometry.",
+        ),
         MoveWorld(30, -2),
         Wait(3),
         Screenshot("04-symmetric-construction-preview"),

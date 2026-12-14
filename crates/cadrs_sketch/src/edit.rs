@@ -581,7 +581,8 @@ fn set_end(sh: &mut OffsetShape, _s: &Sketch, p: Vec2) {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OffsetOptions {
     /// Offsets the chain to both sides by the one distance. The side the offset is asked for
-    /// (`left`) holds the driving dimension; the other side's copies are tied to it with
+    /// (`left`, in the tool the side the pointer is on, where the dimension's label goes)
+    /// holds the driving dimension; the other side's copies are tied to it with
     /// [`ConstraintOf::EqualOffset`], so editing the dimension moves both sides.
     pub symmetric: bool,
     /// Makes the copies construction geometry whatever their sources are (off: each copy is
@@ -613,7 +614,9 @@ pub fn offset(
     for shapes in &sides {
         made.extend(add_offset_side(s, chain, shapes, options.construction));
     }
-    // Every piece but the first (both sides') keeps the first piece's distance.
+    // Every piece but the first (both sides') keeps the first piece's distance. (Each side
+    // has one copy per piece of the chain, in its order.)
+    debug_assert_eq!(made.len(), chain.len() * sides.len());
     let lead = (chain[0].0, made[0]);
     for (&(src, _), &id) in chain.iter().cycle().zip(&made).skip(1) {
         s.add_constraint(ConstraintOf::EqualOffset(
@@ -1550,8 +1553,9 @@ mod tests {
         }
     }
 
-    /// #802: an Offset edit recorded before Symmetric and Construction existed loads as a
-    /// one-sided offset that keeps its sources' flags, and a plain one saves without them.
+    /// #802: an Offset edit recorded before Symmetric and Construction existed (hard-coded in
+    /// the form it was saved in) loads as a one-sided offset that keeps its sources' flags; a
+    /// plain one is still saved without them, and options that are on round-trip.
     #[test]
     fn offset_options_default_off_in_saved_edits() {
         let plain = SketchOp::Offset {
@@ -1562,13 +1566,9 @@ mod tests {
             symmetric: false,
             construction: false,
         };
-        let text = ron::to_string(&plain).unwrap();
-        assert!(
-            !text.contains("symmetric") && !text.contains("construction"),
-            "{text}"
-        );
-        // Without the new fields, this is the text such an edit was saved as before them.
-        assert_eq!(ron::from_str::<SketchOp>(&text).unwrap(), plain);
+        let old = r#"(type: "offset", chain: [], distance: 1.0, left: true, label: (0.0, 0.0))"#;
+        assert_eq!(ron::from_str::<SketchOp>(old).unwrap(), plain);
+        assert_eq!(ron::to_string(&plain).unwrap(), old);
         let both = SketchOp::Offset {
             chain: vec![],
             distance: 1.0,
@@ -1579,6 +1579,51 @@ mod tests {
         };
         let text = ron::to_string(&both).unwrap();
         assert_eq!(ron::from_str::<SketchOp>(&text).unwrap(), both);
+    }
+
+    /// #802: a symmetric offset of an ellipse gives an offset curve on each side, and editing
+    /// the one dimension moves both (an offset ellipse is not a solver unknown: the other
+    /// side follows the dimension through its EqualOffset tie, [`solve::sync_offsets`]).
+    #[test]
+    fn symmetric_offset_of_an_ellipse_follows_the_dimension_on_both_sides() {
+        let mut s = Sketch::new();
+        SketchOp::AddEllipse {
+            center: v(0.0, 0.0),
+            major: v(3.0, 0.0),
+            minor: 2.0,
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let e = s.curves.keys().next().unwrap();
+        SketchOp::Offset {
+            chain: chain_of(&s, e).0,
+            distance: 0.125,
+            left: true,
+            label: (0.0, 0.0),
+            symmetric: true,
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let distances = |s: &Sketch| {
+            let mut d: Vec<f64> = s
+                .curves
+                .values()
+                .filter_map(|c| match c.kind {
+                    CurveKind::EllipseOffset { distance, .. } => Some(distance),
+                    _ => None,
+                })
+                .collect();
+            d.sort_by(f64::total_cmp);
+            d
+        };
+        assert_eq!(distances(&s), vec![-0.125, 0.125]);
+        let id = s.dimensions.keys().next().unwrap();
+        SketchOp::SetDimensionValue { id, value: 0.5 }
+            .apply(&mut s)
+            .unwrap();
+        assert_eq!(distances(&s), vec![-0.5, 0.5]);
     }
 
     #[test]
