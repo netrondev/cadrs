@@ -105,7 +105,6 @@ fn classify_on(
     points: &[[f64; 3]],
 ) -> Result<Vec<Classified>, String> {
     use nalgebra::Point3;
-    use std::collections::BTreeMap;
     let (body, names) = r.exact_solid(features, part)?;
     let k = r.kernel();
     let at: Vec<Point3<f64>> = points.iter().map(|p| Point3::from(*p)).collect();
@@ -114,7 +113,7 @@ fn classify_on(
         .classify_faces(body, &at, tol)
         .map_err(|e| e.to_string())?;
     // The normals face by face, all of a face's points in one query.
-    let mut on: BTreeMap<FaceId, Vec<usize>> = BTreeMap::new();
+    let mut on: HashMap<FaceId, Vec<usize>> = HashMap::new();
     for (i, (_, ids)) in classes.iter().enumerate() {
         for id in ids {
             on.entry(*id).or_default().push(i);
