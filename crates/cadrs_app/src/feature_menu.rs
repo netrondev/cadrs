@@ -3,7 +3,9 @@
 //!
 //! - **Copy sketch**: the sketch's geometry, constraints and dimensions go to the sketch
 //!   clipboard; **Ctrl+V** while editing a sketch pastes them (one undo step), centred on the
-//!   pointer when it is over the sketch plane.
+//!   pointer when it is over the sketch plane. **Ctrl+C** and **Ctrl+X** while editing a
+//!   sketch (or the sketch menu's Copy and Cut) put the selected curves and points there
+//!   instead ([`copy_selection`], #804).
 //! - **Show dimensions** / **Hide dimensions**: a sketch that isn't being edited shows its
 //!   dimensions in the view.
 //! - **Show** / **Hide** a sketch (a Plane or Form too), **Show all sketches** and **Hide all
@@ -49,7 +51,8 @@ impl Plugin for FeatureMenuPlugin {
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct ShownDimensions(pub HashSet<FeatureId>);
 
-/// What Copy sketch took: the sketch's geometry and its name.
+/// What Copy sketch took: the sketch's geometry and its name (or, after Ctrl+C on a selection,
+/// the selection's part of the sketch, under the sketch's name).
 #[derive(Resource, Debug, Default, Clone)]
 pub struct SketchClipboard(pub Option<(String, Sketch)>);
 
@@ -75,6 +78,105 @@ pub fn copy_sketch(world: &mut World, id: FeatureId) {
             &[("name", &name)],
         ))
         .name("sketch-copied-toast"),
+    );
+    world.flush();
+}
+
+/// The selected curves and points of the sketch being edited: what Ctrl+C and Ctrl+X take
+/// (#804).
+pub fn copyable_selection(
+    s: &Sketch,
+    selection: &[cadrs_sketch::SketchEntity],
+) -> (Vec<cadrs_sketch::CurveId>, Vec<cadrs_sketch::PointId>) {
+    use cadrs_sketch::SketchEntity as E;
+    let curves: Vec<_> = selection
+        .iter()
+        .filter_map(|e| match *e {
+            E::Curve(c) if s.curves.contains_key(c) => Some(c),
+            _ => None,
+        })
+        .collect();
+    let points = selection
+        .iter()
+        .filter_map(|e| match *e {
+            E::Point(p) if s.points.contains_key(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    (curves, points)
+}
+
+/// Ctrl+C (or with `cut` Ctrl+X) while a sketch is edited, and the sketch menu's Copy and
+/// Cut (#804): the selected curves and points, with the constraints and dimensions among them
+/// ([`cadrs_sketch::edit::extract`]), go to the sketch clipboard for Ctrl+V. Cut then deletes
+/// them as Delete does, as one undo step. Texts and sketch patterns in the selection are left
+/// out; with no curve or point selected, nothing happens.
+pub fn copy_selection(world: &mut World, cut: bool) {
+    let Some(session) = world.get_resource::<SketchSession>() else {
+        return;
+    };
+    if session.waiting_for_plane {
+        return;
+    }
+    let (element, feature) = (session.element, session.feature);
+    let Some(sketch) = crate::sketch_tools::world_sketch(world) else {
+        return;
+    };
+    let selection = world
+        .resource::<crate::sketch_tools::SketchSelection>()
+        .0
+        .clone();
+    let (curves, points) = copyable_selection(sketch, &selection);
+    if curves.is_empty() && points.is_empty() {
+        return;
+    }
+    let copy = cadrs_sketch::edit::extract(sketch, &curves, &points);
+    let delete = cut.then(|| {
+        let picked: Vec<_> = curves
+            .iter()
+            .map(|c| cadrs_sketch::SketchEntity::Curve(*c))
+            .chain(points.iter().map(|p| cadrs_sketch::SketchEntity::Point(*p)))
+            .collect();
+        crate::sketch_tools::selection_delete_op(sketch, &picked)
+    });
+    let name = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| Some(d.doc.element(element)?.feature(feature)?.name.clone()))
+        .unwrap_or_default();
+    world.resource_mut::<SketchClipboard>().0 = Some((name, copy));
+    if let Some(mut tabs) = world.get_resource_mut::<crate::tab_clipboard::TabClipboard>() {
+        tabs.local_copy = true;
+    }
+    if let Some(op) = delete {
+        world
+            .resource_mut::<crate::sketch_tools::SketchSelection>()
+            .0
+            .clear();
+        let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
+            return;
+        };
+        let mark = doc.history.undo_len();
+        if let Err(e) = doc.execute(&EditSketch {
+            element,
+            feature,
+            op,
+        }) {
+            warn!("cannot cut the selection: {e}");
+            return;
+        }
+        doc.squash_since(mark, "Cut");
+    }
+    let theme = world.resource::<Theme>().clone();
+    let key = if cut {
+        "model-sketch-selection-cut"
+    } else {
+        "model-sketch-selection-copied"
+    };
+    let mut commands = world.commands();
+    show_notification(
+        &mut commands,
+        &theme,
+        Notification::info(cadrs_ui::i18n::tr(key)).name("sketch-copied-toast"),
     );
     world.flush();
 }

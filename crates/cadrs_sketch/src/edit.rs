@@ -14,7 +14,7 @@
 //! - **Scale** ([`scale`]): the whole sketch about a point (the first dimension of a sketch
 //!   scales it, S13.3).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::constraint::{ConstraintOf, CurveRef, PointRef};
 use crate::geom::{ArcGeom, mirror_point};
@@ -1625,6 +1625,85 @@ pub fn paste(dst: &mut Sketch, src: &Sketch, offset: Vec2) -> Vec<CurveId> {
     curves.values().copied().collect()
 }
 
+/// The part of `src` made of `curves` and `points`, as a sketch of its own, for the sketch
+/// clipboard (#804: Ctrl+C and Ctrl+X on a selection, pasted with [`paste`]). It keeps the
+/// curves with every point that defines them (a spline's through points too) and the points
+/// picked on their own, under the same ids, and the constraints and dimensions that refer to
+/// nothing else. Those that also refer to geometry left behind, to the origin or to a sketch
+/// axis are dropped, so the copy is free to be placed and constrained again; so are Use and
+/// Pierce links, text boxes' aspect ties and sketch patterns, which [`paste`] leaves behind
+/// too. Ids that aren't in `src` are ignored.
+pub fn extract(src: &Sketch, curves: &[CurveId], points: &[PointId]) -> Sketch {
+    let curves: HashSet<CurveId> = curves
+        .iter()
+        .copied()
+        .filter(|c| src.curves.contains_key(*c))
+        .collect();
+    let points: HashSet<PointId> = points
+        .iter()
+        .copied()
+        .filter(|p| src.points.contains_key(*p))
+        .chain(curves.iter().flat_map(|c| src.curve_points(*c)))
+        .collect();
+    let pt = |p: PointId| points.contains(&p).then_some(p);
+    let cv = |c: CurveId| curves.contains(&c).then_some(c);
+    // Only the copied geometry: the origin and the axes are outside it.
+    let pref = |p: PointRef| match p {
+        PointRef::Point(k) => pt(k).map(PointRef::Point),
+        PointRef::Origin => None,
+    };
+    let cref = |c: CurveRef| match c {
+        CurveRef::Curve(k) => cv(k).map(CurveRef::Curve),
+        CurveRef::XAxis | CurveRef::YAxis => None,
+    };
+    let mut out = src.clone();
+    out.points.retain(|k, _| points.contains(&k));
+    out.curves.retain(|k, _| curves.contains(&k));
+    out.splines.retain(|k, _| curves.contains(&k));
+    out.constraints.retain(|_, c| {
+        !matches!(
+            c,
+            ConstraintOf::Use(..)
+                | ConstraintOf::Pierce(..)
+                | ConstraintOf::TextAspect(_)
+                | ConstraintOf::Patterned(..)
+                | ConstraintOf::PatternedRadius(..)
+        ) && c.map(pref, cref).is_some()
+    });
+    out.dimensions
+        .retain(|_, d| !grounded(&d.kind) && d.kind.map_ids(pt, cv).is_some());
+    let (constraints, dimensions) = (&out.constraints, &out.dimensions);
+    out.quiet
+        .constraints
+        .retain(|k| constraints.contains_key(*k));
+    out.quiet.points.retain(|k| points.contains(k));
+    out.expressions.retain(|(k, _)| dimensions.contains_key(*k));
+    out.carriers.retain(|k, _| curves.contains(&k));
+    out.references.curves.retain(|k| curves.contains(k));
+    out.references.points.retain(|k| points.contains(k));
+    out.texts.clear();
+    out.patterns.clear();
+    out.imprint.clear();
+    out.broken.clear();
+    out
+}
+
+/// True if a dimension measures from the origin or a sketch axis (which [`extract`] leaves
+/// behind).
+fn grounded(kind: &DimensionKind) -> bool {
+    let axis = |c: CurveRef| !matches!(c, CurveRef::Curve(_));
+    match *kind {
+        DimensionKind::OriginAligned { .. } => true,
+        DimensionKind::PointLine { p, line } | DimensionKind::Diametral { p, line } => {
+            p == PointRef::Origin || axis(line)
+        }
+        DimensionKind::PointCircle { p, .. } => p == PointRef::Origin,
+        DimensionKind::Angle { a, b, .. } => axis(a) || axis(b),
+        DimensionKind::LineCircle { line, .. } => axis(line),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod paste_tests {
     use super::*;
@@ -1667,5 +1746,146 @@ mod paste_tests {
         assert_eq!(dst.dimensions.len(), 1);
         assert!(dst.point_at(v(30.0, 5.0), 1e-9).is_some());
         assert!(crate::solve::conflicts(&dst).is_empty());
+    }
+
+    /// #804: a rectangle copied out of a sketch keeps its own constraints and dimensions, and
+    /// drops what ties it to the circle left behind and to the origin; pasted back into the
+    /// same sketch, its width dimension drives the copy and not the original.
+    #[test]
+    fn extracted_rectangle_survives_a_round_trip() {
+        let v = Vec2::new;
+        let mut s = Sketch::new();
+        SketchOp::AddPolyline {
+            points: vec![v(0.0, 0.0), v(10.0, 0.0), v(10.0, 5.0), v(0.0, 5.0)],
+            closed: true,
+            construction: false,
+            label: "r",
+        }
+        .apply(&mut s)
+        .unwrap();
+        let rect: Vec<CurveId> = s.curves.keys().collect();
+        let bottom = rect[0];
+        let (a, b) = s.curve_ends(bottom).unwrap();
+        s.constraints
+            .insert(ConstraintOf::Horizontal(crate::Orient::Line(
+                CurveRef::Curve(bottom),
+            )));
+        s.constraints.insert(ConstraintOf::Coincident(
+            PointRef::Point(a),
+            PointRef::Origin,
+        ));
+        s.dimensions.insert(Dimension::new(
+            DimensionKind::Horizontal { a, b },
+            10.0,
+            -3.0,
+        ));
+        SketchOp::AddCircle {
+            center: v(30.0, 2.5),
+            radius: 2.0,
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let circle = s.curves.keys().find(|c| !rect.contains(c)).unwrap();
+        let center = s.curve_points(circle)[0];
+        s.dimensions.insert(Dimension::new(
+            DimensionKind::Horizontal { a: b, b: center },
+            20.0,
+            -3.0,
+        ));
+        s.dimensions.insert(Dimension::new(
+            DimensionKind::PointLine {
+                p: PointRef::Point(b),
+                line: CurveRef::YAxis,
+            },
+            10.0,
+            -6.0,
+        ));
+
+        let copy = extract(&s, &rect, &[]);
+        assert_eq!(copy.curves.len(), 4);
+        assert_eq!(copy.points.len(), 4, "the corners, shared by the lines");
+        assert_eq!(
+            copy.constraints.len(),
+            1,
+            "Horizontal stays; Coincident to the origin goes"
+        );
+        assert_eq!(
+            copy.dimensions.len(),
+            1,
+            "the width stays; to the circle and to the axis go"
+        );
+        assert!(copy.curves.contains_key(bottom), "ids are kept");
+
+        let mut dst = s.clone();
+        SketchOp::Paste {
+            sketch: Box::new(copy),
+            offset: v(0.0, 20.0),
+        }
+        .apply(&mut dst)
+        .unwrap();
+        assert_eq!(dst.curves.len(), 9);
+        assert_eq!(dst.dimensions.len(), 4);
+        assert!(crate::solve::conflicts(&dst).is_empty());
+        let pasted = dst
+            .dimensions
+            .iter()
+            .find(|(k, _)| !s.dimensions.contains_key(*k))
+            .map(|(k, _)| k)
+            .unwrap();
+        SketchOp::SetDimensionValue {
+            id: pasted,
+            value: 16.0,
+        }
+        .apply(&mut dst)
+        .unwrap();
+        assert_eq!(dst.line_length(bottom), Some(10.0), "the original stays");
+        let copied_bottom = dst
+            .curves
+            .keys()
+            .filter(|c| !s.curves.contains_key(*c))
+            .find(|c| dst.line_length(*c).is_some_and(|l| (l - 16.0).abs() < 1e-6));
+        assert!(copied_bottom.is_some(), "the copy is 16 wide");
+    }
+
+    /// #804: a spline comes with its through points, and a point picked on its own with
+    /// nothing else; a constraint on a curve left behind doesn't come along.
+    #[test]
+    fn extract_takes_defining_points_and_lone_points() {
+        let v = Vec2::new;
+        let mut s = Sketch::new();
+        let spline = s
+            .add_spline(
+                &[v(0.0, 0.0), v(5.0, 3.0), v(10.0, 0.0)],
+                false,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+        let lone = s.add_point(v(20.0, 20.0));
+        let other = s.add_point(v(30.0, 20.0));
+        let line = s.curves.insert(Curve {
+            kind: CurveKind::Line { a: lone, b: other },
+            construction: false,
+        });
+        s.constraints
+            .insert(ConstraintOf::Horizontal(crate::Orient::Line(
+                CurveRef::Curve(line),
+            )));
+        let copy = extract(&s, &[spline], &[lone]);
+        assert_eq!(copy.curves.len(), 1);
+        assert_eq!(
+            copy.points.len(),
+            4,
+            "the spline's three points and the lone one"
+        );
+        assert!(copy.points.contains_key(lone));
+        assert!(copy.constraints.is_empty());
+        let mut dst = Sketch::new();
+        paste(&mut dst, &copy, Vec2::ZERO);
+        assert_eq!(dst.curves.len(), 1);
+        assert_eq!(dst.points.len(), 4);
+        assert!(dst.point_at(v(5.0, 3.0), 1e-9).is_some());
     }
 }

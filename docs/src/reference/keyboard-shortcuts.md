@@ -92,6 +92,8 @@ In cadrs, **Shift+/** (or the app menu's **Keyboard shortcuts**) opens this list
 | <kbd>D</kbd> | Dimension |
 | <kbd>Q</kbd> | Construction |
 | <kbd>Ctrl</kbd>+<kbd>A</kbd> | Select all |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy the selection |
+| <kbd>Ctrl</kbd>+<kbd>X</kbd> | Cut the selection |
 | <kbd>U</kbd> | Use |
 | <kbd>O</kbd> | Offset |
 | <kbd>M</kbd> | Trim |
