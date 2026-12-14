@@ -141,7 +141,8 @@ fn input_columns(input: &ConfigInput) -> (f32, f32) {
         .chain(match &input.kind {
             InputKind::Value { kind, allowed, .. } => allowed
                 .iter()
-                .map(|a| kind.show(*a).chars().count() + 3)
+                // (Its text in mm; a length in inches runs up to 4 characters longer.)
+                .map(|a| kind.show(*a).chars().count() + 3 + 4)
                 .collect(),
             _ => Vec::new(),
         })
@@ -429,7 +430,7 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                     ),
                 ] {
                     // (As wide as its text, a long allowed list included.)
-                    let w = field_w.max(value.chars().count() as f32 * 7.0 + 22.0);
+                    let w = field_w.max(value.chars().count() as f32 * 7.5 + 24.0);
                     b.spawn((Name::new(format!("{config}-{suffix}-row")), row()))
                         .with_children(|r| {
                             label(r, tr(key), name_w, t.muted_foreground);
@@ -958,10 +959,7 @@ pub(crate) fn edit_config(
 /// A Value input's value, limit or allowed value as its field shows it: a length or angle with
 /// its unit, a Number as it is (a count field would round 2.5 to 3).
 pub(crate) fn limit_text(units: &Units, kind: cfg::ValueKind, v: f64) -> String {
-    match kind {
-        cfg::ValueKind::Number => cfg::plain_number(v),
-        k => units.with_unit(v, k.quantity()),
-    }
+    kind.show_in(v, Some(units))
 }
 
 /// A Value input's dropdown of its allowed values (#850), the one `value` is picked; `None`
@@ -1612,7 +1610,11 @@ fn commit_text(world: &mut World, element: ElementId, role: ConfigRole, value: S
             let read = |t: &str| -> Result<f64, String> {
                 match stored.iter().find(|v| limit_text(&units, *kind, **v) == t) {
                     Some(v) => Ok(*v),
-                    None => units.eval(t, kind.quantity()).map_err(|e| e.to_string()),
+                    // (Typed as another limit is shown, it is that limit.)
+                    None => units
+                        .eval(t, kind.quantity())
+                        .map(|v| before.snap_to_limit(v, &units))
+                        .map_err(|e| e.to_string()),
                 }
             };
             // (Only the allowed values are a list.)

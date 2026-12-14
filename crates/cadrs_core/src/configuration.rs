@@ -222,6 +222,11 @@ impl Configuration {
     /// Why the configuration can't be used as it is (the first problem found): a bad or
     /// repeated name, a List without rows, a column whose values don't match its input's rows.
     pub fn problem(&self) -> Option<String> {
+        self.problem_in(None)
+    }
+
+    /// [`Configuration::problem`], a Value's limits named in `units` (else mm and degrees).
+    pub fn problem_in(&self, units: Option<&Units>) -> Option<String> {
         for (k, input) in self.inputs.iter().enumerate() {
             if input.name.is_empty() {
                 return Some("An input needs a name".into());
@@ -260,7 +265,7 @@ impl Configuration {
                     if !input.params.is_empty() {
                         return Some(format!("{}: a value has no table", input.name));
                     }
-                    if let Some(p) = input.limits_problem() {
+                    if let Some(p) = input.limits_problem(units) {
                         return Some(p);
                     }
                 }
@@ -649,7 +654,7 @@ impl ConfigInput {
     /// Its limits make sense (#850): finite, the minimum not above the maximum, the allowed
     /// values within them and each listed once, and the default one it may take (which
     /// [`EditConfiguration`] sees to when the limits change).
-    fn limits_problem(&self) -> Option<String> {
+    fn limits_problem(&self, units: Option<&Units>) -> Option<String> {
         let InputKind::Value {
             min,
             max,
@@ -669,14 +674,16 @@ impl ConfigInput {
             return Some(format!("{}: the minimum is above the maximum", self.name));
         }
         for (k, a) in allowed.iter().enumerate() {
-            if let Err(e) = self.check_range(*a, None) {
-                return Some(format!("an allowed value: {e}"));
+            if let Err(e) = self.check_range(*a, units) {
+                // ("len: 500 mm is above …" → "len: the allowed value 500 mm is above …")
+                let e = e.replacen(": ", ": the allowed value ", 1);
+                return Some(e);
             }
             if allowed[..k].iter().any(|b| same_limit_value(*a, *b)) {
                 return Some(format!("{}: an allowed value is listed twice", self.name));
             }
         }
-        self.check_number(*default)
+        self.check_number_in(*default, units)
             .err()
             .map(|e| format!("{e} (the default)"))
     }
@@ -825,13 +832,16 @@ impl ValueKind {
         self.show_in(v, None)
     }
 
-    /// [`ValueKind::show`] with lengths in `units` when given ("15.74803 in").
+    /// [`ValueKind::show`] in `units` when given: lengths and angles as their fields show them
+    /// ([`Units::with_unit`]: "15.74803 in", "33.33333 deg"), a Number as it is ("2.5", where a
+    /// count field would round). The one formatter of a Value's value, limits and messages, so
+    /// a value typed as shown compares equal to it ([`ConfigInput::snap_to_limit`]).
     pub fn show_in(self, v: f64, units: Option<&Units>) -> String {
         match (self, units) {
-            (ValueKind::Length, Some(u)) => u.with_unit(v, Quantity::Length),
-            (ValueKind::Length, None) => format!("{} mm", plain_number(v)),
-            (ValueKind::Angle, _) => format!("{} deg", plain_number(v)),
             (ValueKind::Number, _) => plain_number(v),
+            (k, Some(u)) => u.with_unit(v, k.quantity()),
+            (ValueKind::Length, None) => format!("{} mm", plain_number(v)),
+            (ValueKind::Angle, None) => format!("{} deg", plain_number(v)),
         }
     }
 
@@ -2711,7 +2721,7 @@ impl Command for EditConfiguration {
                 }
             }
         }
-        if let Some(p) = configuration.problem() {
+        if let Some(p) = configuration.problem_in(Some(&doc.units)) {
             return Err(CommandError::Invalid(p));
         }
         if let Some(n) = configuration.names().iter().find(|n| taken.contains(n)) {

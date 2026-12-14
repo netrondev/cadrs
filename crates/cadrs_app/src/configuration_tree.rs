@@ -226,9 +226,8 @@ fn input_row(
                     TreeCheck(element, input.id),
                 ));
             }
-            // (Committed by the configuration table's own handler: the block is a
-            // `ConfigElement`.)
-            // Allowed values (#850): a dropdown (picked through the table's own handler too).
+            // Allowed values (#850): a dropdown, picked through the configuration table's own
+            // handler (the block is a `ConfigElement`), as the typed value below is committed.
             (InputKind::Value { allowed, .. }, cfg::Resolved::Number(x)) if !allowed.is_empty() => {
                 if let Some(sel) = config_table::allowed_select(
                     format!("feature-config-{k}-value"),

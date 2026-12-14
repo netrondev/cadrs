@@ -839,6 +839,29 @@ fn limits_of_angles_numbers_and_negative_ranges() {
     );
     assert!(len.check_number_in(typed, Some(&inch5)).is_ok());
     assert_eq!(len.snap_to_limit(typed, &inch5), 150.0);
+    // An angle the same way: a third of 100 deg reads "33.33333 deg".
+    let mut third = ConfigInput::value("a", ValueKind::Angle, 50.0);
+    if let InputKind::Value { min, .. } = &mut third.kind {
+        *min = Some(100.0 / 3.0);
+    }
+    let shown = inch5.with_unit(100.0 / 3.0, Quantity::Angle);
+    let typed = inch5.eval(&shown, Quantity::Angle).unwrap();
+    assert!(third.check_number(typed).is_err(), "{shown} {typed}");
+    assert!(third.check_number_in(typed, Some(&inch5)).is_ok());
+    // Limit problems are named in the document's units too.
+    let mut bad = ConfigInput::value("len", ValueKind::Length, 100.0);
+    if let InputKind::Value { max, allowed, .. } = &mut bad.kind {
+        (*max, *allowed) = (Some(254.0), vec![100.0, 304.8]);
+    }
+    let c = Configuration {
+        inputs: vec![bad],
+        ..Default::default()
+    };
+    let p = c.problem_in(Some(&inch)).unwrap();
+    assert_eq!(
+        p,
+        "len: the allowed value 12 in is above its maximum, 10 in"
+    );
 }
 
 /// #850: old documents (no limits) load, and an input without limits saves none.

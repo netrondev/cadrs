@@ -52,6 +52,8 @@ Scenario(
         Key("Enter"),
         Wait(5),
         ExpectText("configuration-output-length-1", "100 mm"),
+        // (The feature list's block put back too.)
+        ExpectText("feature-config-1-value", "100 mm"),
         Screenshot("01-above-maximum-refused"),
         Click(ui("configuration-output-length-1")),
         Key("Ctrl+A"),

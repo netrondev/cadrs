@@ -2536,8 +2536,21 @@ fn config_type(el: &Element, name: &str) -> u32 {
 
 /// An input node's width: its table's (at least a feature node's).
 fn input_node_width(input: &ConfigInput) -> f32 {
-    // (Ten configurations in view at most: the others are scrolled to.)
-    (12.0 + config_table::table_width_showing(input, 10)).max(NODE_W)
+    // (Ten configurations in view at most: the others are scrolled to. A Value's allowed
+    // values, #850, can be a long row of their own.)
+    let allowed = match &input.kind {
+        InputKind::Value { kind, allowed, .. } if !allowed.is_empty() => {
+            let text: usize = allowed
+                .iter()
+                .map(|a| kind.show(*a).chars().count() + 6)
+                .sum();
+            150.0 + text as f32 * 7.5
+        }
+        _ => 0.0,
+    };
+    (12.0 + config_table::table_width_showing(input, 10))
+        .max(allowed)
+        .max(NODE_W)
 }
 
 /// A guess of an input node's height before it is laid out (its heading and rows, + Output).
