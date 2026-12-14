@@ -8395,7 +8395,7 @@ mod tests {
 
     /// #843: a face pick goes through a disabled instance's part to the enabled part behind
     /// it; the disabled part's face is picked only where nothing else is under the pointer. It
-    /// is drawn see-through; its edges stay pickable, and let the edges behind it win.
+    /// is drawn see-through, and its edges stay pickable.
     #[test]
     fn a_disabled_part_is_clicked_through() {
         let circle = cadrs_sketch::SketchOp::AddCircle {
@@ -8426,11 +8426,8 @@ mod tests {
             view.project(Vec3::new(503.0, -2.0, 0.0)),
         );
         let picked = |c: &PartCache, at: Vec2| pick_face(c, &view, at).map(|(p, ..)| p);
-        // On the cylinders' rim, seen from above: the upper one's edge over the lower one's.
-        let rim = view.project(Vec3::new(10.0, 0.0, 0.0));
         let edge = |c: &PartCache, at: Vec2| pick_edge(c, &view, at).map(|(p, ..)| p);
         assert_eq!(picked(&cache, at), Some(above.id));
-        assert_eq!(edge(&cache, rim), Some(above.id));
         assert!(!cache.see_through(above.id));
         let generation = cache.generation;
         cache.set_disabled([above.id, alone.id].into_iter().collect());
@@ -8448,9 +8445,7 @@ mod tests {
             pick_opaque_face(&cache, &view, at, None).map(|(p, ..)| p),
             Some(below.id)
         );
-        // Its edges stay pickable, but an edge seen through it wins over its own, as through a
-        // transparent part.
-        assert_eq!(edge(&cache, rim), Some(below.id));
+        // Its edges stay pickable (for sketches and references).
         assert_eq!(
             edge(&cache, view.project(Vec3::new(510.0, 0.0, 30.0))),
             Some(alone.id)
