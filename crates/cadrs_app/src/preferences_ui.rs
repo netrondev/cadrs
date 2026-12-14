@@ -183,7 +183,7 @@ fn apply_toolbar_style(
     flat.set_if_neq(cadrs_ui::ToolbarFlat(!style.has_tabs()));
     rows.set_if_neq(cadrs_ui::ToolbarRows(prefs.0.toolbar_row_count()));
     hidden.set_if_neq(cadrs_ui::ToolbarHidden(
-        prefs.0.toolbar_style == ToolbarStyle::Hidden,
+        style == cadrs_core::preferences::ToolbarStyle::Hidden,
     ));
 }
 
