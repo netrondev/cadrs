@@ -571,8 +571,8 @@ coded_choice!(ToolbarStyle {
 });
 
 impl ToolbarStyle {
-    /// Whether the toolbar has tabs, each with its tools in groups; else every tool shows at
-    /// once ([`ToolbarStyle::Rows`]).
+    /// Whether the toolbar is laid out in tabs, each with its tools in groups (Hide buttons
+    /// too, whose tabs are hidden); else every tool shows at once ([`ToolbarStyle::Rows`]).
     pub fn has_tabs(self) -> bool {
         self != ToolbarStyle::Rows
     }
@@ -1611,6 +1611,23 @@ mod tests {
             (ToolbarStyle::Buttons, 2)
         );
         assert_eq!(Preferences::from_text("not ron"), None);
+        // A whole file as one from before the tabs was, every other preference kept.
+        let mut before = Preferences {
+            mouse: MousePreset::Creo,
+            toolbar_style: ToolbarStyle::Buttons,
+            last_slicer: Some(1),
+            ..Preferences::default()
+        };
+        let text = ron::ser::to_string_pretty(&before, ron::ser::PrettyConfig::default())
+            .unwrap()
+            .replace("flat_toolbar_rows: 2", "toolbar_rows: 4");
+        assert!(
+            text.contains("toolbar_rows: 4") && text.contains("Some(1)"),
+            "{text}"
+        );
+        before.toolbar_style = ToolbarStyle::Rows;
+        before.toolbar_rows = 4;
+        assert_eq!(Preferences::from_text(&text), Some(before));
         // Every other style has the tabs; only Labels names the tools.
         for s in ToolbarStyle::ALL {
             assert_eq!(s.has_tabs(), *s != ToolbarStyle::Rows, "{s:?}");
