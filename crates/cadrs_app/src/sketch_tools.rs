@@ -2984,7 +2984,7 @@ fn find_arc(world: &World, arc: ArcGeom) -> Option<CurveId> {
 // ---------------------------------------------------------------------------------------------
 // Keys
 
-/// Delete / Backspace delete the selection; Q toggles construction (of the selection, or for
+/// Delete / Backspace delete the selection; Ctrl+C / Ctrl+X copy or cut it (#804); Q toggles construction (of the selection, or for
 /// new geometry); Shift+A switches the line tool to a tangent arc; Space clears the selection.
 #[allow(clippy::too_many_arguments)]
 fn sketch_edit_keys(
@@ -2993,6 +2993,7 @@ fn sketch_edit_keys(
     focus: Res<InputFocus>,
     q_fields: Query<(), With<cadrs_ui::KeyboardField>>,
     q_dialogs: Query<(), With<cadrs_ui::DialogRoot>>,
+    q_menus: Query<(), With<cadrs_ui::menu::MenuDismissLayer>>,
     session: Option<Res<SketchSession>>,
     doc: Option<Res<ActiveDocument>>,
     mut draw: ResMut<SketchDraw>,
@@ -3044,9 +3045,11 @@ fn sketch_edit_keys(
                     }
                 }
                 // Ctrl+C and Ctrl+X put the selected curves and points on the sketch
-                // clipboard (#804); Ctrl+X deletes them too. Not with Shift or Alt, as the
-                // Part Studio's Ctrl+C.
-                KeyCode::KeyC | KeyCode::KeyX if !shift && !alt && !k.repeat => {
+                // clipboard (#804); Ctrl+X deletes them too. Not with Shift or Alt (as the
+                // Part Studio's Ctrl+C), nor during a drag or with a menu open.
+                KeyCode::KeyC | KeyCode::KeyX
+                    if !shift && !alt && !k.repeat && draw.drag.is_none() && q_menus.is_empty() =>
+                {
                     let cut = k.shortcut_code() == KeyCode::KeyX;
                     commands.queue(move |world: &mut World| {
                         crate::feature_menu::copy_selection(world, cut)

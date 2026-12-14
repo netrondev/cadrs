@@ -965,8 +965,9 @@ impl DimensionKind {
 
     /// The dimension with everything it measures passed through `pref` and `cref` (`None` if
     /// one isn't mapped): its points and the origin (which [`DimensionKind::OriginAligned`]
-    /// measures from) through `pref`, its curves and the sketch axes through `cref`. A point
-    /// or curve must map to a point or curve.
+    /// measures from) through `pref`, its curves and the sketch axes through `cref`. A field
+    /// that holds a point (or a curve) and not a reference is `None` if its point maps to the
+    /// origin (or its curve to an axis).
     pub fn map_refs(
         self,
         pref: impl Fn(PointRef) -> Option<PointRef>,
