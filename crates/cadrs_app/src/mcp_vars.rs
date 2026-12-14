@@ -1,8 +1,8 @@
 //! The MCP server's variable tools (#476): read a tab's variables (a Part Studio's Variable
 //! features and the Variable Studios' variables it can use, or a Variable Studio's table), set
 //! (or rename, every use following, #849) or delete one by name, and add a Variable Studio
-//! tab. Each change is one undo step of the
-//! open document; Variable features are made with add_feature's "Variable".
+//! tab. Each change is one undo step of the open document; Variable features are made with
+//! add_feature's "Variable".
 //!
 //! Also `set_threads_cosmetic` (#493): every Thread feature of a Part Studio cosmetic or
 //! modelled at once, as the Thread dialog's *All threads* button.
@@ -202,9 +202,12 @@ pub fn set_variable(world: &mut World, p: &tools::SetVariable) -> Result<Value, 
             }
             return Err(err);
         }
-        // The rename and the change: one step (same scope, see `change`).
+        // The rename and the change: one step (same scope, see `change`), else neither.
         if new_name.is_some() && !d.squash_since(mark, format!("Set #{current}")) {
-            warn!("set_variable: the rename and the change stay two undo steps");
+            d.undo();
+            d.undo();
+            d.discard_since(mark);
+            return Err("set_variable: the rename and the change can't be one undo step".into());
         }
     }
     let e = tab(world, Some(&e.name))?;

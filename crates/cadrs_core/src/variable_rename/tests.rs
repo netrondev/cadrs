@@ -448,3 +448,117 @@ fn a_feature_rename_refuses_a_name_used_below() {
         .to_string();
     assert!(e.contains("#gap is already used below #wall"), "{e}");
 }
+
+/// A studio inserting another and redefining one of its names: renaming its own row leaves
+/// that row (and the rows above it) reading the inserted variable.
+#[test]
+fn renaming_a_row_that_redefines_an_inserted_name() {
+    let mut t = T::new();
+    let ps = t.ps;
+    let e1 = t.extrude(ps, "#wall");
+    let (a, _) = t.studio("A", &[("wall", "5 mm")]);
+    let (b, rows) = t.studio(
+        "B",
+        &[
+            ("half", "#wall / 2"),
+            ("wall", "#wall + 2 mm"),
+            ("deep", "#wall * 2"),
+        ],
+    );
+    let mut st = studio_of(t.d.element(b).unwrap()).unwrap().clone();
+    st.inserted.push(InsertedTable::live(a, "A", Vec::new()));
+    let set = SetVariableStudio::new(&t.d, b, st, "Insert");
+    t.run(&set).unwrap();
+    assert_eq!(t.depth(ps, e1), ("#wall".into(), 7.0));
+    t.rename_row(b, rows[1], "wall", "wall2").unwrap();
+    assert_eq!(
+        t.rows(b),
+        [
+            ("half".into(), "#wall / 2".into()),
+            ("wall2".into(), "#wall + 2 mm".into()),
+            ("deep".into(), "#wall2 * 2".into())
+        ]
+    );
+    let eval = vs::evaluate(&t.d, b).unwrap();
+    assert!(
+        eval.table.rows.iter().all(|r| r.error.is_none()),
+        "{eval:?}"
+    );
+    // Part Studio 1 read B's #wall: it now reads #wall2, still 7 mm.
+    assert_eq!(t.depth(ps, e1), ("#wall2".into(), 7.0));
+}
+
+/// Three levels: C picks #wall from B, which inserts A and redefines #wall. Renaming A's #wall
+/// rewrites B's redefining row only; C keeps reading B's.
+#[test]
+fn a_rename_follows_the_variable_not_the_inserts() {
+    let mut t = T::new();
+    let (a, rows) = t.studio("A", &[("wall", "5 mm")]);
+    let (b, _) = t.studio("B", &[("wall", "#wall + 2 mm")]);
+    let (c, _) = t.studio("C", &[("deep", "#wall * 2")]);
+    let mut st = studio_of(t.d.element(b).unwrap()).unwrap().clone();
+    st.inserted.push(InsertedTable::live(a, "A", Vec::new()));
+    let set = SetVariableStudio::new(&t.d, b, st, "Insert A");
+    t.run(&set).unwrap();
+    let mut st = studio_of(t.d.element(c).unwrap()).unwrap().clone();
+    st.inserted
+        .push(InsertedTable::live(b, "B", vec!["wall".into()]));
+    let set = SetVariableStudio::new(&t.d, c, st, "Insert B");
+    t.run(&set).unwrap();
+    t.rename_row(a, rows[0], "wall", "base").unwrap();
+    assert_eq!(t.rows(b)[0].1, "#base + 2 mm");
+    let st = studio_of(t.d.element(c).unwrap()).unwrap();
+    assert_eq!(st.inserted[0].only, ["wall"]);
+    assert_eq!(t.rows(c)[0].1, "#wall * 2");
+    let eval = vs::evaluate(&t.d, c).unwrap();
+    assert_eq!(eval.inserted[0].error, None);
+    let deep = eval.table.defined[0].1.value;
+    assert!((deep - 14.0).abs() < 1e-9, "{deep}");
+}
+
+/// An Assembly's mate offsets follow a studio rename; an Assembly whose own Variable defines
+/// the old name reads that one and is left alone.
+#[test]
+fn a_studio_rename_reaches_assembly_mates() {
+    use crate::assembly::mate::{MateFeature, MateId, MateKind, OffsetSlot};
+    let mut t = T::new();
+    let asm = t.d.elements[1].id;
+    let asm2 = t.add(NewElementKind::Assembly, "Assembly 2");
+    let offset = |expr: &str| {
+        let mut m = MateFeature::new(
+            MateId::new(),
+            "Group 1",
+            MateKind::Group {
+                instances: Vec::new(),
+            },
+        );
+        m.exprs.push((OffsetSlot::X, expr.into()));
+        m
+    };
+    t.d.element_mut(asm)
+        .unwrap()
+        .assembly
+        .mates
+        .push(offset("#wall"));
+    let own = MateFeature::new(
+        MateId::new(),
+        "#wall",
+        MateKind::Variable(VariableFeature::length("wall", "1 mm")),
+    );
+    let mates = &mut t.d.element_mut(asm2).unwrap().assembly.mates;
+    mates.push(own);
+    mates.push(offset("#wall"));
+    let (s, rows) = t.studio("Dimensions", &[("wall", "5 mm")]);
+    t.rename_row(s, rows[0], "wall", "wall_thickness").unwrap();
+    let exprs = |el: ElementId| -> Vec<String> {
+        t.d.element(el)
+            .unwrap()
+            .assembly
+            .mates
+            .iter()
+            .flat_map(|m| m.exprs.iter().map(|(_, e)| e.clone()))
+            .collect()
+    };
+    assert_eq!(exprs(asm), ["#wall_thickness"]);
+    assert_eq!(exprs(asm2), ["#wall"]);
+}
