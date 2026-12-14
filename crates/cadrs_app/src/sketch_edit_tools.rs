@@ -1212,8 +1212,14 @@ fn place_face_offset(
     let (distance, left) = (off.distance, off.left);
     let cursor = map.to_sketch(pos).unwrap_or_default();
     let mut trial = face.sketch.clone();
-    let label = match cadrs_sketch::edit::offset(&mut trial, &off.chain, distance, left, (0.0, 0.0))
-    {
+    let label = match cadrs_sketch::edit::offset(
+        &mut trial,
+        &off.chain,
+        distance,
+        left,
+        (0.0, 0.0),
+        OffsetOptions::default(),
+    ) {
         Ok(made) => trial
             .dimensions
             .values()
