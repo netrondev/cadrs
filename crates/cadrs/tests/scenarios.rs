@@ -616,6 +616,12 @@ fn scenario_dimension_circle() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_dimension_arc_length_angle() {
+    run_scenario("dimension_arc_length_angle");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_dimension_edit_value() {
     run_scenario("dimension_edit_value");
 }

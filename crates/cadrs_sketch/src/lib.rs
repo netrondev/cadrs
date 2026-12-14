@@ -837,6 +837,14 @@ pub enum DimensionKind {
     Diameter { curve: CurveId },
     /// An arc's radius.
     Radius { curve: CurveId },
+    /// The length along an arc (#799): its radius times the angle it sweeps, as a bend
+    /// allowance or a belt wrap is given. The Dimension tool makes it from an arc and one of its
+    /// ends. Holding it moves the ends and the radius together, within the other constraints.
+    ArcLength { curve: CurveId },
+    /// The angle (degrees) an arc sweeps about its centre, from its start round to its end
+    /// anticlockwise, as a slot or a cam dwell is given (#799): above 0 and below 360. The
+    /// Dimension tool makes it from an arc and its centre, without drawing two radius lines.
+    ArcAngle { curve: CurveId },
     /// The perpendicular distance from a point (or the origin) to a line (or a sketch axis).
     PointLine { p: PointRef, line: CurveRef },
     /// A diametral dimension (P3.4, X13): twice the perpendicular distance from a point to a
@@ -915,8 +923,8 @@ pub struct Dimension {
     pub value: f64,
     /// Where the dimension line sits: for distances, the signed offset (mm) from the first
     /// measured point, perpendicular to the measured direction (for a horizontal dimension,
-    /// along +Y); for radius and diameter, the angle (radians) of the leader; for an angle, the
-    /// radius (mm) of its arc.
+    /// along +Y); for radius and diameter, the angle (radians) of the leader; for an angle, an
+    /// arc's length or its angle, the radius (mm) of its arc.
     pub offset: f64,
     /// Where the value sits along the dimension: for distances, from the middle of the
     /// dimension line along the measured direction (mm); for radius and diameter, how far
@@ -967,6 +975,8 @@ impl DimensionKind {
             K::OriginAligned { p } => pt(p).map(|p| K::OriginAligned { p }),
             K::Diameter { curve } => cv(curve).map(|curve| K::Diameter { curve }),
             K::Radius { curve } => cv(curve).map(|curve| K::Radius { curve }),
+            K::ArcLength { curve } => cv(curve).map(|curve| K::ArcLength { curve }),
+            K::ArcAngle { curve } => cv(curve).map(|curve| K::ArcAngle { curve }),
             K::PointLine { p, line } => pref(p)
                 .zip(cref(line))
                 .map(|(p, line)| K::PointLine { p, line }),
@@ -1034,9 +1044,10 @@ impl DimensionKind {
     pub fn uses_curve(&self, c: CurveId) -> bool {
         let c = CurveRef::Curve(c);
         match *self {
-            DimensionKind::Diameter { curve } | DimensionKind::Radius { curve } => {
-                CurveRef::Curve(curve) == c
-            }
+            DimensionKind::Diameter { curve }
+            | DimensionKind::Radius { curve }
+            | DimensionKind::ArcLength { curve }
+            | DimensionKind::ArcAngle { curve } => CurveRef::Curve(curve) == c,
             DimensionKind::PointLine { line, .. } | DimensionKind::Diametral { line, .. } => {
                 line == c
             }
@@ -1132,7 +1143,7 @@ impl DimensionKind {
     /// What its value measures (a length in mm or an angle in degrees).
     pub fn quantity(&self) -> units::Quantity {
         match self {
-            DimensionKind::Angle { .. } => units::Quantity::Angle,
+            DimensionKind::Angle { .. } | DimensionKind::ArcAngle { .. } => units::Quantity::Angle,
             DimensionKind::Sides { .. } => units::Quantity::Count,
             _ => units::Quantity::Length,
         }
@@ -1170,9 +1181,10 @@ impl DimensionKind {
             }
         };
         match *self {
-            DimensionKind::Diameter { curve } | DimensionKind::Radius { curve } => {
-                push(CurveRef::Curve(curve))
-            }
+            DimensionKind::Diameter { curve }
+            | DimensionKind::Radius { curve }
+            | DimensionKind::ArcLength { curve }
+            | DimensionKind::ArcAngle { curve } => push(CurveRef::Curve(curve)),
             DimensionKind::PointLine { line, .. } | DimensionKind::Diametral { line, .. } => {
                 push(line)
             }

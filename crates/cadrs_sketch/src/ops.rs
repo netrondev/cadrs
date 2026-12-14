@@ -1463,7 +1463,7 @@ fn solve_moving_first(s: &mut Sketch, order: &[(PointId, f64)]) {
 
 /// Whether `v` is a value dimension `d` can take: an angle any (a hinge's turn, #96), a
 /// distance between points or from a point to a line anything but 0 (negative: the other
-/// side), any other dimension positive.
+/// side), an arc's angle above 0 and below 360° (#799), any other dimension positive.
 pub fn check_value(d: &Dimension, v: f64) -> Result<(), String> {
     if !v.is_finite() {
         return Err("a dimension must be a number".into());
@@ -1474,6 +1474,9 @@ pub fn check_value(d: &Dimension, v: f64) -> Result<(), String> {
         }
     } else if v <= 0.0 && !matches!(d.kind, crate::DimensionKind::Angle { .. }) {
         return Err("a dimension must be positive".into());
+    }
+    if matches!(d.kind, crate::DimensionKind::ArcAngle { .. }) && v >= 360.0 {
+        return Err("an arc's angle must be less than 360°".into());
     }
     if matches!(d.kind, crate::DimensionKind::Sides { .. }) {
         let n = v.round();
@@ -1725,6 +1728,18 @@ fn move_points(s: &mut Sketch, moves: &[(PointId, Vec2)]) {
 mod tests {
     use super::*;
     use crate::DimensionKind;
+
+    #[test]
+    fn an_arc_angle_is_between_0_and_360() {
+        let c = crate::CurveId::default();
+        let angle = Dimension::new(DimensionKind::ArcAngle { curve: c }, 90.0, 0.0);
+        assert!(check_value(&angle, 359.9).is_ok());
+        assert!(check_value(&angle, 360.0).is_err());
+        assert!(check_value(&angle, 0.0).is_err());
+        let length = Dimension::new(DimensionKind::ArcLength { curve: c }, 10.0, 0.0);
+        assert!(check_value(&length, 1000.0).is_ok());
+        assert!(check_value(&length, -1.0).is_err());
+    }
 
     #[test]
     fn a_new_normal_turns_the_line_about_its_middle() {

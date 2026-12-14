@@ -164,6 +164,8 @@ fn jacobians_match_finite_differences() {
         DimensionKind::Aligned { a: a1, b: a2 },
         DimensionKind::Diameter { curve: c2 },
         DimensionKind::Radius { curve: ar },
+        DimensionKind::ArcLength { curve: ar },
+        DimensionKind::ArcAngle { curve: ar2 },
         DimensionKind::PointLine {
             p: pref(lone),
             line: cref(l1),
@@ -282,6 +284,76 @@ fn residuals_are_zero_on_satisfied_geometry() {
 
 // ---------------------------------------------------------------------------------------------
 // Solving
+
+/// Sets a driving dimension of `kind` to `value` as the Dimension tool does.
+fn set_dim(s: &mut Sketch, kind: DimensionKind, value: f64) {
+    SketchOp::SetDimension {
+        dimension: Dimension::new(kind, value, 20.0),
+        moves: vec![],
+        radii: vec![],
+    }
+    .apply(s)
+    .unwrap();
+}
+
+#[test]
+fn arc_angle_and_length_hold_short_and_long_arcs() {
+    // #799: a quarter arc, and one sweeping 270° (past 180°, where the turn's sine changes
+    // sign), each given an angle and then a length with its radius fixed.
+    for (end, angle, length) in [(v(0.0, 10.0), 60.0, 20.0), (v(0.0, -10.0), 300.0, 40.0)] {
+        let mut s = Sketch::new();
+        let a = arc(&mut s, v(0.0, 0.0), v(10.0, 0.0), end);
+        let CurveKind::Arc { center, start, .. } = s.curves[a].kind else {
+            unreachable!()
+        };
+        add(
+            &mut s,
+            ConstraintOf::Coincident(pref(center), PointRef::Origin),
+        );
+        add(&mut s, ConstraintOf::FixPoint(pref(start)));
+        set_dim(&mut s, DimensionKind::Radius { curve: a }, 10.0);
+        set_dim(&mut s, DimensionKind::ArcAngle { curve: a }, angle);
+        let g = s.arc_geom(a).unwrap();
+        assert!((g.sweep.to_degrees() - angle).abs() < 1e-6, "{g:?}");
+        assert!((g.radius - 10.0).abs() < 1e-6);
+        assert_eq!(analyze(&s).dof, 0);
+
+        // The length in place of the angle: the end moves along the circle to it.
+        let angle_dim = s.dimensions.keys().last().unwrap();
+        s.dimensions.remove(angle_dim);
+        set_dim(&mut s, DimensionKind::ArcLength { curve: a }, length);
+        let g = s.arc_geom(a).unwrap();
+        assert!((g.radius * g.sweep - length).abs() < 1e-6, "{g:?}");
+        assert!((g.radius - 10.0).abs() < 1e-6);
+        assert_eq!(analyze(&s).dof, 0);
+    }
+}
+
+#[test]
+fn arc_length_with_its_angle_sets_the_radius() {
+    // The angle held, the length decides the radius: 90° and 10π give R20.
+    let mut s = Sketch::new();
+    let a = arc(&mut s, v(0.0, 0.0), v(12.0, 0.0), v(0.0, 12.0));
+    let CurveKind::Arc { center, .. } = s.curves[a].kind else {
+        unreachable!()
+    };
+    add(
+        &mut s,
+        ConstraintOf::Coincident(pref(center), PointRef::Origin),
+    );
+    set_dim(&mut s, DimensionKind::ArcAngle { curve: a }, 90.0);
+    set_dim(
+        &mut s,
+        DimensionKind::ArcLength { curve: a },
+        10.0 * std::f64::consts::PI,
+    );
+    let g = s.arc_geom(a).unwrap();
+    assert!((g.radius - 20.0).abs() < 1e-6, "{g:?}");
+    assert!((g.sweep.to_degrees() - 90.0).abs() < 1e-6, "{g:?}");
+    // A radius on top of both over-defines the arc.
+    let r = Dimension::new(DimensionKind::Radius { curve: a }, 20.0, 0.0);
+    assert!(crate::dimension::over_defines(&s, &r));
+}
 
 #[test]
 fn constrained_rectangle_converges_to_its_dimensions() {

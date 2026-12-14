@@ -499,7 +499,8 @@ pub struct EditSketch {
     ///
     /// Dimensions: set_dimension {dimension: {kind, value, offset, along, driven}, moves, radii}, where
     /// kind is e.g. {"Horizontal": {"a": id, "b": id}}, {"Vertical": {"a", "b"}}, {"Aligned": {"a", "b"}},
-    /// {"Diameter": {"curve"}}, {"Radius": {"curve"}}, {"Angle": {"a", "b", "flip_a", "flip_b"}},
+    /// {"Diameter": {"curve"}}, {"Radius": {"curve"}}, {"ArcLength": {"curve"}} (mm along an arc),
+    /// {"ArcAngle": {"curve"}} (degrees an arc sweeps), {"Angle": {"a", "b", "flip_a", "flip_b"}},
     /// {"PointLine": {"p", "line"}}, {"Offset": {"source", "target"}}, {"Sides": {"circle", "inscribed"}};
     /// set_dimension_value {id, value}; set_dimension_driven {id, driven}; set_dimension_expr {id,
     /// expr (a string, or null)}; move_dimension_label {id, offset, along}; set_angle_outside {id,

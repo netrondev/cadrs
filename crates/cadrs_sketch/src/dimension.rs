@@ -107,6 +107,11 @@ pub fn measure(s: &Sketch, kind: DimensionKind) -> Option<f64> {
             CurveKind::Circle { radius, .. } => radius,
             _ => s.arc_geom(curve)?.radius,
         },
+        DimensionKind::ArcLength { curve } => {
+            let g = s.arc_geom(curve)?;
+            g.radius * g.sweep
+        }
+        DimensionKind::ArcAngle { curve } => s.arc_geom(curve)?.sweep.to_degrees(),
         DimensionKind::PointLine { p, line } => {
             let p = point_pos(s, p)?;
             let (a, b) = line_ends(s, line)?;
@@ -485,13 +490,12 @@ fn complete(s: &Sketch, a: Pick, b: Pick) -> bool {
             }
         }
         (Pick::Line(a), Pick::Line(b)) => a != b,
-        (Pick::Point(p), Pick::Circle(c) | Pick::Arc(c))
-        | (Pick::Circle(c) | Pick::Arc(c), Pick::Point(p)) => {
-            // Not the circle's own center (that is its radius).
+        // With its centre or one of its ends, an arc's angle or length ([`arc_own`]).
+        (Pick::Point(_), Pick::Arc(_)) | (Pick::Arc(_), Pick::Point(_)) => true,
+        (Pick::Point(p), Pick::Circle(c)) | (Pick::Circle(c), Pick::Point(p)) => {
+            // Not the circle's own center (that is its diameter).
             let center = match s.curves.get(c).map(|c| c.kind) {
-                Some(CurveKind::Circle { center, .. } | CurveKind::Arc { center, .. }) => {
-                    Some(center)
-                }
+                Some(CurveKind::Circle { center, .. }) => Some(center),
                 _ => None,
             };
             center.is_none_or(|c| p != PointRef::Point(c))
@@ -581,15 +585,18 @@ pub fn propose_at(
                 point_to_line(s, p, line, cursor)?
             }
             (Pick::Point(p), Pick::Circle(c) | Pick::Arc(c))
-            | (Pick::Circle(c) | Pick::Arc(c), Pick::Point(p)) => {
-                let ci = if matches!(*a, Pick::Point(_)) { 1 } else { 0 };
-                let (center, _) = round(s, c)?;
-                DimensionKind::PointCircle {
-                    p,
-                    circle: c,
-                    far: far_side(center, click(ci), point_pos(s, p)? - center),
+            | (Pick::Circle(c) | Pick::Arc(c), Pick::Point(p)) => match arc_own(s, c, p) {
+                Some(k) => k,
+                None => {
+                    let ci = if matches!(*a, Pick::Point(_)) { 1 } else { 0 };
+                    let (center, _) = round(s, c)?;
+                    DimensionKind::PointCircle {
+                        p,
+                        circle: c,
+                        far: far_side(center, click(ci), point_pos(s, p)? - center),
+                    }
                 }
-            }
+            },
             (Pick::Line(line), Pick::Circle(c) | Pick::Arc(c))
             | (Pick::Circle(c) | Pick::Arc(c), Pick::Line(line)) => {
                 let ci = if matches!(*a, Pick::Line(_)) { 1 } else { 0 };
@@ -677,6 +684,22 @@ pub fn propose_at(
     d.offset = offset;
     d.along = along;
     Some(d)
+}
+
+/// What an arc and one of its own points measure (#799): with its centre, the angle it sweeps;
+/// with one of its ends, its length. `None` for another point (the distance to the arc).
+fn arc_own(s: &Sketch, arc: crate::CurveId, p: PointRef) -> Option<DimensionKind> {
+    let CurveKind::Arc { center, start, end } = s.curves.get(arc)?.kind else {
+        return None;
+    };
+    let PointRef::Point(p) = p else { return None };
+    if p == center {
+        Some(DimensionKind::ArcAngle { curve: arc })
+    } else if p == start || p == end {
+        Some(DimensionKind::ArcLength { curve: arc })
+    } else {
+        None
+    }
 }
 
 /// True for a construction line (a centreline a diametral dimension can double across).
@@ -811,6 +834,11 @@ pub fn label_params(s: &Sketch, kind: DimensionKind, cursor: Vec2) -> Option<(f6
         } => {
             let (x, ..) = angle_rays(s, a, b, flip_a, flip_b)?;
             Some((cursor.distance(x).max(1e-6), 0.0))
+        }
+        // The radius of its dimension arc, round the arc's centre.
+        DimensionKind::ArcLength { curve } | DimensionKind::ArcAngle { curve } => {
+            let g = s.arc_geom(curve)?;
+            Some((cursor.distance(g.center).max(1e-6), 0.0))
         }
         // Along its axis, from the center (`offset` unused).
         // Along its axis, and (P3.7) how far out to the side: outside the ellipse it is drawn as
@@ -1117,6 +1145,28 @@ pub fn layout(s: &Sketch, d: &Dimension, st: LayoutStyle) -> Option<Layout> {
                 out.lines.push((start, target));
             }
             out.arrows.push((target, dir));
+        }
+        DimensionKind::ArcLength { curve } | DimensionKind::ArcAngle { curve } => {
+            // An arc round the arc's centre, `offset` out, from its start round to its end, as
+            // an angle's is drawn.
+            let g = s.arc_geom(curve)?;
+            let r = d.offset.max(px(10.0));
+            finish_arc(&mut out, &st, g.center, g.start_angle, g.sweep, r);
+            for a in [g.start_angle, g.start_angle + g.sweep] {
+                let ray = Vec2::from_angle(a);
+                let at = |t: f64| g.center + ray * t;
+                if let DimensionKind::ArcAngle { .. } = d.kind {
+                    // The radius to each end, out past the dimension arc.
+                    out.lines.push((g.center, at(r + px(st.ext_over))));
+                } else if r > g.radius + px(1.0) {
+                    // Extension lines from the ends, out or in to the dimension arc.
+                    out.lines
+                        .push((at(g.radius + px(st.ext_gap)), at(r + px(st.ext_over))));
+                } else if r < g.radius - px(1.0) {
+                    out.lines
+                        .push((at(r - px(st.ext_over)), at(g.radius - px(st.ext_gap))));
+                }
+            }
         }
         DimensionKind::Angle {
             a,
@@ -1687,6 +1737,74 @@ mod tests {
         // The label sits where the cursor is.
         let lay = layout(&s, &d, LayoutStyle::new(4.0, (10.0, 6.0))).unwrap();
         assert!(lay.label.distance(v(50.0, 20.0)) < 1e-6);
+    }
+
+    #[test]
+    fn an_arc_with_its_centre_or_an_end_gives_its_angle_or_length() {
+        // #799: a 270° arc of radius 10 round (50, 0), from +X anticlockwise to −Y.
+        let mut s = Sketch::new();
+        SketchOp::AddArc {
+            center: v(50.0, 0.0),
+            start: v(60.0, 0.0),
+            end: v(50.0, -10.0),
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let (arc, CurveKind::Arc { center, start, end }) = s
+            .curves
+            .iter()
+            .map(|(k, c)| (k, c.kind))
+            .find(|(_, c)| matches!(c, CurveKind::Arc { .. }))
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        let other = s.add_point(v(80.0, 0.0));
+        let (e, p) = (SketchEntity::Curve(arc), SketchEntity::Point);
+        let cursor = v(50.0, 25.0);
+        let st = LayoutStyle::new(4.0, (10.0, 6.0));
+
+        // With its centre (either order): the angle, its label 25 out on its own arc.
+        assert!(accepts(&s, &[e, p(center)]));
+        for picks in [[e, p(center)], [p(center), e]] {
+            let d = propose(&s, &picks, cursor).unwrap();
+            assert_eq!(d.kind, DimensionKind::ArcAngle { curve: arc });
+            assert!((d.value - 270.0).abs() < 1e-9, "{}", d.value);
+            assert!((d.offset - 25.0).abs() < 1e-9);
+            assert_eq!(d.kind.quantity(), crate::units::Quantity::Angle);
+        }
+        let d = propose(&s, &[e, p(center)], cursor).unwrap();
+        let lay = layout(&s, &d, st).unwrap();
+        // Arrowheads at both ends of the sweep, the label halfway round it (at 135°), and
+        // a line from the centre through each end.
+        assert_eq!(lay.arrows.len(), 2);
+        let mid = v(50.0, 0.0) + Vec2::from_angle(135f64.to_radians()) * 25.0;
+        assert!(lay.label.distance(mid) < 1e-6, "{:?}", lay.label);
+        assert_eq!(lay.lines.len(), 2);
+        assert!(
+            lay.lines
+                .iter()
+                .all(|(a, _)| a.distance(v(50.0, 0.0)) < 1e-9)
+        );
+
+        // With either end: the length along it, 10 · 3π/2.
+        for q in [start, end] {
+            let d = propose(&s, &[e, p(q)], cursor).unwrap();
+            assert_eq!(d.kind, DimensionKind::ArcLength { curve: arc });
+            assert!((d.value - 15.0 * std::f64::consts::PI).abs() < 1e-9);
+            assert_eq!(d.kind.quantity(), crate::units::Quantity::Length);
+            // Extension lines from the ends out to the dimension arc.
+            let lay = layout(&s, &d, st).unwrap();
+            assert_eq!(lay.lines.len(), 2);
+            for (a, b) in lay.lines {
+                assert!(a.distance(v(50.0, 0.0)) > 10.0 && b.distance(v(50.0, 0.0)) > 25.0);
+            }
+        }
+
+        // Any other point: still the distance to the arc.
+        let d = propose(&s, &[e, p(other)], cursor).unwrap();
+        assert!(matches!(d.kind, DimensionKind::PointCircle { .. }));
     }
 
     #[test]

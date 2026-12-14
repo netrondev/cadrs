@@ -687,7 +687,10 @@ pub fn scale(s: &mut Sketch, center: Vec2, factor: f64) -> Result<(), String> {
             | DimensionKind::Radius { .. }
             | DimensionKind::EllipseRadius { .. }
             | DimensionKind::Sides { .. } => d.along *= factor,
-            DimensionKind::Angle { .. } => d.offset *= factor,
+            // The offset is the radius of the dimension arc.
+            DimensionKind::Angle { .. }
+            | DimensionKind::ArcLength { .. }
+            | DimensionKind::ArcAngle { .. } => d.offset *= factor,
             _ if radial => d.along *= factor,
             _ => {
                 d.offset *= factor;
