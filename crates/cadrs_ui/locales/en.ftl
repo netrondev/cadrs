@@ -2926,6 +2926,22 @@ model-gear-pitch-angle = Pitch angle
 model-gear-body = Body thickness
 # How much thinner the teeth are made so that two gears run freely.
 model-gear-backlash = Backlash
+# Whether the backlash is taken off a gear's teeth or added to them (a dropdown's label).
+model-gear-backlash-side = Backlash direction
+# The backlash is taken off the teeth: they are thinner than the standard tooth.
+model-gear-backlash-thinner = Thinner
+# The backlash is added to the teeth: they are thicker than the standard tooth (for a gear whose mate carries all of it, or a press fit).
+model-gear-backlash-thicker = Thicker
+# How far a spur gear's bore is moved off its axis, along the gear's X (an eccentric gear).
+model-gear-bore-offset = Bore offset
+# A spur gear's profile shift coefficient: how many modules the tooth profile is moved outward (negative: inward). Gear makers' term; "addendum modification" in some standards.
+model-gear-profile-shift = Profile shift
+# How far a gear's roots lie below the mating tooth's tips, over the module (0.25 for the standard tooth).
+model-gear-clearance = Root clearance
+# A gear's resulting circle diameters in millimetres: at the pitch circle, the base circle (where the involute starts), the tips and the roots. Ø is the diameter sign.
+model-gear-circles = Ø pitch { $pitch } · base { $base } · tip { $tip } · root { $root } mm
+# Under a spur gear's circles: its teeth would be undercut, and the least profile shift that avoids it.
+model-gear-undercut = Undercut: a profile shift of at least { $shift } avoids it
 # The axis a gear turns about (X, Y or Z).
 model-gear-axis = Axis
 # A checkbox: a rack's teeth are spaced along the face's short side.

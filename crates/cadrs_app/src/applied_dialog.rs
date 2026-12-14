@@ -387,6 +387,10 @@ pub(crate) enum Role {
     GearLength,
     GearHeight,
     GearBacklash,
+    GearBacklashSide,
+    GearBoreOffset,
+    GearProfileShift,
+    GearClearance,
     GearX,
     GearY,
     GearZ,
@@ -2332,6 +2336,7 @@ fn on_select(ev: On<SelectChange>, q: Query<&Role>, mut commands: Commands) {
         Role::GearAxis => "Axis",
         Role::GearSpiral => "Spiral",
         Role::GearMember => "Cut as",
+        Role::GearBacklashSide => "Backlash direction",
         _ => return,
     };
     change(&mut commands, label, move |k| match (k, role) {
@@ -2673,8 +2678,13 @@ fn on_number(
     // P3.8: instance counts (whole numbers of at least 1) and a connector's move (any sign).
     if crate::pattern_dialog::is_count(role) || crate::pattern_dialog::is_signed(role) {
         let count = crate::pattern_dialog::is_count(role);
+        // A coefficient (a gear's profile shift or root clearance): a plain number, kept as
+        // typed.
+        let unitless = crate::gear_ui::is_coefficient(role);
         let quantity = if crate::pattern_dialog::is_angle(role) {
             Quantity::Angle
+        } else if unitless {
+            Quantity::Count
         } else {
             Quantity::Length
         };
@@ -2698,7 +2708,7 @@ fn on_number(
         let Some(v) = value else { return };
         let expr = if count && !text.contains('#') {
             format!("{}", v as u32)
-        } else if count {
+        } else if count || unitless {
             text
         } else if text.parse::<f64>().is_ok() {
             units.0.with_unit(v, quantity)

@@ -6,14 +6,20 @@
 //!   Rack) and the number of teeth that brings the module nearest the one set; the field then
 //!   shows the module the gear has there.
 //! - **Type**, **Teeth**, **Module** (a gear made whole, or a rack), **Pressure angle**.
+//! - The tooth form (issue #841): a spur gear's *Profile shift* (a coefficient: the cutting rack
+//!   that many modules out), a spur, ring or rack's *Root clearance* (over the module, 0.25 the
+//!   standard), and under them a spur or ring gear made whole's pitch, base, tip and root
+//!   diameters, with the least shift that keeps a spur gear's teeth free of undercut where they
+//!   aren't.
 //! - **Tooth line** Straight, Helical or Herringbone, with its *Helix angle* and hand. A bevel's
 //!   helical teeth: **Spiral** Face-milled (Gleason), **Cut as** the Gear of a pair or as the
 //!   Pinion that matches it, with its *Cutter radius* (0: the cone distance at the middle of
 //!   the face); or Equiangular.
-//! - A gear made whole: its *Face width*, *Bore diameter*, *Rim thickness* (ring), *Pitch angle*
-//!   (bevel), *Length* (rack), *Body thickness* (bevel, rack), then where it is: **X**, **Y**,
-//!   **Z** and its **Axis**.
-//! - *Rotation* about its axis; *Backlash*. A rack on a face: **Teeth across the face**.
+//! - A gear made whole: its *Face width*, *Bore diameter* (a spur's with its *Bore offset* along
+//!   the gear's X), *Rim thickness* (ring), *Pitch angle* (bevel), *Length* (rack), *Body
+//!   thickness* (bevel, rack), then where it is: **X**, **Y**, **Z** and its **Axis**.
+//! - *Rotation* about its axis; *Backlash* and its **Backlash direction** (Thinner: off the
+//!   teeth; Thicker: onto them). A rack on a face: **Teeth across the face**.
 //! - A **Hypoid pair**'s member (`cadrs_core::gear::hypoid`): its *Axis* and its *Mate's axis*
 //!   (optional; with both, the shaft angle, the offset and the hand are theirs), its teeth and
 //!   its mate's, the module at the mean point, the spiral angle, **Cut as** its Gear or Pinion,
@@ -29,7 +35,7 @@
 use bevy::prelude::*;
 use cadrs_core::document::FaceRef;
 use cadrs_core::gear::{
-    BevelMember, GearAxis, GearFeature, GearType, SpiralKind, Target, ToothStyle,
+    BacklashSide, BevelMember, GearAxis, GearFeature, GearType, SpiralKind, Target, ToothStyle,
 };
 use cadrs_core::{Feature, FeatureKind};
 use cadrs_ui::OptionRow;
@@ -354,6 +360,39 @@ pub(crate) fn body(
             Role::GearPressureAngle,
             &x.pressure_angle_expr,
         );
+        // The tooth form: a spur gear's profile shift, a spur, ring or rack's root clearance.
+        if x.gear_type == GearType::Spur {
+            num(
+                "gear-profile-shift",
+                "model-gear-profile-shift",
+                Role::GearProfileShift,
+                &x.profile_shift_expr,
+            );
+        }
+        if matches!(
+            x.gear_type,
+            GearType::Spur | GearType::Ring | GearType::Rack
+        ) {
+            num(
+                "gear-clearance",
+                "model-gear-clearance",
+                Role::GearClearance,
+                &x.clearance_expr,
+            );
+        }
+        // What they make of a gear made whole: its circles.
+        if let Some(text) = circles_text(x) {
+            b.spawn((
+                GearCircles,
+                Name::new("gear-circles"),
+                t.text(
+                    text,
+                    t.font_sm,
+                    bevy::text::FontWeight::NORMAL,
+                    t.muted_foreground,
+                ),
+            ));
+        }
         let styles = opts(
             &ToothStyle::ALL,
             |s| tr(style_key(s)),
@@ -486,7 +525,16 @@ pub(crate) fn body(
                 &x.width_expr,
             );
             match x.gear_type {
-                GearType::Spur | GearType::Bevel => {
+                GearType::Spur => {
+                    num("gear-bore", "model-gear-bore", Role::GearBore, &x.bore_expr);
+                    num(
+                        "gear-bore-offset",
+                        "model-gear-bore-offset",
+                        Role::GearBoreOffset,
+                        &x.bore_offset_expr,
+                    );
+                }
+                GearType::Bevel => {
                     num("gear-bore", "model-gear-bore", Role::GearBore, &x.bore_expr)
                 }
                 GearType::Ring => num("gear-rim", "model-gear-rim", Role::GearRim, &x.rim_expr),
@@ -514,6 +562,26 @@ pub(crate) fn body(
             "model-gear-backlash",
             Role::GearBacklash,
             &x.backlash_expr,
+        );
+        let sides = opts(
+            &BacklashSide::ALL,
+            |k| {
+                tr(match k {
+                    BacklashSide::Thinner => "model-gear-backlash-thinner",
+                    BacklashSide::Thicker => "model-gear-backlash-thicker",
+                })
+            },
+            |_| true,
+        );
+        select_row(
+            b,
+            t,
+            "gear-backlash-side",
+            &tr("model-gear-backlash-side"),
+            Role::GearBacklashSide,
+            &sides,
+            index_of(&BacklashSide::ALL, &x.backlash_side),
+            None,
         );
         if on_face && rack {
             b.spawn(
@@ -1125,6 +1193,9 @@ pub(crate) fn number_text(kind: &FeatureKind, role: Role) -> Option<String> {
             Role::GearLength => &x.length_expr,
             Role::GearHeight => &x.height_expr,
             Role::GearBacklash => &x.backlash_expr,
+            Role::GearBoreOffset => &x.bore_offset_expr,
+            Role::GearProfileShift => &x.profile_shift_expr,
+            Role::GearClearance => &x.clearance_expr,
             Role::GearX => &x.position_expr[0],
             Role::GearY => &x.position_expr[1],
             Role::GearZ => &x.position_expr[2],
@@ -1156,6 +1227,7 @@ pub(crate) fn select_index(kind: &FeatureKind, role: Role) -> Option<usize> {
         Role::GearAxis => index_of(&GearAxis::ALL, &x.axis),
         Role::GearSpiral => index_of(&SpiralKind::ALL, &x.spiral),
         Role::GearMember => index_of(&BevelMember::ALL, &x.member),
+        Role::GearBacklashSide => index_of(&BacklashSide::ALL, &x.backlash_side),
         _ => return None,
     })
 }
@@ -1199,6 +1271,9 @@ pub(crate) fn select(k: &mut FeatureKind, role: Role, i: usize) {
         Role::GearHand => x.left_hand = i == 1,
         Role::GearAxis => x.axis = GearAxis::ALL[i.min(GearAxis::ALL.len() - 1)],
         Role::GearSpiral => x.spiral = SpiralKind::ALL[i.min(SpiralKind::ALL.len() - 1)],
+        Role::GearBacklashSide => {
+            x.backlash_side = BacklashSide::ALL[i.min(BacklashSide::ALL.len() - 1)]
+        }
         Role::GearMember => {
             let was_gear = x.member == BevelMember::Gear;
             x.member = BevelMember::ALL[i.min(BevelMember::ALL.len() - 1)];
@@ -1249,12 +1324,15 @@ pub(crate) fn checkbox(k: &mut FeatureKind, name: &str, on: bool) -> Option<&'st
     }
 }
 
-/// Numbers that may be zero or of any sign: the bore (none at 0), the backlash, the position
-/// and the rotation.
+/// Numbers that may be zero or of any sign: the bore (none at 0) and its offset, the backlash,
+/// the profile shift, the root clearance, the position and the rotation.
 pub(crate) fn is_signed(role: Role) -> bool {
     matches!(
         role,
         Role::GearBore
+            | Role::GearBoreOffset
+            | Role::GearProfileShift
+            | Role::GearClearance
             | Role::GearBacklash
             | Role::GearX
             | Role::GearY
@@ -1271,6 +1349,12 @@ pub(crate) fn is_signed(role: Role) -> bool {
 
 pub(crate) fn is_plain(role: Role) -> bool {
     crate::surfacing_ui::is_plain(role)
+}
+
+/// Coefficients over the module, of no unit: the profile shift and the root clearance (whose
+/// range the feature checks).
+pub(crate) fn is_coefficient(role: Role) -> bool {
+    matches!(role, Role::GearProfileShift | Role::GearClearance)
 }
 
 pub(crate) fn is_angle(role: Role) -> bool {
@@ -1299,6 +1383,9 @@ pub(crate) fn number_label(role: Role) -> Option<&'static str> {
         Role::GearLength => "Length",
         Role::GearHeight => "Body thickness",
         Role::GearBacklash => "Backlash",
+        Role::GearBoreOffset => "Bore offset",
+        Role::GearProfileShift => "Profile shift",
+        Role::GearClearance => "Root clearance",
         Role::GearX => "X",
         Role::GearY => "Y",
         Role::GearZ => "Z",
@@ -1338,6 +1425,9 @@ pub(crate) fn set_number(k: &mut FeatureKind, role: Role, v: f64, expr: String) 
         Role::GearLength => (&mut x.length, &mut x.length_expr),
         Role::GearHeight => (&mut x.height, &mut x.height_expr),
         Role::GearBacklash => (&mut x.backlash, &mut x.backlash_expr),
+        Role::GearBoreOffset => (&mut x.bore_offset, &mut x.bore_offset_expr),
+        Role::GearProfileShift => (&mut x.profile_shift, &mut x.profile_shift_expr),
+        Role::GearClearance => (&mut x.clearance, &mut x.clearance_expr),
         Role::GearX => (&mut x.position[0], &mut x.position_expr[0]),
         Role::GearY => (&mut x.position[1], &mut x.position_expr[1]),
         Role::GearZ => (&mut x.position[2], &mut x.position_expr[2]),
@@ -1401,14 +1491,49 @@ fn pair_made_text(x: &cadrs_core::gear::GearFeature) -> String {
     }
 }
 
-/// Keeps the gear pair's line in step with its ratio (changed from the view, or by undo).
+/// The line under a gear's tooth form: its circles.
+#[derive(Component)]
+pub(crate) struct GearCircles;
+
+/// A spur or ring gear made whole: its pitch, base, tip and root diameters at its module, and
+/// for a spur gear whose teeth would be undercut, the least profile shift that keeps them
+/// free of it. None for any other gear.
+fn circles_text(x: &GearFeature) -> Option<String> {
+    if x.face.is_some() || !matches!(x.gear_type, GearType::Spur | GearType::Ring) {
+        return None;
+    }
+    let c = x.circles(x.module);
+    let d = |v: f64| format!("{v:.2}");
+    let mut text = tr_with(
+        "model-gear-circles",
+        &[
+            ("pitch", &d(c.pitch)),
+            ("base", &d(c.base)),
+            ("tip", &d(c.tip)),
+            ("root", &d(c.root)),
+        ],
+    );
+    let least = cadrs_core::gear::min_profile_shift(x.teeth as f64, x.pressure_angle.to_radians());
+    if x.gear_type == GearType::Spur && x.profile_shift < least - 1e-9 {
+        text.push('\n');
+        text.push_str(&tr_with(
+            "model-gear-undercut",
+            &[("shift", &format!("{:.3}", (least * 1000.0).ceil() / 1000.0))],
+        ));
+    }
+    Some(text)
+}
+
+/// Keeps the gear pair's line in step with its ratio, and a gear's circles with its tooth form
+/// (changed from the view, or by undo).
 pub(crate) fn update_pair_made(
     session: Option<Res<crate::applied::AppliedSession>>,
     doc: Option<Res<crate::ActiveDocument>>,
     over: Res<crate::parts::PartOverride>,
-    mut q: Query<&mut Text, With<PairMade>>,
+    mut q: Query<&mut Text, (With<PairMade>, Without<GearCircles>)>,
+    mut circles: Query<&mut Text, (With<GearCircles>, Without<PairMade>)>,
 ) {
-    if q.is_empty() {
+    if q.is_empty() && circles.is_empty() {
         return;
     }
     let Some(s) = session.as_deref() else {
@@ -1432,10 +1557,19 @@ pub(crate) fn update_pair_made(
     let Some(FeatureKind::Gear(x)) = kind else {
         return;
     };
-    let text = pair_made_text(&x);
-    for mut t in &mut q {
-        if t.0 != text {
-            t.0 = text.clone();
+    if !q.is_empty() {
+        let text = pair_made_text(&x);
+        for mut t in &mut q {
+            if t.0 != text {
+                t.0 = text.clone();
+            }
+        }
+    }
+    if let Some(text) = circles_text(&x) {
+        for mut t in &mut circles {
+            if t.0 != text {
+                t.0 = text.clone();
+            }
         }
     }
 }

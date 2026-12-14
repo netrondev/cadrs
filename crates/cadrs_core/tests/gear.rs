@@ -223,6 +223,93 @@ fn helical_and_herringbone_teeth_keep_the_section() {
     }
 }
 
+/// Issue #841: a bore moved off the axis takes as much out of the gear as one on it, straight
+/// through it whatever the teeth, and leaves its wall a plain cylinder: the gear's volume is the
+/// same, and the bore one face.
+#[test]
+fn an_eccentric_bore_goes_straight_through_the_gear() {
+    for style in ToothStyle::ALL {
+        let x = GearFeature {
+            style,
+            helix_angle: 30.0,
+            ..Default::default()
+        };
+        let on_axis = {
+            let mut st = Studio::new();
+            volume(&gear(&mut st, x.clone()).parts[0])
+        };
+        let mut st = Studio::new();
+        let b = gear(
+            &mut st,
+            GearFeature {
+                bore_offset: 6.0,
+                bore_offset_expr: "6 mm".into(),
+                ..x
+            },
+        );
+        assert_eq!(b.parts.len(), 1, "{style:?}");
+        let v = volume(&b.parts[0]);
+        assert!(close(v, on_axis, 2e-4), "{style:?}: {v} vs {on_axis}");
+        let bores: Vec<_> = b.parts[0]
+            .solid
+            .faces
+            .iter()
+            .filter(|f| {
+                f.kind == Some(cadrs_kernel::SurfaceKind::Cylinder)
+                    && f.radius.is_some_and(|r| (r - 4.0).abs() < 1e-6)
+            })
+            .collect();
+        assert_eq!(bores.len(), 1, "{style:?}");
+    }
+}
+
+/// A profile-shifted pinion and a gear with more root clearance build; a thicker backlash adds
+/// to the gear's volume what a thinner one takes off.
+#[test]
+fn shifted_teeth_and_their_clearance_build() {
+    let build = |x: GearFeature| {
+        let mut st = Studio::new();
+        volume(&gear(&mut st, x).parts[0])
+    };
+    let pinion = GearFeature {
+        teeth: 10,
+        bore: 4.0,
+        ..Default::default()
+    };
+    let plain = build(pinion.clone());
+    let shifted = build(GearFeature {
+        profile_shift: 0.42,
+        profile_shift_expr: "0.42".into(),
+        ..pinion.clone()
+    });
+    // Its circles further out and its teeth thicker: more of it.
+    assert!(shifted > plain * 1.1, "{shifted} vs {plain}");
+    let deeper = build(GearFeature {
+        clearance: 0.5,
+        clearance_expr: "0.5".into(),
+        ..pinion.clone()
+    });
+    assert!(deeper < plain, "{deeper} vs {plain}");
+
+    let with = |side| {
+        build(GearFeature {
+            backlash: 0.2,
+            backlash_expr: "0.2 mm".into(),
+            backlash_side: side,
+            ..Default::default()
+        })
+    };
+    let (thinner, thicker) = (
+        with(cadrs_core::gear::BacklashSide::Thinner),
+        with(cadrs_core::gear::BacklashSide::Thicker),
+    );
+    let standard = build(GearFeature::default());
+    // Each tooth's section changes by about the backlash over its working depth, 20 of them.
+    let (less, more) = (standard - thinner, thicker - standard);
+    assert!(less > 0.0 && more > 0.0, "{less}, {more}");
+    assert!(close(less, more, 0.05), "{less} vs {more}");
+}
+
 #[test]
 fn a_ring_gear_is_its_rim_less_about_its_pitch_cylinder() {
     for style in [ToothStyle::Straight, ToothStyle::Herringbone] {

@@ -242,6 +242,39 @@ impl Rebuilder {
         }
     }
 
+    /// A gear less its bore off the axis, swept straight through it. The gear is released.
+    fn gear_bore(
+        &mut self,
+        gear: (BodyId, BodyNames),
+        bore: &Sweep,
+        state: &State,
+        op: cadrs_kernel::OpId,
+        next: &mut u64,
+    ) -> cadrs_kernel::Result<(BodyId, BodyNames)> {
+        let tool = match self
+            .gear_sweep(bore, next)
+            .and_then(|r| self.name_new(state, op, &r))
+        {
+            Ok(t) => t,
+            Err(e) => {
+                self.kernel.release(gear.0);
+                return Err(e);
+            }
+        };
+        let res = self.kernel.boolean(BoolOp::Subtract, gear.0, &[tool.0]);
+        let named = res.and_then(|res| {
+            let body = res.bodies[0];
+            let inputs = [(gear.0, &gear.1), (tool.0, &tool.1)];
+            Ok((
+                body,
+                naming::name_body(&self.kernel, body, op, &res.history, &inputs)?,
+            ))
+        });
+        self.kernel.release(gear.0);
+        self.kernel.release(tool.0);
+        named
+    }
+
     /// The solid a gear's teeth are cut from.
     fn gear_blank(&mut self, b: &Blank, next: &mut u64) -> cadrs_kernel::Result<OpResult> {
         match b {
@@ -927,7 +960,12 @@ impl Rebuilder {
         }
         let mut warning = None;
         let body = match &plan.blank {
-            None => teeth,
+            None => match &plan.bore {
+                None => teeth,
+                Some(bore) => self
+                    .gear_bore(teeth, bore, state, op, &mut next)
+                    .map_err(|err| format!("Gear failed: {err}"))?,
+            },
             Some(blank) => {
                 let blank = self
                     .gear_blank(blank, &mut next)
