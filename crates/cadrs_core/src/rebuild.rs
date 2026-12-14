@@ -3620,9 +3620,12 @@ mod kernel_ops {
 
     /// The first part index (`PartId::new(feature, i)`) of the parts a Remove keeps of what it
     /// took out ([`Merge::keep_removed`]): apart from the cut's own new parts, which count from
-    /// 0, and under 4096, the indices an assembly's mates look through for a studio's own parts
-    /// (`ground_named`).
+    /// 0. Each part of the scope has [`KEPT_STRIDE`] indices of its own from here, so the first
+    /// 32 parts' stay under 4096, the indices an assembly's mates look through for a studio's
+    /// own parts (`OWN_PARTS_MOST` in `assembly::commands`).
     const KEPT_IDS: u32 = 2048;
+    /// How many kept pieces one part of a Remove's scope can give ([`KEPT_IDS`]).
+    const KEPT_STRIDE: u32 = 64;
 
     /// How a new body combines with the parts (an extrude's or a revolve's tabs).
     struct Merge<'a> {
@@ -4534,10 +4537,8 @@ mod kernel_ops {
                         }
                         if e.keep_removed && e.op == BooleanOp::Remove {
                             let mut kept: Vec<Placed> = Vec::new();
-                            for part in &scope {
-                                let r = self
-                                    .removed_parts(id, *part, &tool, state, &next, &placed, &kept);
-                                match r {
+                            for (i, part) in scope.iter().enumerate() {
+                                match self.removed_parts(id, i, *part, &tool, state) {
                                     Ok(k) => kept.extend(k),
                                     Err(err) => {
                                         release(self, kept);
@@ -4882,20 +4883,18 @@ mod kernel_ops {
         /// first. A part the tool doesn't reach yields nothing; a part the cut took whole yields
         /// all of itself, under a new id (its own is gone with it).
         ///
-        /// The ids are [`KEPT_IDS`] on, after those in `kept` (the pieces kept from the scope's
-        /// earlier parts, in the scope's order) and skipping any in `placed` (the cut's): apart
-        /// from the cut's own new parts, so an edit that changes how many pieces the cut leaves
-        /// doesn't move an insert onto another part's id.
-        #[allow(clippy::too_many_arguments)]
+        /// The ids are the `index`th part of the scope's band of [`KEPT_STRIDE`] from
+        /// [`KEPT_IDS`], largest piece first: apart from the cut's own new parts and from the
+        /// other parts' kept pieces, so an edit that changes how many pieces the cut leaves, or
+        /// how many another part gives, doesn't move an insert onto another part's id. (They
+        /// follow the scope's order: for a scope found by itself, the parts the tool overlaps.)
         fn removed_parts(
             &mut self,
             id: FeatureId,
+            index: usize,
             part: PartId,
             tool: &(BodyId, BodyNames),
             before: &State,
-            next: &State,
-            placed: &[Placed],
-            kept: &[Placed],
         ) -> Result<Vec<Placed>, String> {
             let Some(p) = before.part(part) else {
                 return Ok(Vec::new());
@@ -4910,19 +4909,17 @@ mod kernel_ops {
                 Err(e) => return Err(format!("Keep removed material failed: {e}")),
             };
             let mut pieces = self.split_result(r, id.0, &inputs)?;
-            pieces.sort_by(|a, b| b.volume.total_cmp(&a.volume));
-            let mut k = KEPT_IDS + kept.len() as u32;
-            let mut out: Vec<Placed> = Vec::new();
-            for piece in pieces {
-                while next.part(PartId::new(id, k)).is_some()
-                    || placed.iter().any(|(p, _)| *p == PartId::new(id, k))
-                {
-                    k += 1;
+            if pieces.len() > KEPT_STRIDE as usize {
+                for p in pieces {
+                    self.kernel.release(p.body);
                 }
-                out.push((PartId::new(id, k), piece));
-                k += 1;
+                return Err(format!(
+                    "Keep removed material: more than {KEPT_STRIDE} pieces from one part"
+                ));
             }
-            Ok(out)
+            pieces.sort_by(|a, b| b.volume.total_cmp(&a.volume));
+            let first = KEPT_IDS + index as u32 * KEPT_STRIDE;
+            Ok((first..).map(|k| PartId::new(id, k)).zip(pieces).collect())
         }
 
         /// Splits a named body into its solids (each named from it), with the input bodies
