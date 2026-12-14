@@ -170,6 +170,14 @@ pub enum SketchOp {
         distance: f64,
         left: bool,
         label: (f64, f64),
+        /// Both sides at the one distance ([`crate::edit::OffsetOptions::symmetric`]); edits
+        /// recorded before it load as one-sided.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        symmetric: bool,
+        /// The copies are construction geometry
+        /// ([`crate::edit::OffsetOptions::construction`]).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        construction: bool,
     },
     /// Scales the whole sketch about `center` (the first dimension, S13.3; see
     /// [`crate::edit::scale`]).
@@ -1061,7 +1069,15 @@ impl SketchOp {
                 distance,
                 left,
                 label,
-            } => crate::edit::offset(s, chain, *distance, *left, *label).map(|_| ()),
+                symmetric,
+                construction,
+            } => {
+                let options = crate::edit::OffsetOptions {
+                    symmetric: *symmetric,
+                    construction: *construction,
+                };
+                crate::edit::offset(s, chain, *distance, *left, *label, options).map(|_| ())
+            }
             SketchOp::Scale { center, factor } => crate::edit::scale(s, *center, *factor),
             SketchOp::AddPoint { pos } => {
                 if s.point_at(*pos, crate::MERGE_EPS).is_some() {

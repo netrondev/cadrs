@@ -7,10 +7,11 @@
 //!   (the solver then moves the end onto the image): mirroring an arc that ends on one end of
 //!   a symmetric arc joins the copy to its other end, "coincident + tangent" as in
 //!   `intro-to-sketching.md` S15 step 11.
-//! - **Offset** ([`offset`]): a chain of curves copied at a distance to one side. Lines stay
-//!   parallel to their sources; circles and arcs share their source's center. The first piece
-//!   gets the driving offset dimension and the others keep the same distance
-//!   ([`ConstraintOf::EqualOffset`]); pieces that met still meet.
+//! - **Offset** ([`offset`]): a chain of curves copied at a distance to one side, or to both
+//!   ([`OffsetOptions`]). Lines stay parallel to their sources; circles and arcs share their
+//!   source's center. The first piece gets the driving offset dimension and the others (the
+//!   other side's too) keep the same distance ([`ConstraintOf::EqualOffset`]); pieces that met
+//!   still meet. The copies take their sources' construction flags, or are all construction.
 //! - **Scale** ([`scale`]): the whole sketch about a point (the first dimension of a sketch
 //!   scales it, S13.3).
 
@@ -575,27 +576,82 @@ fn set_end(sh: &mut OffsetShape, _s: &Sketch, p: Vec2) {
     }
 }
 
+/// How [`offset`] copies a chain, besides its side and distance (#802). The default is the
+/// plain one-sided offset whose copies take their sources' construction flags.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OffsetOptions {
+    /// Offsets the chain to both sides by the one distance. The side the offset is asked for
+    /// (`left`) holds the driving dimension; the other side's copies are tied to it with
+    /// [`ConstraintOf::EqualOffset`], so editing the dimension moves both sides.
+    pub symmetric: bool,
+    /// Makes the copies construction geometry whatever their sources are (off: each copy is
+    /// construction if its source is).
+    pub construction: bool,
+}
+
 /// Adds the offset of a chain to the sketch (see [`offset_geometry`]) with its constraints and
-/// its driving offset dimension (`label`: the dimension's `offset` and `along`). Returns the
-/// new curves (in chain order).
+/// its driving offset dimension (`label`: the dimension's `offset` and `along`). With
+/// [`OffsetOptions::symmetric`] the other side is added too, held at the same distance; an
+/// offset either side can't take refuses both. Returns the new curves in chain order, the
+/// `left` side's first.
 pub fn offset(
     s: &mut Sketch,
     chain: &[(CurveId, bool)],
     distance: f64,
     left: bool,
     label: (f64, f64),
+    options: OffsetOptions,
 ) -> Result<Vec<CurveId>, String> {
-    let shapes = offset_geometry(s, chain, distance, left)?;
-    if shapes.is_empty() {
+    let mut sides = vec![offset_geometry(s, chain, distance, left)?];
+    if options.symmetric {
+        sides.push(offset_geometry(s, chain, distance, !left)?);
+    }
+    if sides[0].is_empty() {
         return Err("nothing to offset".into());
     }
+    let mut made: Vec<CurveId> = Vec::new();
+    for shapes in &sides {
+        made.extend(add_offset_side(s, chain, shapes, options.construction));
+    }
+    // Every piece but the first (both sides') keeps the first piece's distance.
+    let lead = (chain[0].0, made[0]);
+    for (&(src, _), &id) in chain.iter().cycle().zip(&made).skip(1) {
+        s.add_constraint(ConstraintOf::EqualOffset(
+            CurveRef::Curve(lead.0),
+            CurveRef::Curve(lead.1),
+            CurveRef::Curve(src),
+            CurveRef::Curve(id),
+        ));
+    }
+    let dim = Dimension {
+        kind: DimensionKind::Offset {
+            source: lead.0,
+            target: lead.1,
+        },
+        value: distance,
+        offset: label.0,
+        along: label.1,
+        driven: false,
+    };
+    s.dimensions.insert(dim);
+    Ok(made)
+}
+
+/// Adds one side of an offset ([`offset_geometry`]'s `shapes` for `chain`): the copies, their
+/// corners shared, each line Parallel to its source. Returns the copies in chain order.
+fn add_offset_side(
+    s: &mut Sketch,
+    chain: &[(CurveId, bool)],
+    shapes: &[OffsetShape],
+    construction: bool,
+) -> Vec<CurveId> {
     let mut made: Vec<CurveId> = Vec::new();
     // Joints are shared: the end of one piece is the start of the next.
     let point = |s: &mut Sketch, p: Vec2| -> PointId {
         s.point_at(p, MERGE_EPS).unwrap_or_else(|| s.add_point(p))
     };
-    for (&(src, reversed), shape) in chain.iter().zip(&shapes) {
-        let construction = s.curves.get(src).is_some_and(|c| c.construction);
+    for (&(src, reversed), shape) in chain.iter().zip(shapes) {
+        let construction = construction || s.curves.get(src).is_some_and(|c| c.construction);
         let kind = match *shape {
             OffsetShape::Line(a, b) => {
                 let (pa, pb) = (point(s, a), point(s, b));
@@ -636,27 +692,7 @@ pub fn offset(
         }
         made.push(id);
     }
-    let lead = (chain[0].0, made[0]);
-    for (i, &id) in made.iter().enumerate().skip(1) {
-        s.add_constraint(ConstraintOf::EqualOffset(
-            CurveRef::Curve(lead.0),
-            CurveRef::Curve(lead.1),
-            CurveRef::Curve(chain[i].0),
-            CurveRef::Curve(id),
-        ));
-    }
-    let dim = Dimension {
-        kind: DimensionKind::Offset {
-            source: lead.0,
-            target: lead.1,
-        },
-        value: distance,
-        offset: label.0,
-        along: label.1,
-        driven: false,
-    };
-    s.dimensions.insert(dim);
-    Ok(made)
+    made
 }
 
 /// Scales the whole sketch about `center` by `factor`: points, circle radii and where the
@@ -1114,6 +1150,8 @@ mod tests {
             distance: 7.0,
             left: false,
             label: (3.0, 0.0),
+            symmetric: false,
+            construction: false,
         }
         .apply(&mut s)
         .unwrap();
@@ -1148,6 +1186,8 @@ mod tests {
             distance: 40.0,
             left: true,
             label: (std::f64::consts::FRAC_PI_2, 0.0),
+            symmetric: false,
+            construction: false,
         }
         .apply(&mut s)
         .unwrap();
@@ -1214,6 +1254,8 @@ mod tests {
             distance: 0.125,
             left: true,
             label: (0.0, 0.0),
+            symmetric: false,
+            construction: false,
         }
         .apply(&mut s)
         .unwrap();
@@ -1287,6 +1329,8 @@ mod tests {
             distance: 0.05,
             left: false,
             label: (0.0, 0.0),
+            symmetric: false,
+            construction: false,
         }
         .apply(&mut s)
         .unwrap();
@@ -1320,6 +1364,8 @@ mod tests {
             distance: 5.0,
             left: true,
             label: (2.0, 0.0),
+            symmetric: false,
+            construction: false,
         }
         .apply(&mut s)
         .unwrap();
@@ -1352,6 +1398,187 @@ mod tests {
             _ => panic!("{shapes:?}"),
         }
         let _ = ArcGeom::ccw(v(0.0, 0.0), v(1.0, 0.0), v(0.0, 1.0));
+    }
+
+    /// #802: a symmetric offset copies a line to both sides with one driving dimension, and
+    /// editing the dimension moves both copies.
+    #[test]
+    fn symmetric_offset_of_a_line_moves_both_sides() {
+        let mut s = Sketch::new();
+        let l = line(&mut s, v(0.0, 0.0), v(40.0, 0.0), false);
+        fix(&mut s, l);
+        SketchOp::Offset {
+            chain: chain_of(&s, l).0,
+            distance: 5.0,
+            left: true,
+            label: (3.0, 0.0),
+            symmetric: true,
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert_eq!(s.curves.len(), 3);
+        assert_eq!(s.dimensions.len(), 1, "one driving dimension");
+        for y in [5.0, -5.0] {
+            assert!(s.point_at(v(0.0, y), 1e-9).is_some(), "a copy at y = {y}");
+        }
+        let id = s.dimensions.keys().next().unwrap();
+        SketchOp::SetDimensionValue { id, value: 8.0 }
+            .apply(&mut s)
+            .unwrap();
+        for y in [8.0, -8.0] {
+            assert!(
+                s.point_at(v(0.0, y), 1e-6).is_some() && s.point_at(v(40.0, y), 1e-6).is_some(),
+                "a copy at y = {y}: {:?}",
+                s.points
+            );
+        }
+        assert!(solve::conflicts(&s).is_empty());
+    }
+
+    /// #802: a symmetric offset of a closed chain (a rectangle) makes its outline inside and
+    /// outside it, each pair of pieces meeting at its corners; one dimension drives both.
+    /// An inward side the chain can't take (a circle smaller than the distance) refuses the
+    /// whole offset and leaves the sketch as it was.
+    #[test]
+    fn symmetric_offset_of_a_closed_chain_and_refusal() {
+        let mut s = Sketch::new();
+        SketchOp::AddPolyline {
+            points: vec![v(0.0, 0.0), v(40.0, 0.0), v(40.0, 20.0), v(0.0, 20.0)],
+            closed: true,
+            construction: false,
+            label: "Add rectangle",
+        }
+        .apply(&mut s)
+        .unwrap();
+        let sources: Vec<CurveId> = s.curves.keys().collect();
+        for &c in &sources {
+            fix(&mut s, c);
+        }
+        let (chain, closed) = chain_of(&s, sources[0]);
+        assert!(closed && chain.len() == 4);
+        let made = offset(
+            &mut s,
+            &chain,
+            2.0,
+            true,
+            (0.0, 0.0),
+            OffsetOptions {
+                symmetric: true,
+                construction: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(made.len(), 8);
+        assert_eq!(s.dimensions.len(), 1);
+        let corners = |s: &Sketch, d: f64| {
+            [
+                v(-d, -d),
+                v(40.0 + d, -d),
+                v(40.0 + d, 20.0 + d),
+                v(-d, 20.0 + d),
+                v(d, d),
+                v(40.0 - d, d),
+                v(40.0 - d, 20.0 - d),
+                v(d, 20.0 - d),
+            ]
+            .iter()
+            .all(|p| s.point_at(*p, 1e-6).is_some())
+        };
+        assert!(corners(&s, 2.0), "{:?}", s.points);
+        let id = s.dimensions.keys().next().unwrap();
+        SketchOp::SetDimensionValue { id, value: 3.0 }
+            .apply(&mut s)
+            .unwrap();
+        assert!(corners(&s, 3.0), "{:?}", s.points);
+
+        let mut s = Sketch::new();
+        SketchOp::AddCircle {
+            center: v(0.0, 0.0),
+            radius: 4.0,
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let c = s.curves.keys().next().unwrap();
+        let before = s.clone();
+        let err = SketchOp::Offset {
+            chain: chain_of(&s, c).0,
+            distance: 5.0,
+            left: false,
+            label: (0.0, 0.0),
+            symmetric: true,
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap_err();
+        assert!(err.contains("radius"), "{err}");
+        assert_eq!(s.curves.len(), before.curves.len());
+        assert!(s.dimensions.is_empty());
+    }
+
+    /// #802: with Construction the copies are construction geometry whatever their sources
+    /// are; without it each copy takes its source's flag, as before.
+    #[test]
+    fn construction_offset_makes_construction_copies() {
+        for (source, option, copy) in [
+            (false, true, true),
+            (false, false, false),
+            (true, false, true),
+            (true, true, true),
+        ] {
+            let mut s = Sketch::new();
+            let l = line(&mut s, v(0.0, 0.0), v(40.0, 0.0), source);
+            let chain = chain_of(&s, l).0;
+            let made = offset(
+                &mut s,
+                &chain,
+                5.0,
+                true,
+                (0.0, 0.0),
+                OffsetOptions {
+                    symmetric: true,
+                    construction: option,
+                },
+            )
+            .unwrap();
+            assert_eq!(made.len(), 2);
+            for c in made {
+                assert_eq!(s.curves[c].construction, copy, "{source} {option}");
+            }
+            assert_eq!(s.curves[l].construction, source, "the source is left alone");
+        }
+    }
+
+    /// #802: an Offset edit recorded before Symmetric and Construction existed loads as a
+    /// one-sided offset that keeps its sources' flags, and a plain one saves without them.
+    #[test]
+    fn offset_options_default_off_in_saved_edits() {
+        let plain = SketchOp::Offset {
+            chain: vec![],
+            distance: 1.0,
+            left: true,
+            label: (0.0, 0.0),
+            symmetric: false,
+            construction: false,
+        };
+        let text = ron::to_string(&plain).unwrap();
+        assert!(
+            !text.contains("symmetric") && !text.contains("construction"),
+            "{text}"
+        );
+        // Without the new fields, this is the text such an edit was saved as before them.
+        assert_eq!(ron::from_str::<SketchOp>(&text).unwrap(), plain);
+        let both = SketchOp::Offset {
+            chain: vec![],
+            distance: 1.0,
+            left: true,
+            label: (0.0, 0.0),
+            symmetric: true,
+            construction: true,
+        };
+        let text = ron::to_string(&both).unwrap();
+        assert_eq!(ron::from_str::<SketchOp>(&text).unwrap(), both);
     }
 
     #[test]
@@ -1412,7 +1639,15 @@ mod tests {
                         assert!(tangent.dot(*joint - geom.center).abs() < 1e-8);
                     }
                     let mut placed = s.clone();
-                    let made = offset(&mut placed, &chain, 2.0, left, (2.0, 0.0)).unwrap();
+                    let made = offset(
+                        &mut placed,
+                        &chain,
+                        2.0,
+                        left,
+                        (2.0, 0.0),
+                        OffsetOptions::default(),
+                    )
+                    .unwrap();
                     assert!(
                         (placed.arc_geom(made[1]).unwrap().sweep - std::f64::consts::FRAC_PI_2)
                             .abs()
@@ -1467,6 +1702,8 @@ mod tests {
             distance: 5.0,
             left: true,
             label: (3.0, 0.0),
+            symmetric: false,
+            construction: false,
         }
         .apply(&mut s)
         .unwrap();

@@ -2893,7 +2893,8 @@ fn tool_visuals(t: &Theme) -> Visuals {
 
 /// Enables the sketch tools once the sketch has a plane and marks the active tool. Like
 /// Onshape, the Construction button is lit for a selection that is all construction geometry,
-/// else for the mode new geometry is drawn in.
+/// else for the mode new geometry is drawn in (always the mode in the Offset tool, whose
+/// selection is the chain it copies; see [`crate::sketch_tools::toggle_construction`]).
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn sync_sketch_toolbar(
     session: Option<Res<SketchSession>>,
@@ -2918,7 +2919,11 @@ pub(crate) fn sync_sketch_toolbar(
         let curves = selection
             .as_deref()
             .map_or_else(Vec::new, |s| crate::sketch_tools::curve_ids(&s.0));
-        crate::sketch_tools::all_construction(sketch, &curves).unwrap_or(tool.construction)
+        if tool.tool == SketchTool::Offset {
+            tool.construction
+        } else {
+            crate::sketch_tools::all_construction(sketch, &curves).unwrap_or(tool.construction)
+        }
     };
     // One disabled grey for unavailable tools in both toolbars (`screens/05a`, `08a`: #999);
     // the whole toolbar is lighter only while the sketch waits for its plane.

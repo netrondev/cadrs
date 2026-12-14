@@ -2898,7 +2898,9 @@ pub(crate) fn execute_now(
 
 /// The Construction button and Q, like Onshape's (issue #45): with curves selected, makes
 /// them all construction geometry (or all regular, when they are construction already) as one
-/// command; with nothing selected, or while drawing, flips construction for new geometry.
+/// command; with nothing selected, or while drawing, flips construction for new geometry. In
+/// the Offset tool, whose picked chain is the selection, it always flips the mode: the copies
+/// it makes are construction or not (#802).
 pub(crate) fn toggle_construction(world: &mut World) {
     let Some(s) = world
         .get_resource::<SketchSession>()
@@ -2913,7 +2915,10 @@ pub(crate) fn toggle_construction(world: &mut World) {
     let drawing = world
         .get_resource::<SketchDraw>()
         .is_some_and(|d| d.state.is_drawing());
-    if curves.is_empty() || drawing {
+    let offsetting = world
+        .get_resource::<ActiveSketchTool>()
+        .is_some_and(|t| t.tool == SketchTool::Offset);
+    if curves.is_empty() || drawing || offsetting {
         if let Some(mut tool) = world.get_resource_mut::<ActiveSketchTool>() {
             tool.construction = !tool.construction;
         }

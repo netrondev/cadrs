@@ -2361,6 +2361,11 @@ sketch-offset-not-offset-dimension = not an offset dimension
 sketch-offset-missing-dimension = missing offset dimension
 sketch-offset-nothing = nothing to offset
 sketch-offset-failed = Offset could not be created at this distance.
+# The Offset tool's prompt while its options are on: S offsets to both sides of the picked
+# curves at one distance (symmetric), Q makes the offset curves construction (dashed) geometry.
+sketch-offset-symmetric = Offset to both sides. S to offset to one side.
+sketch-offset-construction = Offset as construction geometry. Q for regular geometry.
+sketch-offset-symmetric-construction = Offset to both sides as construction geometry. S for one side, Q for regular geometry.
 # The Mirror tool's prompts.
 sketch-mirror-select-line = Select a mirror line.
 sketch-mirror-select-entities = Select entities to be mirrored. Enter or Esc to finish.
