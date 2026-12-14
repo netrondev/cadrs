@@ -313,11 +313,20 @@ fn sync_panel(
         }
         return;
     };
+    // (An instance whose part is not built, such as one a check could not place, by the
+    // Instances list's name for it; worked out only when one is needed.)
+    let placed = std::cell::OnceCell::new();
     let name = |p: PartId| {
-        cache
-            .part_name(p)
-            .map(str::to_string)
-            .unwrap_or_else(|| tr("asm-part-fallback"))
+        cache.part_name(p).map(str::to_string).unwrap_or_else(|| {
+            placed
+                .get_or_init(|| match (&c.model, doc.as_deref()) {
+                    (Some((asm, _)), Some(d)) => super::instance_names(&d.doc, asm, &cache),
+                    _ => HashMap::new(),
+                })
+                .get(&InstanceId::of_part(p))
+                .cloned()
+                .unwrap_or_else(|| tr("asm-part-fallback"))
+        })
     };
     let pair = |a: PartId, b: PartId| format!("{} × {}", name(a), name(b));
     // (status line, whether it warns, the clashes, the pairs not checked)
@@ -369,15 +378,7 @@ fn sync_panel(
             &[("instances", &tr("asm-interference-all-instances"))],
         ),
         Scope::Instances(among) => {
-            let names: Vec<String> = among
-                .iter()
-                .map(|i| {
-                    cache
-                        .part_name(i.part_id())
-                        .map(str::to_string)
-                        .unwrap_or_else(|| tr("asm-instance"))
-                })
-                .collect();
+            let names: Vec<String> = among.iter().map(|i| name(i.part_id())).collect();
             tr_with(
                 "asm-interference-instances",
                 &[("instances", &names.join(", "))],
