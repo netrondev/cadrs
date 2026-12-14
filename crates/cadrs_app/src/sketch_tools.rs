@@ -15,7 +15,8 @@
 //!   click is the middle), Aligned rectangle (Rectangle ▾; the first side, then the width),
 //!   3 point circle, Ellipse and Ellipse with axes (Circle ▾), Inscribed and Circumscribed
 //!   polygon (Polygon ▾; the center, the size, then up/right for more sides and down/left for
-//!   fewer), and Point (Shift+S). Slot, fillet and chamfer pick existing geometry (`sketch_entity_tools`).
+//!   fewer), and Point (Shift+S). Slot, fillet and chamfer pick existing geometry
+//!   (`sketch_entity_tools`).
 //! - **Q** makes new geometry construction (dashed), or toggles the selected geometry.
 //! - **Selection (no tool):** hover highlights; a click toggles an entity in the selection
 //!   (Onshape's selection is additive); clicking empty space clears it. Dragging from empty
