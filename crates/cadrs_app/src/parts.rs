@@ -1949,6 +1949,13 @@ impl PartCache {
                 b.alpha = b.alpha.min(TRANSPARENT_ALPHA);
             }
         }
+        // An Image's surface under a picture that isn't opaque is clear, its edges kept: the
+        // picture (`crate::picture`, drawn over the parts this cache shows) stands for it.
+        if part.solid.names().hides_backing() {
+            for b in &mut bases {
+                b.alpha = 0.0;
+            }
+        }
         bases
     }
 
@@ -3185,27 +3192,19 @@ impl Default for FaceBase {
 }
 
 /// Every face's base colour: its own appearance, else its feature's, else the part's (its own
-/// or its palette colour; PS9.1–9.4). An Image's surface under a picture that isn't opaque is
-/// clear ([`cadrs_core::solid::Solid::hides_backing`]); its edges stay.
+/// or its palette colour; PS9.1–9.4).
 pub fn face_bases(
     part: &Part,
     props: &[cadrs_core::PartProps],
     features: &[(FeatureId, cadrs_core::Appearance)],
 ) -> Vec<FaceBase> {
-    let hide = part.solid.names().hides_backing();
     // (A face's colour goes by its name, the same wherever the part is placed.)
     part.solid
         .names()
         .faces
         .iter()
         .map(|f| {
-            let mut b = FaceBase::of(
-                cadrs_core::appearance::face_appearance(part, &f.name, props, features).0,
-            );
-            if hide {
-                b.alpha = 0.0;
-            }
-            b
+            FaceBase::of(cadrs_core::appearance::face_appearance(part, &f.name, props, features).0)
         })
         .collect()
 }

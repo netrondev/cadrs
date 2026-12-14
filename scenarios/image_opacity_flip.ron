@@ -3,7 +3,8 @@
 // 1", then moved onto Plane 1 from its dialog and centred over the origin (X 0, Y 0), above
 // the beam's left half. The planes are hidden, so only the beam is behind the picture.
 // 01 The dialog with Flip and Opacity; the picture, opaque, hides the beam under it.
-// 02 Opacity 50 typed: the beam shows through the picture (and its surface fades with it).
+// 02 Opacity 50 typed: the beam shows through the picture (its surface is left undrawn, its
+//    outline kept).
 // 03 Flip checked: the picture mirrored left to right in the same outline (the gear now on the
 //    right, the bars on the left).
 // 04 Accepted and turned: still half clear and mirrored.

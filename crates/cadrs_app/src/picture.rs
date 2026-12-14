@@ -12,7 +12,7 @@
 //!   per picture (GIFs show their first frame), at most [`MAX_TEXTURE`] pixels on a side, and
 //!   shared by its materials at each opacity.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -316,7 +316,7 @@ fn sync_pictures(
         commands.entity(e).try_despawn();
     }
     // The materials the pictures shown use: others (an opacity typed and changed again) go.
-    let mut used = Vec::new();
+    let mut used = HashSet::new();
     for (name, pic) in want {
         let one_sided = pic.facing.is_some();
         let Some(texture) = textures
@@ -328,7 +328,7 @@ fn sync_pictures(
             continue;
         };
         let opacity = pic.opacity.clamp(0.0, 1.0) as f32;
-        used.push((pic.blob.clone(), one_sided, opacity.to_bits()));
+        used.insert((pic.blob.clone(), one_sided, opacity.to_bits()));
         let material = textures
             .materials
             .entry((pic.blob.clone(), one_sided, opacity.to_bits()))

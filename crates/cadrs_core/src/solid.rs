@@ -243,12 +243,9 @@ impl PartialEq for InstanceOf {
 }
 
 impl Solid {
-    /// Whether its faces are left undrawn under its pictures: an Image's surface carrying a
-    /// picture that is not opaque ([`SolidImage::opacity`] below 1), so the picture alone shows,
-    /// at exactly its opacity, over what is behind it (drawn faded too, the surface would veil
-    /// it grey and leave only (1 − opacity)² of the background, and the two coplanar blended
-    /// meshes would sort in no fixed order). An opaque picture keeps its surface, which its own
-    /// transparent pixels show; a board's skins (seen from one side) never hide the board.
+    /// Whether its faces are left undrawn under its pictures: an Image's surface whose picture
+    /// is not opaque ([`SolidImage::opacity`] below 1), so the picture alone shows what is
+    /// behind it. A board's skins (one-sided) never hide the board.
     pub fn hides_backing(&self) -> bool {
         self.images
             .iter()

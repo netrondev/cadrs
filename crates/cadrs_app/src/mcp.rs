@@ -2903,12 +2903,15 @@ pub(crate) fn edit_feature(world: &mut World, p: &tools::EditFeature) -> Result<
     let f = feature_named(&d, element, &p.name)?;
     let params = expand_regions(&d, element, &p.params)?;
     let kind = patched(&f.kind, &params)?;
-    // An Image's fields are checked as add_feature checks them (an opacity of 50 is refused,
-    // not kept as a feature that fails).
-    if let FeatureKind::Image(x) = &kind
-        && let Some(problem) = x.problem()
-    {
-        return Err(problem.into());
+    // An Image is checked as add_feature checks it: an opacity of 50 is refused (in the
+    // fraction MCP takes, not the dialog's percent), not kept as a feature that fails.
+    if let FeatureKind::Image(x) = &kind {
+        if !(0.0..=1.0).contains(&x.opacity) {
+            return Err("opacity: 0 (clear) to 1 (opaque)".into());
+        }
+        if let Some(problem) = x.problem() {
+            return Err(problem.into());
+        }
     }
     d.execute(&cadrs_core::commands::SetFeature {
         element,
@@ -5284,7 +5287,7 @@ mod tests {
             &p(json!({ "name": name, "params": { "opacity": 50 } })),
         )
         .unwrap_err();
-        assert!(e.contains("Opacity"), "{e}");
+        assert!(e.contains("opacity: 0 (clear) to 1"), "{e}");
         std::fs::remove_dir_all(&dir).ok();
 
         let e = add_feature(&mut world, &p(json!({ "type": "Ribbon" }))).unwrap_err();
