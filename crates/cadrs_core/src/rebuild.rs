@@ -3620,7 +3620,8 @@ mod kernel_ops {
 
     /// The first part index (`PartId::new(feature, i)`) of the parts a Remove keeps of what it
     /// took out ([`Merge::keep_removed`]): apart from the cut's own new parts, which count from
-    /// 0, and under 4096, the indices an assembly looks through for a studio's own parts.
+    /// 0, and under 4096, the indices an assembly's mates look through for a studio's own parts
+    /// (`ground_named`).
     const KEPT_IDS: u32 = 2048;
 
     /// How a new body combines with the parts (an extrude's or a revolve's tabs).
@@ -4534,7 +4535,9 @@ mod kernel_ops {
                         if e.keep_removed && e.op == BooleanOp::Remove {
                             let mut kept: Vec<Placed> = Vec::new();
                             for part in &scope {
-                                match self.removed_parts(id, *part, &tool, state, &next, &kept) {
+                                let r = self
+                                    .removed_parts(id, *part, &tool, state, &next, &placed, &kept);
+                                match r {
                                     Ok(k) => kept.extend(k),
                                     Err(err) => {
                                         release(self, kept);
@@ -4880,8 +4883,10 @@ mod kernel_ops {
         /// all of itself, under a new id (its own is gone with it).
         ///
         /// The ids are [`KEPT_IDS`] on, after those in `kept` (the pieces kept from the scope's
-        /// earlier parts): apart from the cut's own new parts, so an edit that changes how many
-        /// pieces the cut leaves doesn't move an insert onto another part's id.
+        /// earlier parts, in the scope's order) and skipping any in `placed` (the cut's): apart
+        /// from the cut's own new parts, so an edit that changes how many pieces the cut leaves
+        /// doesn't move an insert onto another part's id.
+        #[allow(clippy::too_many_arguments)]
         fn removed_parts(
             &mut self,
             id: FeatureId,
@@ -4889,6 +4894,7 @@ mod kernel_ops {
             tool: &(BodyId, BodyNames),
             before: &State,
             next: &State,
+            placed: &[Placed],
             kept: &[Placed],
         ) -> Result<Vec<Placed>, String> {
             let Some(p) = before.part(part) else {
@@ -4908,7 +4914,9 @@ mod kernel_ops {
             let mut k = KEPT_IDS + kept.len() as u32;
             let mut out: Vec<Placed> = Vec::new();
             for piece in pieces {
-                while next.part(PartId::new(id, k)).is_some() {
+                while next.part(PartId::new(id, k)).is_some()
+                    || placed.iter().any(|(p, _)| *p == PartId::new(id, k))
+                {
                     k += 1;
                 }
                 out.push((PartId::new(id, k), piece));

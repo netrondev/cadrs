@@ -442,10 +442,28 @@ fn thicken_remove_keeps_what_it_takes_from_every_part() {
         keep_removed: true,
         ..Default::default()
     };
-    let t = st.add("Thicken", FeatureKind::Thicken(cut(2.0)));
+    let unique = |parts: &[Part]| {
+        let ids: std::collections::HashSet<_> = parts.iter().map(|p| p.id).collect();
+        ids.len() == parts.len()
+    };
+    // Without the option: the four halves, each with an id of its own (the second halves of
+    // both blocks used to share the feature's first new id, and one was lost).
+    let t = st.add(
+        "Thicken",
+        FeatureKind::Thicken(ThickenFeature {
+            keep_removed: false,
+            ..cut(2.0)
+        }),
+    );
+    let parts = st.parts();
+    assert_eq!(parts.len(), 4);
+    assert!(unique(&parts));
+    assert!(parts.iter().all(|p| close(volume(p), 1800.0, 1e-6)));
+
+    st.set(t, FeatureKind::Thicken(cut(2.0)));
     let parts = st.parts();
     let ids: std::collections::HashSet<_> = parts.iter().map(|p| p.id).collect();
-    assert_eq!(ids.len(), parts.len(), "no two parts share an id");
+    assert!(unique(&parts), "no two parts share an id");
     // The blocks' four halves (the strip is gone), and three inserts: two 2 × 20 × 10 slabs
     // and the whole strip under a new id.
     let mut v: Vec<f64> = parts.iter().map(volume).collect();
@@ -473,6 +491,21 @@ fn thicken_remove_keeps_what_it_takes_from_every_part() {
     st.set(t, FeatureKind::Thicken(cut(4.0)));
     let parts = st.parts();
     assert_eq!(inserts(&parts), before);
+    let total: f64 = parts.iter().map(volume).sum();
+    assert!(close(total, 2.0 * 4000.0 + 100.0, 1e-6), "{total}");
+
+    // A 24 mm band takes the blocks whole: the cut leaves no pieces (it left four), and the
+    // three inserts, now everything there is, keep their ids.
+    st.set(t, FeatureKind::Thicken(cut(24.0)));
+    let parts = st.parts();
+    assert_eq!(parts.len(), 3);
+    assert_eq!(
+        parts
+            .iter()
+            .map(|p| p.id)
+            .collect::<std::collections::BTreeSet<_>>(),
+        before
+    );
     let total: f64 = parts.iter().map(volume).sum();
     assert!(close(total, 2.0 * 4000.0 + 100.0, 1e-6), "{total}");
 }
