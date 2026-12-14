@@ -347,8 +347,8 @@ has none.
 With curves selected, only they get combs (a construction curve too); with none selected, every
 arc, circle, ellipse, Bézier curve and spline that isn't construction geometry does. All the
 combs shown share one scale, so their tooth lengths compare: the longest tooth is a fifth of the
-size of the combed curves. The combs follow the sketch as you edit it, so drag a spline's point
-or handle and watch its comb to shape it.
+size of the combed curves. The combs follow the sketch as you edit it: drag a Bézier curve's
+control point, or a point a spline runs through, and watch its comb to shape it.
 
 The curvature is taken from the curve itself, not from the line drawn on screen. The setting is
 remembered from one sketch to the next. To comb a part's edges, use

@@ -1,8 +1,8 @@
-// #856: the sketch dialog's Show curvature combs. A spline through five points, a circle, an
-// ellipse and a line; ticking the option combs every curve but the line, all at one scale (the
-// circle's teeth all one length, the ellipse's longest at its major ends, the spline's crossing
-// over at each inflection) (01). With the spline selected only it is combed (02); dragging one
-// of its points reshapes it and the comb follows (03).
+// #856: the sketch dialog's Show curvature combs. An S-shaped Bézier curve, a circle, an ellipse
+// and a line; ticking the option combs every curve but the line, all at one scale (the circle's
+// teeth all one length, the ellipse's longest at its major ends, the Bézier's crossing over at
+// its inflection) (01). With the Bézier selected only it is combed, at a scale fitted to it
+// (02); dragging a control point reshapes it and the comb follows (03).
 Scenario(
     start: Some("document"),
     steps: [
@@ -11,14 +11,16 @@ Scenario(
         WaitFor("sketch-dialog"),
         Click(ui("feature-top")),
         Key("N"),
-        // An open spline through five points.
-        Click(ui("sketch-spline")),
-        ClickWorld(-55, 5),
-        ClickWorld(-35, 30),
-        ClickWorld(-15, 10),
-        ClickWorld(5, 28),
-        ClickWorld(25, 12),
-        DoubleClick(world(25, 12)),
+        // An S-shaped Bézier curve (the Spline button's curve): its start, two control points
+        // and its end.
+        Hover(ui("sketch-spline-caret")),
+        WaitFor("sketch-variant-bezier"),
+        Click(ui("sketch-variant-bezier")),
+        ClickWorld(-55, 0),
+        ClickWorld(-35, 40),
+        ClickWorld(-15, -20),
+        ClickWorld(5, 20),
+        Key("Escape"),
         Key("Escape"),
         // A circle, an ellipse and a line.
         Key("C"),
@@ -43,15 +45,15 @@ Scenario(
         Hover(ui("document-name")),
         Wait(3),
         Screenshot("01-combs-on-every-curve"),
-        // Only the selected spline.
-        ClickWorld(-25.12, 19.2),
+        // Only the selected curve (picked at its middle, t = 0.5).
+        ClickWorld(-25, 10),
         Hover(ui("document-name")),
         Wait(3),
-        Screenshot("02-selected-spline-only"),
-        // Drag one of its points: the comb follows.
-        DragWorld(5, 28, 5, 42),
+        Screenshot("02-selected-curve-only"),
+        // Drag its first control point: the comb follows.
+        DragWorld(-35, 40, -48, 46),
         Hover(ui("document-name")),
         Wait(3),
-        Screenshot("03-comb-follows-a-dragged-point"),
+        Screenshot("03-comb-follows-a-dragged-handle"),
     ],
 )

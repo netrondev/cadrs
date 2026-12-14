@@ -1,14 +1,14 @@
 //! Curvature combs in the sketch editor (#856): the sketch dialog's **Show curvature combs**
 //! draws a comb on the selected curves of the sketch being edited, or, with no curve selected,
 //! on every arc, circle, ellipse, Bézier curve and spline that is not construction geometry
-//! ([`cadrs_sketch::comb::combed_curves`]). A line has no comb.
+//! ([`cadrs_sketch::comb::combed_curves`]; at most 400 curves). A line has no comb.
 //!
 //! The curvature is the curve's own, from its derivatives ([`cadrs_sketch::comb`]), so the comb
 //! does not change with how finely the curve is drawn; each comb has
 //! [`cadrs_sketch::comb::DEFAULT_TEETH`] teeth, evenly spaced along the curve's parameter. All
 //! the combs share one scale ([`cadrs_sketch::comb::auto_scale`]: the longest tooth is a fifth
 //! of the combs' size), so tooth lengths compare across curves. They are drawn from the sketch
-//! as it is each frame, so a comb follows a spline point while it is dragged.
+//! as it is each frame, so a comb follows a curve's point or control point while it is dragged.
 //!
 //! Like the dialog's other display options, it is a view setting: nothing in the document
 //! changes, and it is remembered from one sketch to the next.
