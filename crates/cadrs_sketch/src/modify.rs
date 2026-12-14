@@ -841,6 +841,86 @@ pub fn extend(
     Ok(())
 }
 
+/// What [`meet_lines`] does to one line to bring it to the crossing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Reach {
+    /// The line already ends there, at this point.
+    At(PointId),
+    /// This end moves to the crossing: the line's nearer end when it stops short, or the end
+    /// of its shorter piece when it runs past.
+    Move(PointId),
+}
+
+/// How line `id` reaches `x`, a point on its carrier.
+fn reach(s: &Sketch, id: CurveId, x: Vec2) -> Option<Reach> {
+    let (a, b) = s.curve_ends(id)?;
+    let (pa, pb) = (s.pos(a), s.pos(b));
+    if pa.distance(x) <= EPS {
+        return Some(Reach::At(a));
+    }
+    if pb.distance(x) <= EPS {
+        return Some(Reach::At(b));
+    }
+    // Where `x` is along the line, 0 at `a` and 1 at `b`.
+    let t = (x - pa).dot(pb - pa) / (pb - pa).dot(pb - pa);
+    Some(Reach::Move(if t < 0.5 { a } else { b }))
+}
+
+/// Brings two lines to where they meet (#801), for a fillet or chamfer given by its sides, and
+/// returns the corner they then share. A line that stops short of the crossing has its nearer
+/// end moved there (as [`extend`] does: that end must be free); a line that runs past it is
+/// cut there and loses its shorter piece (as [`trim`] does: whatever was joined to that piece's
+/// end keeps its point). Two lines that already share an end give that end.
+///
+/// Refused for anything but two different lines, for parallel lines, and for a line that
+/// would have to grow from an end joined to another curve.
+pub fn meet_lines(s: &mut Sketch, l1: CurveId, l2: CurveId) -> Result<PointId, String> {
+    let line = |k: CurveId| match s.curves.get(k).map(|c| c.kind) {
+        Some(CurveKind::Line { a, b }) if s.pos(a).distance(s.pos(b)) > EPS => {
+            Some((s.pos(a), s.pos(b)))
+        }
+        _ => None,
+    };
+    let (Some((a1, b1)), Some((a2, b2))) = (line(l1), line(l2)) else {
+        return Err("a corner by its sides takes two lines".into());
+    };
+    if l1 == l2 {
+        return Err("a corner by its sides takes two lines".into());
+    }
+    let (u1, u2) = ((b1 - a1).normalize(), (b2 - a2).normalize());
+    if u1.cross(u2).abs() < 1e-9 {
+        return Err("the lines are parallel".into());
+    }
+    let x = line_line(a1, u1, a2, u2).ok_or("the lines are parallel")?;
+    let (Some(r1), Some(r2)) = (reach(s, l1, x), reach(s, l2, x)) else {
+        return Err("a corner by its sides takes two lines".into());
+    };
+    // Growing from an end joined to another curve would pull the line off it.
+    for (k, r, (a, b)) in [(l1, r1, (a1, b1)), (l2, r2, (a2, b2))] {
+        let Reach::Move(end) = r else { continue };
+        let inside = (x - a).dot(b - a) > 0.0 && (x - b).dot(a - b) > 0.0;
+        if !inside && s.curves_at(end).any(|c| c != k) {
+            return Err("the end is joined to another curve".into());
+        }
+    }
+    let corner = match (r1, r2) {
+        (Reach::At(p), _) | (_, Reach::At(p)) => p,
+        _ => s.add_point(x),
+    };
+    for (k, r) in [(l1, r1), (l2, r2)] {
+        match r {
+            Reach::At(p) => s.merge_points(corner, p),
+            Reach::Move(end) => {
+                replace_point(s, k, end, corner);
+                drop_if_unused(s, end);
+                drop_extent_constraints(s, k);
+                redistribute(s, k, None);
+            }
+        }
+    }
+    Ok(corner)
+}
+
 /// The point to split at: one already there, or a new one.
 fn split_point(s: &mut Sketch, pos: Vec2) -> PointId {
     s.point_at(pos, MERGE_EPS * 10.0)

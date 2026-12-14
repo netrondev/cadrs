@@ -3372,6 +3372,7 @@ dependencies = [
  "rmp-serde",
  "ron",
  "serde",
+ "serde_json",
  "slotmap",
  "ttf-parser",
  "uuid",

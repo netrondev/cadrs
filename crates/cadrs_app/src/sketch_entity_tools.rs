@@ -6,11 +6,13 @@
 //!   of the same width (Equal to the first). Curves selected before choosing the tool are
 //!   slotted at once. The width is edited by double-clicking its value (S6.2).
 //! - **Sketch fillet (Shift+F):** click a corner where two lines meet (or the two lines) and
-//!   it is filleted; the radius box opens to type the radius. Further clicks in the same use
+//!   it is filleted; the radius box opens to type the radius. Two lines that share no end are
+//!   first extended or cut back to where they meet (#801, [`SketchOp::FilletLines`]). Further clicks in the same use
 //!   make fillets equal to the first, so the one "R" drives them all. Pressing on a corner and
 //!   dragging sizes the fillet live; releasing places it at that size (S9.1).
-//! - **Sketch chamfer** (Fillet ▾): the same picks; two equal distances (45°) by default, then
-//!   the first distance's box, Enter, the second's (S9.2). Dragging sizes it live.
+//! - **Sketch chamfer** (Fillet ▾): the same picks, two unconnected lines included
+//!   ([`SketchOp::ChamferLines`]); two equal distances (45°) by default, then the first
+//!   distance's box, Enter, the second's (S9.2). Dragging sizes it live.
 //!
 //! - **Curvature-continuous fillet** (Fillet ▾, #578): the same picks; the corner leaves both
 //!   lines at one distance from the sharp, with no jump in curvature. The distance's box opens
@@ -26,6 +28,7 @@ use cadrs_sketch::entity::{
     chamfer_geometry, corner_lines, curvature_corner, fillet_corner, fillet_geometry, max_fillet,
 };
 use cadrs_sketch::hit::hit_test;
+use cadrs_sketch::modify::meet_lines;
 use cadrs_sketch::{
     ArcGeom, CurveId, CurveKind, DimensionId, DimensionKind, PointId, Sketch, SketchEntity,
     SketchOp,
@@ -109,6 +112,15 @@ impl CornerKind {
     fn lines_only(self) -> bool {
         self != Self::Fillet
     }
+}
+
+/// Where a corner tool puts its fillet or chamfer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CornerAt {
+    /// A point where its two curves meet.
+    Point(PointId),
+    /// Two lines that share no end (#801): they are brought to where they meet first.
+    Lines([CurveId; 2]),
 }
 
 /// A fillet or chamfer sized live by a drag (S9.1, S9.2).
@@ -243,6 +255,15 @@ fn shared_corner(s: &Sketch, l1: CurveId, l2: CurveId, chamfer: bool) -> Option<
         .find(|p| (*p == c || *p == d) && corner_ok(s, *p, chamfer))
 }
 
+/// The virtual sharp of the corner just made at `at`: `corner` itself, or for two lines the
+/// point now at `sharp`, where they met (`corner` is that point on the copy they were sized on).
+fn made_corner(s: &Sketch, at: CornerAt, corner: PointId, sharp: SVec2) -> PointId {
+    match at {
+        CornerAt::Point(_) => corner,
+        CornerAt::Lines(_) => s.point_at(sharp, 1e-6).unwrap_or(corner),
+    }
+}
+
 /// Runs `op` on the edited sketch and returns what it added: curves and dimensions.
 fn run(world: &mut World, op: SketchOp) -> Option<(Vec<CurveId>, Vec<DimensionId>)> {
     let s = world.get_resource::<SketchSession>()?.clone();
@@ -312,16 +333,31 @@ fn make_slot(world: &mut World, source: CurveId) {
     }
 }
 
-/// Fillets or chamfers `corner`, at `size` if given (a drag), else the tool's size. Later
-/// ones in the same use reuse the first one's size and are linked to it (one "R" or one pair
-/// of distances drives them all).
-fn make_corner(world: &mut World, corner: PointId, kind: CornerKind, size: Option<f64>) {
+/// Fillets or chamfers `at`, at `size` if given (a drag), else the tool's size. Later ones in
+/// the same use reuse the first one's size and are linked to it (one "R" or one pair of
+/// distances drives them all). Two lines are sized as the corner they will meet at, on a copy
+/// of the sketch where they already do.
+fn make_corner(world: &mut World, at: CornerAt, kind: CornerKind, size: Option<f64>) {
     let Some(sk) = world_sketch(world) else {
         return;
     };
+    let (met, corner) = match at {
+        CornerAt::Point(p) => (None, p),
+        // A curvature-continuous corner takes a corner only.
+        CornerAt::Lines(_) if kind == CornerKind::Curvature => return,
+        CornerAt::Lines([l1, l2]) => {
+            let mut t = sk.clone();
+            let Ok(p) = meet_lines(&mut t, l1, l2) else {
+                return;
+            };
+            (Some(t), p)
+        }
+    };
+    let sk = met.as_ref().unwrap_or(sk);
     if !corner_ok(sk, corner, kind.lines_only()) {
         return;
     }
+    let sharp = sk.pos(corner);
     if kind == CornerKind::Curvature {
         let [(_, a), (_, b)] = corner_lines(sk, corner).unwrap_or_default();
         let p = sk.pos(corner);
@@ -377,20 +413,28 @@ fn make_corner(world: &mut World, corner: PointId, kind: CornerKind, size: Optio
             }
         };
         let first_dims = t.chamfer_dims.clone();
-        let Some((curves, dims)) = run(
-            world,
-            SketchOp::Chamfer {
+        let (d1, d2) = (d1.min(len * 0.95), d2.min(len * 0.95));
+        let op = match at {
+            CornerAt::Point(_) => SketchOp::Chamfer {
                 corner,
-                d1: d1.min(len * 0.95),
-                d2: d2.min(len * 0.95),
+                d1,
+                d2,
                 equal_to: first,
             },
-        ) else {
+            CornerAt::Lines(lines) => SketchOp::ChamferLines {
+                lines,
+                d1,
+                d2,
+                equal_to: first,
+            },
+        };
+        let Some((curves, dims)) = run(world, op) else {
             return;
         };
         let Some(sk) = world_sketch(world) else {
             return;
         };
+        let corner = made_corner(sk, at, corner, sharp);
         let ext: Vec<CurveId> = curves
             .into_iter()
             .filter(|c| sk.curves[*c].construction)
@@ -426,19 +470,25 @@ fn make_corner(world: &mut World, corner: PointId, kind: CornerKind, size: Optio
     let Some(r) = r else { return };
     let r = r.min(max_fillet(sk, corner).unwrap_or(r) * 0.999);
     let linked = first.filter(|_| size.is_none());
-    let Some((curves, dims)) = run(
-        world,
-        SketchOp::Fillet {
+    let op = match at {
+        CornerAt::Point(_) => SketchOp::Fillet {
             corner,
             radius: r,
             equal_to: linked,
         },
-    ) else {
+        CornerAt::Lines(lines) => SketchOp::FilletLines {
+            lines,
+            radius: r,
+            equal_to: linked,
+        },
+    };
+    let Some((curves, dims)) = run(world, op) else {
         return;
     };
     let Some(sk) = world_sketch(world) else {
         return;
     };
+    let corner = made_corner(sk, at, corner, sharp);
     let arc = curves.into_iter().find(|c| {
         matches!(
             sk.curves.get(*c).map(|c| c.kind),
@@ -603,28 +653,41 @@ fn handle_commit(world: &mut World, drag: HandleDrag, cursor: SVec2) {
 }
 
 /// The corner a pick means: a point where two lines meet (for a fillet, lines or arcs), or the
-/// second of two such curves that meet (the first is remembered).
+/// second of two such curves that meet (the first is remembered). For a fillet or chamfer, the
+/// second of two lines that share no end gives the two lines (#801).
 fn corner_pick(
     s: &Sketch,
     t: &mut EntityTools,
     hit: Option<SketchEntity>,
-    chamfer: bool,
-) -> Option<PointId> {
+    kind: CornerKind,
+) -> Option<CornerAt> {
+    let chamfer = kind.lines_only();
+    let is_line = |c: CurveId| {
+        matches!(
+            s.curves.get(c).map(|c| c.kind),
+            Some(CurveKind::Line { .. })
+        )
+    };
     match hit? {
         SketchEntity::Point(p) if corner_ok(s, p, chamfer) => {
             t.first_line = None;
-            Some(p)
+            Some(CornerAt::Point(p))
         }
         SketchEntity::Curve(c)
-            if matches!(
-                s.curves.get(c).map(|c| c.kind),
-                Some(CurveKind::Line { .. })
-            ) || (!chamfer
-                && matches!(s.curves.get(c).map(|c| c.kind), Some(CurveKind::Arc { .. }))) =>
+            if is_line(c)
+                || (!chamfer
+                    && matches!(s.curves.get(c).map(|c| c.kind), Some(CurveKind::Arc { .. }))) =>
         {
             match t.first_line.take() {
                 Some(l) if l != c => match shared_corner(s, l, c, chamfer) {
-                    Some(p) => Some(p),
+                    Some(p) => Some(CornerAt::Point(p)),
+                    None if kind != CornerKind::Curvature
+                        && is_line(l)
+                        && is_line(c)
+                        && meet_lines(&mut s.clone(), l, c).is_ok() =>
+                    {
+                        Some(CornerAt::Lines([l, c]))
+                    }
                     None => {
                         t.first_line = Some(c);
                         None
@@ -748,7 +811,7 @@ fn entity_tools_pointer(
                 if let Some(live) = t.live.take() {
                     let (corner, size) = (live.corner, live.size);
                     commands.queue(move |world: &mut World| {
-                        make_corner(world, corner, kind, Some(size))
+                        make_corner(world, CornerAt::Point(corner), kind, Some(size))
                     });
                     continue;
                 }
@@ -767,11 +830,11 @@ fn entity_tools_pointer(
                         }
                     }
                     _ => {
-                        let corner = corner_pick(sketch, &mut t, hit, chamfer);
+                        let corner = corner_pick(sketch, &mut t, hit, kind);
                         selection.0 = t.first_line.map(SketchEntity::Curve).into_iter().collect();
-                        if let Some(p) = corner {
+                        if let Some(at) = corner {
                             commands
-                                .queue(move |world: &mut World| make_corner(world, p, kind, None));
+                                .queue(move |world: &mut World| make_corner(world, at, kind, None));
                         }
                     }
                 }
@@ -822,7 +885,7 @@ fn use_selection(world: &mut World, tool: SketchTool, picks: &[SketchEntity]) {
             (SketchTool::Slot, SketchEntity::Curve(c)) => make_slot(world, c),
             (_, SketchEntity::Point(p)) => {
                 if let Some(kind) = CornerKind::of(tool) {
-                    make_corner(world, p, kind, None)
+                    make_corner(world, CornerAt::Point(p), kind, None)
                 }
             }
             _ => {}

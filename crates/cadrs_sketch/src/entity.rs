@@ -1904,4 +1904,170 @@ mod tests {
         assert_eq!(region::regions(&s).len(), 2);
         assert!((total - PI * 25.0 * 8.0).abs() < 1e-3, "{total}");
     }
+
+    /// Two lines, as [`SketchOp::AddPolyline`] draws them: `(a, b)` each.
+    fn two_lines(s: &mut Sketch, l1: (Vec2, Vec2), l2: (Vec2, Vec2)) -> [CurveId; 2] {
+        [l1, l2].map(|(a, b)| {
+            SketchOp::AddPolyline {
+                points: vec![a, b],
+                closed: false,
+                construction: false,
+                label: "Add line",
+            }
+            .apply(s)
+            .unwrap();
+            let pa = s.point_at(a, 1e-9).unwrap();
+            s.curves_at(pa).last().unwrap()
+        })
+    }
+
+    #[test]
+    fn fillet_by_sides_brings_two_lines_to_their_corner() {
+        // An L with a gap at (50, 0): the lines are extended there and filleted.
+        let mut s = Sketch::new();
+        let lines = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(40.0, 0.0)),
+            (v(50.0, 10.0), v(50.0, 40.0)),
+        );
+        SketchOp::FilletLines {
+            lines,
+            radius: 5.0,
+            equal_to: None,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let arc = s
+            .curves
+            .iter()
+            .find(|(_, c)| matches!(c.kind, CurveKind::Arc { .. }))
+            .unwrap()
+            .0;
+        let g = s.arc_geom(arc).unwrap();
+        assert!((g.radius - 5.0).abs() < 1e-9);
+        assert!(g.center.distance(v(45.0, 5.0)) < 1e-9, "{:?}", g.center);
+        assert!((g.sweep - PI / 2.0).abs() < 1e-9);
+        // The lines run to the arc's ends, and the old corner is the virtual sharp.
+        assert_eq!(s.line_length(lines[0]), Some(45.0));
+        assert_eq!(s.line_length(lines[1]), Some(35.0));
+        let sharp = s.point_at(v(50.0, 0.0), 1e-9).unwrap();
+        assert!(s.hollow_point(sharp));
+        assert!(
+            s.dimensions
+                .values()
+                .any(|d| d.kind == DimensionKind::Radius { curve: arc })
+        );
+        assert!(solve::conflicts(&s).is_empty());
+
+        // Crossing lines: each is cut back at the crossing, losing its shorter piece.
+        let mut s = Sketch::new();
+        let lines = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(100.0, 0.0)),
+            (v(70.0, -10.0), v(70.0, 50.0)),
+        );
+        SketchOp::FilletLines {
+            lines,
+            radius: 5.0,
+            equal_to: None,
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert_eq!(s.line_length(lines[0]), Some(65.0));
+        assert_eq!(s.line_length(lines[1]), Some(45.0));
+        assert!(s.point_at(v(100.0, 0.0), 1e-9).is_none());
+        assert!(s.point_at(v(70.0, -10.0), 1e-9).is_none());
+
+        // Parallel lines are refused.
+        let mut s = Sketch::new();
+        let lines = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(40.0, 0.0)),
+            (v(0.0, 10.0), v(40.0, 10.0)),
+        );
+        let op = SketchOp::FilletLines {
+            lines,
+            radius: 2.0,
+            equal_to: None,
+        };
+        assert_eq!(op.apply(&mut s), Err("the lines are parallel".into()));
+    }
+
+    #[test]
+    fn chamfer_by_sides_takes_its_distances_in_the_lines_order() {
+        // The gap L again, the vertical line first: 4 along it, 8 along the horizontal one.
+        for order in [[1, 0], [0, 1]] {
+            let mut s = Sketch::new();
+            let l = two_lines(
+                &mut s,
+                (v(0.0, 0.0), v(40.0, 0.0)),
+                (v(50.0, 10.0), v(50.0, 40.0)),
+            );
+            let lines = order.map(|i| l[i]);
+            let (d1, d2) = (4.0, 8.0);
+            SketchOp::ChamferLines {
+                lines,
+                d1,
+                d2,
+                equal_to: None,
+            }
+            .apply(&mut s)
+            .unwrap();
+            let sharp = s.point_at(v(50.0, 0.0), 1e-9).unwrap();
+            // The first line is cut back `d1` from the corner, the second `d2`.
+            let back = |k: CurveId| {
+                let (a, b) = s.curve_ends(k).unwrap();
+                s.pos(a)
+                    .distance(s.pos(sharp))
+                    .min(s.pos(b).distance(s.pos(sharp)))
+            };
+            assert!((back(lines[0]) - d1).abs() < 1e-9, "{order:?}");
+            assert!((back(lines[1]) - d2).abs() < 1e-9, "{order:?}");
+            let line = s
+                .curves
+                .iter()
+                .find(|(k, c)| {
+                    !c.construction
+                        && !lines.contains(k)
+                        && matches!(c.kind, CurveKind::Line { .. })
+                })
+                .unwrap()
+                .0;
+            assert!((s.line_length(line).unwrap() - 80f64.sqrt()).abs() < 1e-9);
+            assert!(solve::conflicts(&s).is_empty());
+        }
+    }
+
+    #[test]
+    fn corner_by_sides_ops_come_in_as_json() {
+        // The form an assistant sends through MCP `edit_sketch`.
+        let mut s = Sketch::new();
+        let lines = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(40.0, 0.0)),
+            (v(50.0, 10.0), v(50.0, 40.0)),
+        );
+        let ids = serde_json::to_string(&lines).unwrap();
+        let mut t = s.clone();
+        let op: SketchOp = serde_json::from_str(&format!(
+            r#"{{"type": "fillet_lines", "lines": {ids}, "radius": 5.0, "equal_to": null}}"#
+        ))
+        .unwrap();
+        assert_eq!(
+            op,
+            SketchOp::FilletLines {
+                lines,
+                radius: 5.0,
+                equal_to: None
+            }
+        );
+        op.apply(&mut s).unwrap();
+        let op: SketchOp = serde_json::from_str(&format!(
+            r#"{{"type": "chamfer_lines", "lines": {ids}, "d1": 3.0, "d2": 3.0, "equal_to": null}}"#
+        ))
+        .unwrap();
+        op.apply(&mut t).unwrap();
+        assert_eq!(s.line_length(lines[0]), Some(45.0));
+        assert_eq!(t.line_length(lines[0]), Some(47.0));
+    }
 }

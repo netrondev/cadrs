@@ -652,3 +652,117 @@ fn a_line_touching_a_face_ellipse_trims_at_the_touch() {
     }
     assert!(s.constraints.is_empty());
 }
+
+/// True if line `id` runs from `a` to `b`.
+fn ends_are(s: &Sketch, id: CurveId, a: Vec2, b: Vec2) -> bool {
+    let (p, q) = ends(s, id);
+    close(p, a) && close(q, b)
+}
+
+/// The point two curves share, if any.
+fn shared(s: &Sketch, a: CurveId, b: CurveId) -> Option<PointId> {
+    let (p, q) = s.curve_ends(a)?;
+    let (r, t) = s.curve_ends(b)?;
+    [p, q].into_iter().find(|k| *k == r || *k == t)
+}
+
+#[test]
+fn meet_lines_extends_lines_that_stop_short() {
+    // An L with a gap at the corner: each line's nearer end moves to (50, 0).
+    let mut s = Sketch::new();
+    let h = line(&mut s, v(0.0, 0.0), v(40.0, 0.0));
+    let w = line(&mut s, v(50.0, 10.0), v(50.0, 40.0));
+    let corner = meet_lines(&mut s, h, w).unwrap();
+    assert!(close(s.pos(corner), v(50.0, 0.0)));
+    assert_eq!(shared(&s, h, w), Some(corner));
+    assert!(ends_are(&s, h, v(0.0, 0.0), v(50.0, 0.0)));
+    assert!(ends_are(&s, w, v(50.0, 0.0), v(50.0, 40.0)));
+    // The old ends are gone: three points left.
+    assert_eq!(s.points.len(), 3);
+}
+
+#[test]
+fn meet_lines_cuts_lines_that_run_past() {
+    // A cross: each line loses its shorter piece past the crossing at (70, 0).
+    let mut s = Sketch::new();
+    let h = line(&mut s, v(0.0, 0.0), v(100.0, 0.0));
+    let w = line(&mut s, v(70.0, -10.0), v(70.0, 50.0));
+    let corner = meet_lines(&mut s, h, w).unwrap();
+    assert!(close(s.pos(corner), v(70.0, 0.0)));
+    assert!(ends_are(&s, h, v(0.0, 0.0), v(70.0, 0.0)));
+    assert!(ends_are(&s, w, v(70.0, 0.0), v(70.0, 50.0)));
+    assert_eq!(s.points.len(), 3);
+
+    // One that stops short and one that runs past, the way round the other: (50, 0) again.
+    let mut s = Sketch::new();
+    let h = line(&mut s, v(80.0, 0.0), v(0.0, 0.0));
+    let w = line(&mut s, v(50.0, 10.0), v(50.0, 40.0));
+    let corner = meet_lines(&mut s, h, w).unwrap();
+    assert!(close(s.pos(corner), v(50.0, 0.0)));
+    assert!(ends_are(&s, h, v(50.0, 0.0), v(0.0, 0.0)));
+    assert!(ends_are(&s, w, v(50.0, 0.0), v(50.0, 40.0)));
+}
+
+#[test]
+fn meet_lines_cut_piece_leaves_what_was_joined_to_it() {
+    // The piece of `h` past the crossing ends where another line starts: that line keeps the
+    // point, as a trim leaves it.
+    let mut s = Sketch::new();
+    let h = line(&mut s, v(0.0, 0.0), v(100.0, 0.0));
+    let tail = line(&mut s, v(100.0, 0.0), v(100.0, 30.0));
+    let w = line(&mut s, v(70.0, 10.0), v(70.0, 50.0));
+    let corner = meet_lines(&mut s, h, w).unwrap();
+    assert!(ends_are(&s, h, v(0.0, 0.0), v(70.0, 0.0)));
+    assert!(ends_are(&s, tail, v(100.0, 0.0), v(100.0, 30.0)));
+    assert_eq!(s.curves_at(corner).count(), 2);
+    assert!(solve::conflicts(&s).is_empty());
+}
+
+#[test]
+fn meet_lines_uses_an_end_already_at_the_crossing() {
+    // A T: `w` ends on `h`; `h` is cut there and shares `w`'s end.
+    let mut s = Sketch::new();
+    let h = line(&mut s, v(0.0, 0.0), v(100.0, 0.0));
+    let w = line(&mut s, v(30.0, 0.0), v(30.0, 20.0));
+    let foot = s.curve_ends(w).unwrap().0;
+    assert_eq!(meet_lines(&mut s, h, w), Ok(foot));
+    assert!(ends_are(&s, h, v(30.0, 0.0), v(100.0, 0.0)));
+
+    // Two lines that already share an end: that end, and nothing changes.
+    let mut s = Sketch::new();
+    let h = line(&mut s, v(0.0, 0.0), v(50.0, 0.0));
+    let w = line(&mut s, v(50.0, 0.0), v(50.0, 30.0));
+    let before = s.clone();
+    let corner = meet_lines(&mut s, h, w).unwrap();
+    assert!(close(s.pos(corner), v(50.0, 0.0)));
+    let kinds = |s: &Sketch| s.curves.values().map(|c| c.kind).collect::<Vec<_>>();
+    assert_eq!(kinds(&s), kinds(&before));
+    assert_eq!(s.points.len(), before.points.len());
+}
+
+#[test]
+fn meet_lines_refusals() {
+    let mut s = Sketch::new();
+    let h = line(&mut s, v(0.0, 0.0), v(40.0, 0.0));
+    let p = line(&mut s, v(0.0, 10.0), v(40.0, 10.0));
+    let a = arc(&mut s, v(80.0, 0.0), v(90.0, 0.0), v(70.0, 0.0));
+    let t = s.clone();
+    assert_eq!(
+        meet_lines(&mut s, h, p),
+        Err("the lines are parallel".into())
+    );
+    assert!(meet_lines(&mut s, h, h).is_err());
+    assert!(meet_lines(&mut s, h, a).is_err());
+    let kinds = |s: &Sketch| s.curves.values().map(|c| c.kind).collect::<Vec<_>>();
+    assert_eq!(kinds(&s), kinds(&t));
+
+    // `h` would grow from (40, 0), where another line is joined: refused.
+    let mut s = Sketch::new();
+    let h = line(&mut s, v(0.0, 0.0), v(40.0, 0.0));
+    line(&mut s, v(40.0, 0.0), v(40.0, -20.0));
+    let w = line(&mut s, v(50.0, 10.0), v(50.0, 40.0));
+    assert_eq!(
+        meet_lines(&mut s, h, w),
+        Err("the end is joined to another curve".into())
+    );
+}
