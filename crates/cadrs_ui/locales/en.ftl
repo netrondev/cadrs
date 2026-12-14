@@ -3190,6 +3190,38 @@ model-measure-minimum = Minimum
 model-measure-maximum = Maximum
 model-measure-center-to-center = Center to center
 model-measure-empty = Select entities to measure
+# A whole circle's length.
+model-measure-circumference = Circumference
+# The angle an arc spans.
+model-measure-arc-angle = Arc angle
+# { $value } is the angle with its unit.
+model-measure-arc-angle-value = Arc angle: { $value }
+# What several selected holes make: a row or a ring.
+model-measure-pattern = Pattern
+# { $count } is how many holes.
+model-measure-pattern-ring = Ring of { $count } holes
+# Holes on part of a circle; { $count } is how many.
+model-measure-pattern-arc = Arc of { $count } holes
+# Holes on a line; { $count } is how many.
+model-measure-pattern-row = Row of { $count } holes
+# The diameter of the circle a ring of holes lies on.
+model-measure-pcd = Pitch circle Ø
+# { $value } is the pitch-circle diameter with its unit.
+model-measure-pcd-value = Pitch circle: Ø{ $value }
+# The pitch circle's centre; { $axis } is X, Y or Z.
+model-measure-pattern-center = Center { $axis }
+# The even distance between neighbouring holes.
+model-measure-pitch = Pitch
+# { $value } is the distance or angle with its unit.
+model-measure-pitch-value = Pitch: { $value }
+# The even angle between neighbouring holes round a ring.
+model-measure-pitch-angle = Pitch angle
+# How far a row of holes reaches, or how far round a ring.
+model-measure-span = Span
+# The gap between two neighbouring holes; { $from } and { $to } are their numbers.
+model-measure-gap = Gap { $from }–{ $to }
+# The holes' gaps aren't even; { $count } is how many gaps are odd.
+model-measure-uneven-value = Uneven gaps: { $count } odd
 
 ## crates/cadrs_app/src/mass_props.rs
 # A checkbox: a value typed in is used instead of the computed one.

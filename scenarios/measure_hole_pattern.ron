@@ -1,0 +1,53 @@
+// #853: the Measure tool's hole-pattern and circle read-outs, on the flange stand-in
+// (`fixtures/flange_standin.cadrs`: a Ø4 in flange 0.25 in thick, a centre hole and six
+// Ø0.25 in holes on a Ø3 in (76.2 mm) bolt circle), the Flange Part Studio, every step through the
+// UI:
+// 01 one hole's top edge: the Measure panel reads Circumference 19.949 (π × 6.35), Radius,
+//    Diameter 6.350.
+// 02 all six holes' top edges: "Ring of 6 holes", Pitch circle Ø 76.200 centred on the origin,
+//    Pitch 38.100 (the chord), Pitch angle 60°, Span 360°; the pitch circle is drawn through the
+//    holes' centres.
+// 03 one hole taken out: "Arc of 5 holes", still even (60°), Span 240°, the circle drawn only
+//    where the holes are.
+// 04 a second taken out, not beside the first: the gaps are uneven, each listed, the odd one
+//    (120°) amber in the panel and in the view; the readout says "Uneven gaps: 1 odd".
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("fixture flange_standin"),
+        Click(ui("tab-flange")),
+        Custom("view 30 50 0 0 3 0.14"),
+        Wait(10),
+        Click(xyz(41.275, 0.000, 6.35)),
+        Click(ui("view-measure")),
+        WaitFor("measure-dialog"),
+        ExpectText("measure-circumference", "19.949 mm"),
+        ExpectText("measure-diameter", "6.350 mm"),
+        Wait(3),
+        Screenshot("01-circle-circumference"),
+        Click(xyz(20.638, 35.745, 6.35)),
+        Click(xyz(-20.638, 35.745, 6.35)),
+        Click(xyz(-41.275, 0.000, 6.35)),
+        Click(xyz(-20.638, -35.745, 6.35)),
+        Click(xyz(20.638, -35.745, 6.35)),
+        ExpectText("measure-pattern", "Ring of 6 holes"),
+        ExpectText("measure-pcd", "76.200 mm"),
+        ExpectText("measure-pitch-angle", "60.000°"),
+        ExpectText("measure-span", "360.000°"),
+        ExpectText("measure-summary", "Pitch circle: Ø76.200 mm"),
+        Wait(3),
+        Screenshot("02-ring-of-six"),
+        Click(xyz(20.638, -35.745, 6.35)),
+        ExpectText("measure-pattern", "Arc of 5 holes"),
+        ExpectText("measure-pitch-angle", "60.000°"),
+        ExpectText("measure-span", "240.000°"),
+        Wait(3),
+        Screenshot("03-arc-of-five"),
+        Click(xyz(-20.638, 35.745, 6.35)),
+        ExpectText("measure-pattern", "Arc of 4 holes"),
+        ExpectText("measure-summary", "Uneven gaps: 1 odd"),
+        Wait(3),
+        Screenshot("04-uneven-gap-amber"),
+    ],
+)

@@ -8,11 +8,16 @@
 //!   the **Minimum**, **Maximum** or **Center to center** distance (the last offered when one of
 //!   them has a centre: a circle, an arc, a cylinder, a sphere) with its **ΔX ΔY ΔZ**
 //!   components, and the **Angle** between them where both have a direction; for one entity its
-//!   X Y Z, Length, Radius and Diameter, or Area; several edges or faces their total. The panel
+//!   X Y Z, Length (Circumference for a whole circle), an arc's Arc angle, Radius and
+//!   Diameter, or Area; several edges or faces their total. Three or more holes (circular edges
+//!   or cylinder faces with parallel axes) on a line or a circle give their **Pattern**: a ring's
+//!   pitch-circle Ø and centre, the **Pitch** (and a ring's pitch angle) when the gaps are even,
+//!   else each gap with the odd ones marked, and the **Span** (#853). The panel
 //!   can be dragged by its header; ✕ or Esc closes it. Its values can be selected and copied,
 //!   or copied whole with the copy icon beside each (`cadrs_ui::SelectableText`, #67).
 //! - The distance is drawn in the view between the two points it runs between; while the panel
-//!   is open its X, Y and Z components are drawn too, in the axis colours (red, green, blue).
+//!   is open its X, Y and Z components are drawn too, in the axis colours (red, green, blue). A
+//!   hole pattern's row or pitch circle is drawn through the holes' centres, its odd gaps amber.
 //! - Measuring is a view: nothing in the document changes, and nothing is undone.
 //! - Not while a sketch or a feature dialog is open (the selection belongs to it then).
 
@@ -23,7 +28,7 @@ use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::text::FontWeight;
 use bevy::ui_widgets::{Activate, observe};
-use cadrs_core::measure::{self, Entity as Measured, Measurement, Mode};
+use cadrs_core::measure::{self, Entity as Measured, HolePattern, Measurement, Mode, PatternShape};
 use cadrs_sketch::units::Units;
 use cadrs_ui::ShortcutKey;
 use cadrs_ui::i18n::{tr, tr_with};
@@ -116,6 +121,11 @@ const PANEL_WIDTH: f32 = 250.0;
 const RED: [u8; 3] = [0xd0, 0x30, 0x30];
 const GREEN: [u8; 3] = [0x2e, 0x9e, 0x3e];
 const BLUE: [u8; 3] = [0x2b, 0x64, 0xc0];
+/// A hole pattern's odd gaps, in the panel and the view.
+const AMBER: [u8; 3] = [0xd9, 0x80, 0x00];
+
+/// Up to how many gaps a pattern lists one by one; past it only the odd ones.
+const GAPS_LISTED: usize = 8;
 
 /// The measured entity a pick stands for, among the parts on screen.
 pub fn entity_of(pick: Pick, cache: &PartCache) -> Option<Measured> {
@@ -204,11 +214,38 @@ pub fn summary(m: &Measurement, units: &Units) -> Vec<String> {
             out.push(format!("{axis}: {}", units.fixed_length(v)));
         }
     }
+    if let Some(p) = &m.pattern {
+        if let Some(d) = p.pcd() {
+            out.push(tr_with(
+                "model-measure-pcd-value",
+                &[("value", &units.fixed_length(d))],
+            ));
+        }
+        let pitch = match (p.pitch_angle(), p.pitch) {
+            (Some(a), _) => Some(degrees(units, a)),
+            (None, Some(g)) => Some(units.fixed_length(g)),
+            (None, None) => None,
+        };
+        match pitch {
+            Some(v) => out.push(tr_with("model-measure-pitch-value", &[("value", &v)])),
+            None => out.push(tr_with(
+                "model-measure-uneven-value",
+                &[("count", &p.odd.len().to_string())],
+            )),
+        }
+        return out;
+    }
     if let Some(r) = m.radius {
         out.push(tr_with(
             "model-measure-diameter-value",
             &[("value", &units.fixed_length(2.0 * r))],
         ));
+        if let Some(a) = m.arc_angle {
+            out.push(tr_with(
+                "model-measure-arc-angle-value",
+                &[("value", &degrees(units, a))],
+            ));
+        }
     } else if let Some(l) = m.length {
         out.push(tr_with(
             "model-measure-length-value",
@@ -258,11 +295,22 @@ fn rows(m: &Measurement, units: &Units) -> Vec<Row> {
             out.push(row(name, label, units.fixed_length(v), Some(color)));
         }
     }
+    if let Some(p) = &m.pattern {
+        pattern_rows(p, units, &mut out);
+    }
     if let Some(l) = m.length {
+        let (name, label) = if m.closed {
+            ("circumference", tr("model-measure-circumference"))
+        } else {
+            ("length", tr("model-length"))
+        };
+        out.push(row(name, &label, units.fixed_length(l), None));
+    }
+    if let Some(a) = m.arc_angle {
         out.push(row(
-            "length",
-            &tr("model-length"),
-            units.fixed_length(l),
+            "arc-angle",
+            &tr("model-measure-arc-angle"),
+            degrees(units, a),
             None,
         ));
     }
@@ -284,6 +332,91 @@ fn rows(m: &Measurement, units: &Units) -> Vec<Row> {
         ));
     }
     out
+}
+
+/// A hole pattern's rows: what it is, a ring's pitch circle and centre, the pitch or the gaps,
+/// and the span.
+fn pattern_rows(p: &HolePattern, units: &Units, out: &mut Vec<Row>) {
+    let row = |name: &str, label: String, value: String, color: Option<[u8; 3]>| {
+        (format!("measure-{name}"), label, value, color)
+    };
+    let count = p.centers.len().to_string();
+    let kind = match p.shape {
+        PatternShape::Line { .. } => "model-measure-pattern-row",
+        PatternShape::Circle { .. } if p.closed => "model-measure-pattern-ring",
+        PatternShape::Circle { .. } => "model-measure-pattern-arc",
+    };
+    out.push(row(
+        "pattern",
+        tr("model-measure-pattern"),
+        tr_with(kind, &[("count", &count)]),
+        None,
+    ));
+    if let PatternShape::Circle { center, radius, .. } = p.shape {
+        out.push(row(
+            "pcd",
+            tr("model-measure-pcd"),
+            units.fixed_length(2.0 * radius),
+            None,
+        ));
+        for ((name, label), (v, color)) in [("pcd-x", "X"), ("pcd-y", "Y"), ("pcd-z", "Z")]
+            .into_iter()
+            .zip(center.into_iter().zip([RED, GREEN, BLUE]))
+        {
+            let label = tr_with("model-measure-pattern-center", &[("axis", label)]);
+            out.push(row(name, label, units.fixed_length(v), Some(color)));
+        }
+    }
+    let ring = !p.angles.is_empty();
+    if let Some(g) = p.pitch {
+        out.push(row(
+            "pitch",
+            tr("model-measure-pitch"),
+            units.fixed_length(g),
+            None,
+        ));
+        if let Some(a) = p.pitch_angle() {
+            out.push(row(
+                "pitch-angle",
+                tr("model-measure-pitch-angle"),
+                degrees(units, a),
+                None,
+            ));
+        }
+    } else {
+        // Each gap (a ring's as its angle), the odd ones amber; only those past a few.
+        let k = p.centers.len();
+        for (i, g) in p.gaps.iter().enumerate() {
+            let odd = p.odd.contains(&i);
+            if !odd && p.gaps.len() > GAPS_LISTED {
+                continue;
+            }
+            let label = tr_with(
+                "model-measure-gap",
+                &[
+                    ("from", &(i + 1).to_string()),
+                    ("to", &((i + 1) % k + 1).to_string()),
+                ],
+            );
+            let value = if ring {
+                degrees(units, p.angles[i])
+            } else {
+                units.fixed_length(*g)
+            };
+            out.push(row(
+                &format!("gap-{}", i + 1),
+                label,
+                value,
+                odd.then_some(AMBER),
+            ));
+        }
+    }
+    let span = if ring {
+        degrees(units, p.span)
+    } else {
+        units.fixed_length(p.span)
+    };
+    out.push(row("span", tr("model-measure-span"), span, None));
 }
 
 /// Measures the selection when it changes.
@@ -698,13 +831,16 @@ fn draw_measure(
     if panel.is_none() {
         return;
     }
+    let v3 = |p: [f64; 3]| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
+    if let Some(p) = &result.measurement.pattern {
+        draw_pattern(p, &mut g);
+    }
     let Some(d) = result.measurement.distance else {
         return;
     };
     if d.value < 1e-9 {
         return;
     }
-    let v3 = |p: [f64; 3]| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
     let (a, b) = (v3(d.from), v3(d.to));
     // The legs first: where one is the whole distance (a minimum straight along an axis, P3E.3b
     // judge: measure 04) it shows in its colour, not hidden under the black line.
@@ -726,6 +862,58 @@ fn draw_measure(
             Color::srgb_u8(0xe0, 0xe2, 0xe6),
         ),
     );
+}
+
+/// A hole pattern in the view: its row or pitch circle through the holes' centres, each gap
+/// between neighbours drawn on it (the odd ones amber), and a cross at each centre.
+fn draw_pattern(p: &HolePattern, g: &mut Gizmos<MeasureGizmos>) {
+    let v3 = |p: [f64; 3]| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
+    let line = cadrs_ui::by_scheme(
+        Color::srgb_u8(0x20, 0x20, 0x20),
+        Color::srgb_u8(0xe0, 0xe2, 0xe6),
+    );
+    let [r, gr, b] = AMBER;
+    let amber = Color::srgb_u8(r, gr, b);
+    let k = p.centers.len();
+    let size = match p.shape {
+        PatternShape::Circle { radius, .. } => radius,
+        PatternShape::Line { from, to } => Vec3::distance(v3(from), v3(to)) as f64 / 2.0,
+    };
+    let tick = (size * 0.06) as f32;
+    let normal = v3(p.axis).normalize_or(Vec3::Z);
+    for i in 0..p.gaps.len() {
+        let color = if p.odd.contains(&i) { amber } else { line };
+        let a = v3(p.centers[i]);
+        match p.shape {
+            PatternShape::Line { .. } => {
+                g.line(a, v3(p.centers[(i + 1) % k]), color);
+            }
+            PatternShape::Circle { center, .. } => {
+                let c = v3(center);
+                let sweep = p.angles[i].to_radians() as f32;
+                let steps = ((sweep / 0.05).ceil() as usize).max(2);
+                g.linestrip(
+                    (0..=steps).map(|s| {
+                        c + Quat::from_axis_angle(normal, sweep * s as f32 / steps as f32) * (a - c)
+                    }),
+                    color,
+                );
+            }
+        }
+    }
+    let (u, w) = {
+        let u = normal.any_orthonormal_vector();
+        (u, normal.cross(u))
+    };
+    let ring_center = match p.shape {
+        PatternShape::Circle { center, .. } => Some(center),
+        PatternShape::Line { .. } => None,
+    };
+    for c in p.centers.iter().chain(ring_center.iter()) {
+        let c = v3(*c);
+        g.line(c - u * tick, c + u * tick, line);
+        g.line(c - w * tick, c + w * tick, line);
+    }
 }
 
 #[cfg(test)]
@@ -772,5 +960,99 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(summary(&m, &u), vec!["Area: 6000.000 mm\u{b2}".to_string()]);
+    }
+
+    #[test]
+    fn circles_arcs_and_hole_patterns_read_out() {
+        let u = Units::default();
+        let value = |r: &[Row], name: &str| {
+            r.iter()
+                .find(|x| x.0 == name)
+                .map(|x| x.2.clone())
+                .unwrap_or_else(|| panic!("no {name} in {r:?}"))
+        };
+        // A whole circle's length is its circumference; an arc gives its angle.
+        let m = Measurement {
+            length: Some(62.832),
+            radius: Some(10.0),
+            closed: true,
+            ..Default::default()
+        };
+        let r = rows(&m, &u);
+        assert_eq!(value(&r, "measure-circumference"), "62.832 mm");
+        assert!(!r.iter().any(|x| x.0 == "measure-length"));
+        let m = Measurement {
+            length: Some(15.708),
+            radius: Some(10.0),
+            arc_angle: Some(90.0),
+            ..Default::default()
+        };
+        assert_eq!(value(&rows(&m, &u), "measure-arc-angle"), "90.000\u{b0}");
+        assert_eq!(
+            summary(&m, &u),
+            vec![
+                "Diameter: 20.000 mm".to_string(),
+                "Arc angle: 90.000\u{b0}".to_string()
+            ]
+        );
+        // Six holes on a Ø80 circle.
+        let pattern = |angles: &[f64]| {
+            let holes: Vec<Measured> = angles
+                .iter()
+                .map(|a: &f64| {
+                    let (s, c) = a.to_radians().sin_cos();
+                    let pts: Vec<[f64; 3]> = (0..=36)
+                        .map(|k| {
+                            let t = std::f64::consts::TAU * k as f64 / 36.0;
+                            [40.0 * c + 3.0 * t.cos(), 40.0 * s + 3.0 * t.sin(), 0.0]
+                        })
+                        .collect();
+                    Measured::curve(
+                        &pts,
+                        Some(cadrs_core::solid::EdgeCircle {
+                            center: [40.0 * c, 40.0 * s, 0.0],
+                            normal: [0.0, 0.0, 1.0],
+                            radius: 3.0,
+                        }),
+                    )
+                })
+                .collect();
+            measure::measure(&holes, Mode::Minimum)
+        };
+        let m = pattern(&[0.0, 60.0, 120.0, 180.0, 240.0, 300.0]);
+        let r = rows(&m, &u);
+        assert_eq!(value(&r, "measure-pattern"), "Ring of 6 holes");
+        assert_eq!(value(&r, "measure-pcd"), "80.000 mm");
+        assert_eq!(value(&r, "measure-pcd-x"), "0.000 mm");
+        assert_eq!(value(&r, "measure-pitch"), "40.000 mm");
+        assert_eq!(value(&r, "measure-pitch-angle"), "60.000\u{b0}");
+        assert_eq!(value(&r, "measure-span"), "360.000\u{b0}");
+        assert_eq!(
+            summary(&m, &u),
+            vec![
+                "Pitch circle: \u{d8}80.000 mm".to_string(),
+                "Pitch: 60.000\u{b0}".to_string()
+            ]
+        );
+        // Two left out, not side by side: the 120° gap is odd, amber.
+        let m = pattern(&[0.0, 60.0, 180.0, 240.0]);
+        let r = rows(&m, &u);
+        assert_eq!(value(&r, "measure-pattern"), "Arc of 4 holes");
+        assert!(!r.iter().any(|x| x.0 == "measure-pitch"));
+        let gaps: Vec<_> = r
+            .iter()
+            .filter(|x| x.0.starts_with("measure-gap-"))
+            .collect();
+        assert_eq!(gaps.len(), 3);
+        assert_eq!(gaps[1].2, "120.000\u{b0}");
+        assert_eq!(gaps[1].3, Some(AMBER));
+        assert_eq!(gaps[0].3, None);
+        assert_eq!(
+            summary(&m, &u),
+            vec![
+                "Pitch circle: \u{d8}80.000 mm".to_string(),
+                "Uneven gaps: 1 odd".to_string()
+            ]
+        );
     }
 }
