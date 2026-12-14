@@ -378,9 +378,12 @@ mod documents {
             .unwrap()
             .assembly_model()
             .unwrap();
+        let apart =
+            interference::check_now(interference::items(&doc2, asm2), vec![p3b9::BLOCK_2]).unwrap();
+        assert_eq!(apart.pairs, 3);
         assert!(
-            interference::check_now(interference::items(&doc2, asm2), vec![p3b9::BLOCK_2]).unwrap()
-                == interference::Report::default()
+            apart.clashes.is_empty() && apart.unchecked.is_empty(),
+            "{apart:?}"
         );
     }
 

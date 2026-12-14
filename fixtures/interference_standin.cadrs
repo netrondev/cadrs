@@ -1306,6 +1306,10 @@
                             ),
                             name: Some("Stop"),
                             hidden: false,
+                            appearance: Some((
+                                rgb: (90, 130, 200),
+                                alpha: 255,
+                            )),
                             material: Some((
                                 name: "Aluminum - 6061",
                                 density: 2700.0,
