@@ -55,7 +55,8 @@ pub struct ThickenFeature {
     pub keep_tools: bool,
     /// Remove only: each part the cut takes material from also yields new parts of exactly
     /// what was taken (its overlap with the thickened solid), e.g. a seal and the housing it
-    /// was cut from. The parts that were cut are the same as without it.
+    /// was cut from. The parts that were cut are the same as without it. Ignored by the other
+    /// operations (it stays set when the dialog's tab changes, as the merge scope does).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_removed: bool,
 }

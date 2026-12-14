@@ -3618,6 +3618,11 @@ mod kernel_ops {
         cadrs_kernel::MassProperties,
     );
 
+    /// The first part index (`PartId::new(feature, i)`) of the parts a Remove keeps of what it
+    /// took out ([`Merge::keep_removed`]): apart from the cut's own new parts, which count from
+    /// 0, and under 4096, the indices an assembly looks through for a studio's own parts.
+    const KEPT_IDS: u32 = 2048;
+
     /// How a new body combines with the parts (an extrude's or a revolve's tabs).
     struct Merge<'a> {
         op: BooleanOp,
@@ -3629,7 +3634,8 @@ mod kernel_ops {
         skip: &'a [PartId],
         surface: bool,
         /// A Remove also keeps what it takes out: each part it cuts yields new parts of its
-        /// overlap with the new body (Thicken's Keep removed material).
+        /// overlap with the new body, with ids from [`KEPT_IDS`] (Thicken's Keep removed
+        /// material). Ignored by the other operations.
         keep_removed: bool,
     }
 
@@ -4507,16 +4513,37 @@ mod kernel_ops {
                         } else {
                             BoolOp::Intersect
                         };
-                        let mut placed = Vec::new();
+                        // (Each cut's new pieces take ids after those placed already: two
+                        // parts split in two don't both get the feature's first new id.)
+                        let mut placed: Vec<Placed> = Vec::new();
+                        let release = |this: &mut Self, placed: Vec<Placed>| {
+                            for (_, p) in placed {
+                                this.kernel.release(p.body);
+                            }
+                        };
                         for part in &scope {
-                            placed.extend(self.cut(id, *part, kind, &[&tool], &mut next)?);
+                            let taken: Vec<PartId> = placed.iter().map(|(p, _)| *p).collect();
+                            match self.cut_after(id, *part, kind, &[&tool], &mut next, &taken) {
+                                Ok(p) => placed.extend(p),
+                                Err(err) => {
+                                    release(self, placed);
+                                    return Err(err);
+                                }
+                            }
                         }
                         if e.keep_removed && e.op == BooleanOp::Remove {
+                            let mut kept: Vec<Placed> = Vec::new();
                             for part in &scope {
-                                let kept =
-                                    self.removed_parts(id, *part, &tool, state, &next, &placed)?;
-                                placed.extend(kept);
+                                match self.removed_parts(id, *part, &tool, state, &next, &kept) {
+                                    Ok(k) => kept.extend(k),
+                                    Err(err) => {
+                                        release(self, kept);
+                                        release(self, placed);
+                                        return Err(err);
+                                    }
+                                }
                             }
+                            placed.extend(kept);
                         }
                         Ok(placed)
                     }
@@ -4763,6 +4790,20 @@ mod kernel_ops {
             tools: &[&(BodyId, BodyNames)],
             next: &mut State,
         ) -> Result<Vec<Placed>, String> {
+            self.cut_after(id, part, kind, tools, next, &[])
+        }
+
+        /// [`Self::cut`] whose new parts take none of the ids in `taken` (pieces already
+        /// placed by the same feature, not yet in `next`).
+        fn cut_after(
+            &mut self,
+            id: FeatureId,
+            part: PartId,
+            kind: BoolOp,
+            tools: &[&(BodyId, BodyNames)],
+            next: &mut State,
+            taken: &[PartId],
+        ) -> Result<Vec<Placed>, String> {
             let Some(p) = next.part(part).cloned() else {
                 return Ok(Vec::new());
             };
@@ -4797,8 +4838,9 @@ mod kernel_ops {
                 let pid = if i == 0 {
                     part
                 } else {
-                    let taken: Vec<PartId> = placed.iter().map(|(p, _)| *p).collect();
-                    Self::new_id(id, next, &taken)
+                    let mut used: Vec<PartId> = taken.to_vec();
+                    used.extend(placed.iter().map(|(p, _)| *p));
+                    Self::new_id(id, next, &used)
                 };
                 placed.push((pid, piece));
             }
@@ -4833,8 +4875,13 @@ mod kernel_ops {
         }
 
         /// What a Remove with Keep removed material takes out of the part `part` (as it was
-        /// before the cut, in `before`): its overlap with `tool`, each piece a new part. A part
-        /// the tool doesn't reach yields nothing. The ids go after those already `placed`.
+        /// before the cut, in `before`): its overlap with `tool`, each piece a new part, largest
+        /// first. A part the tool doesn't reach yields nothing; a part the cut took whole yields
+        /// all of itself, under a new id (its own is gone with it).
+        ///
+        /// The ids are [`KEPT_IDS`] on, after those in `kept` (the pieces kept from the scope's
+        /// earlier parts): apart from the cut's own new parts, so an edit that changes how many
+        /// pieces the cut leaves doesn't move an insert onto another part's id.
         fn removed_parts(
             &mut self,
             id: FeatureId,
@@ -4842,7 +4889,7 @@ mod kernel_ops {
             tool: &(BodyId, BodyNames),
             before: &State,
             next: &State,
-            placed: &[Placed],
+            kept: &[Placed],
         ) -> Result<Vec<Placed>, String> {
             let Some(p) = before.part(part) else {
                 return Ok(Vec::new());
@@ -4858,12 +4905,14 @@ mod kernel_ops {
             };
             let mut pieces = self.split_result(r, id.0, &inputs)?;
             pieces.sort_by(|a, b| b.volume.total_cmp(&a.volume));
-            let mut taken: Vec<PartId> = placed.iter().map(|(p, _)| *p).collect();
+            let mut k = KEPT_IDS + kept.len() as u32;
             let mut out: Vec<Placed> = Vec::new();
             for piece in pieces {
-                let pid = Self::new_id(id, next, &taken);
-                taken.push(pid);
-                out.push((pid, piece));
+                while next.part(PartId::new(id, k)).is_some() {
+                    k += 1;
+                }
+                out.push((PartId::new(id, k), piece));
+                k += 1;
             }
             Ok(out)
         }

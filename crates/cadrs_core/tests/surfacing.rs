@@ -386,11 +386,95 @@ fn thicken_remove_keeps_the_removed_material() {
     // The removed volume: what the block lost.
     let total: f64 = with.iter().map(volume).sum();
     assert!(close(total, 4000.0 + 1000.0, 1e-6), "{total}");
-    // The same id on every rebuild.
-    assert_eq!(
-        st.parts().iter().map(|p| p.id).collect::<Vec<_>>(),
-        with.iter().map(|p| p.id).collect::<Vec<_>>()
+}
+
+#[test]
+fn thicken_remove_keeps_what_it_takes_from_every_part() {
+    // Two 20 × 20 × 10 blocks, both split by a surface at x = 10, and a 1 mm wide strip at
+    // x 9.5–10.5 that the 2 mm band takes whole.
+    let mut st = Studio::new();
+    let poly = |x0: f64, y0: f64, x1: f64, y1: f64| SketchOp::AddPolyline {
+        points: vec![
+            Vec2::new(x0, y0),
+            Vec2::new(x1, y0),
+            Vec2::new(x1, y1),
+            Vec2::new(x0, y1),
+        ],
+        closed: true,
+        construction: false,
+        label: "Add rectangle",
+    };
+    for (x0, y0, x1, y1) in [
+        (0.0, 0.0, 20.0, 20.0),
+        (0.0, 30.0, 20.0, 50.0),
+        (9.5, 60.0, 10.5, 70.0),
+    ] {
+        let s = st.sketch(PlaneRef::Top, vec![poly(x0, y0, x1, y1)]);
+        st.extrude(ExtrudeFeature {
+            sketches: vec![s],
+            depth: 10.0,
+            depth_expr: "10 mm".into(),
+            ..Default::default()
+        });
+    }
+    let solids: Vec<Part> = st.parts();
+    assert_eq!(solids.len(), 3);
+    let s = st.sketch(PlaneRef::Top, vec![line((10.0, -5.0), (10.0, 75.0))]);
+    st.extrude(ExtrudeFeature {
+        sketches: vec![s],
+        body: BodyType::Surface,
+        depth: 20.0,
+        depth_expr: "20 mm".into(),
+        ..Default::default()
+    });
+    let surface = st
+        .parts()
+        .iter()
+        .find(|p| p.kind == PartKind::Surface)
+        .unwrap()
+        .id;
+    let cut = |thickness: f64| ThickenFeature {
+        parts: vec![surface],
+        mid_plane: true,
+        thickness1: thickness,
+        op: cadrs_core::BooleanOp::Remove,
+        merge_scope: solids.iter().map(|p| p.id).collect(),
+        keep_removed: true,
+        ..Default::default()
+    };
+    let t = st.add("Thicken", FeatureKind::Thicken(cut(2.0)));
+    let parts = st.parts();
+    let ids: std::collections::HashSet<_> = parts.iter().map(|p| p.id).collect();
+    assert_eq!(ids.len(), parts.len(), "no two parts share an id");
+    // The blocks' four halves (the strip is gone), and three inserts: two 2 × 20 × 10 slabs
+    // and the whole strip under a new id.
+    let mut v: Vec<f64> = parts.iter().map(volume).collect();
+    v.sort_by(f64::total_cmp);
+    let want = [100.0, 400.0, 400.0, 1800.0, 1800.0, 1800.0, 1800.0];
+    assert_eq!(v.len(), want.len(), "{v:?}");
+    for (got, want) in v.iter().zip(want) {
+        assert!(close(*got, want, 1e-6), "{v:?}");
+    }
+    assert!(
+        parts.iter().all(|p| p.id != solids[2].id),
+        "the strip's own id is gone"
     );
+    let inserts = |parts: &[Part]| -> std::collections::BTreeSet<_> {
+        parts
+            .iter()
+            .filter(|p| volume(p) < 1000.0)
+            .map(|p| p.id)
+            .collect()
+    };
+    let before = inserts(&parts);
+    assert_eq!(before.len(), 3);
+
+    // A 4 mm band: bigger inserts, the same ids.
+    st.set(t, FeatureKind::Thicken(cut(4.0)));
+    let parts = st.parts();
+    assert_eq!(inserts(&parts), before);
+    let total: f64 = parts.iter().map(volume).sum();
+    assert!(close(total, 2.0 * 4000.0 + 100.0, 1e-6), "{total}");
 }
 
 #[test]
