@@ -2620,6 +2620,10 @@ fn sync_instance_layer(
     if cache.moved != layer.cache.moved {
         cache.moved.clone_from(&layer.cache.moved);
     }
+    // #843: its disabled instances, drawn see-through and clicked through in the view.
+    if cache.disabled != layer.cache.disabled {
+        cache.set_disabled(layer.cache.disabled.clone());
+    }
     if cache.groups_version != layer.cache.groups_version
         && !std::sync::Arc::ptr_eq(&cache.groups, &layer.cache.groups)
     {
@@ -2732,6 +2736,10 @@ fn update_part_cache(
     // (A big assembly's groups are its own.)
     if !cache.groups.is_empty() && !mixed {
         cache.set_groups(Vec::new());
+    }
+    // (So are its disabled instances; a studio's own are its instance layer's.)
+    if !cache.disabled.is_empty() && !mixed {
+        cache.set_disabled(HashSet::new());
     }
     // Only an assembly's drag draws parts moved, and a CAM Studio's preview that keeps the
     // machine still (the work turning with its table, `cadrs_app_cam::machine_view::place_work`).
@@ -3124,7 +3132,6 @@ fn update_part_cache(
         .collect();
     c.key = Some((el.id, features.to_vec(), over.clone(), active));
     c.assembly = None;
-    c.disabled.clear();
 }
 
 // ---------------------------------------------------------------------------------------------

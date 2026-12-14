@@ -1133,7 +1133,7 @@ pub(crate) fn spawn_disabled_marker(r: &mut ChildSpawnerCommands, name: String) 
         cadrs_ui::icon::icon_in(
             "appearance",
             14.0,
-            HIDDEN_FG,
+            Color::srgb_u8(0x3c, 0x3c, 0x3c),
             Node {
                 flex_shrink: 0.0,
                 ..default()

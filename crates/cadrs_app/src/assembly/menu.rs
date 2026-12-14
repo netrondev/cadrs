@@ -5,11 +5,12 @@
 //!   (`ex1-step6.png`): Hide / Show, Hide other instances, Hide all instances, Isolate…, Make
 //!   transparent…, Disable / Enable (#843), Suppress / Unsuppress, Fix / Unfix, Switch to
 //!   <Part Studio> (or to the subassembly's tab), Find in instance list, Clear selection, Zoom to
-//!   fit, Zoom to selection and Delete work; P3B.4: **Move to new subassembly**, **Create empty subassembly**, **Add
-//!   selection to folder…** and, on a subassembly, **Dissolve subassembly** and **Make flexible
-//!   / Make rigid** (A16.2, A17, A18). The other items of Onshape's menu are shown disabled
-//!   until their milestones (drawings P3C.1, export P3F.2, versions P3D.3, section view P3E.3,
-//!   …). "Add comment" and "Create task…" are collaboration (out of scope) and stay disabled.
+//!   fit, Zoom to selection and Delete work; P3B.4: **Move to new subassembly**, **Create empty
+//!   subassembly**, **Add selection to folder…** and, on a subassembly, **Dissolve
+//!   subassembly** and **Make flexible / Make rigid** (A16.2, A17, A18). The other items of
+//!   Onshape's menu are shown disabled until their milestones (drawings P3C.1, export P3F.2,
+//!   versions P3D.3, section view P3E.3, …). "Add comment" and "Create task…" are collaboration
+//!   (out of scope) and stay disabled.
 //! - On the **triad** the menu starts with the handle's own items: the origin's **Move to
 //!   origin**, an arrow's **Align with Z** / **Anti-align with Z**, a ring's **Rotate 90°** /
 //!   **Rotate 180°** (see [`super::triad`]).

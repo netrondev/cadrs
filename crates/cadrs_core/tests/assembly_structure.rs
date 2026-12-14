@@ -697,6 +697,37 @@ fn suppressed_instances_are_not_drawn_or_solved() {
     assert!((ex.mass(ex2::ASSEMBLY).mass.unwrap().mass - m0).abs() < 1e-12);
 }
 
+/// #843: a disabled instance, unlike a suppressed one, is still solved, held by its mates and
+/// weighed; the flag is saved (and not written when off) and undone.
+#[test]
+fn disabled_instances_are_still_solved_and_weighed() {
+    use cadrs_core::assembly::commands::SetInstancesDisabled;
+    let mut ex = Ex3::new();
+    let m0 = ex.mass(ex2::ASSEMBLY).mass.unwrap().mass;
+    let before = ex.doc.clone();
+    ex.run(&SetInstancesDisabled {
+        element: ex2::ASSEMBLY,
+        instances: vec![ex2::RODS[0], ex2::BARREL],
+        disabled: true,
+    });
+    assert!((ex.mass(ex2::ASSEMBLY).mass.unwrap().mass - m0).abs() < 1e-12);
+    let flat = solver_model(&ex.doc, ex.model(ex2::ASSEMBLY));
+    assert!(flat.instance(ex2::RODS[0]).is_some_and(|i| i.disabled));
+    assert_eq!(flat.mates.len(), 15, "its mates are kept");
+    assert!(ex.resolve(ex2::ASSEMBLY).is_empty());
+    // Saved: written on the instance, read back the same.
+    let rod = ex.model(ex2::ASSEMBLY).instance(ex2::RODS[0]).unwrap();
+    let saved = ron::to_string(rod).unwrap();
+    assert!(saved.contains("disabled:true"), "{saved}");
+    assert_eq!(&ron::from_str::<Instance>(&saved).unwrap(), rod);
+    // Undone.
+    ex.h.undo(&mut ex.doc);
+    assert_eq!(ex.doc, before);
+    // Off: not written.
+    let rod = ex.model(ex2::ASSEMBLY).instance(ex2::RODS[0]).unwrap();
+    assert!(!ron::to_string(rod).unwrap().contains("disabled"));
+}
+
 #[test]
 fn folders_in_both_lists() {
     let mut ex = Ex3::new();

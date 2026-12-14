@@ -1673,7 +1673,8 @@ mod layout_tests {
     }
 
     /// The benchmark's modules, inside a "Mid" assembly placed twice (once turned), next to
-    /// loose part and Part Studio instances at each level; one module flexible, one hidden.
+    /// loose part and Part Studio instances at each level; one module flexible, one hidden, the
+    /// fixed one disabled; the turned Mid disabled (#843).
     fn nested() -> Document {
         let mut doc = bench::document(Spec {
             nest: 4,
@@ -1717,6 +1718,7 @@ mod layout_tests {
         hidden.hidden = true;
         let mut fixed = module(1, [10.0, 0.0, 0.0]);
         fixed.fixed = true;
+        fixed.disabled = true;
         // A flexible one posed: its parts where its overrides put them, not in a group.
         let mut posed = module(6, [900.0, 900.0, 0.0]);
         posed.flexible = true;
@@ -1748,6 +1750,7 @@ mod layout_tests {
         );
         b.pose.translation = [0.0, 7000.0, 0.0];
         b.fixed = true;
+        b.disabled = true;
         let mut s2 = studio;
         s2.id = id(22);
         with(
@@ -1793,6 +1796,22 @@ mod layout_tests {
             assert!(close(&a.pose, &b.pose), "{k}: pose");
             assert!(close(&a.in_top, &b.in_top), "{k}: in_top");
             assert!(close(&a.in_child, &b.in_child), "{k}: in_child");
+        }
+        // #843: a disabled instance disables everything inside it, at any depth: the turned
+        // Mid's every occurrence, and the disabled module's within the other Mid.
+        let id = |n: u128| InstanceId(Uuid::from_u128(0x7e57_0000 + n));
+        for o in &want {
+            let inside = o.top == id(21) || (o.top == id(20) && o.child == Some(id(1)));
+            assert_eq!(o.disabled, inside, "{:?} in {:?}", o.id, o.top);
+        }
+        assert!(want.iter().any(|o| o.top == id(20) && o.disabled));
+        assert!(want.iter().any(|o| o.top == id(20) && !o.disabled));
+        // And so are a group's placements in them.
+        for p in g.places.iter() {
+            assert_eq!(
+                p.disabled,
+                p.path[0] == id(21) || p.path.get(1) == Some(&id(1))
+            );
         }
         // Each placement's view parts are found again.
         for (gi, g) in lay.groups.iter().enumerate() {

@@ -8,6 +8,8 @@
 // 04 the same click: it goes through the Barrel to the Piston & Rod.
 // 05 a click on the Top Cap where nothing enabled is behind it: the Top Cap, as usual.
 // 06 right-click the Barrel's row: Enable; 07 chosen: the Barrel drawn and picked as before.
+// 08 the Ex3 end state (`fixtures/pneumatic_cylinder_ex3.cadrs`): the Top Cap subassembly
+//    disabled; its parts (Top Cap, Retaining Plate) all drawn see-through, the marker on its row.
 Scenario(
     start: Some("document"),
     steps: [
@@ -55,5 +57,17 @@ Scenario(
         Hover(ui("tab-cylinder-assembly")),
         Wait(3),
         Screenshot("07-enabled-barrel-takes-the-click-again"),
+        Custom("fixture pneumatic_cylinder_ex3"),
+        Click(ui("tab-cylinder-assembly")),
+        Custom("view 30 20 0 0 90 0.4"),
+        Wait(3),
+        RightClick(ui("instance-row-4")),
+        WaitFor("asm-disable"),
+        Click(ui("asm-disable")),
+        Key("Escape"),
+        WaitFor("instance-row-4-disabled"),
+        Hover(ui("instance-row-4-disabled")),
+        Wait(3),
+        Screenshot("08-disabled-subassembly"),
     ],
 )
