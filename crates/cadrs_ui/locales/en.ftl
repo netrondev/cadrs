@@ -3643,6 +3643,8 @@ asm-insert-no-boards = No PCB Studio boards in this document
 asm-insert-no-part-studios-match = No Part Studios match
 
 ## crates/cadrs_app/src/assembly/free_instances.rs
+# (The panel also shows asm-interference-instances and asm-interference-all-instances, from the
+# Check interference panel below, for the instances it looks at.)
 # A menu item and panel title (#857): the instances that are not fixed and can still move.
 asm-free-title = Free instances
 # The free instances are being counted.

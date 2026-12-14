@@ -7,7 +7,7 @@
 //! The degrees of freedom are the solver's ([`super::instance_dofs`]); [`instance_dof`] reads an
 //! instance's count from them the way the Instances list's triad icons do.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::mate::MateKind;
 use super::{Assembly, Instance, InstanceId};
@@ -19,7 +19,8 @@ pub struct FreeInstance {
     pub instance: InstanceId,
     /// Its degrees of freedom left, 1 to 6.
     pub dof: u32,
-    /// The mates that name it (Mate features only: groups, patterns and the like are not
+    /// The mates that hold it: the Mate features naming it or one of its parts, and for a
+    /// Replicate copy the copy of the seed mate that holds it (groups and patterns are not
     /// counted).
     pub mates: usize,
     /// A standard fastener (standard content, [`super::standard::standard_of`]).
@@ -75,36 +76,79 @@ pub fn free_instances(
     // Who each instance is joined to by a mate (itself, the origin and suppressed instances
     // aside: they don't seat it in a part), and how many mates hold it: one pass over the
     // features, with what the solver ties together ([`super::solver`]'s rule).
-    let gone: std::collections::HashSet<InstanceId> = asm
+    let top_ids: HashSet<InstanceId> = asm.instances.iter().map(|i| i.id).collect();
+    let gone: HashSet<InstanceId> = asm
         .instances
         .iter()
         .filter(|i| i.suppressed)
         .map(|i| i.id)
         .collect();
-    let real = |o: &InstanceId| *o != InstanceId::ORIGIN && !gone.contains(o);
+    // A mate on a part inside a subassembly or a multi-part studio instance names that part's
+    // occurrence: it holds the top-level instance the occurrence belongs to. (Only looked up
+    // when some mate names one.)
+    let named = |f: &super::mate::MateFeature| -> Vec<InstanceId> {
+        let mut v = f.instances();
+        if let MateKind::Replicate(r) = &f.kind {
+            v.extend(r.targets.iter().map(|c| c.instance));
+        }
+        v
+    };
+    let nested = asm.mates.iter().any(|f| {
+        named(f)
+            .iter()
+            .any(|i| *i != InstanceId::ORIGIN && !top_ids.contains(i))
+    });
+    let occurrence_top: HashMap<InstanceId, InstanceId> = if nested {
+        super::structure::occurrences(doc, asm)
+            .into_iter()
+            .map(|o| (o.id, o.top))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    // The top-level instance a named id is of, if it is a part that seats something.
+    let top = |i: &InstanceId| -> Option<InstanceId> {
+        let t = if top_ids.contains(i) {
+            *i
+        } else {
+            *occurrence_top.get(i)?
+        };
+        (!gone.contains(&t)).then_some(t)
+    };
     let mut mates: HashMap<InstanceId, usize> = HashMap::new();
-    let mut joined: std::collections::HashSet<InstanceId> = std::collections::HashSet::new();
+    let mut joined: HashSet<InstanceId> = HashSet::new();
     // (A pattern's copies follow their seeds: seated when the seed is, after this pass.)
     let mut copies: Vec<(InstanceId, InstanceId)> = Vec::new();
     for f in asm.mates.iter().filter(|f| !f.suppressed) {
         match &f.kind {
             MateKind::Mate(_) | MateKind::Group { .. } => {
-                let names = f.instances();
-                for id in &names {
+                let tops: Vec<InstanceId> = f.instances().iter().filter_map(&top).collect();
+                for (k, id) in tops.iter().enumerate() {
+                    // (Once per feature, though it may name two of its parts.)
+                    if tops[..k].contains(id) {
+                        continue;
+                    }
                     if matches!(f.kind, MateKind::Mate(_)) {
                         *mates.entry(*id).or_default() += 1;
                     }
-                    if names.iter().any(|o| o != id && real(o)) {
+                    if tops.iter().any(|o| o != id) {
                         joined.insert(*id);
                     }
                 }
             }
             // A Replicate's copies are each held by a copy of the seed mate, to its target
-            // (they are not stored as mates of their own).
+            // (they are not stored as mates of their own), while the seed mate holds: a
+            // suppressed or missing one gives no copies ([`super::replicate::expand`]).
             MateKind::Replicate(r) => {
+                let holds = asm
+                    .mate(r.seed_mate)
+                    .is_some_and(|m| !m.suppressed && m.mate().is_some());
+                if !holds {
+                    continue;
+                }
                 for (copy, target) in r.instances.iter().zip(&r.targets) {
                     *mates.entry(*copy).or_default() += 1;
-                    if target.instance != *copy && real(&target.instance) {
+                    if top(&target.instance).is_some_and(|t| t != *copy) {
                         joined.insert(*copy);
                     }
                 }
@@ -118,11 +162,12 @@ pub fn free_instances(
             joined.insert(copy);
         }
     }
+    let among: Option<HashSet<InstanceId>> = among.map(|a| a.iter().copied().collect());
     let mut out = FreeReport::default();
     for inst in asm
         .instances
         .iter()
-        .filter(|i| among.is_none_or(|a| a.contains(&i.id)))
+        .filter(|i| among.as_ref().is_none_or(|a| a.contains(&i.id)))
         .filter(|i| !i.suppressed && !i.fixed)
     {
         let dof = instance_dof(doc, inst, dofs);
@@ -315,6 +360,57 @@ mod tests {
         assert_eq!((row(11).mates, row(13).mates), (1, 0));
         assert!(row(14).unseated);
         assert_eq!(r.unseated, 1);
+        // The seed mate suppressed: the Replicate makes no copies, so they hold nothing (and the
+        // pattern copy follows its now unseated seed).
+        asm.mates[0].suppressed = true;
+        let r = free_instances(&doc, &asm, &dofs, None);
+        let row = |n| r.free.iter().find(|f| f.instance == id(n)).unwrap();
+        for n in [10, 11, 12, 13] {
+            assert!(row(n).unseated, "screw {n}");
+        }
+        assert_eq!(row(11).mates, 0);
+    }
+
+    #[test]
+    fn a_mate_on_a_part_inside_a_subassembly_holds_the_subassembly() {
+        // A subassembly (one block inside) whose block is mated to a top-level screw: the mate
+        // names the block's occurrence, and counts for the subassembly's row; the screw is
+        // seated by it. Suppress the subassembly and the screw is loose again.
+        let (mut doc, screw) = with_screw();
+        let mut sub = crate::document::Element::assembly("Sub");
+        sub.assembly.instances = vec![block(1)].into();
+        let sub_id = sub.id;
+        doc.elements.push(sub);
+        let mut asm = Assembly::default();
+        asm.instances = vec![
+            Instance::new(
+                id(20),
+                InstanceSource::Assembly { element: sub_id },
+                Pose::IDENTITY,
+            ),
+            Instance::new(id(10), screw, Pose::IDENTITY),
+        ]
+        .into();
+        let inner = super::super::structure::occurrences(&doc, &asm)
+            .into_iter()
+            .find(|o| o.top == id(20))
+            .unwrap()
+            .id;
+        assert_ne!(inner, id(20));
+        asm.mates = vec![mate(1, id(10), inner)].into();
+        let dofs = HashMap::from([(inner, 1), (id(10), 1)]);
+        let r = free_instances(&doc, &asm, &dofs, None);
+        let row = |n| {
+            r.free
+                .iter()
+                .find(|f| f.instance == id(n))
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(row(20).mates, 1);
+        assert!(!row(10).unseated);
+        asm.instances[0].suppressed = true;
+        assert_eq!(free_instances(&doc, &asm, &dofs, None).unseated, 1);
     }
 
     #[test]

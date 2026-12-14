@@ -129,7 +129,8 @@ fn count_free(world: &mut World) {
     else {
         return;
     };
-    if world.resource::<FreeCheck>().model.as_ref() != Some(&model) {
+    let new_model = world.resource::<FreeCheck>().model.as_ref() != Some(&model);
+    if new_model {
         // (Not built yet: looked at again next frame.)
         if !super::mates_list::parts_built(world, element) {
             return;
@@ -169,9 +170,12 @@ fn count_free(world: &mut World) {
             &dofs,
             (!among.is_empty()).then_some(&among[..]),
         );
+        // (Marked changed only when the report is: a drag that leaves the counts as they were
+        // doesn't rebuild the panel.)
         let mut c = world.resource_mut::<FreeCheck>();
-        c.report = Some(report);
-        c.model = Some(model.clone());
+        if c.report.as_ref() != Some(&report) {
+            c.report = Some(report);
+        }
     }
     // The names shown (a part renamed changes them without changing the assembly).
     let c = world.resource::<FreeCheck>();
@@ -190,6 +194,10 @@ fn count_free(world: &mut World) {
     let mut c = world.resource_mut::<FreeCheck>();
     if c.names != names {
         c.names = names;
+    }
+    let c = c.bypass_change_detection();
+    if new_model {
+        c.model = Some(model);
     }
     c.seen = seen;
 }
@@ -311,9 +319,10 @@ fn sync_panel(
     let scope = if c.among.is_empty() {
         tr("asm-interference-all-instances")
     } else {
+        // (An instance deleted since is left out.)
         c.among
             .iter()
-            .map(|i| name(*i))
+            .filter_map(|i| c.names.get(i).cloned())
             .collect::<Vec<_>>()
             .join(", ")
     };
