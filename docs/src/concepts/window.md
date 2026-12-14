@@ -243,7 +243,7 @@ to face**, and a feature's has **Add appearance to feature**.
 - **Assign material**: the **Library** tab lists the bundled **Standard materials** and the
   document's own libraries; pick a material by name (type to search) and its properties show
   under it, with its **Color**. The **Custom** tab takes a name, the values and a **Color
-  (hex)** such as `#D6DAE2`, or nothing for no colour. ✓ assigns it; **Remove material** takes it
+  (hex)** such as `#D6DADE`, or nothing for no colour. ✓ assigns it; **Remove material** takes it
   off.
 - A material's colour is its parts' default look: a part assigned **Aluminum - 6061** turns
   aluminium-coloured, and a brass part brass-coloured, with no second step. The colour is saved
@@ -252,7 +252,8 @@ to face**, and a feature's has **Add appearance to feature**.
   leaves its parts' colours alone.
 - The most specific colour wins: a face's own appearance, then the appearance of the feature
   that made the face, then the part's own, then the colours an imported part came with, then the
-  material's colour, and last the part's palette colour. Assigning a material never replaces an
+  material's colour, and last the part's palette colour (grey for a part named as a keep-out or
+  keep-in, which shows its material's colour once it has one). Assigning a material never replaces an
   appearance a part already has, and changing a part's appearance never changes its material
   or mass.
 - **Edit appearance** names, under its title, where the colour shown comes from: **Set on this

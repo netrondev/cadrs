@@ -1,20 +1,19 @@
 // #852: a material's default look and the step that decides a colour. One sketch with three
 // squares, one extrude: three parts (Part 1 at the origin, Part 3 at the far end).
 // 01 the parts in their palette colours.
-// 02 Part 1's Assign material…, Aluminum - 6061: its properties end with Color, a swatch and
-//    #D6DADE.
-// 03 Part 3's Assign material…, Custom tab: "Green resin", Color (hex) #2E8B57, its swatch.
-// 04 ✓ for each (Part 2 is Brass): every part shows its material's colour, with no appearance of
-//    its own (05 and 07 say so).
-// 05 Part 1's Edit appearance…: "From material Aluminum - 6061" under the part's name.
+// 02 Part 1's Assign material…, Copper: its properties end with Color, a swatch and #E69678.
+// 03 Part 2 assigned Brass; Part 3's Assign material…, Custom tab: "Green resin", Color (hex)
+//    #2E8B57, its swatch.
+// 04 ✓: every part shows its material's colour, with no appearance of its own (05 and 07 say
+//    so).
+// 05 Part 1's Edit appearance…: "From material Copper" under the part's name.
 // 06 the blue swatch: the part is blue live and the line reads "From the part's appearance".
-// 07 ✓, then Part 2's top face's Add appearance to face…: "From material Brass".
-// 08 Part 1's Edit appearance… again, Default: back to aluminium, "From material Aluminum -
-//    6061"; ✓.
-// 09 the material is still Aluminum - 6061 (the appearance never changed it), and Part 1 is
-//    aluminium again: the parts as in 04.
-// 10 Edit appearance… on Part 1 and ✓ with nothing picked: still "From material Aluminum - 6061"
-//    (no appearance was set).
+// 07 ✓, then Part 2's top face's Add appearance to face…: "From material Brass"; the red swatch
+//    and ✓ give that face its own colour.
+// 08 Part 1's Edit appearance… again, Default: back to copper, "From material Copper"; ✓.
+// 09 Part 2's top face again: "Set on this face"; Default: "From material Brass".
+// 10 the material is still Copper (the appearance never changed it); Edit appearance… on Part 1
+//    and ✓ with nothing picked leaves it "From material Copper" (no appearance was set).
 Scenario(
     start: Some("document"),
     steps: [
@@ -38,12 +37,12 @@ Scenario(
         Click(ui("part-material")),
         WaitFor("material-dialog"),
         Click(ui("material-choose")),
-        Type("6061"),
-        Click(ui("material-item-aluminum-6061")),
-        ExpectText("material-prop-8", "#D6DADE"),
+        Type("copp"),
+        Click(ui("material-item-copper")),
+        ExpectText("material-prop-8", "#E69678"),
         Hover(ui("material-prop-8")),
         Wait(3),
-        Screenshot("02-aluminium-color-row"),
+        Screenshot("02-copper-color-row"),
         Click(ui("material-dialog-accept")),
         RightClick(ui("part-row-part-2")),
         WaitFor("part-material"),
@@ -78,7 +77,7 @@ Scenario(
         WaitFor("part-appearance"),
         Click(ui("part-appearance")),
         WaitFor("appearance-dialog"),
-        ExpectText("appearance-origin", "From material Aluminum - 6061"),
+        ExpectText("appearance-origin", "From material Copper"),
         Hover(ui("appearance-origin")),
         Wait(3),
         Screenshot("05-from-material"),
@@ -96,7 +95,9 @@ Scenario(
         Hover(ui("appearance-origin")),
         Wait(3),
         Screenshot("07-face-from-material-brass"),
-        Key("Escape"),
+        Click(ui("appearance-swatch-8")),
+        ExpectText("appearance-origin", "Set on this face"),
+        Click(ui("appearance-dialog-accept")),
         Key("Escape"),
         RightClick(ui("part-row-part-1")),
         WaitFor("part-appearance"),
@@ -104,19 +105,31 @@ Scenario(
         WaitFor("appearance-dialog"),
         ExpectText("appearance-origin", "From the part's appearance"),
         Click(ui("appearance-reset")),
-        ExpectText("appearance-origin", "From material Aluminum - 6061"),
+        ExpectText("appearance-origin", "From material Copper"),
         Hover(ui("appearance-origin")),
         Wait(3),
         Screenshot("08-default-back-to-material"),
         Click(ui("appearance-dialog-accept")),
         Hover(ui_at("viewport-area", 0.873, 0.943)),
         Wait(3),
-        Screenshot("09-back-to-aluminium"),
+        Hover(ui_at("viewport-area", 0.873, 0.943)),
+        RightClick(xyz(40, 10, 25)),
+        WaitFor("viewport-face-appearance"),
+        Click(ui("viewport-face-appearance")),
+        WaitFor("appearance-dialog"),
+        ExpectText("appearance-origin", "Set on this face"),
+        Click(ui("appearance-reset")),
+        ExpectText("appearance-origin", "From material Brass"),
+        Hover(ui("appearance-origin")),
+        Wait(3),
+        Screenshot("09-face-default-back-to-brass"),
+        Key("Escape"),
+        Key("Escape"),
         RightClick(ui("part-row-part-1")),
         WaitFor("part-material"),
         Click(ui("part-material")),
         WaitFor("material-dialog"),
-        ExpectText("material-choose", "Aluminum - 6061"),
+        ExpectText("material-choose", "Copper"),
         Key("Escape"),
         RightClick(ui("part-row-part-1")),
         WaitFor("part-appearance"),
@@ -127,10 +140,10 @@ Scenario(
         WaitFor("part-appearance"),
         Click(ui("part-appearance")),
         WaitFor("appearance-dialog"),
-        ExpectText("appearance-origin", "From material Aluminum - 6061"),
+        ExpectText("appearance-origin", "From material Copper"),
         Hover(ui("appearance-origin")),
         Wait(3),
-        Screenshot("10-accept-untouched-stays-material"),
+        Screenshot("10-accept-untouched-stays-copper"),
         Key("Escape"),
     ],
 )

@@ -204,7 +204,7 @@ fn color_text(m: &Material) -> String {
 }
 
 /// The Custom tab's colour field's text read: empty takes the colour off, a hex code
-/// ("#D6DAE2", "d6dae2", "#ddd") sets an opaque colour. `None`: not a colour, nothing changes.
+/// ("#D6DADE", "d6dade", "#ddd") sets an opaque colour. `None`: not a colour, nothing changes.
 fn parse_color(text: &str) -> Option<Option<cadrs_core::Appearance>> {
     let text = text.trim();
     if text.is_empty() {

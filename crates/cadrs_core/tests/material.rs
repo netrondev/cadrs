@@ -638,3 +638,80 @@ fn an_old_document_keeps_its_palette_colours() {
         (palette(part.palette), Source::Default)
     );
 }
+
+/// #852: an assembly instance shows its part's material colour; the instance's own appearance
+/// wins over it; and an instance without one falls back to the material again. A Derived part
+/// shows its source part's material colour, and its source part's appearance over that (which
+/// the render then keeps, as a chosen colour, over a metal's own).
+#[test]
+fn instances_and_derived_parts_show_the_material_colour() {
+    use cadrs_core::appearance::{Appearance, Source, part_appearance_source};
+    use cadrs_core::assembly::commands::InsertInstance;
+    use cadrs_core::assembly::{Instance, InstanceId, InstanceSource, Pose, instance_parts};
+
+    let mut doc = Doc::new();
+    let s = doc.sketch(PlaneRef::Top, vec![rect(0.0, 0.0, 10.0, 10.0)]);
+    doc.extrude(s, &[Vec2::new(5.0, 5.0)], 10.0, BooleanOp::New);
+    let part = doc.parts()[0].clone();
+    doc.assign(vec![part.id], material::library("Aluminum - 6061"));
+    let aluminium = Appearance::rgb(214, 218, 222);
+    let red = Appearance::rgb(200, 30, 30);
+
+    let asm = doc
+        .d
+        .elements
+        .iter()
+        .find(|e| e.assembly_model().is_some())
+        .expect("a new document has an assembly")
+        .id;
+    let source = InstanceSource::Part {
+        element: doc.el,
+        part: part.id,
+    };
+    let plain = Instance::new(InstanceId::new(), source.clone(), Pose::IDENTITY);
+    let mut coloured = Instance::new(InstanceId::new(), source, Pose::IDENTITY);
+    coloured.appearance = Some(red);
+    for instance in [plain, coloured] {
+        doc.h
+            .execute(
+                &mut doc.d,
+                &InsertInstance {
+                    element: asm,
+                    instance,
+                },
+            )
+            .unwrap();
+    }
+    let features = doc.features();
+    let model = doc.d.element(asm).unwrap().assembly_model().unwrap();
+    let (parts, props) = instance_parts(&doc.d, model, |_| Some(rebuild::build(&features)));
+    let looks: Vec<_> = parts
+        .iter()
+        .map(|p| part_appearance_source(p, &props))
+        .collect();
+    assert_eq!(
+        looks,
+        [(aluminium, Source::Material), (red, Source::Part)],
+        "the plain instance, then the one with its own appearance"
+    );
+
+    // A Derived part: its source part's material, and its source part's appearance over that.
+    let mut derived = part.clone();
+    let mut from = cadrs_core::PartProps::new(part.id);
+    from.material = material::library("Aluminum - 6061");
+    derived.derived = Some(std::sync::Arc::new(from.clone()));
+    assert_eq!(
+        part_appearance_source(&derived, &[]),
+        (aluminium, Source::Material)
+    );
+    from.appearance = Some(red);
+    derived.derived = Some(std::sync::Arc::new(from));
+    assert_eq!(part_appearance_source(&derived, &[]), (red, Source::Part));
+    let pbr = cadrs_core::render::part_pbr(&derived, &[]);
+    assert_eq!(pbr.metallic, 1.0);
+    assert!(
+        pbr.base_color[0] > 4.0 * pbr.base_color[2],
+        "rendered red: {:?}",
+        pbr.base_color
+    );
+}

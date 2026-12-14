@@ -200,8 +200,9 @@ pub fn part_appearance_source(part: &Part, props: &[PartProps]) -> (Appearance, 
     {
         return (a, Source::Part);
     }
-    // Partial face styles must leave unstyled faces at the palette color, including after a
-    // transform or pattern changes the imported faces' names.
+    // Partial face styles must leave unstyled faces at the part's colour (its material's or its
+    // palette colour), not one face's, including after a transform or pattern changes the
+    // imported faces' names.
     let names = part.solid.names();
     if names.looks.len() >= names.faces.len()
         && let Some((_, a)) = names.looks.first()

@@ -4840,7 +4840,7 @@ render-material-remove = Remove material
 # A material property row: its default look, the colour its parts show while they have no
 # appearance of their own.
 render-material-color = Color
-# The Custom tab's colour field: a hex code such as #D6DAE2; left empty, the material has none.
+# The Custom tab's colour field: a hex code such as #D6DADE; left empty, the material has none.
 render-material-color-hex = Color (hex)
 
 ## crates/cadrs_app_render/src/lib.rs
