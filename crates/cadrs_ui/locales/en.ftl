@@ -3874,7 +3874,9 @@ asm-menu-unfix = Unfix
 # Menu: fixes the instance in place (a verb).
 asm-menu-fix = Fix
 # Menu: makes the instance see-through and lets clicks pass through it to the parts behind;
-# saved with the document (a verb, the opposite of asm-menu-enable).
+# saved with the document (a verb, the opposite of asm-menu-enable). Not Suppress: the instance
+# still counts in constraints, mass and the Bill of Materials, so use a different word from
+# asm-menu-suppress.
 asm-menu-disable = Disable
 # Tooltip of asm-menu-disable.
 asm-menu-disable-tooltip = Draw see-through and let face clicks pass to the parts behind; still counts in mates, mass and the Bill of Materials

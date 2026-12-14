@@ -733,6 +733,7 @@ fn disabled_instances_are_still_solved_and_weighed() {
     use cadrs_core::assembly::commands::SetInstancesDisabled;
     let mut ex = Ex3::new();
     let m0 = ex.mass(ex2::ASSEMBLY).mass.unwrap().mass;
+    let mates0 = solver_model(&ex.doc, ex.model(ex2::ASSEMBLY)).mates.len();
     let before = ex.doc.clone();
     ex.run(&SetInstancesDisabled {
         element: ex2::ASSEMBLY,
@@ -742,7 +743,12 @@ fn disabled_instances_are_still_solved_and_weighed() {
     assert!((ex.mass(ex2::ASSEMBLY).mass.unwrap().mass - m0).abs() < 1e-12);
     let flat = solver_model(&ex.doc, ex.model(ex2::ASSEMBLY));
     assert!(flat.instance(ex2::RODS[0]).is_some_and(|i| i.disabled));
-    assert_eq!(flat.mates.len(), 15, "its mates are kept");
+    assert_eq!(flat.mates.len(), mates0, "its mates are kept");
+    assert!(
+        flat.mates
+            .iter()
+            .any(|m| m.instances().contains(&ex2::RODS[0]))
+    );
     assert!(ex.resolve(ex2::ASSEMBLY).is_empty());
     // Saved: written on the instance, read back the same.
     let rod = ex.model(ex2::ASSEMBLY).instance(ex2::RODS[0]).unwrap();

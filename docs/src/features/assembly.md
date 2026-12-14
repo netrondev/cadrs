@@ -40,6 +40,21 @@ Planar, three rings for Ball, two lines for Parallel, a circle on a line for Tan
 centre line between two walls for Width. A constraint that doesn't hold is drawn red. An assembly of
 more than 400 constraints draws them for the constraints that are shown only.
 
+### Disable
+
+Right-click an instance and pick **Disable** to keep it in view while you work on the parts inside
+or behind it: it is drawn see-through, and a click on one of its faces selects the part behind it.
+Where nothing is behind, the disabled instance is picked as usual, and its edges and vertices stay
+pickable for sketches and references. A disabled subassembly disables everything inside it, and a
+marker on the instance's row shows the state. **Enable** draws and picks it as before.
+
+Unlike **Make transparent**, which only changes the view, Disable is saved with the document and is
+undone like any other change. Unlike **Suppress**, a disabled instance still counts: its
+constraints hold it, it moves with them, and it is in the mass properties and the Bill of
+Materials. Hover and right-click in the view also pass through it, so to enable an instance that
+has a part behind it, right-click its row in the list. The MCP tool `set_instances` takes
+`disabled` as well.
+
 ## Parts and instances in one studio
 
 A Part Studio and an assembly are the same kind of tab. Any studio can hold features that build

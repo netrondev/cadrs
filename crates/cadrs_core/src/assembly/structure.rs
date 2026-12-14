@@ -480,7 +480,8 @@ impl Layout {
 /// A subassembly tab whose instances can be a [`Group`]'s placements: its instances are all
 /// of parts and Part Studios (no subassembly further down), and none is disabled (#843: a
 /// group's parts are drawn and picked alike, so a placement is disabled whole or not at all,
-/// [`GroupPlace::disabled`]).
+/// [`GroupPlace::disabled`]). A disabled part in a tab therefore has every placement of the tab
+/// laid out as loose parts, as big an assembly as that makes.
 fn is_leaf(doc: &Document, element: ElementId) -> bool {
     doc.element(element)
         .and_then(|e| e.assembly_model())
@@ -1826,9 +1827,10 @@ mod layout_tests {
         }
     }
 
-    /// #843: a part disabled in a subassembly's own tab is disabled in every placement of it;
-    /// such a tab isn't kept as a group (whose parts are drawn and picked alike), so the layout
-    /// still gives what [`occurrences`] gives, flags and all.
+    /// #843: a part disabled in a subassembly's own tab is disabled where the top assembly
+    /// places the tab (and the module's other parts are not); such a tab isn't kept as a group
+    /// (whose parts are drawn and picked alike), and the layout still gives what
+    /// [`occurrences`] gives, flags and all, at every depth.
     #[test]
     fn a_tab_with_a_disabled_part_is_not_a_group() {
         let mut doc = nested();
