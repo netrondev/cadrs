@@ -1809,7 +1809,7 @@ fn rebuild_element_ui(
         }
     }
     // The search box of a Part Studio (its sketches too) and an Assembly: a tab after the
-    // toolbar's tabs, or in a toolbar without tabs (a scenario's) at its right end (#537).
+    // toolbar's tabs, or in a toolbar without tabs (All buttons in rows) after its tools (#537).
     if rebuilt || flat.is_changed() {
         for e in &q_search {
             commands.entity(e).try_despawn();

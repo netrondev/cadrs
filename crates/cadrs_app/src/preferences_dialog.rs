@@ -2833,7 +2833,7 @@ mod tests {
     }
 
     /// The toolbar of icons in rows, with no tabs, can be chosen (#873); its number of rows is
-    /// asked for only then, and both are kept at Apply.
+    /// asked for only then. Both are seen at once, put back by Cancel and kept by Apply.
     #[test]
     fn the_toolbar_in_rows_is_chosen_with_its_rows() {
         let mut world = world();
@@ -2850,8 +2850,19 @@ mod tests {
         rebuild(&mut world);
         assert!(named::<SelectState>(&mut world, "pref-toolbar-rows").is_some());
         edit(&mut world, |s| s.draft.toolbar_rows = 3);
-        assert!(apply(&mut world));
+        // Seen at once, and Cancel puts the toolbar back.
         assert_eq!(now(&world), (ToolbarStyle::Rows, 3));
+        cancel(&mut world);
+        assert_eq!(now(&world), (ToolbarStyle::Labels, 2));
+        open_preferences(&mut world);
+        edit(&mut world, |s| {
+            s.draft.toolbar_style = ToolbarStyle::Rows;
+            s.draft.toolbar_rows = 3;
+        });
+        assert!(apply(&mut world));
+        cancel(&mut world);
+        assert_eq!(now(&world), (ToolbarStyle::Rows, 3));
+        open_preferences(&mut world);
         // Restore Defaults on Interface puts back the toolbar with tabs, and two rows.
         edit(&mut world, PrefsDialog::restore_section);
         assert!(apply(&mut world));

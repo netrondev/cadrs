@@ -103,15 +103,11 @@ impl LocalPreferences {
 
 fn load_preferences(
     store: Option<Res<DocumentStore>>,
-    run_toolbar: Option<Res<RunToolbarStyle>>,
     mut prefs: ResMut<LocalPreferences>,
     mut appearance: ResMut<cadrs_ui::Appearance>,
 ) {
     if let Some(store) = store {
         prefs.0 = Preferences::load(store.0.root());
-    }
-    if let Some(style) = run_toolbar {
-        prefs.0.toolbar_style = style.0;
     }
     // Before the first window is made (a document opened at start builds it in Startup).
     cadrs_ui::i18n::set_language(prefs.0.language.code());
@@ -155,18 +151,18 @@ fn save_color_scheme(world: &mut World) {
     save(world);
 }
 
-/// The toolbar style a run starts with, whatever its preferences say: a scenario's, whose steps
-/// click tools that the tabs and groups' menus keep away ([`ToolbarStyle::Rows`] shows them
-/// all). It can still choose another in Preferences.
-///
-/// [`ToolbarStyle::Rows`]: cadrs_core::preferences::ToolbarStyle::Rows
-#[derive(Resource, Debug, Clone, Copy)]
-pub struct RunToolbarStyle(pub cadrs_core::preferences::ToolbarStyle);
+/// A run whose toolbar shows every tool at once, as with Toolbar style › All buttons in rows,
+/// whatever the style its preferences say: a scenario's, whose steps click tools that the tabs
+/// and groups' menus keep away. The preferences, and what the dialog shows and saves, are left
+/// as they are.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct RunToolbarFlat;
 
 /// The toolbar has the preferred style: tabs whose tools have their names or not, hidden, or
-/// every tool at once in the preferred number of rows (#873).
+/// every tool at once in the preferred number of rows (#873; a [`RunToolbarFlat`] run's too).
 fn apply_toolbar_style(
     prefs: Res<LocalPreferences>,
+    run_flat: Option<Res<RunToolbarFlat>>,
     (mut labels, mut flat, mut rows): (
         ResMut<cadrs_ui::ToolbarLabels>,
         ResMut<cadrs_ui::ToolbarFlat>,
@@ -180,7 +176,9 @@ fn apply_toolbar_style(
     }
     let style = prefs.0.toolbar_style;
     labels.set_if_neq(cadrs_ui::ToolbarLabels(style.names_tools()));
-    flat.set_if_neq(cadrs_ui::ToolbarFlat(!style.has_tabs()));
+    flat.set_if_neq(cadrs_ui::ToolbarFlat(
+        !style.has_tabs() || run_flat.is_some(),
+    ));
     rows.set_if_neq(cadrs_ui::ToolbarRows(prefs.0.toolbar_row_count()));
     hidden.set_if_neq(cadrs_ui::ToolbarHidden(
         style == cadrs_core::preferences::ToolbarStyle::Hidden,
@@ -546,8 +544,9 @@ mod tests {
         assert_eq!(shown, ["UI scale 125%"]);
     }
 
-    /// The toolbar follows its style: Icons in rows shows every tool at once, in the preferred
-    /// number of rows, with no tabs (#873, which the tabs had taken away); the others have tabs.
+    /// The toolbar follows its style: All buttons in rows shows every tool at once, in the
+    /// preferred number of rows, with no tabs (#873, which the tabs had taken away); the others
+    /// have tabs.
     #[test]
     fn the_toolbar_follows_its_style() {
         use bevy::ecs::system::RunSystemOnce;
@@ -594,18 +593,26 @@ mod tests {
         );
     }
 
-    /// A scenario's run starts with the style it asks for, whatever its preferences say.
+    /// A scenario's run shows every tool at once whatever its style, and leaves the style as
+    /// preferred (so what it saves, and the dialog's screenshots, are the user's).
     #[test]
-    fn a_run_starts_with_its_toolbar_style() {
+    fn a_run_shows_every_tool_and_keeps_the_preferred_style() {
         use bevy::ecs::system::RunSystemOnce;
         use cadrs_core::preferences::ToolbarStyle;
         let mut world = World::new();
         world.init_resource::<LocalPreferences>();
-        world.init_resource::<cadrs_ui::Appearance>();
-        world.insert_resource(RunToolbarStyle(ToolbarStyle::Rows));
-        world.run_system_once(load_preferences).unwrap();
-        let p = world.resource::<LocalPreferences>().0;
-        assert_eq!(p.toolbar_style, ToolbarStyle::Rows);
-        assert_eq!(p.toolbar_row_count(), 2);
+        world.init_resource::<Theme>();
+        world.init_resource::<cadrs_ui::ToolbarLabels>();
+        world.init_resource::<cadrs_ui::ToolbarFlat>();
+        world.init_resource::<cadrs_ui::ToolbarRows>();
+        world.init_resource::<cadrs_ui::ToolbarHidden>();
+        world.insert_resource(RunToolbarFlat);
+        world.run_system_once(apply_toolbar_style).unwrap();
+        assert!(world.resource::<cadrs_ui::ToolbarFlat>().0);
+        assert_eq!(world.resource::<cadrs_ui::ToolbarRows>().0, 2);
+        assert_eq!(
+            world.resource::<LocalPreferences>().0.toolbar_style,
+            ToolbarStyle::Labels
+        );
     }
 }

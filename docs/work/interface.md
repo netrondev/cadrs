@@ -2,13 +2,13 @@
 
 ### ☐ Scenarios run a toolbar most people don't have
 Every scenario but those with `toolbar_tabs: true` runs with Toolbar style › All buttons in
-rows (`cadrs_app::preferences_ui::RunToolbarStyle`): every tool at once, as icons in two rows,
+rows (`cadrs_app::preferences_ui::RunToolbarFlat`): every tool at once, as icons in two rows,
 with no tabs or groups. Most people have the toolbar with tabs, the default.
 
 - **Wanted:** scenarios click tools as a person with the default toolbar reaches them (the
   tool's tab, then the tool or its group's menu). The rows stay: they are a style people choose
   (#873).
-- **Done when:** no scenario needs `RunToolbarStyle` and CI's "Scenarios" job passes.
+- **Done when:** no scenario needs `RunToolbarFlat` and CI's "Scenarios" job passes.
 - **Known:** a scenario asks for the tabs with `toolbar_tabs: true`. A step that clicks a tool
   outside its group's first few, or on another tab, fails there: the tool isn't displayed. The
   group's menu names its items `toolbar-group-menu-<place in the group>`, not by tool.

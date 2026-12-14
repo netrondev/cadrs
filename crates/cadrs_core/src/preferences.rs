@@ -658,8 +658,10 @@ pub struct Preferences {
     /// Whether the toolbar has tabs, and its tools their names under them ([`ToolbarStyle`]).
     #[serde(default)]
     pub toolbar_style: ToolbarStyle,
-    /// How many rows of tools a [`ToolbarStyle::Rows`] toolbar has ([`TOOLBAR_ROWS`]).
-    #[serde(default = "default_toolbar_rows")]
+    /// How many rows of tools a [`ToolbarStyle::Rows`] toolbar has ([`TOOLBAR_ROWS`]). Saved
+    /// as `flat_toolbar_rows`: a `toolbar_rows` is from before the toolbar had tabs, when
+    /// Buttons only was the rows of icons ([`Preferences::from_text`] reads it so, #873).
+    #[serde(rename = "flat_toolbar_rows", default = "default_toolbar_rows")]
     pub toolbar_rows: u8,
     /// Whether tools, tooltips and menus say their keyboard shortcuts (issue #545). On unless
     /// the user turns it off; off in a browser, which a phone has no keyboard for.
@@ -1116,7 +1118,8 @@ fn default_ui_scale() -> u16 {
     100
 }
 
-/// The numbers of rows a [`ToolbarStyle::Rows`] toolbar can have.
+/// The numbers of rows a [`ToolbarStyle::Rows`] toolbar can have (`cadrs_ui::ToolbarRows`
+/// keeps to them too).
 pub const TOOLBAR_ROWS: std::ops::RangeInclusive<u8> = 1..=5;
 
 fn default_toolbar_rows() -> u8 {
@@ -1186,8 +1189,31 @@ impl Preferences {
     pub fn load(root: &Path) -> Self {
         cadrs_fs::read_to_string(Self::path(root))
             .ok()
-            .and_then(|s| ron::from_str(&s).ok())
+            .and_then(|s| Self::from_text(&s))
             .unwrap_or_default()
+    }
+
+    /// The preferences a file's text says, if it is one. A file from before the toolbar had
+    /// tabs (2f32305) with Buttons only had every tool at once in its `toolbar_rows` rows: it
+    /// reads as [`ToolbarStyle::Rows`] with those rows, the toolbar its user had (#873).
+    pub fn from_text(text: &str) -> Option<Self> {
+        /// The key only a file from before the tabs has.
+        #[derive(Deserialize)]
+        struct BeforeTabs {
+            #[serde(default)]
+            toolbar_rows: Option<u8>,
+        }
+        let mut p: Self = ron::from_str(text).ok()?;
+        if let Ok(BeforeTabs {
+            toolbar_rows: Some(rows),
+        }) = ron::from_str(text)
+        {
+            p.toolbar_rows = rows;
+            if p.toolbar_style == ToolbarStyle::Buttons {
+                p.toolbar_style = ToolbarStyle::Rows;
+            }
+        }
+        Some(p)
     }
 
     /// Writes the preferences into a store root.
@@ -1538,19 +1564,20 @@ mod tests {
         );
     }
 
-    /// The toolbar of icons in rows, with no tabs, is a style again (#873). A file saved before
-    /// the tabs, with its number of rows, keeps them; one from before rows reads as two.
+    /// The toolbar of icons in rows, with no tabs, is a style again (#873), saved with its
+    /// number of rows (two unless chosen). A file from before the tabs gets its rows back.
     #[test]
     fn the_toolbar_in_rows_is_a_style_with_its_number_of_rows() {
-        let p: Preferences = ron::from_str(r#"(toolbar_style: "rows", toolbar_rows: 3)"#).unwrap();
+        let p = Preferences::from_text(r#"(toolbar_style: "rows", flat_toolbar_rows: 3)"#).unwrap();
         assert_eq!(p.toolbar_style, ToolbarStyle::Rows);
         assert!(!p.toolbar_style.has_tabs());
         assert!(!p.toolbar_style.names_tools());
         assert_eq!(p.toolbar_row_count(), 3);
         let text = ron::to_string(&p).unwrap();
         assert!(text.contains(r#"toolbar_style:"rows""#), "{text}");
-        assert!(text.contains("toolbar_rows:3"), "{text}");
-        let p: Preferences = ron::from_str("()").unwrap();
+        assert!(text.contains("flat_toolbar_rows:3"), "{text}");
+        assert_eq!(Preferences::from_text(&text), Some(p));
+        let p = Preferences::from_text("()").unwrap();
         assert_eq!(p.toolbar_style, ToolbarStyle::Labels);
         assert_eq!(p.toolbar_rows, 2);
         // Out of range: the nearest number offered.
@@ -1567,6 +1594,19 @@ mod tests {
             .toolbar_row_count(),
             1
         );
+        // From before the tabs: Buttons only was the rows of icons, and is again; with labels
+        // it had tabs, and keeps them.
+        let p = Preferences::from_text(r#"(toolbar_style: "buttons", toolbar_rows: 3)"#).unwrap();
+        assert_eq!((p.toolbar_style, p.toolbar_rows), (ToolbarStyle::Rows, 3));
+        let p = Preferences::from_text(r#"(toolbar_style: "labels", toolbar_rows: 4)"#).unwrap();
+        assert_eq!((p.toolbar_style, p.toolbar_rows), (ToolbarStyle::Labels, 4));
+        // Saved since, Buttons only stays the toolbar with tabs.
+        let p = Preferences::from_text(r#"(toolbar_style: "buttons")"#).unwrap();
+        assert_eq!(
+            (p.toolbar_style, p.toolbar_rows),
+            (ToolbarStyle::Buttons, 2)
+        );
+        assert_eq!(Preferences::from_text("not ron"), None);
         // Every other style has the tabs; only Labels names the tools.
         for s in ToolbarStyle::ALL {
             assert_eq!(s.has_tabs(), *s != ToolbarStyle::Rows, "{s:?}");
