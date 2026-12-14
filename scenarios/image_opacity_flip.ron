@@ -1,5 +1,7 @@
-// Image opacity and flip (issue #806): fixtures/logo.png dropped as "Image 1", then laid on the
-// top face of the 100 × 10 × 10 mm beam (`simulation-beam`) from its dialog.
+// Image opacity and flip (issue #806): over the 100 × 10 × 10 mm beam (`simulation-beam`, along X
+// from the origin), Plane 1 (Top offset 25 mm, its default); fixtures/logo.png dropped as "Image
+// 1", then moved onto Plane 1 from its dialog and centred over the origin (X 0, Y 0), above
+// the beam's left half. The planes are hidden, so only the beam is behind the picture.
 // 01 The dialog with Flip and Opacity; the picture, opaque, hides the beam under it.
 // 02 Opacity 50 typed: the beam shows through the picture (and its surface fades with it).
 // 03 Flip checked: the picture mirrored left to right in the same outline (the gear now on the
@@ -10,15 +12,32 @@ Scenario(
     steps: [
         WaitFor("document-shell"),
         Custom("simulation-beam"),
+        Click(ui("plane")),
+        WaitFor("plane-dialog"),
+        Click(ui("feature-top")),
+        Wait(5),
+        Click(ui("plane-dialog-accept")),
+        RightClick(ui("feature-plane-1")),
+        Click(ui("feature-hide-all-planes")),
         Custom("view 0 90"),
         Wait(10),
         Custom("drop-file fixtures/logo.png"),
         Wait(20),
         DoubleClick(ui("feature-image-1")),
         WaitFor("image-dialog"),
-        Click(xyz(50, 5, 10)),
+        Click(ui("feature-plane-1")),
         Wait(15),
-        Screenshot("01-dialog-opaque-on-beam"),
+        ExpectText("image-plane-field", "Plane 1"),
+        Click(ui("image-x-field")),
+        Key("Ctrl+A"),
+        Type("0"),
+        Key("Enter"),
+        Click(ui("image-y-field")),
+        Key("Ctrl+A"),
+        Type("0"),
+        Key("Enter"),
+        Wait(15),
+        Screenshot("01-dialog-opaque-over-beam"),
         Click(ui("image-opacity-field")),
         Key("Ctrl+A"),
         Type("50"),
