@@ -1,12 +1,13 @@
 // #843: Disable / Enable on the Ex2 end state (`fixtures/pneumatic_cylinder_ex2.cadrs`:
 // "Cylinder assembly", the clear Barrel round the Piston & Rod).
-// 01 a click on the cylinder's axis, half way up: the clear Barrel takes it (its face selected),
-//    though the rod is what shows through it.
-// 02 the Barrel and the Top Cap selected in the feature list, right-click: Disable (its
-//    tooltip) beside Make transparent….
-// 03 disabled: both drawn see-through, a marker on their rows.
-// 04 the same click: it goes through the Barrel to the Piston & Rod.
-// 05 a click on the Top Cap where nothing enabled is behind it: the Top Cap, as usual.
+// 01 a click on the cylinder's axis, half way up: the clear Barrel takes it (its face selected,
+//    "Diameter: 2.000 in"), though the rod is what shows through it.
+// 02 the Barrel and the Top Cap selected in the feature list, right-click: Disable, beside
+//    Make transparent….
+// 03 disabled: both drawn see-through, a marker on their rows (its tooltip shown).
+// 04 the same click: it goes through the Barrel to the Piston & Rod ("Diameter: 0.500 in").
+// 05 a click on the Top Cap where nothing enabled is behind it: the Top Cap's face, as usual
+//    ("Area: 5.278 in²").
 // 06 right-click the Barrel's row: Enable; 07 chosen: the Barrel drawn and picked as before.
 // 08 the Ex3 end state (`fixtures/pneumatic_cylinder_ex3.cadrs`): the Top Cap subassembly
 //    disabled; its parts (Top Cap, Retaining Plate) all drawn see-through, the marker on its row.
@@ -18,6 +19,7 @@ Scenario(
         Custom("view 30 20 0 0 90 0.4"),
         Wait(3),
         Click(xyz(0, 0, 101.6)),
+        ExpectText("measure-summary", "Diameter: 2.000 in"),
         Hover(ui("tab-cylinder-assembly")),
         Wait(3),
         Screenshot("01-clear-barrel-takes-the-click"),
@@ -37,11 +39,13 @@ Scenario(
         Wait(3),
         Screenshot("03-disabled-see-through"),
         Click(xyz(0, 0, 101.6)),
+        ExpectText("measure-summary", "Diameter: 0.500 in"),
         Hover(ui("tab-cylinder-assembly")),
         Wait(3),
         Screenshot("04-click-goes-through-to-the-rod"),
         Key("Escape"),
         Click(xyz(12, 24, 165.1)),
+        ExpectText("measure-summary", "Area: 5.278 in²"),
         Hover(ui("tab-cylinder-assembly")),
         Wait(3),
         Screenshot("05-nothing-behind-picks-the-top-cap"),
@@ -54,6 +58,7 @@ Scenario(
         Click(ui("asm-enable")),
         Key("Escape"),
         Click(xyz(0, 0, 101.6)),
+        ExpectText("measure-summary", "Diameter: 2.000 in"),
         Hover(ui("tab-cylinder-assembly")),
         Wait(3),
         Screenshot("07-enabled-barrel-takes-the-click-again"),

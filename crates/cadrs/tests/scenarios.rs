@@ -2244,6 +2244,12 @@ fn scenario_browser_reveal() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_asm_disable_instances() {
+    run_scenario("asm_disable_instances");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_asm_hide_show() {
     run_scenario("course_asm_hide_show");
 }

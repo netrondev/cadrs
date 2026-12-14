@@ -455,6 +455,35 @@ fn dissolve_restores_the_flat_structure() {
     assert_eq!(ex.doc, before_doc);
 }
 
+/// #843: dissolving a disabled subassembly leaves its instances disabled, as they were inside
+/// it; the other instances stay enabled.
+#[test]
+fn a_disabled_subassembly_dissolved_leaves_its_instances_disabled() {
+    use cadrs_core::assembly::commands::SetInstancesDisabled;
+    let mut ex = Ex3::new();
+    ex.top_cap_subassembly();
+    let inside: Vec<InstanceId> = ex
+        .model(TOP_SUB_EL)
+        .instances
+        .iter()
+        .map(|i| i.id)
+        .collect();
+    assert!(!inside.is_empty());
+    ex.run(&SetInstancesDisabled {
+        element: ex2::ASSEMBLY,
+        instances: vec![TOP_SUB],
+        disabled: true,
+    });
+    ex.run(&DissolveSubassembly {
+        element: ex2::ASSEMBLY,
+        sub: TOP_SUB,
+    });
+    let flat = ex.model(ex2::ASSEMBLY);
+    for i in flat.instances.iter() {
+        assert_eq!(i.disabled, inside.contains(&i.id), "{}", i.id);
+    }
+}
+
 #[test]
 fn a_fix_in_the_child_is_ignored_in_the_parent() {
     let mut ex = Ex3::new();

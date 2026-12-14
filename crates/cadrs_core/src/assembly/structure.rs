@@ -385,7 +385,8 @@ pub struct GroupPlace {
     /// For one placed inside another subassembly: the next instance down is fixed there.
     pub base: bool,
     pub hidden: bool,
-    /// [`Occurrence::disabled`], for each of its occurrences.
+    /// [`Occurrence::disabled`], for each of its occurrences (a tab with a disabled instance
+    /// in it isn't kept as a group, [`is_leaf`]).
     pub disabled: bool,
     /// The top-level instance is fixed.
     pub fixed: bool,
@@ -477,14 +478,16 @@ impl Layout {
 }
 
 /// A subassembly tab whose instances can be a [`Group`]'s placements: its instances are all
-/// of parts and Part Studios (no subassembly further down).
+/// of parts and Part Studios (no subassembly further down), and none is disabled (#843: a
+/// group's parts are drawn and picked alike, so a placement is disabled whole or not at all,
+/// [`GroupPlace::disabled`]).
 fn is_leaf(doc: &Document, element: ElementId) -> bool {
     doc.element(element)
         .and_then(|e| e.assembly_model())
         .is_some_and(|a| {
             a.instances
                 .iter()
-                .all(|i| !matches!(i.source, InstanceSource::Assembly { .. }))
+                .all(|i| !matches!(i.source, InstanceSource::Assembly { .. }) && !i.disabled)
         })
 }
 
@@ -1281,6 +1284,8 @@ fn move_out(
         let mut i = c.clone();
         i.pose = s.child_pose(&c).then(&s.pose);
         i.fixed = s.fixed;
+        // (Disabled inside a disabled subassembly, it stays so out of it, #843.)
+        i.disabled |= s.disabled;
         i.index = free_index(&parent, &i);
         out.push(i);
     }
@@ -1818,6 +1823,41 @@ mod layout_tests {
             for (pi, p) in g.places.iter().enumerate() {
                 assert_eq!(lay.place_of(p.view_part(0)), Some((gi, pi)));
             }
+        }
+    }
+
+    /// #843: a part disabled in a subassembly's own tab is disabled in every placement of it;
+    /// such a tab isn't kept as a group (whose parts are drawn and picked alike), so the layout
+    /// still gives what [`occurrences`] gives, flags and all.
+    #[test]
+    fn a_tab_with_a_disabled_part_is_not_a_group() {
+        let mut doc = nested();
+        let module = doc.element_mut(bench::MODULE).unwrap();
+        let one = module.assembly.instances[0].id;
+        let mut v: Vec<Instance> = module.assembly.instances.iter().cloned().collect();
+        v[0].disabled = true;
+        module.assembly.instances = v.into();
+        let asm = &doc.element(bench::ASSEMBLY).unwrap().assembly;
+        let want = occurrences(&doc, asm);
+        let lay = layout(&doc, asm);
+        assert!(lay.groups.iter().all(|g| g.element != bench::MODULE));
+        let got = lay.occurrences();
+        assert_eq!(got.len(), want.len());
+        for (k, (a, b)) in got.iter().zip(&want).enumerate() {
+            assert_eq!((a.id, a.disabled), (b.id, b.disabled), "occurrence {k}");
+        }
+        // The disabled part in a module the top assembly places; the module's other parts not.
+        let top_module = |o: &&Occurrence| {
+            asm.instance(o.top).is_some_and(|i| {
+                i.source
+                    == InstanceSource::Assembly {
+                        element: bench::MODULE,
+                    }
+            })
+        };
+        assert!(want.iter().filter(top_module).any(|o| o.child == Some(one)));
+        for o in want.iter().filter(top_module) {
+            assert_eq!(o.disabled, o.child == Some(one), "{:?}", o.id);
         }
     }
 }

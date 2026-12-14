@@ -622,7 +622,7 @@ impl Cadrs {
 
     #[tool(
         description = "Describe an Assembly tab: its instances (name, id, source tab and part, position \
-        in mm, fixed, hidden, suppressed) and its mate features, each with its position, its two connectors (a and b: the instance \
+        in mm, fixed, hidden, suppressed, disabled) and its mate features, each with its position, its two connectors (a and b: the instance \
         and, for a connector at a frame, its origin and axes in the instance's own coordinates) and its limits; \
         a mate that doesn't hold where the parts are (it can't hold with the others) has misses_mm, how far off it is."
     )]
