@@ -1123,11 +1123,11 @@ impl SketchOp {
                 }
                 let c = s.ensure_point(*center);
                 // A hidden handle on its own, but with axes the end of a drawn line: then it
-                // joins a point already there, as the center does.
-                let m = if *axes {
-                    s.ensure_point(*major)
-                } else {
-                    s.add_point(*major)
+                // joins a point already there, as the center does (not another ellipse's
+                // hidden handle, which is not shown to snap to).
+                let m = match s.point_at(*major, crate::MERGE_EPS) {
+                    Some(p) if *axes && !s.hidden_point(p) => p,
+                    _ => s.add_point(*major),
                 };
                 let e = s.curves.insert(Curve {
                     kind: CurveKind::Ellipse {

@@ -30,7 +30,7 @@
 
 use std::f64::consts::{PI, TAU};
 
-use crate::constraint::{ConstraintOf, CurveRef, PointRef};
+use crate::constraint::{Constraint, ConstraintOf, CurveRef, PointRef};
 use crate::{Curve, CurveId, CurveKind, Dimension, DimensionKind, PointId, Sketch, Vec2};
 
 /// The fewest and most sides a polygon has (S7.4).
@@ -46,7 +46,7 @@ pub const DEFAULT_SIDES: u32 = 6;
 /// major point (the line shares it) to the point opposite, and the axis square to it between
 /// the two minor ends. Returns the two lines, the one through the major point first (the major
 /// axis, unless the minor radius has grown past the major one). Their other three ends are new
-/// points, not merged with points already there. Refused for an ellipse that has its axes.
+/// points, not merged with points already there.
 ///
 /// Four ordinary constraints hold them (shown, and deletable like any): the center is the
 /// midpoint of both, they are perpendicular, and one minor end lies on the ellipse. The other
@@ -64,9 +64,6 @@ pub fn ellipse_axes(s: &mut Sketch, ellipse: CurveId) -> Result<[CurveId; 2], St
     else {
         return Err("only a whole ellipse has axes".into());
     };
-    if !ellipse_axis_lines(s, ellipse).is_empty() {
-        return Err("the ellipse has its axes already".into());
-    }
     let (c, m) = (s.pos(center), s.pos(major));
     let half_minor = (m - c).normalize().perp() * minor;
     let opposite = s.add_point(c * 2.0 - m);
@@ -91,29 +88,51 @@ pub fn ellipse_axes(s: &mut Sketch, ellipse: CurveId) -> Result<[CurveId; 2], St
     Ok([major_axis, minor_axis])
 }
 
-/// The axis lines `ellipse` has (from [`ellipse_axes`]) that are still held to it: a line its
-/// center is the midpoint of that ends at its major point (the major axis), and one with an
-/// end on it (the minor axis). Another ellipse's axes through the same center are not its own.
+/// The axes `ellipse` has from [`ellipse_axes`] (major, minor), while all four of their
+/// constraints hold them to it; empty otherwise. The major axis is a line through its major
+/// point and the minor one a line with an end on it, each with its center as midpoint, and the
+/// two perpendicular. Another ellipse's axes are not its own even where they share its center
+/// or major point: they are square to that ellipse's minor axis, not this one's.
 pub fn ellipse_axis_lines(s: &Sketch, ellipse: CurveId) -> Vec<CurveId> {
     let Some(CurveKind::Ellipse { center, major, .. }) = s.curves.get(ellipse).map(|c| c.kind)
     else {
         return Vec::new();
     };
-    let on_ellipse = |p: PointId| {
-        s.constraints
-            .values()
-            .any(|c| *c == ConstraintOf::PointOnCurve(PointRef::Point(p), CurveRef::Curve(ellipse)))
+    let has = |c: Constraint| s.constraints.values().any(|x| x.same_as(&c));
+    let on_ellipse = |p| {
+        has(ConstraintOf::PointOnCurve(
+            PointRef::Point(p),
+            CurveRef::Curve(ellipse),
+        ))
     };
-    s.constraints
+    let halved: Vec<(CurveId, PointId, PointId)> = s
+        .constraints
         .values()
         .filter_map(|c| match *c {
             ConstraintOf::Midpoint(PointRef::Point(p), CurveRef::Curve(l)) if p == center => {
                 let (a, b) = s.curve_ends(l)?;
-                (a == major || b == major || on_ellipse(a) || on_ellipse(b)).then_some(l)
+                Some((l, a, b))
             }
             _ => None,
         })
-        .collect()
+        .collect();
+    for &(m, a, b) in &halved {
+        if a != major && b != major {
+            continue;
+        }
+        for &(n, c, d) in &halved {
+            if n != m
+                && (on_ellipse(c) || on_ellipse(d))
+                && has(ConstraintOf::Perpendicular(
+                    CurveRef::Curve(m),
+                    CurveRef::Curve(n),
+                ))
+            {
+                return vec![m, n];
+            }
+        }
+    }
+    Vec::new()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2163,12 +2182,22 @@ mod tests {
             assert!(a.midpoint(b).distance(s.pos(p)) < 1e-9);
         }
 
-        // Deleting one axis leaves the other held to the ellipse by what is left (shown).
+        // Deleting one axis leaves the other held to the ellipse by what is left (shown); the
+        // pair is gone, so it is no longer an axis to trim through.
         let (mut s, e, axes) = ellipse_with_axes();
         s.remove_curve(axes[0]);
-        assert_eq!(ellipse_axis_lines(&s, e), vec![axes[1]]);
+        assert!(s.curves.contains_key(axes[1]));
+        assert!(ellipse_axis_lines(&s, e).is_empty());
         assert_eq!(s.constraints.len(), 2);
         assert!(!solve::analyze(&s).has_conflicts());
+
+        // Deleting the major point takes the ellipse and its major axis; the minor axis stays.
+        let (mut s, e, axes) = ellipse_with_axes();
+        let Some(CurveKind::Ellipse { major, .. }) = s.curves.get(e).map(|c| c.kind) else {
+            unreachable!()
+        };
+        s.remove_point(major);
+        assert_eq!(s.curves.keys().collect::<Vec<_>>(), vec![axes[1]]);
     }
 
     #[test]
@@ -2205,8 +2234,33 @@ mod tests {
         // The other ellipse's axes cut the first: no trim.
         let at = s.ellipse_geom(e1).unwrap().point_at(1.0);
         assert_eq!(crate::modify::trim_plan(&s, e1, at), None);
-        // And an ellipse has one pair of axes.
-        assert!(ellipse_axes(&mut s, e1).is_err());
+
+        // A third ellipse snapped to the first's center and major end (both visible points now)
+        // shares that point, and still gets, and keeps apart, its own axes.
+        let m = s.pos(s.curve_ends(axes1[0]).unwrap().0);
+        SketchOp::AddEllipse {
+            center: c,
+            major: m,
+            minor: 4.0,
+            construction: false,
+            axes: true,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let e3 = s
+            .curves
+            .iter()
+            .find(|(k, c)| *k != e1 && *k != e2 && matches!(c.kind, CurveKind::Ellipse { .. }))
+            .unwrap()
+            .0;
+        let axes3 = ellipse_axis_lines(&s, e3);
+        assert_eq!(axes3.len(), 2);
+        assert!(
+            axes3
+                .iter()
+                .all(|l| !axes1.contains(l) && !axes2.contains(l))
+        );
+        assert_eq!(ellipse_axis_lines(&s, e1), axes1.to_vec());
     }
 
     #[test]
@@ -2249,6 +2303,20 @@ mod tests {
             .keys()
             .filter(|k| s.curve_points(*k).contains(&end));
         assert_eq!(users.count(), 3);
+        // But not a plain ellipse's hidden major handle: that stays its own.
+        let mut s = Sketch::new();
+        for axes in [false, true] {
+            SketchOp::AddEllipse {
+                center: v(0.0, 0.0),
+                major: v(30.0, 0.0),
+                minor: 10.0 + axes as u8 as f64,
+                construction: false,
+                axes,
+            }
+            .apply(&mut s)
+            .unwrap();
+        }
+        assert_eq!(s.points.len(), 2 + 1 + 3);
         // Without axes the major point stays a hidden handle of its own.
         let mut s = Sketch::new();
         s.add_line(v(30.0, 0.0), v(30.0, 20.0));
