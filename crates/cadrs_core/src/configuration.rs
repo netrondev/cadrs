@@ -260,6 +260,15 @@ impl Configuration {
                     if !input.params.is_empty() {
                         return Some(format!("{}: a value has no table", input.name));
                     }
+                    if let Some(p) = input.limits_problem() {
+                        return Some(p);
+                    }
+                    // Limits set below the value shown are refused, not applied behind it.
+                    if let Some(InputValue::Number(x)) = self.active.get(input.id)
+                        && let Err(e) = input.check_number(*x)
+                    {
+                        return Some(format!("{e} (the value shown)"));
+                    }
                 }
             }
             let n = input.row_count();
@@ -455,7 +464,13 @@ impl ConfigInput {
         Self {
             id: ConfigInputId::new(),
             name: name.into(),
-            kind: InputKind::Value { kind, default },
+            kind: InputKind::Value {
+                kind,
+                default,
+                min: None,
+                max: None,
+                allowed: Vec::new(),
+            },
             params: Vec::new(),
             no_variable: false,
         }
@@ -518,9 +533,108 @@ impl ConfigInput {
                 .then_some(())
                 .ok_or_else(|| format!("{}: no such configuration", self.name)),
             (InputKind::Checkbox { .. }, InputValue::Checked(_)) => Ok(()),
-            (InputKind::Value { .. }, InputValue::Number(x)) if x.is_finite() => Ok(()),
+            (InputKind::Value { .. }, InputValue::Number(x)) if x.is_finite() => {
+                self.check_number(*x)
+            }
             _ => Err(format!("{}: the wrong kind of value", self.name)),
         }
+    }
+
+    /// Whether a Value input may take `x` (mm, degrees or a number): within its minimum and
+    /// maximum, ends included, and one of its allowed values when it has any (#850). Why not
+    /// names the limit: "Length: 450 mm is above its maximum, 400 mm". (Equal within 1e-9 of
+    /// the larger, so a value typed in another unit that converts back isn't refused for
+    /// round-off.)
+    pub fn check_number(&self, x: f64) -> Result<(), String> {
+        let InputKind::Value {
+            kind,
+            min,
+            max,
+            allowed,
+            ..
+        } = &self.kind
+        else {
+            return Ok(());
+        };
+        let near = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0);
+        let show = |v: f64| kind.show(v);
+        if let Some(lo) = *min
+            && x < lo
+            && !near(x, lo)
+        {
+            return Err(format!(
+                "{}: {} is below its minimum, {}",
+                self.name,
+                show(x),
+                show(lo)
+            ));
+        }
+        if let Some(hi) = *max
+            && x > hi
+            && !near(x, hi)
+        {
+            return Err(format!(
+                "{}: {} is above its maximum, {}",
+                self.name,
+                show(x),
+                show(hi)
+            ));
+        }
+        if !allowed.is_empty() && !allowed.iter().any(|a| near(*a, x)) {
+            let list: Vec<String> = allowed.iter().map(|a| show(*a)).collect();
+            return Err(format!(
+                "{}: {} is not one of its allowed values ({})",
+                self.name,
+                show(x),
+                list.join(", ")
+            ));
+        }
+        Ok(())
+    }
+
+    /// Its limits make sense (#850): finite, the minimum not above the maximum, the allowed
+    /// values and the default within them (and the default one of the allowed values).
+    fn limits_problem(&self) -> Option<String> {
+        let InputKind::Value {
+            min,
+            max,
+            allowed,
+            default,
+            ..
+        } = &self.kind
+        else {
+            return None;
+        };
+        if min.iter().chain(max).chain(allowed).any(|v| !v.is_finite()) {
+            return Some(format!("{}: a limit is not a number", self.name));
+        }
+        if let (Some(lo), Some(hi)) = (min, max)
+            && lo > hi
+        {
+            return Some(format!("{}: the minimum is above the maximum", self.name));
+        }
+        for a in allowed {
+            // (The range alone: an allowed value outside it could never be picked.)
+            let range = Self {
+                kind: match &self.kind {
+                    InputKind::Value { kind, .. } => InputKind::Value {
+                        kind: *kind,
+                        default: 0.0,
+                        min: *min,
+                        max: *max,
+                        allowed: Vec::new(),
+                    },
+                    k => k.clone(),
+                },
+                ..self.clone()
+            };
+            if let Err(e) = range.check_number(*a) {
+                return Some(e);
+            }
+        }
+        self.check_number(*default)
+            .err()
+            .map(|e| format!("{e} (the default)"))
     }
 
     /// Its value as the features see it: `value`, or its default where `value` is missing or
@@ -573,6 +687,16 @@ pub enum InputKind {
         /// mm, degrees or a number.
         #[serde(default)]
         default: f64,
+        /// Its lowest and highest values, ends included (#850; mm, degrees or a number): a
+        /// value outside them is refused wherever it is set ([`ConfigInput::check_value`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<f64>,
+        /// The only values it may take, when not empty (#850): compared as numbers in mm or
+        /// degrees, so "1 cm" is the allowed "10 mm". Shown as a dropdown.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        allowed: Vec<f64>,
     },
 }
 
@@ -620,6 +744,18 @@ impl ValueKind {
 
     pub fn quantity(self) -> Quantity {
         self.variable_kind().quantity()
+    }
+
+    /// A value of this kind in its stored unit, for messages: "400 mm", "90 deg", "3".
+    pub fn show(self, v: f64) -> String {
+        let s = format!("{v:.6}");
+        let s = s.trim_end_matches('0').trim_end_matches('.');
+        let s = if s == "-0" { "0" } else { s };
+        match self {
+            ValueKind::Length => format!("{s} mm"),
+            ValueKind::Angle => format!("{s} deg"),
+            ValueKind::Number => s.to_string(),
+        }
     }
 
     /// The kind for a field of quantity `q`.

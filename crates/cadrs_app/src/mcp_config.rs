@@ -400,7 +400,13 @@ fn build(
                         .map_err(|e| format!("{}: {t}: {e}", s.name))?,
                     Some(v) => return Err(format!("{}: the default {v} is not a value", s.name)),
                 };
-                InputKind::Value { kind, default }
+                InputKind::Value {
+                    kind,
+                    default,
+                    min: None,
+                    max: None,
+                    allowed: Vec::new(),
+                }
             }
             k => {
                 return Err(format!(

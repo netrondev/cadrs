@@ -2,8 +2,9 @@
 //! [`cadrs_core::configuration`]).
 //!
 //! - **The Configuration panel** (the tab bar's `panel-configuration`, icon `configurations`;
-//!   Part Studios only) docks beside the viewport. **Add input** adds a **List** or a
-//!   **Checkbox**, its name open for editing. Each input has its title (a menu: **Rename**,
+//!   Part Studios only) docks beside the viewport. **Add input** adds a **List**, a
+//!   **Checkbox** or a **Value** (#850: a length, angle or number typed per configuration, with
+//!   a minimum, a maximum and allowed values in its table), its name open for editing. Each input has its title (a menu: **Rename**,
 //!   **Move up**, **Move down**, **Delete**, and for a Checkbox **Checked by default**) and its
 //!   configuration table, the same one the node view's input nodes show
 //!   ([`crate::config_table`]): a column per configuration (click one to show it: its ✓ and
@@ -35,7 +36,7 @@
 //!   node view at its cell, outlined red in both, the panel's focused to be typed in.
 //!
 //! Names: the panel `configuration-panel` (`configuration-panel-close`), `configuration-add-input`
-//! (its menu's `configuration-add-list`, `-checkbox`), `configuration-properties` (its menu's
+//! (its menu's `configuration-add-list`, `-checkbox`, `-value`), `configuration-properties` (its menu's
 //! `configuration-property-configure-<p>`), the scrolled tables
 //! `configuration-scroll`, each input's title `configuration-input-<k>`, its table's controls
 //! `configuration-config-<input>-…` and `configuration-output-<name>-…`
@@ -706,6 +707,9 @@ pub fn add_input(world: &mut World, kind: &str) -> Option<ConfigInputId> {
         .collect();
     let input = match kind {
         "list" => ConfigInput::list(&free_name(&taken, "Configuration"), &["Default"]),
+        // #850: a value typed per configuration (a length to start; its type, value and
+        // limits set in its table).
+        "value" => ConfigInput::value(&free_name(&taken, "Value"), cfg::ValueKind::Length, 0.0),
         _ => ConfigInput::checkbox(&free_name(&taken, "Checkbox"), false),
     };
     let id = input.id;
@@ -771,7 +775,8 @@ fn on_button(a: On<Activate>, q: Query<&Name>, mut commands: Commands) {
             .min_width(160.0)
             .item_height(22.0)
             .item(MenuItem::new("configuration-add-list", tr("config-list")).icon("list"))
-            .item(MenuItem::new("configuration-add-checkbox", tr("config-checkbox")).icon("check"));
+            .item(MenuItem::new("configuration-add-checkbox", tr("config-checkbox")).icon("check"))
+            .item(MenuItem::new("configuration-add-value", tr("config-value")).icon("variables"));
         open_menu_at(world, at, menu, PanelMenu::AddInput);
     });
 }
@@ -881,6 +886,9 @@ fn menu_action(world: &mut World, what: PanelMenu, item: &str) {
         (PanelMenu::AddInput, "configuration-add-checkbox") => {
             add_input(world, "checkbox");
         }
+        (PanelMenu::AddInput, "configuration-add-value") => {
+            add_input(world, "value");
+        }
         (PanelMenu::Properties, item) => {
             let Some((_, el)) = studio(world) else {
                 return;
@@ -926,9 +934,13 @@ fn menu_action(world: &mut World, what: PanelMenu, item: &str) {
 
 // ---- Configure ▸ (the feature menu) --------------------------------------------------------
 
-/// The inputs a parameter can be configured by (every List and Checkbox).
+/// The inputs a parameter can be configured by (every List and Checkbox: a Value has no
+/// table).
 fn table_inputs(c: &Configuration) -> Vec<&ConfigInput> {
-    c.inputs.iter().collect()
+    c.inputs
+        .iter()
+        .filter(|i| !matches!(i.kind, InputKind::Value { .. }))
+        .collect()
 }
 
 /// A parameter's label in the Configure menu ("Depth", "D3", "Value").

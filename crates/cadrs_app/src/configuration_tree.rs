@@ -220,6 +220,19 @@ fn input_row(
             }
             // (Committed by the configuration table's own handler: the block is a
             // `ConfigElement`.)
+            // Allowed values (#850): a dropdown (picked through the table's own handler too).
+            (InputKind::Value { .. }, cfg::Resolved::Number(x))
+                if !matches!(&input.kind, InputKind::Value { allowed, .. } if allowed.is_empty()) =>
+            {
+                if let Some(sel) = config_table::allowed_select(
+                    format!("feature-config-{k}-value"),
+                    &input.kind,
+                    x,
+                    units,
+                ) {
+                    row.spawn((ConfigRole::Value(input.id), sel.build(t)));
+                }
+            }
             (InputKind::Value { kind, .. }, cfg::Resolved::Number(x)) => {
                 row.spawn((
                     ConfigRole::Value(input.id),

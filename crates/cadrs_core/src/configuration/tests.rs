@@ -685,3 +685,126 @@ fn a_checkboxs_variable_is_removed_and_given_back() {
     });
     assert!(t.config().names().contains(&"tall".to_string()));
 }
+
+/// #850: a Length input "len" limited to 100–400 mm: a value outside the range is refused and
+/// the configuration shown doesn't change; limits that would leave the value shown or the
+/// default outside them are refused too.
+#[test]
+fn a_value_outside_its_limits_leaves_the_configuration_unchanged() {
+    let mut t = T::new();
+    let len = ConfigInput::value("len", ValueKind::Length, 200.0);
+    let id = len.id;
+    let mut c = t.config().clone();
+    c.inputs.push(len);
+    t.run(&EditConfiguration {
+        element: t.ps,
+        configuration: c,
+        label: "Add input".into(),
+    });
+    t.run(&ConnectParameter {
+        element: t.ps,
+        feature: t.ext,
+        slot: "Depth".into(),
+        expr: "#len".into(),
+    });
+    let limit = |t: &mut T, min: Option<f64>, max: Option<f64>, allowed: Vec<f64>| {
+        let mut c = t.config().clone();
+        let InputKind::Value {
+            min: lo,
+            max: hi,
+            allowed: a,
+            ..
+        } = &mut c.input_mut(id).unwrap().kind
+        else {
+            unreachable!()
+        };
+        (*lo, *hi, *a) = (min, max, allowed);
+        t.h.execute(
+            &mut t.d,
+            &EditConfiguration {
+                element: t.ps,
+                configuration: c,
+                label: "Limits".into(),
+            },
+        )
+    };
+    limit(&mut t, Some(100.0), Some(400.0), Vec::new()).unwrap();
+    t.pick(id, InputValue::Number(300.0));
+    assert_eq!(t.extrude().depth, 300.0);
+    let set = |t: &mut T, x: f64| {
+        let mut values = ConfigValues::default();
+        values.set(id, InputValue::Number(x));
+        t.h.execute(
+            &mut t.d,
+            &SetActiveConfiguration {
+                element: t.ps,
+                values,
+            },
+        )
+    };
+    let err = set(&mut t, 450.0).unwrap_err().to_string();
+    assert!(
+        err.contains("len: 450 mm is above its maximum, 400 mm"),
+        "{err}"
+    );
+    let err = set(&mut t, 99.0).unwrap_err().to_string();
+    assert!(err.contains("below its minimum, 100 mm"), "{err}");
+    // Refused: nothing changed (the value shown, the depth).
+    assert_eq!(t.config().active.get(id), Some(&InputValue::Number(300.0)));
+    assert_eq!(t.extrude().depth, 300.0);
+    // The ends are included, and a value that converts back within round-off is too.
+    set(&mut t, 400.0).unwrap();
+    set(&mut t, 100.0 * (1.0 + 1e-12)).unwrap();
+    // Allowed values: only those (compared as numbers: 25.4 mm is "1 in").
+    limit(
+        &mut t,
+        Some(100.0),
+        Some(400.0),
+        vec![100.0, 200.0, 254.0, 400.0],
+    )
+    .unwrap();
+    set(&mut t, 254.0).unwrap();
+    let err = set(&mut t, 250.0).unwrap_err().to_string();
+    assert!(
+        err.contains("not one of its allowed values (100 mm, 200 mm, 254 mm, 400 mm)"),
+        "{err}"
+    );
+    // Limits that make no sense, or that the value shown (254 mm) or the default (200 mm)
+    // break, are refused.
+    assert!(limit(&mut t, Some(400.0), Some(100.0), Vec::new()).is_err());
+    assert!(limit(&mut t, Some(100.0), Some(200.0), Vec::new()).is_err());
+    assert!(limit(&mut t, Some(250.0), None, Vec::new()).is_err());
+    assert!(limit(&mut t, None, Some(400.0), vec![500.0]).is_err());
+    // (The default, 200 mm, left out of the allowed values.)
+    assert!(limit(&mut t, None, None, vec![254.0, 300.0]).is_err());
+    assert!(limit(&mut t, None, None, vec![200.0, 300.0]).is_err());
+    // An unlimited input takes anything again.
+    limit(&mut t, None, None, Vec::new()).unwrap();
+    set(&mut t, 450.0).unwrap();
+}
+
+/// #850: an assembly instance's configuration is held to the same limits.
+#[test]
+fn an_instances_configuration_is_held_to_the_limits() {
+    let mut t = T::new();
+    let mut len = ConfigInput::value("len", ValueKind::Length, 200.0);
+    if let InputKind::Value { min, max, .. } = &mut len.kind {
+        (*min, *max) = (Some(100.0), Some(400.0));
+    }
+    let id = len.id;
+    let mut c = t.config().clone();
+    c.inputs.push(len);
+    t.run(&EditConfiguration {
+        element: t.ps,
+        configuration: c,
+        label: "Add input".into(),
+    });
+    let input = t.config().input(id).unwrap().clone();
+    assert!(input.check_value(&InputValue::Number(150.0)).is_ok());
+    assert!(input.check_value(&InputValue::Number(500.0)).is_err());
+    // A stored value outside them resolves to the default (as a deleted row does).
+    assert_eq!(
+        input.resolve_value(Some(&InputValue::Number(500.0))),
+        Resolved::Number(200.0)
+    );
+}

@@ -70,6 +70,10 @@ pub(crate) enum ConfigRole {
     /// A Value's kind and value.
     Kind(ConfigInputId),
     Value(ConfigInputId),
+    /// A Value's limits (#850): its minimum, maximum and allowed values.
+    Min(ConfigInputId),
+    Max(ConfigInputId),
+    Allowed(ConfigInputId),
     /// A configuration's heading (its index): clicked, shown; double-clicked, renamed.
     Show(ConfigInputId, usize),
     /// [+]: a configuration (a List's) added, a copy of the last.
@@ -334,15 +338,25 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                                 cfg::Resolved::Number(x) => x,
                                 _ => 0.0,
                             };
-                            let mut field = TextInput::new(format!("{out}-1"))
-                                .value(s.units.with_unit(value, kind.quantity()))
-                                .width(Val::Px(cell_w))
-                                .height(22.0)
-                                .select_all_on_focus();
-                            if s.problem == Some(ProblemAt::Value(id)) {
-                                field = red(field);
+                            // Allowed values (#850): picked from a dropdown, not typed.
+                            if let Some(sel) =
+                                allowed_select(format!("{out}-1"), &input.kind, value, &s.units)
+                            {
+                                r.spawn((
+                                    ConfigRole::Value(id),
+                                    sel.width(Val::Px(cell_w)).build(t),
+                                ));
+                            } else {
+                                let mut field = TextInput::new(format!("{out}-1"))
+                                    .value(s.units.with_unit(value, kind.quantity()))
+                                    .width(Val::Px(cell_w))
+                                    .height(22.0)
+                                    .select_all_on_focus();
+                                if s.problem == Some(ProblemAt::Value(id)) {
+                                    field = red(field);
+                                }
+                                r.spawn((ConfigRole::Value(id), field.build(t)));
                             }
-                            r.spawn((ConfigRole::Value(id), field.build(t)));
                         }
                         _ => label(
                             r,
@@ -352,6 +366,65 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                         ),
                     }
                 });
+            }
+            // A Value's limits (#850): Minimum, Maximum (empty: none) and Allowed values.
+            if let InputKind::Value {
+                kind,
+                min,
+                max,
+                allowed,
+                ..
+            } = &input.kind
+            {
+                let field_w = OUT_TYPE_W + OUT_GAP + cell_w;
+                let text = |v: &Option<f64>| {
+                    v.map(|v| limit_text(&s.units, *kind, v))
+                        .unwrap_or_default()
+                };
+                let list = allowed
+                    .iter()
+                    .map(|v| limit_text(&s.units, *kind, *v))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                for (role, key, value, suffix, hint) in [
+                    (
+                        ConfigRole::Min(id),
+                        "config-limit-min",
+                        text(min),
+                        "min",
+                        "config-limit-none",
+                    ),
+                    (
+                        ConfigRole::Max(id),
+                        "config-limit-max",
+                        text(max),
+                        "max",
+                        "config-limit-none",
+                    ),
+                    (
+                        ConfigRole::Allowed(id),
+                        "config-limit-allowed",
+                        list,
+                        "allowed",
+                        "config-limit-allowed-hint",
+                    ),
+                ] {
+                    b.spawn((Name::new(format!("{config}-{suffix}-row")), row()))
+                        .with_children(|r| {
+                            label(r, tr(key), name_w, t.muted_foreground);
+                            r.spawn((
+                                role,
+                                TextInput::new(format!("{config}-{suffix}"))
+                                    .value(value)
+                                    .placeholder(tr(hint))
+                                    .width(Val::Px(field_w))
+                                    .height(22.0)
+                                    .select_all_on_focus()
+                                    .build(t),
+                                Tooltip::new(tr(&format!("{key}-tip"))),
+                            ));
+                        });
+                }
             }
             for (j, p) in input.params.iter().enumerate() {
                 let k = p.kind(s.features);
@@ -849,6 +922,43 @@ pub(crate) fn edit_config(
     );
 }
 
+/// A limit or allowed value as its field shows it: a length or angle with its unit, a number
+/// as it is (not rounded to a count).
+fn limit_text(units: &Units, kind: cfg::ValueKind, v: f64) -> String {
+    match kind {
+        cfg::ValueKind::Number => {
+            let s = format!("{v:.6}");
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        }
+        k => units.with_unit(v, k.quantity()),
+    }
+}
+
+/// A Value input's dropdown of its allowed values (#850), the one `value` is picked; `None`
+/// without allowed values (it is typed then).
+pub(crate) fn allowed_select(
+    name: String,
+    kind: &InputKind,
+    value: f64,
+    units: &Units,
+) -> Option<Select> {
+    let InputKind::Value { kind, allowed, .. } = kind else {
+        return None;
+    };
+    if allowed.is_empty() {
+        return None;
+    }
+    let mut sel = Select::new(name);
+    for a in allowed {
+        sel = sel.option(limit_text(units, *kind, *a), true);
+    }
+    let at = allowed
+        .iter()
+        .position(|a| (a - value).abs() <= 1e-9 * a.abs().max(1.0))
+        .unwrap_or(0);
+    Some(sel.selected(at))
+}
+
 /// Shows `value` of `input` in the Part Studio.
 pub(crate) fn show_value(
     world: &mut World,
@@ -1252,6 +1362,16 @@ fn on_config_select(ev: On<SelectChange>, mut commands: Commands) {
             return;
         };
         match role {
+            // An allowed value picked (#850).
+            ConfigRole::Value(input) => {
+                let v = config_of(world, element).and_then(|(c, _)| match &c.input(input)?.kind {
+                    InputKind::Value { allowed, .. } => allowed.get(index).copied(),
+                    _ => None,
+                });
+                if let Some(v) = v {
+                    show_value(world, element, input, cfg::InputValue::Number(v));
+                }
+            }
             ConfigRole::Kind(input) => {
                 let Some(k) = cfg::ValueKind::ALL.get(index).copied() else {
                     return;
@@ -1424,6 +1544,85 @@ fn commit_on_blur(
 /// Commits `value`, typed into a table's field for `role`.
 fn commit_text(world: &mut World, element: ElementId, role: ConfigRole, value: String) {
     match role {
+        // A Value's limits (#850): a value each (empty: none), the allowed ones separated by
+        // commas, in the field's units; refused as a whole when they don't fit
+        // ([`cfg::EditConfiguration`] says why).
+        ConfigRole::Min(input) | ConfigRole::Max(input) | ConfigRole::Allowed(input) => {
+            let Some(kind) =
+                config_of(world, element).and_then(|(c, _)| match c.input(input)?.kind {
+                    InputKind::Value { kind, .. } => Some(kind),
+                    _ => None,
+                })
+            else {
+                return;
+            };
+            let units = world.resource::<ActiveDocument>().doc.units;
+            let parse = |t: &str| units.eval(t, kind.quantity()).map_err(|e| e.to_string());
+            // (Only the allowed values are a list.)
+            let parts: Vec<&str> = if role == ConfigRole::Allowed(input) {
+                value.split(',').collect()
+            } else {
+                vec![value.as_str()]
+            };
+            let parsed: Result<Vec<f64>, String> = parts
+                .into_iter()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(parse)
+                .collect();
+            let values = match parsed {
+                Ok(v) => v,
+                Err(err) => {
+                    toast(world, err);
+                    world.resource_mut::<ActiveDocument>().set_changed();
+                    return;
+                }
+            };
+            edit_config(world, element, "Edit value limits", |c, _| {
+                let Some(InputKind::Value {
+                    default,
+                    min,
+                    max,
+                    allowed,
+                    ..
+                }) = c.input_mut(input).map(|i| &mut i.kind)
+                else {
+                    return false;
+                };
+                match role {
+                    // The default follows into the range (a Value made at 0 mm would otherwise
+                    // refuse a minimum of 100 mm; it has no field of its own). A value shown
+                    // outside it is still refused, not moved.
+                    ConfigRole::Min(_) => {
+                        *min = values.first().copied();
+                        if let Some(lo) = *min {
+                            *default = default.max(lo);
+                        }
+                    }
+                    ConfigRole::Max(_) => {
+                        *max = values.first().copied();
+                        if let Some(hi) = *max {
+                            *default = default.min(hi);
+                        }
+                    }
+                    _ => {
+                        *allowed = values;
+                        // The default moves to the first allowed value when it isn't one
+                        // (a Value made at 0 mm would otherwise refuse every list).
+                        if let Some(first) = allowed.first()
+                            && !allowed
+                                .iter()
+                                .any(|a| (a - *default).abs() <= 1e-9 * a.abs().max(1.0))
+                        {
+                            *default = *first;
+                        }
+                    }
+                }
+                true
+            });
+            // (Refused: the fields show the limits as they are.)
+            world.resource_mut::<ActiveDocument>().set_changed();
+        }
         // An output's `#name`, renamed wherever it is read.
         ConfigRole::OutputName(input, j) => {
             let Some(from) = config_of(world, element).and_then(|(c, _)| {
