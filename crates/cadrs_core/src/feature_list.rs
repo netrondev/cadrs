@@ -357,7 +357,8 @@ pub fn dependents(
     parents_of: &ParentMap,
     ids: &[FeatureId],
 ) -> Vec<FeatureId> {
-    let mut hit: Vec<FeatureId> = ids.to_vec();
+    let mut hit: std::collections::HashSet<FeatureId> = ids.iter().copied().collect();
+    let mut out: Vec<FeatureId> = Vec::new();
     // Parents come before their children in a list that builds, so the first pass in list
     // order finds them all; a reference to a feature further down (one in error) takes another.
     loop {
@@ -368,7 +369,8 @@ pub fn dependents(
                     .get(&f.id)
                     .is_some_and(|ps| ps.iter().any(|p| hit.contains(p)))
             {
-                hit.push(f.id);
+                hit.insert(f.id);
+                out.push(f.id);
                 grew = true;
             }
         }
@@ -376,8 +378,7 @@ pub fn dependents(
             break;
         }
     }
-    hit.retain(|f| !ids.contains(f));
-    in_list_order(features, hit)
+    in_list_order(features, out)
 }
 
 /// Every feature one of `ids` depends on, directly or through others (#851): their parents in

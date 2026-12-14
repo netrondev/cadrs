@@ -785,8 +785,9 @@ pub enum ElementKind {
         suppressed: Vec<FeatureId>,
         /// The dependents a Suppress with dependents took along (#851), by the feature it
         /// suppressed: the ones that were not suppressed before, so that unsuppressing that
-        /// feature (Restore state) brings back exactly these. Only suppressed features are
-        /// listed, keys and values (see [`crate::commands::SetSuppressed`]).
+        /// feature (Restore state) brings back exactly these. A record whose features were
+        /// unsuppressed some other way (a configuration) is inert, and
+        /// [`crate::commands::SetSuppressed`] forgets it before reading the records.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         taken_along: Vec<(FeatureId, Vec<FeatureId>)>,
         /// Where the rollback bar sits (P3.9, PS13.1): the number of features above it; `None`

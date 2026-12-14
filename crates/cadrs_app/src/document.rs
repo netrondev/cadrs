@@ -6563,8 +6563,10 @@ fn on_feature_context_menu(
             )
     } else {
         let no_dependents = el.is_none_or(|el| {
+            // The dependencies as the last build knows them, as the command follows them.
             let features = el.features();
-            let parents = cadrs_core::feature_list::parent_map(features);
+            let parents =
+                cadrs_core::feature_list::parent_map_with(features, &cache.parts, &cache.uses);
             cadrs_core::feature_list::dependents(features, &parents, &[row.0]).is_empty()
         });
         menu.item(

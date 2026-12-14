@@ -181,6 +181,7 @@ pub fn features_document(
         curve_appearances,
         folders,
         suppressed,
+        taken_along,
         rollback,
         part_folders,
         node_layout,
@@ -198,6 +199,9 @@ pub fn features_document(
     appearances.retain(|(f, _)| kept.contains(f));
     curve_appearances.retain(|(f, ..)| kept.contains(f));
     suppressed.retain(|f| kept.contains(f));
+    // The copies are suppressed as the originals are; what a Suppress with dependents took
+    // along (#851) stays with the originals.
+    taken_along.clear();
     // A folder comes along when all its features do.
     folders.retain(|f| !f.features.is_empty() && f.features.iter().all(|x| kept.contains(x)));
     parts.clear();

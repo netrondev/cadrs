@@ -33,8 +33,9 @@ pub enum Cascade {
     Only,
     /// Suppressing also suppresses every feature that depends on them, and records the ones
     /// that weren't suppressed already ([`Element::taken_along`]). Unsuppressing also brings
-    /// back the suppressed features they depend on, and the dependents their suppression took
-    /// along (Restore state): a dependent the user had suppressed by itself stays suppressed.
+    /// back the suppressed features they depend on, and the dependents that the suppression
+    /// of any of these took along (Restore state): a dependent the user had suppressed by
+    /// itself stays suppressed.
     RestoreState,
     /// As [`Cascade::RestoreState`], but unsuppressing brings back every suppressed dependent,
     /// also those suppressed by themselves (All features).
@@ -55,6 +56,12 @@ impl Command for SetSuppressed {
         if self.features.iter().any(|f| el.feature(*f).is_none()) {
             return Err(CommandError::Invalid("feature not found".into()));
         }
+        // Suppressed by their variable or a configuration's (IR5.5): off whatever this does.
+        let by_variable: Vec<FeatureId> = el
+            .all_suppressed()
+            .into_iter()
+            .filter(|f| !el.suppressed().contains(f))
+            .collect();
         let ElementKind::PartStudio {
             features: list,
             suppressed,
@@ -64,6 +71,8 @@ impl Command for SetSuppressed {
         else {
             return Err(CommandError::Invalid("features need a Part Studio".into()));
         };
+        // A record a configuration or an older file left behind is forgotten before it is read.
+        tidy_taken_along(suppressed, &by_variable, taken_along);
         match (self.cascade, self.suppressed) {
             (Cascade::Only, _) => {
                 for f in &self.features {
@@ -87,6 +96,7 @@ impl Command for SetSuppressed {
                 &self.parents_of(list),
                 &self.features,
                 cascade == Cascade::AllFeatures,
+                &by_variable,
                 suppressed,
                 taken_along,
             ),
@@ -94,8 +104,11 @@ impl Command for SetSuppressed {
         // In list order, so saved files don't depend on the order of the clicks.
         let order: Vec<FeatureId> = list.iter().map(|f| f.id).collect();
         suppressed.sort_by_key(|x| order.iter().position(|o| o == x));
-        tidy_taken_along(suppressed, taken_along);
+        tidy_taken_along(suppressed, &by_variable, taken_along);
         taken_along.sort_by_key(|(x, _)| order.iter().position(|o| o == x));
+        for (_, t) in taken_along.iter_mut() {
+            t.sort_by_key(|x| order.iter().position(|o| o == x));
+        }
         Ok(())
     }
 }
@@ -114,9 +127,10 @@ impl SetSuppressed {
     }
 }
 
-/// Suppresses `features` and every feature that depends on them; each named feature records
-/// the dependents it took along (those that weren't suppressed yet), after what an earlier
-/// suppression of it recorded.
+/// Suppresses `features` and every feature that depends on them. Each one this suppresses
+/// (that wasn't suppressed yet) is recorded under the nearest of `features` it depends on, so
+/// that unsuppressing that one brings it back: with A ← B ← C and both A and B picked, C is
+/// B's, B is A's.
 fn suppress_with_dependents(
     list: &[Feature],
     parents_of: &crate::feature_list::ParentMap,
@@ -124,34 +138,56 @@ fn suppress_with_dependents(
     suppressed: &mut Vec<FeatureId>,
     taken_along: &mut Vec<(FeatureId, Vec<FeatureId>)>,
 ) {
-    for f in features {
-        if !suppressed.contains(f) {
-            suppressed.push(*f);
+    let mut now: Vec<FeatureId> = features.to_vec();
+    now.extend(crate::feature_list::dependents(list, parents_of, features));
+    now.retain(|f| !suppressed.contains(f));
+    for f in &now {
+        if let Some(by) = nearest_ancestor(parents_of, *f, features) {
+            record(taken_along, by, vec![*f]);
         }
     }
-    for f in features {
-        let taken: Vec<FeatureId> = crate::feature_list::dependents(list, parents_of, &[*f])
-            .into_iter()
-            .filter(|d| !suppressed.contains(d))
-            .collect();
-        if taken.is_empty() {
-            continue;
-        }
-        suppressed.extend(&taken);
-        record(taken_along, *f, taken);
-    }
+    suppressed.extend(now);
 }
 
-/// Unsuppresses `features`, the suppressed features they depend on, and their suppressed
-/// dependents: those their suppression took along (and, through those, what theirs took), or
-/// with `all` every one. A dependent that still depends on a feature that stays suppressed
-/// stays suppressed too, recorded as taken along by that feature, so that it comes back when
-/// that one does. A feature that comes back as a prerequisite comes back by itself.
+/// The first of `among` (not `f` itself) found going up from `f` through its parents, nearest
+/// first.
+fn nearest_ancestor(
+    parents_of: &crate::feature_list::ParentMap,
+    f: FeatureId,
+    among: &[FeatureId],
+) -> Option<FeatureId> {
+    let mut seen = vec![f];
+    let mut level = vec![f];
+    while !level.is_empty() {
+        let mut next = Vec::new();
+        for x in level {
+            for p in parents_of.get(&x).into_iter().flatten() {
+                if among.contains(p) {
+                    return Some(*p);
+                }
+                if !seen.contains(p) {
+                    seen.push(*p);
+                    next.push(*p);
+                }
+            }
+        }
+        level = next;
+    }
+    None
+}
+
+/// Unsuppresses `features` and the suppressed features they depend on (their prerequisites),
+/// and with them the dependents each of those features' suppression took along (and, through
+/// those, what theirs took); with `all`, also every other suppressed dependent of `features`.
+/// A dependent that still needs a feature that stays suppressed (here, or by its variable, in
+/// `by_variable`) stays suppressed, recorded under that feature, so that it comes back when that
+/// one does.
 fn unsuppress_with_dependents(
     list: &[Feature],
     parents_of: &crate::feature_list::ParentMap,
     features: &[FeatureId],
     all: bool,
+    by_variable: &[FeatureId],
     suppressed: &mut Vec<FeatureId>,
     taken_along: &mut Vec<(FeatureId, Vec<FeatureId>)>,
 ) {
@@ -159,31 +195,30 @@ fn unsuppress_with_dependents(
     back.extend(crate::feature_list::prerequisites(
         list, parents_of, features,
     ));
-    let mut dependents: Vec<FeatureId> = if all {
-        crate::feature_list::dependents(list, parents_of, features)
-            .into_iter()
-            .filter(|d| suppressed.contains(d))
-            .collect()
-    } else {
-        let mut out: Vec<FeatureId> = Vec::new();
-        let mut todo: Vec<FeatureId> = features.to_vec();
-        while let Some(f) = todo.pop() {
-            for t in taken(taken_along, f) {
-                if !out.contains(&t) && !features.contains(&t) {
-                    out.push(t);
-                    todo.push(t);
-                }
+    let mut dependents: Vec<FeatureId> = Vec::new();
+    let mut todo: Vec<FeatureId> = back.clone();
+    while let Some(f) = todo.pop() {
+        for t in taken(taken_along, f) {
+            if !dependents.contains(&t) && !back.contains(&t) {
+                dependents.push(t);
+                todo.push(t);
             }
         }
-        out
-    };
-    dependents.retain(|d| !back.contains(d));
+    }
+    if all {
+        for d in crate::feature_list::dependents(list, parents_of, features) {
+            if !dependents.contains(&d) && !back.contains(&d) {
+                dependents.push(d);
+            }
+        }
+    }
+    dependents.retain(|d| suppressed.contains(d));
     let mut stays: Vec<FeatureId> = suppressed
         .iter()
         .copied()
         .filter(|s| !back.contains(s) && !dependents.contains(s))
         .collect();
-    // Hold back the dependents that need a feature that stays suppressed, until none does.
+    // Hold back the dependents that need a feature that stays off, until none does.
     loop {
         let held: Vec<(FeatureId, FeatureId)> = dependents
             .iter()
@@ -192,16 +227,18 @@ fn unsuppress_with_dependents(
                     .get(d)?
                     .iter()
                     .copied()
-                    .find(|p| stays.contains(p))?;
+                    .find(|p| stays.contains(p) || by_variable.contains(p))?;
                 Some((*d, p))
             })
             .collect();
         if held.is_empty() {
             break;
         }
+        for (d, _) in &held {
+            dependents.retain(|x| x != d);
+            stays.push(*d);
+        }
         for (d, p) in held {
-            dependents.retain(|x| *x != d);
-            stays.push(d);
             record(taken_along, p, vec![d]);
         }
     }
@@ -234,12 +271,18 @@ fn record(taken_along: &mut Vec<(FeatureId, Vec<FeatureId>)>, f: FeatureId, more
     }
 }
 
-/// Keeps [`Element::taken_along`] to suppressed features, keys and values: a feature
-/// unsuppressed or deleted since (by Unsuppress alone, a configuration, Delete) is forgotten.
-fn tidy_taken_along(suppressed: &[FeatureId], taken_along: &mut Vec<(FeatureId, Vec<FeatureId>)>) {
+/// Keeps [`Element::taken_along`] to suppressed features: its keys suppressed (by Suppress, or
+/// by a variable or configuration, `by_variable`) and its values by Suppress. A record whose
+/// feature was unsuppressed or deleted since (by Unsuppress alone, a configuration, Delete) is
+/// forgotten; [`SetSuppressed`] tidies before it reads the records and after it changes them.
+fn tidy_taken_along(
+    suppressed: &[FeatureId],
+    by_variable: &[FeatureId],
+    taken_along: &mut Vec<(FeatureId, Vec<FeatureId>)>,
+) {
     taken_along.retain_mut(|(k, t)| {
         t.retain(|x| suppressed.contains(x));
-        suppressed.contains(k) && !t.is_empty()
+        (suppressed.contains(k) || by_variable.contains(k)) && !t.is_empty()
     });
 }
 
@@ -380,7 +423,10 @@ pub(super) fn forget_removed(doc: &mut Document, element: ElementId, removed: &[
         return;
     };
     suppressed.retain(|f| ids.contains(f));
-    tidy_taken_along(suppressed, taken_along);
+    taken_along.retain_mut(|(k, t)| {
+        t.retain(|x| ids.contains(x));
+        ids.contains(k) && !t.is_empty()
+    });
     if let Some(r) = rollback {
         let above = removed.iter().filter(|i| **i < *r).count();
         *r -= above;
@@ -555,12 +601,24 @@ mod tests {
         assert!(suppressed(&doc, el, &ids).is_empty());
     }
 
-    /// Unsuppressing a dependent brings back the suppressed features it needs, by themselves:
-    /// the other dependents of their suppression stay suppressed.
+    /// Unsuppressing a dependent brings back the suppressed features it needs, and with them
+    /// what their suppression took along (F, A's other dependent): nothing is left suppressed
+    /// without its record. G, suppressed by itself, stays.
     #[test]
     fn unsuppress_brings_back_prerequisites() {
-        let (mut doc, el, ids) = studio(&["A"], &[("B", &["A"]), ("C", &["B"]), ("F", &["A"])]);
+        let (mut doc, el, ids) = studio(
+            &["A"],
+            &[("B", &["A"]), ("C", &["B"]), ("F", &["A"]), ("G", &["A"])],
+        );
         let mut h = History::default();
+        set(
+            &mut h,
+            &mut doc,
+            el,
+            vec![ids.get("G")],
+            true,
+            Cascade::Only,
+        );
         set(
             &mut h,
             &mut doc,
@@ -569,7 +627,7 @@ mod tests {
             true,
             Cascade::RestoreState,
         );
-        assert_eq!(suppressed(&doc, el, &ids), ["A", "B", "C", "F"]);
+        assert_eq!(suppressed(&doc, el, &ids), ["A", "B", "C", "F", "G"]);
         set(
             &mut h,
             &mut doc,
@@ -578,14 +636,55 @@ mod tests {
             false,
             Cascade::RestoreState,
         );
-        assert_eq!(suppressed(&doc, el, &ids), ["F"]);
-        // A is back, so its record is gone; F stays suppressed by itself.
+        assert_eq!(suppressed(&doc, el, &ids), ["G"]);
         assert!(
             doc.element(el)
                 .unwrap()
                 .taken_along(ids.get("A"))
                 .is_empty()
         );
+    }
+
+    /// A ← B ← C with A and B picked: each feature is recorded under the nearest picked one it
+    /// depends on, so that unsuppressing B alone brings C back.
+    #[test]
+    fn a_multi_selection_records_under_the_nearest_pick() {
+        let (mut doc, el, ids) = studio(&["A"], &[("B", &["A"]), ("C", &["B"])]);
+        let mut h = History::default();
+        let (a, b) = (ids.get("A"), ids.get("B"));
+        set(
+            &mut h,
+            &mut doc,
+            el,
+            vec![a, b],
+            true,
+            Cascade::RestoreState,
+        );
+        let e = doc.element(el).unwrap();
+        assert_eq!(ids.names(e.taken_along(a)), ["B"]);
+        assert_eq!(ids.names(e.taken_along(b)), ["C"]);
+        // B with its prerequisite A, and what each took.
+        set(&mut h, &mut doc, el, vec![b], false, Cascade::RestoreState);
+        assert!(suppressed(&doc, el, &ids).is_empty());
+    }
+
+    /// A record left behind when a configuration unsuppressed its feature is forgotten: a later
+    /// plain Suppress of that feature doesn't bring it back to life.
+    #[test]
+    fn a_stale_record_is_forgotten_before_it_is_read() {
+        let (mut doc, el, ids) = studio(&["A"], &[("B", &["A"])]);
+        let mut h = History::default();
+        let a = ids.get("A");
+        set(&mut h, &mut doc, el, vec![a], true, Cascade::RestoreState);
+        // As a configuration does: A unsuppressed behind the command's back.
+        if let ElementKind::PartStudio { suppressed, .. } = &mut doc.elements[0].kind {
+            suppressed.retain(|x| *x != a);
+        }
+        set(&mut h, &mut doc, el, vec![a], true, Cascade::Only);
+        assert!(doc.element(el).unwrap().taken_along(a).is_empty());
+        set(&mut h, &mut doc, el, vec![a], false, Cascade::RestoreState);
+        // B was not A's to bring back.
+        assert_eq!(ids.names(doc.element(el).unwrap().suppressed()), ["B"]);
     }
 
     /// U takes the parts of A and of D. A and D are each suppressed with dependents; bringing A

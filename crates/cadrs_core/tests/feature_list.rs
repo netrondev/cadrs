@@ -443,4 +443,27 @@ fn suppress_the_bracket_plate_with_dependents() {
     run(&mut d, vec![br::SKETCH_1], false, Cascade::RestoreState);
     assert_eq!(d.element(el).unwrap().suppressed(), &[br::FILLET_2]);
     assert_eq!(errors(&d), 0);
+
+    // All features, with the map of a build that left the plate out (as the app has after
+    // the suppression): the bosses come back through the record, Fillet 2 too.
+    run(&mut d, vec![br::SKETCH_1], true, Cascade::RestoreState);
+    let partial = {
+        let e = d.element(el).unwrap();
+        let b = rebuild::build(&e.active_features());
+        parent_map_with(e.features(), &b.parts, &b.uses)
+    };
+    h.execute(
+        &mut d,
+        &SetSuppressed {
+            element: el,
+            features: vec![br::SKETCH_1],
+            suppressed: false,
+            label: "Unsuppress".into(),
+            cascade: Cascade::AllFeatures,
+            parents: Some(partial),
+        },
+    )
+    .unwrap();
+    assert!(d.element(el).unwrap().suppressed().is_empty());
+    assert_eq!(errors(&d), 0);
 }

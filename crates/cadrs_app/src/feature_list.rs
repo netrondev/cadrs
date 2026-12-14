@@ -440,7 +440,8 @@ pub fn set_suppressed(world: &mut World, id: FeatureId, suppressed: bool, cascad
         (true, Cascade::Only) => "Suppress",
         (true, _) => "Suppress with dependents",
         (false, Cascade::Only) => "Unsuppress",
-        (false, _) => "Unsuppress with dependents",
+        (false, Cascade::RestoreState) => "Unsuppress with dependents",
+        (false, Cascade::AllFeatures) => "Unsuppress with all dependents",
     };
     let _ = doc.execute(&SetSuppressed {
         element,
