@@ -165,9 +165,9 @@ pub fn palette(n: u32) -> Appearance {
     PALETTE[(n % PALETTE.len() as u32) as usize]
 }
 
-/// A part's appearance: its own, else (a pattern's or mirror's copy, P3.8, PS9.6) its seed
-/// part's, else its palette colour (a copy has its seed's palette entry). See
-/// [`part_appearance_source`] for the whole order.
+/// A part's appearance: its own (or its pattern seed's or Derived source's), else the colours
+/// it came with, else its material's look, else its palette colour (a copy has its seed's
+/// palette entry); [`part_appearance_source`] gives the order and the deciding step.
 pub fn part_appearance(part: &Part, props: &[PartProps]) -> Appearance {
     part_appearance_source(part, props).0
 }

@@ -639,10 +639,10 @@ fn an_old_document_keeps_its_palette_colours() {
     );
 }
 
-/// #852: an assembly instance shows its part's material colour; the instance's own appearance
-/// wins over it; and an instance without one falls back to the material again. A Derived part
-/// shows its source part's material colour, and its source part's appearance over that (which
-/// the render then keeps, as a chosen colour, over a metal's own).
+/// #852: an assembly instance shows its part's material colour, and an instance's own
+/// appearance wins over it (a second instance of the same part, without one, keeps the
+/// material's). A Derived part shows its source part's material colour, and its source part's
+/// appearance over that (which the render then keeps, as a chosen colour, over a metal's own).
 #[test]
 fn instances_and_derived_parts_show_the_material_colour() {
     use cadrs_core::appearance::{Appearance, Source, part_appearance_source};

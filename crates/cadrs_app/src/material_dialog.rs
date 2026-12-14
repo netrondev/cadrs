@@ -393,14 +393,7 @@ fn on_add_to_library(a: On<Activate>, q: Query<&Name>, mut commands: Commands) {
         let Some(lib) = libraries.get_mut(s.library - 1) else {
             return;
         };
-        let m = Material {
-            library: None,
-            ..s.custom.clone()
-        };
-        match lib.materials.iter_mut().find(|x| x.name == m.name) {
-            Some(x) => *x = m.clone(),
-            None => lib.materials.push(m.clone()),
-        }
+        let m = add_to_library(lib, &s.custom);
         let label = format!("Add {} to {}", m.name, lib.name);
         if save_libraries(world, libraries, &label)
             && let Some(mut s) = world.get_resource_mut::<MaterialSession>()
@@ -409,6 +402,21 @@ fn on_add_to_library(a: On<Activate>, q: Query<&Name>, mut commands: Commands) {
             s.chosen = Some(m.name);
         }
     });
+}
+
+/// Saves the Custom tab's material in a document library, in place of one of the same name, with
+/// its values and colour (#852); returns it as stored (no library of its own: the library's
+/// [`MaterialLibrary::material`] marks it).
+fn add_to_library(lib: &mut MaterialLibrary, custom: &Material) -> Material {
+    let m = Material {
+        library: None,
+        ..custom.clone()
+    };
+    match lib.materials.iter_mut().find(|x| x.name == m.name) {
+        Some(x) => *x = m.clone(),
+        None => lib.materials.push(m.clone()),
+    }
+    m
 }
 
 fn on_tab(ev: On<TabStripSelect>, q: Query<&Name>, mut commands: Commands) {
@@ -1039,6 +1047,28 @@ mod tests {
         assert_eq!(parse_color("#2E8B5"), None);
         assert_eq!(custom_label(CustomField::Color, "Color"), "Color (hex)");
         assert_eq!(custom_label(CustomField::Name, "Name"), "Name");
+    }
+
+    /// #852: Add to library keeps the Custom tab's colour, replaces a material of the same name
+    /// (its colour too), and the library's copy is marked as from that library.
+    #[test]
+    fn add_to_library_keeps_the_color() {
+        let green = cadrs_core::Appearance::rgb(0x2e, 0x8b, 0x57);
+        let mut lib = MaterialLibrary {
+            name: "Library 1".into(),
+            materials: Vec::new(),
+        };
+        let mut resin = Material::custom("Green resin", 1100.0);
+        resin.appearance = Some(green);
+        add_to_library(&mut lib, &resin);
+        let stored = lib.material("Green resin").unwrap();
+        assert_eq!(stored.appearance, Some(green));
+        assert_eq!(stored.library.as_deref(), Some("Library 1"));
+        // The same name again, without a colour: one entry, the colour gone.
+        add_to_library(&mut lib, &Material::custom("Green resin", 1200.0));
+        assert_eq!(lib.materials.len(), 1);
+        assert_eq!(lib.material("Green resin").unwrap().appearance, None);
+        assert_eq!(lib.materials[0].density, 1200.0);
     }
 
     /// The material list holds more than its eight rows show: the wheel and a scrollbar scroll

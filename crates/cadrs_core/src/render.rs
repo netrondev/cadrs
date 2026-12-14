@@ -11,7 +11,8 @@
 //!   feature, part, the material's default look, [`appearance::part_appearance_source`]) and
 //!   its opacity; a metal material (aluminium, steel, iron, brass, bronze, copper, titanium)
 //!   makes the surface metallic with that metal's roughness, and a part that only has its
-//!   palette colour shows the metal's colour; plastics and unassigned parts are dielectrics.
+//!   palette colour (or an imported file's colours) shows the metal's colour; plastics and
+//!   unassigned parts are dielectrics.
 //! - [`camera`] frames the model from the chosen view; [`settings`] maps the tab's settings.
 
 use std::sync::Arc;

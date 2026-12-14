@@ -253,9 +253,11 @@ to face**, and a feature's has **Add appearance to feature**.
 - The most specific colour wins: a face's own appearance, then the appearance of the feature
   that made the face, then the part's own, then the colours an imported part came with, then the
   material's colour, and last the part's palette colour (grey for a part named as a keep-out or
-  keep-in, which shows its material's colour once it has one). Assigning a material never replaces an
-  appearance a part already has, and changing a part's appearance never changes its material
-  or mass.
+  keep-in, which shows its material's colour once it has one). Assigning a material never
+  replaces an appearance a part already has, and changing a part's appearance never changes its
+  material or mass.
+- The colour a part shows, its material's included, is also what the Properties dialog and the
+  bill of materials' **Appearance** column give.
 - **Edit appearance** names, under its title, where the colour shown comes from: **Set on this
   face**, **From feature Extrude 2**, **From the part's appearance**, **From the imported
   model**, **From material Steel** or **Default part color**. It follows what you do in the
