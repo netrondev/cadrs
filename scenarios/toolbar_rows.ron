@@ -4,8 +4,9 @@
 // 02 Preferences › Interface › Toolbar style lists All buttons in rows.
 // 03 Picked, the dialog asks for the toolbar's rows (two at first).
 // 04 After OK: no tabs; Sweep, from the Surface tab, and Frame, from Weldments, show beside
-//    Extrude, and a click starts them. The search box is at the right end of the tools.
-// 05 Three rows.
+//    Extrude, and a click starts them. The search box follows the tools, past the window's edge
+//    at this width.
+// 05 Three rows: the tools fit with the search box after them.
 Scenario(
     start: Some("document"),
     toolbar_tabs: true,
