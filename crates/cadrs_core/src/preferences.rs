@@ -1200,8 +1200,12 @@ impl Preferences {
         /// The key only a file from before the tabs has.
         #[derive(Deserialize)]
         struct BeforeTabs {
-            #[serde(default)]
+            #[serde(default, deserialize_with = "some_rows")]
             toolbar_rows: Option<u8>,
+        }
+        /// A bare number, as it was saved (RON reads an `Option` as `Some(n)`).
+        fn some_rows<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
+            u8::deserialize(d).map(Some)
         }
         let mut p: Self = ron::from_str(text).ok()?;
         if let Ok(BeforeTabs {
