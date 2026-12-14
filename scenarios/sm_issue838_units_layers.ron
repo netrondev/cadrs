@@ -1,0 +1,48 @@
+// #838: the flat pattern export's Units and Layers. The channel of `sm_p3i6_export_dialog`
+// (a sheet metal Extrude of an open U on Front, 80 deep), then "Export DXF/DWG of flat
+// pattern…" from the Sheet metal model's context menu:
+// 01 the dialog: Units (Millimetres) and Layers (One layer per kind of line) under Version.
+// 02 the Units list open: Millimetres / Inches.
+// 03 Inches and Single layer (0) chosen; 04 the toast after Export: the DXF written into
+//    target/scenarios/sm_issue838_units_layers/exports, in inches with every entity on layer 0.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("sketch front chain 0 30 0 0 60 0 60 30"),
+        Key("Numpad0"),
+        Click(ui("sheet-metal-model")),
+        WaitFor("sheet-metal-model-dialog"),
+        Click(ui("sheet-metal-model-operation-1")),
+        Click(xyz(30, 0, 0)),
+        Click(xyz(0, 0, 15)),
+        Click(xyz(60, 0, 15)),
+        Click(ui("sm-depth-field")),
+        Key("Ctrl+A"),
+        Type("80"),
+        Key("Tab"),
+        Click(ui("sheet-metal-model-dialog-accept")),
+        Key("F"),
+        RightClick(ui("feature-sheet-metal-model-1")),
+        Click(ui("feature-flat-export")),
+        WaitFor("flat-export-dialog"),
+        WaitFor("flat-export-units"),
+        WaitFor("flat-export-layers"),
+        Hover(ui_at("flat-export-dialog", 0.8875, 0.9)),
+        Wait(3),
+        Screenshot("01-export-dialog"),
+        Click(ui("flat-export-units")),
+        Wait(2),
+        Screenshot("02-units-list"),
+        Click(ui("flat-export-units-option-1")),
+        Click(ui("flat-export-layers")),
+        Click(ui("flat-export-layers-option-1")),
+        Hover(ui_at("flat-export-dialog", 0.8875, 0.9)),
+        Wait(3),
+        Screenshot("03-inches-single-layer"),
+        Click(ui("flat-export-ok")),
+        Hover(ui("render-mode")),
+        Wait(3),
+        Screenshot("04-exported"),
+    ],
+)

@@ -2,7 +2,8 @@
 //! Insert DXF/DWG. Our own code, no library.
 //!
 //! **Writer** ([`write_dxf`]): one sheet per file, in millimetres (`$INSUNITS` 4) at paper size,
-//! so the file measures like the printed sheet. Every item goes to model space on a layer named
+//! so the file measures like the printed sheet; [`write_dxf_with`] writes it in inches instead
+//! ([`DxfUnits`]) or with every entity on layer `0` ([`DxfOptions::single_layer`]). Every item goes to model space on a layer named
 //! for what it is (`BORDER`, `VISIBLE`, `HIDDEN`, `PHANTOM`, `ANNOTATION`, …, see
 //! [`crate::export::Layer`]): straight lines as LINE, circular edges as ARC and CIRCLE, other
 //! curves as LWPOLYLINE, sheet splines as SPLINE (with their fit points), texts as TEXT in the
@@ -26,6 +27,69 @@ struct Out {
     s: String,
     handle: u32,
     version: DxfVersion,
+    /// Every entity on layer `0` ([`DxfOptions::single_layer`]).
+    single_layer: bool,
+}
+
+/// The drawing unit a DXF is written in (#838). The page is in millimetres; in inches every
+/// coordinate, radius, text height and linetype dash is divided by 25.4 and the header says
+/// inches (`$INSUNITS` 1, `$MEASUREMENT` 0, imperial), so a reader that goes by the header
+/// measures the same part. Line weights are pen widths on paper and stay as they are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DxfUnits {
+    #[default]
+    Millimetres,
+    Inches,
+}
+
+impl DxfUnits {
+    pub const ALL: [DxfUnits; 2] = [DxfUnits::Millimetres, DxfUnits::Inches];
+
+    /// Millimetres per drawing unit.
+    pub fn mm(self) -> f64 {
+        match self {
+            DxfUnits::Millimetres => 1.0,
+            DxfUnits::Inches => 25.4,
+        }
+    }
+
+    /// The header's `$INSUNITS` code (4 millimetres, 1 inches; [`read_dxf`] reads it back).
+    pub fn insunits(self) -> i32 {
+        match self {
+            DxfUnits::Millimetres => 4,
+            DxfUnits::Inches => 1,
+        }
+    }
+
+    /// The header's `$MEASUREMENT`: 1 metric, 0 imperial (the hatch and linetype files a
+    /// reader picks).
+    pub fn measurement(self) -> i32 {
+        match self {
+            DxfUnits::Millimetres => 1,
+            DxfUnits::Inches => 0,
+        }
+    }
+}
+
+/// How [`write_dxf_with`] writes a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DxfOptions {
+    pub version: DxfVersion,
+    pub units: DxfUnits,
+    /// Every entity on layer `0` and no other layers in the table (#838: cutting software that
+    /// reads one layer). Entities keep their own linetype and take their role's colour, so bend
+    /// lines still read as bend lines.
+    pub single_layer: bool,
+}
+
+impl DxfOptions {
+    /// Millimetres, one layer per role, in `version`.
+    pub fn new(version: DxfVersion) -> Self {
+        Self {
+            version,
+            ..Self::default()
+        }
+    }
 }
 
 /// The DXF version written. Every entity the writer uses (LINE, ARC, CIRCLE, LWPOLYLINE, SPLINE,
@@ -199,10 +263,99 @@ pub fn write_dxf(page: &Page) -> String {
 
 /// Writes a page as an ASCII DXF of `version`.
 pub fn write_dxf_version(page: &Page, version: DxfVersion) -> String {
+    write_dxf_with(page, &DxfOptions::new(version))
+}
+
+/// The page with every length divided by `k` (millimetres to [`DxfUnits`]): coordinates,
+/// radii, text heights and the paper size. Angles, knots and pen widths stay.
+fn scaled(page: &Page, k: f64) -> Page {
+    if k == 1.0 {
+        return page.clone();
+    }
+    let p = |q: &P2| [q[0] / k, q[1] / k];
+    let ps = |v: &[P2]| v.iter().map(p).collect::<Vec<P2>>();
+    let items = page
+        .items
+        .iter()
+        .map(|it| match it {
+            Item::Stroke(s, pen) => {
+                let s = match s {
+                    Shape::Line { a, b } => Shape::Line { a: p(a), b: p(b) },
+                    Shape::Arc {
+                        center,
+                        radius,
+                        start,
+                        end,
+                    } => Shape::Arc {
+                        center: p(center),
+                        radius: radius / k,
+                        start: *start,
+                        end: *end,
+                    },
+                    Shape::Circle { center, radius } => Shape::Circle {
+                        center: p(center),
+                        radius: radius / k,
+                    },
+                    Shape::Polyline { points, closed } => Shape::Polyline {
+                        points: ps(points),
+                        closed: *closed,
+                    },
+                    Shape::Spline {
+                        knots,
+                        control,
+                        fit,
+                        points,
+                    } => Shape::Spline {
+                        knots: knots.clone(),
+                        control: ps(control),
+                        fit: ps(fit),
+                        points: ps(points),
+                    },
+                };
+                Item::Stroke(s, pen.clone())
+            }
+            Item::Fill {
+                points,
+                color,
+                layer,
+            } => Item::Fill {
+                points: ps(points),
+                color: *color,
+                layer: *layer,
+            },
+            Item::Text(t) => {
+                let mut t = t.clone();
+                t.pos = p(&t.pos);
+                t.height /= k;
+                Item::Text(t)
+            }
+            Item::Symbol { pos, height, ch } => Item::Symbol {
+                pos: p(pos),
+                height: height / k,
+                ch: *ch,
+            },
+            Item::Image(i) => Item::Image(i.clone()),
+        })
+        .collect();
+    Page {
+        name: page.name.clone(),
+        width: page.width / k,
+        height: page.height / k,
+        items,
+    }
+}
+
+/// Writes a page as an ASCII DXF with `opts`: its version, its unit (the page scaled from
+/// millimetres and the header set to match) and its layers.
+pub fn write_dxf_with(page: &Page, opts: &DxfOptions) -> String {
+    let version = opts.version;
+    let unit = opts.units.mm();
+    let page = &scaled(page, unit);
     let mut o = Out {
         s: String::new(),
         handle: 0x10,
         version,
+        single_layer: opts.single_layer,
     };
     // Handles fixed up front for the owners.
     let h_vport_t = o.next();
@@ -244,9 +397,9 @@ pub fn write_dxf_version(page: &Page, version: DxfVersion) -> String {
     o.pair(9, "$PSLTSCALE");
     o.pair(70, 0);
     o.pair(9, "$INSUNITS");
-    o.pair(70, 4);
+    o.pair(70, opts.units.insunits());
     o.pair(9, "$MEASUREMENT");
-    o.pair(70, 1);
+    o.pair(70, opts.units.measurement());
     o.pair(9, "$LUNITS");
     o.pair(70, 2);
     o.pair(9, "$LWDISPLAY");
@@ -350,10 +503,12 @@ pub fn write_dxf_version(page: &Page, version: DxfVersion) -> String {
         o.pair(70, 0);
         o.pair(3, desc);
         o.pair(72, 65);
+        // The dash pattern (mm on paper) in the drawing unit, so it looks the same in inches.
         o.pair(73, pattern.len());
-        o.num(40, pattern.iter().sum());
+        o.num(40, pattern.iter().sum::<f64>() / unit);
         for (i, d) in pattern.iter().enumerate() {
-            o.num(49, if i % 2 == 0 { *d } else { -*d });
+            let d = d / unit;
+            o.num(49, if i % 2 == 0 { d } else { -d });
             o.pair(74, 0);
         }
     }
@@ -362,15 +517,19 @@ pub fn write_dxf_version(page: &Page, version: DxfVersion) -> String {
     // The flat pattern layers (P3I.6) only when the page uses them; a flat pattern's page (one
     // using any of them) lists only the layers it uses, not the drawings' ones.
     let used = |l: Layer| {
-        page.items
-            .iter()
-            .any(|it| matches!(it, Item::Stroke(_, pen) if pen.layer == l))
+        page.items.iter().any(|it| match it {
+            Item::Stroke(_, pen) => pen.layer == l,
+            Item::Text(t) => t.layer == l,
+            _ => false,
+        })
     };
     let flat_page = Layer::ALL.into_iter().any(|l| l.is_flat() && used(l));
     let layers: Vec<Layer> = Layer::ALL
         .into_iter()
         .filter(|l| {
-            if flat_page {
+            if opts.single_layer {
+                false
+            } else if flat_page {
                 used(*l)
             } else {
                 !(l.is_flat() || *l == Layer::Trail) || used(*l)
@@ -531,7 +690,7 @@ fn entity_head(
     o.pair(5, &h);
     o.pair(330, owner);
     o.pair(100, "AcDbEntity");
-    o.pair(8, layer.name());
+    o.pair(8, if o.single_layer { "0" } else { layer.name() });
     // The linetype on the entity as well as on its layer: some readers (ezdxf's renderer) only
     // resolve a layer's pattern late, and draw BYLAYER hidden lines solid.
     if layer.linetype() != "CONTINUOUS" {
@@ -545,6 +704,9 @@ fn entity_head(
             420,
             ((color[0] as i32) << 16) | ((color[1] as i32) << 8) | color[2] as i32,
         );
+    } else if o.single_layer && layer.aci() != 7 {
+        // On layer `0` (white) an entity takes its role's layer colour itself.
+        o.pair(62, layer.aci());
     }
     if let Some(p) = pen {
         o.pair(370, lineweight(p.width));
@@ -1514,6 +1676,112 @@ mod tests {
         let d = read_dxf(&old).unwrap();
         assert!(matches!(&d.entities[6], Entity::Text { text, .. } if text == "Ø4.750"));
         assert!(text.contains("  8\nHIDDEN\n  6\nHIDDEN\n"));
+    }
+
+    /// A flat-pattern-like page: an outline line, a cut-out circle, a bend line and a note.
+    fn flat_like_page() -> Page {
+        let pen = |l| Pen::new(0.25, l);
+        let mut page = Page::default();
+        page.items.push(Item::Stroke(
+            Shape::Line {
+                a: [0.0, 0.0],
+                b: [254.0, 0.0],
+            },
+            pen(Layer::FlatOutline),
+        ));
+        page.items.push(Item::Stroke(
+            Shape::Circle {
+                center: [50.8, 25.4],
+                radius: 6.35,
+            },
+            pen(Layer::FlatCutout),
+        ));
+        page.items.push(Item::Stroke(
+            Shape::Line {
+                a: [127.0, 0.0],
+                b: [127.0, 50.8],
+            },
+            pen(Layer::BendUp),
+        ));
+        page.items.push(Item::Text(Text {
+            pos: [130.0, 10.0],
+            height: 3.0,
+            text: "UP".into(),
+            bold: false,
+            italic: false,
+            rotation: 0.0,
+            color: [0, 0, 0],
+            layer: Layer::Note,
+        }));
+        page
+    }
+
+    #[test]
+    fn inches_scale_lengths_and_set_the_header() {
+        let page = flat_like_page();
+        let opts = DxfOptions {
+            units: DxfUnits::Inches,
+            ..DxfOptions::new(DxfVersion::R2000)
+        };
+        let text = write_dxf_with(&page, &opts);
+        assert!(text.contains("  9\n$INSUNITS\n 70\n1\n"));
+        assert!(text.contains("  9\n$MEASUREMENT\n 70\n0\n"));
+        let d = read_dxf(&text).unwrap();
+        assert_eq!(d.unit_mm, 25.4);
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        assert!(
+            matches!(d.entities[0], Entity::Line { a, b } if a == [0.0, 0.0] && near(b[0], 10.0) && b[1] == 0.0),
+            "{:?}",
+            d.entities[0]
+        );
+        assert!(
+            matches!(d.entities[1], Entity::Circle { center, radius } if near(center[0], 2.0) && near(center[1], 1.0) && near(radius, 0.25)),
+            "{:?}",
+            d.entities[1]
+        );
+        assert!(
+            matches!(&d.entities[3], Entity::Text { height, .. } if near(*height, 3.0 / 25.4)),
+            "{:?}",
+            d.entities[3]
+        );
+        // The CENTER dashes are the same on paper: their lengths in inches.
+        let mm = write_dxf_version(&page, DxfVersion::R2000);
+        let dash = |t: &str| {
+            let at = t.find("  2\nCENTER\n").unwrap();
+            let rest = &t[at..];
+            let k = rest.find(" 40\n").unwrap() + 4;
+            rest[k..rest[k..].find('\n').unwrap() + k]
+                .parse::<f64>()
+                .unwrap()
+        };
+        assert!(near(dash(&mm) / 25.4, dash(&text)));
+        // Millimetres stay as they were.
+        assert_eq!(
+            mm,
+            write_dxf_with(&page, &DxfOptions::new(DxfVersion::R2000))
+        );
+        assert!(mm.contains("  9\n$INSUNITS\n 70\n4\n"));
+    }
+
+    #[test]
+    fn single_layer_puts_everything_on_layer_zero() {
+        let page = flat_like_page();
+        let opts = DxfOptions {
+            single_layer: true,
+            ..DxfOptions::default()
+        };
+        let text = write_dxf_with(&page, &opts);
+        let d = read_dxf(&text).unwrap();
+        assert_eq!(d.entities.len(), 4);
+        assert!(d.layers.iter().all(|l| l == "0"), "{:?}", d.layers);
+        // Only layer 0 in the table.
+        assert!(!text.contains("  2\nOUTLINE\n") && !text.contains("  2\nBEND_UP\n"));
+        // The bend line keeps its linetype and colour, the cut-out its colour.
+        assert!(text.contains("  8\n0\n  6\nCENTER\n 62\n3\n"));
+        assert!(text.contains("  8\n0\n 62\n5\n"));
+        // By role (the default): the flat layers, no colour on the entities.
+        let by_role = read_dxf(&write_dxf(&page)).unwrap();
+        assert_eq!(by_role.layers, ["OUTLINE", "CUTOUTS", "BEND_UP", "NOTES"]);
     }
 
     #[test]

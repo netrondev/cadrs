@@ -6162,6 +6162,13 @@ io-dwg-needs-converter = DWG (needs LibreDWG or the ODA File Converter on PATH)
 # Which parts are exported.
 io-flat-export-scope = Scope
 io-flat-export-separate = Export each part as its own file
+# The unit the flat pattern file is written in (its "Units" list; the label is common-units).
+io-flat-export-units-mm = Millimetres
+io-flat-export-units-in = Inches
+# How the flat pattern's lines are put on the file's layers: one layer for each kind of line (outline, cut-outs, bend lines…), or all of them on the single layer "0" (a layer name, not translated).
+io-flat-export-layers = Layers
+io-flat-export-layers-by-role = One layer per kind of line
+io-flat-export-layers-single = Single layer (0)
 # An export dialog's row choosing what happens to the exported file.
 io-export-options = Options
 # Save the exported file into the folder below (an export option).
