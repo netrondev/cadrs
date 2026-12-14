@@ -6897,14 +6897,11 @@ impl Rebuilder {
         &mut self.kernel
     }
 
-    /// The volume (mm³) two bodies share: their boolean Intersect's (0 when they don't meet).
+    /// The volume (mm³) two bodies share: their boolean Intersect's (0 when they don't meet;
+    /// an error when the kernel could not intersect them).
     pub fn common_volume(&mut self, a: BodyId, b: BodyId) -> Result<f64, String> {
         use cadrs_kernel::Kernel;
-        // Bodies that don't meet (or only touch) give no solid: an error, which is no volume.
-        let Ok(out) = self
-            .kernel
-            .boolean(cadrs_kernel::BoolOp::Intersect, a, &[b])
-        else {
+        let Some(out) = self.intersect_or_none(a, b)? else {
             return Ok(0.0);
         };
         let mut v = 0.0;
@@ -6919,6 +6916,25 @@ impl Rebuilder {
         Ok(v)
     }
 
+    /// The boolean Intersect of `a` and `b`; `None` when they don't meet (or only touch: the
+    /// kernel's [`cadrs_kernel::KernelError::EmptyResult`]). Any other failure is an error: the
+    /// pair could not be checked, which is not the same as no volume (issue #854).
+    fn intersect_or_none(
+        &mut self,
+        a: BodyId,
+        b: BodyId,
+    ) -> Result<Option<cadrs_kernel::OpResult>, String> {
+        use cadrs_kernel::Kernel;
+        match self
+            .kernel
+            .boolean(cadrs_kernel::BoolOp::Intersect, a, &[b])
+        {
+            Ok(out) => Ok(Some(out)),
+            Err(cadrs_kernel::KernelError::EmptyResult(_)) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
     /// [`Self::common_volume`] and the shared volume's triangles (to draw it).
     pub fn common_volume_mesh(
         &mut self,
@@ -6926,10 +6942,7 @@ impl Rebuilder {
         b: BodyId,
     ) -> Result<(f64, Vec<Triangle32>), String> {
         use cadrs_kernel::Kernel;
-        let Ok(out) = self
-            .kernel
-            .boolean(cadrs_kernel::BoolOp::Intersect, a, &[b])
-        else {
+        let Some(out) = self.intersect_or_none(a, b)? else {
             return Ok((0.0, Vec::new()));
         };
         let mut v = 0.0;

@@ -365,6 +365,26 @@ a click on a step loads it into the editor, where **Update step** saves the chan
 **Edit steps** opens a view for editing again. Right-click a view's row for **Edit…**,
 **Rename** and **Delete**. **Export image…** saves a picture of the view as shown.
 
+## Check interference
+
+Check interference finds parts that overlap and says how much volume each pair shares.
+
+- In an assembly, right-click an instance and choose **Check interference** to check it (or the
+  selected instances it is among) against the rest. Right-click empty space for every pair.
+- In a Part Studio, right-click a part in the Parts list and choose **Check interference** to
+  check it (or the selected parts it is among) against the studio's other parts, where its
+  features build them. Parts modelled side by side are found before they are ever inserted.
+- The panel at the top left lists each pair with the volume it shares. The two parts are drawn
+  see-through, with the shared volume solid red inside them. Click a row to select its pair.
+- The panel checks again when the assembly or the Part Studio changes. ✕ or <kbd>Esc</kbd>
+  closes it.
+
+Parts that only touch share no volume and are not listed. A pair that cannot be checked, because
+one of its parts cannot be built or the two cannot be intersected, does not stop the check. It is
+listed under **Not checked**, with the reason, below the pairs that were checked. While pairs are
+left unchecked, a check that found nothing says **No interference in the pairs checked**, not
+**No interference found**.
+
 ## Display states
 
 Display states is in the toolbar button's menu but not available yet: cadrs has no named display

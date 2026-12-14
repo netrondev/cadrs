@@ -3652,6 +3652,8 @@ asm-interference-checking = Checking…
 # { $error } is what went wrong.
 asm-interference-failed = Check interference failed: { $error }
 asm-interference-none = No interference found
+# Issue #854: no overlap among the pairs that were checked, but some pairs could not be checked (listed under "Not checked"), so the result is incomplete.
+asm-interference-none-checked = No interference in the pairs checked
 asm-interference-one = 1 interference
 # { $count } is how many interferences (overlaps between parts) were found (2 or more).
 asm-interference-many = { $count } interferences
@@ -3660,7 +3662,16 @@ asm-interference-all-instances = All instances
 asm-interference-title = Check interference
 # { $instances } is "All instances" or a list of instance names.
 asm-interference-instances = Instances: { $instances }
+# A Part Studio's check: { $parts } is "All parts" or a list of part names.
+asm-interference-parts = Parts: { $parts }
+asm-interference-all-parts = All parts
 asm-interference-select-instances = Select these instances
+# The heading over the pairs the check could not decide; { $count } is how many (1 or more).
+asm-interference-unchecked-heading = Not checked ({ $count })
+# Why a pair was not checked: the geometry kernel could not build or place one of its parts. { $part } is that part's name, { $error } the kernel's message.
+asm-interference-unchecked-placement = { $part } could not be built: { $error }
+# Why a pair was not checked: the geometry kernel failed to intersect the two parts. { $error } is the kernel's message.
+asm-interference-unchecked-intersection = The intersection failed: { $error }
 
 ## crates/cadrs_app/src/assembly/items.rs
 # The heading of an assembly's items (bill of materials entries with no geometry: glue, paint…); { $count } is how many.

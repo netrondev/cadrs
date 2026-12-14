@@ -8,16 +8,26 @@
 //! two instances; the panel checks again when the assembly changes (a drag, a mate); ✕ or Esc
 //! closes it.
 //!
-//! Names: `interference-dialog`, `interference-status`, rows `interference-row-<k>`.
+//! In a Part Studio (issue #854), a part's menu in the Parts list has **Check interference**: the
+//! part (or the selected parts it is among) against the studio's other parts, where its features
+//! build them; the panel says "Parts: …" and checks again when a feature changes.
+//!
+//! Pairs the kernel could not check (a part it cannot build, an intersection that fails) are
+//! listed at the foot under **Not checked (n)**, each with the reason; the pairs that were
+//! checked are still reported, and with no interference among them the status says so ("No
+//! interference in the pairs checked", with a warning) rather than "No interference found".
+//!
+//! Names: `interference-dialog`, `interference-status`, rows `interference-row-<k>`, and
+//! `interference-unchecked` over rows `interference-unchecked-<k>`.
 
 use std::collections::HashMap;
 
 use bevy::prelude::*;
 use bevy::text::FontWeight;
-use cadrs_core::ElementId;
-use cadrs_core::assembly::interference::{self, Clash};
+use cadrs_core::assembly::interference::{self, Clash, Reason, Report};
 use cadrs_core::assembly::{Assembly, InstanceId};
 use cadrs_core::rebuild::PendingJob;
+use cadrs_core::{ElementId, Feature, PartId};
 use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::prelude::*;
 use cadrs_ui::{FeatureDialogCancel, Spinner};
@@ -44,23 +54,43 @@ impl Plugin for InterferencePlugin {
     }
 }
 
+/// What a check is of.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Scope {
+    /// An assembly's top-level instances against the rest (every pair when empty).
+    Instances(Vec<InstanceId>),
+    /// A Part Studio's parts, as its view knows them, against its other parts (every pair when
+    /// empty).
+    Parts(Vec<PartId>),
+}
+
 /// The open Check interference panel.
 #[derive(Resource)]
 pub struct InterferenceCheck {
     pub element: ElementId,
-    /// The top-level instances checked against the rest (all pairs when empty).
-    pub among: Vec<InstanceId>,
-    /// The assembly the result is for (checked again when it changes).
-    model: Option<Assembly>,
-    pending: Option<PendingJob<Result<Vec<Clash>, String>>>,
-    pub result: Option<Result<Vec<Clash>, String>>,
+    pub scope: Scope,
+    /// The assembly and the studio's features the result is for: checked again when either
+    /// changes (a drag, a mate, a Part Studio's edited feature).
+    model: Option<(Assembly, Vec<Feature>)>,
+    pending: Option<PendingJob<Result<Report, String>>>,
+    pub result: Option<Result<Report, String>>,
 }
 
 /// Starts checking `among` (every pair when empty) in the assembly `element`.
 pub fn check(world: &mut World, element: ElementId, among: Vec<InstanceId>) {
+    open(world, element, Scope::Instances(among));
+}
+
+/// Starts checking the parts `parts` of the Part Studio `element` against its other parts
+/// (issue #854; every pair when empty).
+pub fn check_parts(world: &mut World, element: ElementId, parts: Vec<PartId>) {
+    open(world, element, Scope::Parts(parts));
+}
+
+fn open(world: &mut World, element: ElementId, scope: Scope) {
     world.insert_resource(InterferenceCheck {
         element,
-        among,
+        scope,
         model: None,
         pending: None,
         result: None,
@@ -71,21 +101,37 @@ fn poll_check(doc: Option<Res<ActiveDocument>>, check: Option<ResMut<Interferenc
     let (Some(doc), Some(mut c)) = (doc, check) else {
         return;
     };
-    // (With the parts the studio's own features build: an instance can run into one.)
-    let Some(model) = doc
-        .doc
-        .element(c.element)
-        .filter(|e| e.assembly_model().is_some())
-        .and_then(|e| cadrs_core::assembly::structure::child_assembly(&doc.doc, e.id))
-        .map(|a| a.into_owned())
-    else {
+    // (With the parts the studio's own features build: an instance can run into one, and they
+    // are what a Part Studio checks.)
+    let Some(el) = doc.doc.element(c.element).filter(|e| e.is_studio()) else {
         return;
     };
-    if c.model.as_ref() != Some(&model) && c.pending.is_none() {
-        // (Again when the assembly changed.)
-        let items = interference::items(&doc.doc, &model);
-        c.pending = Some(interference::check(items, c.among.clone()));
-        c.model = Some(model);
+    let Some(asm) = cadrs_core::assembly::structure::child_assembly(&doc.doc, el.id) else {
+        return;
+    };
+    let same = c
+        .model
+        .as_ref()
+        .is_some_and(|(a, f)| *a == *asm && f.as_slice() == el.features());
+    if !same && c.pending.is_none() {
+        // (Again when the assembly or the studio's features changed.)
+        let items = interference::items(&doc.doc, &asm);
+        let among = match &c.scope {
+            Scope::Instances(among) => among.clone(),
+            // (Each part's own instance: the studio's part, or the instance that places it.)
+            Scope::Parts(parts) => {
+                let mut among: Vec<InstanceId> = items
+                    .iter()
+                    .filter(|i| parts.contains(&i.view_part))
+                    .map(|i| i.top)
+                    .collect();
+                among.sort();
+                among.dedup();
+                among
+            }
+        };
+        c.pending = Some(interference::check(items, among));
+        c.model = Some((asm.into_owned(), el.features().to_vec()));
         return;
     }
     if let Some(p) = &c.pending
@@ -96,28 +142,30 @@ fn poll_check(doc: Option<Res<ActiveDocument>>, check: Option<ResMut<Interferenc
     }
 }
 
-/// The clashing parts in red (in the assembly the panel is for).
+/// The clashing parts in red (in the studio the panel is for).
 fn tint_clashes(
     doc: Option<Res<ActiveDocument>>,
     check: Option<Res<InterferenceCheck>>,
     mut cache: ResMut<PartCache>,
 ) {
     let Some(doc) = doc else { return };
-    if doc
-        .active_element()
-        .and_then(|e| e.assembly_model())
-        .is_none()
-    {
+    if !doc.active_element().is_some_and(|e| e.is_studio()) {
         return;
     }
-    let mut tints = HashMap::new();
+    // (A Part Studio's assembly context keeps its own tints: `super::in_context`.)
+    let mut tints: HashMap<PartId, FaceBase> = cache
+        .tints
+        .iter()
+        .filter(|(p, _)| cadrs_core::assembly::context::is_context(p.feature))
+        .map(|(p, b)| (*p, *b))
+        .collect();
     if let Some(c) = &check
         && doc.active == Some(c.element)
-        && let Some(Ok(clashes)) = &c.result
+        && let Some(Ok(report)) = &c.result
     {
         // The parts see-through, so the shared volume (drawn red, `draw_clash_volumes`) shows
         // inside them (Final part 3: the Plate × Pin volume was buried in the plate).
-        for k in clashes {
+        for k in &report.clashes {
             for p in [k.a, k.b] {
                 tints.insert(
                     p,
@@ -153,7 +201,7 @@ fn draw_clash_volumes(
 ) {
     let want: Option<Vec<Clash>> = match (doc.as_deref(), check.as_deref()) {
         (Some(d), Some(c)) if d.active == Some(c.element) => match &c.result {
-            Some(Ok(k)) => Some(k.clone()),
+            Some(Ok(r)) => Some(r.clashes.clone()),
             _ => None,
         },
         _ => None,
@@ -202,7 +250,43 @@ fn draw_clash_volumes(
 struct InterferencePanel(String);
 
 #[derive(Component, Clone, Copy)]
-struct ClashRow(cadrs_core::PartId, cadrs_core::PartId);
+struct ClashRow(PartId, PartId);
+
+/// A row of the panel: its two parts, "A × B", and the volume they share (a clash) or why
+/// they were not checked.
+#[derive(Debug, Clone, PartialEq)]
+struct Row {
+    a: PartId,
+    b: PartId,
+    label: String,
+    detail: String,
+}
+
+/// Why a pair was not checked, in words.
+fn reason_text(reason: &Reason, name: impl Fn(PartId) -> String) -> String {
+    match reason {
+        Reason::Placement { part, error } => tr_with(
+            "asm-interference-unchecked-placement",
+            &[("part", &name(*part)), ("error", error)],
+        ),
+        Reason::Intersection(error) => tr_with(
+            "asm-interference-unchecked-intersection",
+            &[("error", error)],
+        ),
+    }
+}
+
+/// The status line of a finished check: how many pairs interfere, and with none, whether
+/// every pair was checked.
+fn status_text(report: &Report) -> String {
+    match report.clashes.len() {
+        // (Not "none found" while pairs are left unchecked.)
+        0 if !report.unchecked.is_empty() => tr("asm-interference-none-checked"),
+        0 => tr("asm-interference-none"),
+        1 => tr("asm-interference-one"),
+        n => tr_with("asm-interference-many", &[("count", &n.to_string())]),
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 fn sync_panel(
@@ -229,61 +313,87 @@ fn sync_panel(
         }
         return;
     };
-    let name = |p: cadrs_core::PartId| {
+    let name = |p: PartId| {
         cache
             .part_name(p)
             .map(str::to_string)
             .unwrap_or_else(|| tr("asm-part-fallback"))
     };
-    // (status line, rows)
-    let (status, rows): (
-        String,
-        Vec<(cadrs_core::PartId, cadrs_core::PartId, String, String)>,
-    ) = match &c.result {
-        _ if c.pending.is_some() && c.result.is_none() => {
-            (tr("asm-interference-checking"), Vec::new())
-        }
-        None => (tr("asm-interference-checking"), Vec::new()),
-        Some(Err(e)) => (
-            tr_with("asm-interference-failed", &[("error", &e.to_string())]),
+    let pair = |a: PartId, b: PartId| format!("{} × {}", name(a), name(b));
+    // (status line, whether it warns, the clashes, the pairs not checked)
+    let (status, warn, rows, unchecked): (String, bool, Vec<Row>, Vec<Row>) = match &c.result {
+        _ if c.pending.is_some() && c.result.is_none() => (
+            tr("asm-interference-checking"),
+            false,
+            Vec::new(),
             Vec::new(),
         ),
-        Some(Ok(v)) if v.is_empty() => (tr("asm-interference-none"), Vec::new()),
-        Some(Ok(v)) => (
-            if v.len() == 1 {
-                tr("asm-interference-one")
-            } else {
-                tr_with("asm-interference-many", &[("count", &v.len().to_string())])
-            },
-            v.iter()
-                .map(|k| {
-                    (
-                        k.a,
-                        k.b,
-                        format!("{} × {}", name(k.a), name(k.b)),
-                        units.0.volume(k.volume),
-                    )
+        None => (
+            tr("asm-interference-checking"),
+            false,
+            Vec::new(),
+            Vec::new(),
+        ),
+        Some(Err(e)) => (
+            tr_with("asm-interference-failed", &[("error", &e.to_string())]),
+            true,
+            Vec::new(),
+            Vec::new(),
+        ),
+        Some(Ok(r)) => (
+            status_text(r),
+            !r.unchecked.is_empty(),
+            r.clashes
+                .iter()
+                .map(|k| Row {
+                    a: k.a,
+                    b: k.b,
+                    label: pair(k.a, k.b),
+                    detail: units.0.volume(k.volume),
+                })
+                .collect(),
+            r.unchecked
+                .iter()
+                .map(|u| Row {
+                    a: u.a,
+                    b: u.b,
+                    label: pair(u.a, u.b),
+                    detail: reason_text(&u.reason, name),
                 })
                 .collect(),
         ),
     };
-    let scope = if c.among.is_empty() {
-        tr("asm-interference-all-instances")
-    } else {
-        let names: Vec<String> = c
-            .among
-            .iter()
-            .map(|i| {
-                cache
-                    .part_name(i.part_id())
-                    .map(str::to_string)
-                    .unwrap_or_else(|| tr("asm-instance"))
-            })
-            .collect();
-        names.join(", ")
+    let scope = match &c.scope {
+        Scope::Instances(among) if among.is_empty() => tr_with(
+            "asm-interference-instances",
+            &[("instances", &tr("asm-interference-all-instances"))],
+        ),
+        Scope::Instances(among) => {
+            let names: Vec<String> = among
+                .iter()
+                .map(|i| {
+                    cache
+                        .part_name(i.part_id())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| tr("asm-instance"))
+                })
+                .collect();
+            tr_with(
+                "asm-interference-instances",
+                &[("instances", &names.join(", "))],
+            )
+        }
+        Scope::Parts(parts) if parts.is_empty() => tr_with(
+            "asm-interference-parts",
+            &[("parts", &tr("asm-interference-all-parts"))],
+        ),
+        Scope::Parts(parts) => {
+            let names: Vec<String> = parts.iter().map(|p| name(*p)).collect();
+            tr_with("asm-interference-parts", &[("parts", &names.join(", "))])
+        }
     };
     let busy = c.pending.is_some();
-    let key = format!("{status}{rows:?}{scope}{busy}");
+    let key = format!("{status}{rows:?}{unchecked:?}{scope}{busy}");
     if let Some((e, p)) = q.iter().next() {
         if p.0 == key {
             return;
@@ -308,12 +418,7 @@ fn sync_panel(
                 .width(330.0)
                 .body(move |b| {
                     b.spawn((
-                        t.text(
-                            tr_with("asm-interference-instances", &[("instances", &scope)]),
-                            11.5,
-                            FontWeight::NORMAL,
-                            t.muted_foreground,
-                        ),
+                        t.text(scope.clone(), 11.5, FontWeight::NORMAL, t.muted_foreground),
                         Node {
                             margin: UiRect::bottom(Val::Px(4.0)),
                             ..default()
@@ -338,10 +443,16 @@ fn sync_panel(
                             );
                         } else {
                             r.spawn(icon(
-                                if clash { "warning-filled" } else { "check" },
+                                if clash || warn {
+                                    "warning-filled"
+                                } else {
+                                    "check"
+                                },
                                 14.0,
                                 if clash {
                                     red
+                                } else if warn {
+                                    t.warning_icon
                                 } else {
                                     Color::srgb_u8(0x2e, 0x9e, 0x44)
                                 },
@@ -349,10 +460,10 @@ fn sync_panel(
                         }
                         r.spawn(t.text(status.clone(), 12.0, FontWeight::SEMIBOLD, t.foreground));
                     });
-                    for (k, (a, bb, label, vol)) in rows.iter().enumerate() {
+                    for (k, row) in rows.iter().enumerate() {
                         b.spawn((
                             Name::new(format!("interference-row-{}", k + 1)),
-                            ClashRow(*a, *bb),
+                            ClashRow(row.a, row.b),
                             Node {
                                 height: Val::Px(24.0),
                                 padding: UiRect::horizontal(Val::Px(6.0)),
@@ -362,28 +473,10 @@ fn sync_panel(
                                 ..default()
                             },
                             BackgroundColor(Color::NONE),
-                            cadrs_ui::Visuals {
-                                background: cadrs_ui::StateColors::new(
-                                    Color::NONE,
-                                    t.list_hover,
-                                    t.list_active,
-                                    Color::NONE,
-                                ),
-                                border: cadrs_ui::StateColors::all(Color::NONE),
-                                foreground: cadrs_ui::StateColors::all(t.foreground),
-                                focus_ring: t.focus_ring,
-                            },
+                            row_visuals(&t),
                             Tooltip::new(tr("asm-interference-select-instances")),
                         ))
-                        .observe(
-                            |click: On<PointerClick>,
-                             q: Query<&ClashRow>,
-                             mut sel: ResMut<Selection>| {
-                                if let Ok(r) = q.get(click.entity) {
-                                    sel.0 = vec![Pick::Part(r.0), Pick::Part(r.1)];
-                                }
-                            },
-                        )
+                        .observe(select_pair)
                         .with_children(|r| {
                             r.spawn((
                                 Node {
@@ -396,7 +489,7 @@ fn sync_panel(
                                 Pickable::IGNORE,
                             ));
                             r.spawn((
-                                t.text(label.clone(), 12.0, FontWeight::NORMAL, t.foreground),
+                                t.text(row.label.clone(), 12.0, FontWeight::NORMAL, t.foreground),
                                 Node {
                                     flex_grow: 1.0,
                                     overflow: Overflow::clip(),
@@ -405,7 +498,87 @@ fn sync_panel(
                                 Pickable::IGNORE,
                             ));
                             r.spawn((
-                                t.text(vol.clone(), 12.0, FontWeight::MEDIUM, t.foreground),
+                                t.text(row.detail.clone(), 12.0, FontWeight::MEDIUM, t.foreground),
+                                Pickable::IGNORE,
+                            ));
+                        });
+                    }
+                    if unchecked.is_empty() {
+                        return;
+                    }
+                    // Issue #854: the pairs not checked, each with why, under the clashes.
+                    b.spawn((
+                        Name::new("interference-unchecked"),
+                        t.text(
+                            tr_with(
+                                "asm-interference-unchecked-heading",
+                                &[("count", &unchecked.len().to_string())],
+                            ),
+                            11.5,
+                            FontWeight::SEMIBOLD,
+                            t.muted_foreground,
+                        ),
+                        Node {
+                            margin: UiRect::new(
+                                Val::Px(0.0),
+                                Val::Px(0.0),
+                                Val::Px(8.0),
+                                Val::Px(2.0),
+                            ),
+                            ..default()
+                        },
+                    ));
+                    for (k, row) in unchecked.iter().enumerate() {
+                        b.spawn((
+                            Name::new(format!("interference-unchecked-{}", k + 1)),
+                            ClashRow(row.a, row.b),
+                            Node {
+                                flex_direction: FlexDirection::Column,
+                                padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
+                                row_gap: Val::Px(1.0),
+                                border_radius: BorderRadius::all(Val::Px(3.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::NONE),
+                            row_visuals(&t),
+                            Tooltip::new(tr("asm-interference-select-instances")),
+                        ))
+                        .observe(select_pair)
+                        .with_children(|r| {
+                            r.spawn((
+                                Node {
+                                    align_items: AlignItems::Center,
+                                    column_gap: Val::Px(6.0),
+                                    ..default()
+                                },
+                                Pickable::IGNORE,
+                            ))
+                            .with_children(|line| {
+                                line.spawn((
+                                    icon("warning-filled", 10.0, t.warning_icon),
+                                    Pickable::IGNORE,
+                                ));
+                                line.spawn((
+                                    t.text(
+                                        row.label.clone(),
+                                        12.0,
+                                        FontWeight::NORMAL,
+                                        t.foreground,
+                                    ),
+                                    Pickable::IGNORE,
+                                ));
+                            });
+                            r.spawn((
+                                t.text(
+                                    row.detail.clone(),
+                                    11.0,
+                                    FontWeight::NORMAL,
+                                    t.muted_foreground,
+                                ),
+                                Node {
+                                    margin: UiRect::left(Val::Px(16.0)),
+                                    ..default()
+                                },
                                 Pickable::IGNORE,
                             ));
                         });
@@ -417,6 +590,28 @@ fn sync_panel(
     commands.entity(area).add_child(d);
 }
 
+/// A row's hover and press colours.
+fn row_visuals(t: &Theme) -> cadrs_ui::Visuals {
+    cadrs_ui::Visuals {
+        background: cadrs_ui::StateColors::new(
+            Color::NONE,
+            t.list_hover,
+            t.list_active,
+            Color::NONE,
+        ),
+        border: cadrs_ui::StateColors::all(Color::NONE),
+        foreground: cadrs_ui::StateColors::all(t.foreground),
+        focus_ring: t.focus_ring,
+    }
+}
+
+/// A row's click: its two parts selected.
+fn select_pair(click: On<PointerClick>, q: Query<&ClashRow>, mut sel: ResMut<Selection>) {
+    if let Ok(r) = q.get(click.entity) {
+        sel.0 = vec![Pick::Part(r.0), Pick::Part(r.1)];
+    }
+}
+
 fn on_cancel(
     ev: On<FeatureDialogCancel>,
     q: Query<(), With<InterferencePanel>>,
@@ -424,5 +619,48 @@ fn on_cancel(
 ) {
     if q.contains(ev.entity) {
         commands.remove_resource::<InterferenceCheck>();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadrs_core::FeatureId;
+    use cadrs_core::assembly::interference::Unchecked;
+
+    fn part(n: u128) -> PartId {
+        PartId::new(FeatureId::from_u128(n), 0)
+    }
+
+    #[test]
+    fn no_interference_reads_as_incomplete_while_pairs_are_unchecked() {
+        let mut r = Report::default();
+        assert_eq!(status_text(&r), tr("asm-interference-none"));
+        r.unchecked.push(Unchecked {
+            a: part(1),
+            b: part(2),
+            reason: Reason::Intersection("the shells did not close".into()),
+        });
+        assert_eq!(status_text(&r), tr("asm-interference-none-checked"));
+        r.clashes.push(Clash {
+            a: part(1),
+            b: part(3),
+            volume: 1.0,
+            triangles: Vec::new(),
+        });
+        assert_eq!(status_text(&r), tr("asm-interference-one"));
+    }
+
+    #[test]
+    fn a_reason_names_the_part_that_failed() {
+        let text = reason_text(
+            &Reason::Placement {
+                part: part(7),
+                error: "the part no longer exists".into(),
+            },
+            |_| "Pin".into(),
+        );
+        assert!(text.contains("Pin"), "{text}");
+        assert!(text.contains("the part no longer exists"), "{text}");
     }
 }

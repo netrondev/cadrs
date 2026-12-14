@@ -418,7 +418,9 @@ fn interference_finds_a_board_component_in_a_part() {
     // into the plug (z −12…0).
     let (doc, _, asm_id, pi, bi) = assembly_with_board([-15.5, -19.5, 0.0]);
     let items = interference::items(&doc, doc.element(asm_id).unwrap().assembly_model().unwrap());
-    let clashes = interference::check_now(items.clone(), vec![]).expect("checks");
+    let clashes = interference::check_now(items.clone(), vec![])
+        .expect("checks")
+        .clashes;
     let ps1 = clashes
         .iter()
         .find(|c| (c.a.feature.0 == pi.0 || c.b.feature.0 == pi.0) && c.volume > 1.0);
@@ -426,7 +428,12 @@ fn interference_finds_a_board_component_in_a_part() {
     // Moved 40 mm aside, nothing.
     let (doc, _, asm_id, ..) = assembly_with_board([40.0, -19.5, 0.0]);
     let items = interference::items(&doc, doc.element(asm_id).unwrap().assembly_model().unwrap());
-    assert!(interference::check_now(items, vec![]).unwrap().is_empty());
+    assert!(
+        interference::check_now(items, vec![])
+            .unwrap()
+            .clashes
+            .is_empty()
+    );
     let _ = bi;
 }
 
