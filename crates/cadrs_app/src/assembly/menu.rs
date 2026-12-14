@@ -3,13 +3,14 @@
 //!
 //! - **Instance menu**, from the Instances list (`ex1-step9.png`) or on an instance in the view
 //!   (`ex1-step6.png`): Hide / Show, Hide other instances, Hide all instances, Isolate…, Make
-//!   transparent…, Suppress / Unsuppress, Fix / Unfix, Switch to <Part Studio> (or to the
-//!   subassembly's tab), Find in instance list, Clear selection, Zoom to fit, Zoom to selection
-//!   and Delete work; P3B.4: **Move to new subassembly**, **Create empty subassembly**, **Add
-//!   selection to folder…** and, on a subassembly, **Dissolve subassembly** and **Make flexible
-//!   / Make rigid** (A16.2, A17, A18). The other items of Onshape's menu are shown disabled
-//!   until their milestones (drawings P3C.1, export P3F.2, versions P3D.3, section view P3E.3,
-//!   …). "Add comment" and "Create task…" are collaboration (out of scope) and stay disabled.
+//!   transparent…, Disable / Enable (#843), Suppress / Unsuppress, Fix / Unfix, Switch to
+//!   <Part Studio> (or to the subassembly's tab), Find in instance list, Clear selection, Zoom to
+//!   fit, Zoom to selection and Delete work; P3B.4: **Move to new subassembly**, **Create empty
+//!   subassembly**, **Add selection to folder…** and, on a subassembly, **Dissolve
+//!   subassembly** and **Make flexible / Make rigid** (A16.2, A17, A18). The other items of
+//!   Onshape's menu are shown disabled until their milestones (drawings P3C.1, export P3F.2,
+//!   versions P3D.3, section view P3E.3, …). "Add comment" and "Create task…" are collaboration
+//!   (out of scope) and stay disabled.
 //! - On the **triad** the menu starts with the handle's own items: the origin's **Move to
 //!   origin**, an arrow's **Align with Z** / **Anti-align with Z**, a ring's **Rotate 90°** /
 //!   **Rotate 180°** (see [`super::triad`]).
@@ -21,7 +22,7 @@
 
 use bevy::prelude::*;
 use cadrs_core::assembly::InstanceId;
-use cadrs_core::assembly::commands::{SetInstancesFixed, SetInstancesHidden};
+use cadrs_core::assembly::commands::{SetInstancesDisabled, SetInstancesFixed, SetInstancesHidden};
 use cadrs_core::assembly::structure::{
     DissolveSubassembly, MoveToNewSubassembly, SetInstancesSuppressed, SetSubassemblyFlexible,
 };
@@ -327,6 +328,12 @@ pub fn open_instance_menu_for(
     } else {
         MenuItem::new("asm-transparent", tr("asm-make-transparent"))
     };
+    // #843: saved with the document, unlike Make transparent: see-through, clicked through.
+    let disable_item = if inst.disabled {
+        MenuItem::new("asm-enable", tr("asm-menu-enable")).tooltip(tr("asm-menu-enable-tooltip"))
+    } else {
+        MenuItem::new("asm-disable", tr("asm-menu-disable")).tooltip(tr("asm-menu-disable-tooltip"))
+    };
     // P3B.9: items of other stages stay disabled, saying what they wait for.
     let later = |id: &'static str, label: String, why: &str| {
         MenuItem::new(id, label)
@@ -499,6 +506,7 @@ pub fn open_instance_menu_for(
             .item(MenuItem::new("asm-hide-all", tr("asm-menu-hide-all")))
             .item(MenuItem::new("asm-isolate", tr("asm-isolate-ellipsis")))
             .item(transparent_item)
+            .item(disable_item)
             .item(suppress)
             .item(configure)
             .item(fix)
@@ -672,6 +680,7 @@ pub fn open_instance_menu_for(
             .item(MenuItem::new("asm-hide-all", tr("asm-menu-hide-all")))
             .item(MenuItem::new("asm-isolate", tr("asm-isolate-ellipsis")))
             .item(transparent_item)
+            .item(disable_item)
             .item(MenuItem::new("asm-section", tr("asm-menu-section-view")).icon("section-view"))
             .item(if inst.suppressed {
                 MenuItem::new(
@@ -1065,6 +1074,16 @@ fn act(world: &mut World, menu: &AsmMenu, handle: TriadHandle, item: &str) {
                     element,
                     instances: targets,
                     fixed: item == "asm-fix",
+                },
+            );
+        }
+        "asm-disable" | "asm-enable" => {
+            super::run(
+                world,
+                &SetInstancesDisabled {
+                    element,
+                    instances: targets,
+                    disabled: item == "asm-disable",
                 },
             );
         }

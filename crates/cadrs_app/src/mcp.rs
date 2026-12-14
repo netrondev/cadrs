@@ -578,7 +578,12 @@ pub(crate) fn describe_assembly(d: &ActiveDocument, element: ElementId) -> Resul
             if let Some(c) = &i.configuration {
                 v["configuration"] = crate::mcp_config::instance_label(d, c, &i.configuration_exprs);
             }
-            for (k, on) in [("fixed", i.fixed), ("hidden", i.hidden), ("suppressed", i.suppressed)] {
+            for (k, on) in [
+                ("fixed", i.fixed),
+                ("hidden", i.hidden),
+                ("suppressed", i.suppressed),
+                ("disabled", i.disabled),
+            ] {
                 if on {
                     v[k] = json!(true);
                 }

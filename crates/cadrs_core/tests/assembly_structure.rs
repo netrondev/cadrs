@@ -455,6 +455,35 @@ fn dissolve_restores_the_flat_structure() {
     assert_eq!(ex.doc, before_doc);
 }
 
+/// #843: dissolving a disabled subassembly leaves its instances disabled, as they were inside
+/// it; the other instances stay enabled.
+#[test]
+fn a_disabled_subassembly_dissolved_leaves_its_instances_disabled() {
+    use cadrs_core::assembly::commands::SetInstancesDisabled;
+    let mut ex = Ex3::new();
+    ex.top_cap_subassembly();
+    let inside: Vec<InstanceId> = ex
+        .model(TOP_SUB_EL)
+        .instances
+        .iter()
+        .map(|i| i.id)
+        .collect();
+    assert!(!inside.is_empty());
+    ex.run(&SetInstancesDisabled {
+        element: ex2::ASSEMBLY,
+        instances: vec![TOP_SUB],
+        disabled: true,
+    });
+    ex.run(&DissolveSubassembly {
+        element: ex2::ASSEMBLY,
+        sub: TOP_SUB,
+    });
+    let flat = ex.model(ex2::ASSEMBLY);
+    for i in flat.instances.iter() {
+        assert_eq!(i.disabled, inside.contains(&i.id), "{}", i.id);
+    }
+}
+
 #[test]
 fn a_fix_in_the_child_is_ignored_in_the_parent() {
     let mut ex = Ex3::new();
@@ -695,6 +724,43 @@ fn suppressed_instances_are_not_drawn_or_solved() {
     assert!(ex.resolve(ex2::ASSEMBLY).is_empty());
     ex.h.undo(&mut ex.doc);
     assert!((ex.mass(ex2::ASSEMBLY).mass.unwrap().mass - m0).abs() < 1e-12);
+}
+
+/// #843: a disabled instance, unlike a suppressed one, is still solved, held by its mates and
+/// weighed; the flag is saved (and not written when off) and undone.
+#[test]
+fn disabled_instances_are_still_solved_and_weighed() {
+    use cadrs_core::assembly::commands::SetInstancesDisabled;
+    let mut ex = Ex3::new();
+    let m0 = ex.mass(ex2::ASSEMBLY).mass.unwrap().mass;
+    let mates0 = solver_model(&ex.doc, ex.model(ex2::ASSEMBLY)).mates.len();
+    let before = ex.doc.clone();
+    ex.run(&SetInstancesDisabled {
+        element: ex2::ASSEMBLY,
+        instances: vec![ex2::RODS[0], ex2::BARREL],
+        disabled: true,
+    });
+    assert!((ex.mass(ex2::ASSEMBLY).mass.unwrap().mass - m0).abs() < 1e-12);
+    let flat = solver_model(&ex.doc, ex.model(ex2::ASSEMBLY));
+    assert!(flat.instance(ex2::RODS[0]).is_some_and(|i| i.disabled));
+    assert_eq!(flat.mates.len(), mates0, "its mates are kept");
+    assert!(
+        flat.mates
+            .iter()
+            .any(|m| m.instances().contains(&ex2::RODS[0]))
+    );
+    assert!(ex.resolve(ex2::ASSEMBLY).is_empty());
+    // Saved: written on the instance, read back the same.
+    let rod = ex.model(ex2::ASSEMBLY).instance(ex2::RODS[0]).unwrap();
+    let saved = ron::to_string(rod).unwrap();
+    assert!(saved.contains("disabled:true"), "{saved}");
+    assert_eq!(&ron::from_str::<Instance>(&saved).unwrap(), rod);
+    // Undone.
+    ex.h.undo(&mut ex.doc);
+    assert_eq!(ex.doc, before);
+    // Off: not written.
+    let rod = ex.model(ex2::ASSEMBLY).instance(ex2::RODS[0]).unwrap();
+    assert!(!ron::to_string(rod).unwrap().contains("disabled"));
 }
 
 #[test]

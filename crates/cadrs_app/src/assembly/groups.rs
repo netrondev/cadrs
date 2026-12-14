@@ -39,8 +39,10 @@ fn grow(b: &mut Bounds, o: &Bounds) {
 
 impl Regions {
     fn of(g: &DrawGroup) -> Self {
+        // (A disabled placement isn't looked for: it always has parts of its own, picked as
+        // the loose parts are, #843.)
         let mut at: Vec<(u32, Bounds)> = (0..g.places.len())
-            .filter(|i| !g.places[*i].hidden)
+            .filter(|i| !g.places[*i].hidden && !g.places[*i].disabled)
             .filter_map(|i| Some((i as u32, g.place_bounds(i)?)))
             .collect();
         // (Sorted along each axis in turn, a slab at a time: neighbours together.)

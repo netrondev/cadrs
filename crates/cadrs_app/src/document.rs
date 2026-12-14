@@ -4557,7 +4557,8 @@ type ConstraintRowKey = (
 );
 
 /// An instance's entry: its place among the instances, whether it is hidden, and its link's
-/// icon with the tooltip.
+/// icon with the tooltip; the rows under it; a subassembly's lock (flexible); and whether it is
+/// disabled (#843).
 type PlacedRowKey = (
     FeatureId,
     cadrs_core::assembly::InstanceId,
@@ -4566,6 +4567,7 @@ type PlacedRowKey = (
     Option<(String, crate::linked::LinkIcon)>,
     Option<(bool, Vec<crate::assembly::list::RowSpec>)>,
     Option<bool>,
+    bool,
 );
 
 /// P3G.4 (DV3.5, ER X2): a Derived row's chevron (open or not), its children (with whether each
@@ -5216,6 +5218,7 @@ fn rebuild_feature_rows(
                         badge,
                         under.remove(&i),
                         flexible,
+                        inst.disabled,
                     ))
                 })
                 .collect()
@@ -5439,7 +5442,7 @@ fn rebuild_feature_rows(
             let placed_row = key.5.iter().find(|x| x.0 == *id);
             // The chevron opens what is under it (a subassembly's instances, its parts, its
             // connectors). A feature's row has no eye: its menu's Hide / Show and H do that.
-            if let Some((_, _, _, _, _, Some((open, _)), _)) = placed_row {
+            if let Some((_, _, _, _, _, Some((open, _)), _, _)) = placed_row {
                 item = item.disclosure(Some(*open));
             }
             let constraint_row = key.6.iter().find(|x| x.0 == *id);
@@ -5508,8 +5511,16 @@ fn rebuild_feature_rows(
                             ));
                             // Its place among the instances, as scenarios name it, and its
                             // link's version icon (a click opens the Reference manager).
-                            if let Some((_, _, k, _, badge, _, flexible)) = placed_row {
+                            if let Some((_, _, k, _, badge, _, flexible, disabled)) = placed_row {
                                 row.insert(cadrs_ui::NameAlias(format!("instance-row-{k}")));
+                                if *disabled {
+                                    row.with_children(|r| {
+                                        crate::assembly::list::spawn_disabled_marker(
+                                            r,
+                                            format!("instance-row-{k}-disabled"),
+                                        )
+                                    });
+                                }
                                 if let Some(flexible) = flexible {
                                     let row_e = row.id();
                                     row.with_children(|r| {
@@ -5790,7 +5801,7 @@ fn rebuild_feature_rows(
                 }
             }
             // An open instance's rows.
-            if let Some((_, _, _, _, _, Some((true, rows)), _)) = placed_row {
+            if let Some((_, _, _, _, _, Some((true, rows)), _, _)) = placed_row {
                 for spec in rows {
                     if slots.take(FEATURE_ROW_PITCH) {
                         crate::assembly::list::spawn_under(c, &t, spec);

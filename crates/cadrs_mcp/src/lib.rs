@@ -622,7 +622,7 @@ impl Cadrs {
 
     #[tool(
         description = "Describe an Assembly tab: its instances (name, id, source tab and part, position \
-        in mm, fixed, hidden, suppressed) and its mate features, each with its position, its two connectors (a and b: the instance \
+        in mm, fixed, hidden, suppressed, disabled) and its mate features, each with its position, its two connectors (a and b: the instance \
         and, for a connector at a frame, its origin and axes in the instance's own coordinates) and its limits; \
         a mate that doesn't hold where the parts are (it can't hold with the others) has misses_mm, how far off it is."
     )]
@@ -733,8 +733,10 @@ impl Cadrs {
     }
 
     #[tool(
-        description = "Fix or free instances of an assembly (fixed: the solver keeps them put), and hide or \
-        show them. One undo step. Returns the assembly as get_assembly does."
+        description = "Fix or free instances of an assembly (fixed: the solver keeps them put), hide or \
+        show them, and disable or enable them (disabled: drawn see-through, face clicks pass to the \
+        parts behind; still counted in mates, mass and the BOM). One undo step. Returns the assembly \
+        as get_assembly does."
     )]
     async fn set_instances(
         &self,

@@ -3698,6 +3698,9 @@ asm-instances-count = Instances ({ $count })
 asm-list-open-subassembly-tooltip = Open the subassembly's tab to edit it
 # A tooltip line under an instance's name.
 asm-list-rigid-studio-instance = Rigid Part Studio instance
+# Tooltip of the marker on a disabled instance's row, in the Instances list and in a Part
+# Studio's feature list (see asm-menu-disable).
+asm-list-disabled = Disabled: drawn see-through, face clicks pass to the parts behind
 # An instance fixed in place.
 asm-list-fixed = Fixed
 asm-list-one-dof = This instance has 1 degree of freedom
@@ -3870,6 +3873,17 @@ asm-menu-copy-named = Copy { $name }
 asm-menu-unfix = Unfix
 # Menu: fixes the instance in place (a verb).
 asm-menu-fix = Fix
+# Menu: makes the instance see-through and lets clicks pass through it to the parts behind;
+# saved with the document (a verb, the opposite of asm-menu-enable). Not Suppress: the instance
+# still counts in constraints, mass and the Bill of Materials, so use a different word from
+# asm-menu-suppress.
+asm-menu-disable = Disable
+# Tooltip of asm-menu-disable.
+asm-menu-disable-tooltip = Draw see-through and let face clicks pass to the parts behind; still counts in mates, mass and the Bill of Materials
+# Menu: undoes asm-menu-disable: the instance is drawn and picked as usual again (a verb).
+asm-menu-enable = Enable
+# Tooltip of asm-menu-enable.
+asm-menu-enable-tooltip = Draw and pick this instance as usual again
 asm-menu-collaboration-out-of-scope = Collaboration (comments, tasks) is out of scope
 asm-menu-release-out-of-scope = Release management is out of scope
 asm-menu-full-tessellation = Parts are always drawn from their full tessellation

@@ -309,6 +309,13 @@ pub struct Instance {
     /// Suppressed (X2, P3B.4): kept in the list (greyed), but not drawn, measured or solved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub suppressed: bool,
+    /// Disabled (#843): drawn see-through, and a click on one of its faces goes through to the
+    /// enabled part behind it (the disabled face is picked only when nothing is). Its edges
+    /// and vertices stay pickable. Unlike [`Instance::suppressed`] it still counts everywhere
+    /// else: in mates, the solver, mass properties and the Bill of Materials. A disabled
+    /// subassembly disables everything inside it ([`structure::Occurrence::disabled`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
     /// A subassembly instance that is **flexible** (A16.2): its own mates act in this assembly,
     /// so its instances move as they would in its tab. Rigid (the default) moves as one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -377,6 +384,7 @@ impl Instance {
             hidden: false,
             fixed: false,
             suppressed: false,
+            disabled: false,
             flexible: false,
             overrides: Vec::new(),
             parts: Vec::new(),

@@ -1226,12 +1226,15 @@ pub fn update_assembly_parts(
             let mut occ = l.loose.clone();
             for g in &l.groups {
                 let mut a = HashSet::new();
-                if !asm.expanded.is_empty() {
-                    for (pi, p) in g.places.iter().enumerate() {
-                        if asm.expanded.contains(&p.view_part(0)) {
-                            occ.extend(g.occurrences(p));
-                            a.insert(pi as u32);
-                        }
+                // #843: a disabled placement always has parts of its own, so they are drawn
+                // see-through and clicked through as the loose parts are ([`PartCache::disabled`]),
+                // not batched opaque with the group's.
+                for (pi, p) in g.places.iter().enumerate() {
+                    if p.disabled
+                        || (!asm.expanded.is_empty() && asm.expanded.contains(&p.view_part(0)))
+                    {
+                        occ.extend(g.occurrences(p));
+                        a.insert(pi as u32);
                     }
                 }
                 apart.push(a);
@@ -1305,6 +1308,13 @@ pub fn update_assembly_parts(
     if cache.assembly_progress != progress {
         cache.assembly_progress = progress;
     }
+    // #843: the parts of disabled instances, drawn see-through and clicked through.
+    cache.set_disabled(
+        occ.iter()
+            .filter(|o| o.disabled)
+            .map(|o| o.view_part)
+            .collect(),
+    );
     let occ = Arc::new(occ);
     let build_ptrs: Vec<usize> = srcs.iter().map(|s| s.1).collect();
     let key: AssemblyKey = (el.id, occ.clone(), srcs, view.instances.clone());
@@ -2201,6 +2211,53 @@ mod moved_tests {
                 )
             })
             .collect()
+    }
+
+    /// #843: the view's disabled parts are the disabled instances' parts: a part instance's
+    /// own, and every part of a disabled subassembly, which a big assembly then gives parts of
+    /// their own rather than drawing it with its group (opaque, picked as a whole).
+    #[test]
+    fn disabled_instances_parts_are_the_views_disabled_parts() {
+        for (spec, id) in [
+            (bench::Spec::flat(120), bench::instance(3, false)),
+            (
+                bench::Spec {
+                    nest: 20,
+                    ..bench::Spec::flat(GROUP_FROM + 200)
+                },
+                // (The third module: the top assembly's instances are numbered as parts'.)
+                bench::instance(2, false),
+            ),
+        ] {
+            let mut doc = ActiveDocument::new(bench::document(spec));
+            doc.active = Some(bench::ASSEMBLY);
+            let (cache, _) = placed(&doc);
+            assert!(cache.disabled.is_empty());
+            let grouped = !cache.groups.is_empty();
+            assert_eq!(grouped, spec.nest > 0, "the big one is drawn in groups");
+            let at = doc
+                .doc
+                .elements
+                .iter()
+                .position(|e| e.id == bench::ASSEMBLY)
+                .unwrap();
+            doc.doc.elements[at]
+                .assembly
+                .instance_mut(id)
+                .unwrap()
+                .disabled = true;
+            let (cache, _) = placed(&doc);
+            let want = if grouped { spec.nest } else { 1 };
+            assert_eq!(cache.disabled.len(), want);
+            for p in &cache.disabled {
+                assert_eq!(InstanceId(p.feature.0), id, "{p:?}");
+                assert!(cache.part(*p).is_some(), "drawn as a part of its own");
+                assert!(cache.see_through(*p));
+            }
+            if grouped {
+                assert!(cache.group_apart.iter().any(|a| !a.is_empty()));
+            }
+        }
     }
 
     /// Issue 400: a change that only moves instances places those instances' parts where

@@ -398,6 +398,7 @@ impl Command for SetPattern {
                 Some(o) => {
                     i.index = o.index;
                     i.hidden = o.hidden;
+                    i.disabled = o.disabled;
                 }
                 None => i.index = asm.next_index(&i.source),
             }

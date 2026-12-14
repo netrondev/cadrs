@@ -407,3 +407,52 @@ fn a_pattern_on_a_deleted_instance_s_edge_keeps_its_direction() {
     );
     at(&model(&doc).instance(ids[0]).unwrap().pose, 1.0, 10.0, t);
 }
+
+/// #843: editing a pattern makes its copies again; a copy that stays keeps its Hide and its
+/// Disable.
+#[test]
+fn an_edited_pattern_keeps_its_copies_hidden_and_disabled() {
+    use cadrs_core::assembly::commands::{SetInstancesDisabled, SetInstancesHidden};
+    let mut doc = fl::document().unwrap();
+    let mut h = History::default();
+    let ids = add(
+        &mut doc,
+        &mut h,
+        new_pattern(PatternType::Linear, axis([1.0, 0.0, 0.0]), 3, 50.0),
+    );
+    h.execute(
+        &mut doc,
+        &SetInstancesDisabled {
+            element: fl::ASSEMBLY,
+            instances: vec![ids[0]],
+            disabled: true,
+        },
+    )
+    .unwrap();
+    h.execute(
+        &mut doc,
+        &SetInstancesHidden {
+            element: fl::ASSEMBLY,
+            instances: vec![ids[1]],
+            hidden: true,
+        },
+    )
+    .unwrap();
+    // A fourth copy, 40 mm apart: the first two copies are made again, with the same ids.
+    let again = add(
+        &mut doc,
+        &mut h,
+        new_pattern(PatternType::Linear, axis([1.0, 0.0, 0.0]), 4, 40.0),
+    );
+    assert_eq!(again[..2], ids[..]);
+    let asm = model(&doc);
+    let (a, b, c) = (
+        asm.instance(again[0]).unwrap(),
+        asm.instance(again[1]).unwrap(),
+        asm.instance(again[2]).unwrap(),
+    );
+    at(&a.pose, 40.0, 0.0, fl::THICKNESS * IN);
+    assert!(a.disabled && !a.hidden);
+    assert!(b.hidden && !b.disabled);
+    assert!(!c.hidden && !c.disabled);
+}

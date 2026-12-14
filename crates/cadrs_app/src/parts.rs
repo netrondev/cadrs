@@ -1044,6 +1044,12 @@ pub struct PartCache {
     /// Parts made transparent from the Parts list (Make transparent…): a view state, as
     /// Isolate, not saved and not undone.
     pub transparent: HashSet<PartId>,
+    /// The parts of an assembly's disabled instances (#843,
+    /// [`cadrs_core::assembly::Instance::disabled`]), set with the view's parts by
+    /// [`crate::assembly::update_assembly_parts`]: drawn as [`Self::transparent`] parts are, and
+    /// a face pick goes through them to an enabled part behind ([`pick_face_preferring`]). The
+    /// state is the document's, saved and undone, unlike `transparent`.
+    pub disabled: HashSet<PartId>,
     /// Derived boards shown as their layout: their
     /// components are not drawn or picked (`cadrs_app_eda`'s `board_in_studio` keeps this).
     pub layout_hidden: HashSet<PartId>,
@@ -1318,7 +1324,7 @@ impl PartCache {
         part.source.is_none()
             && part.derived.is_none()
             && (self.tints.is_empty() || !self.tints.contains_key(&part.id))
-            && (self.transparent.is_empty() || !self.transparent.contains(&part.id))
+            && !self.see_through(part.id)
             && self.appearance_preview.is_none()
             && !self.index().props.contains_key(&part.id)
     }
@@ -1824,6 +1830,21 @@ impl PartCache {
         }
     }
 
+    /// Drawn see-through: made transparent ([`Self::transparent`]) or a disabled instance's
+    /// ([`Self::disabled`]).
+    pub fn see_through(&self, part: PartId) -> bool {
+        (!self.transparent.is_empty() && self.transparent.contains(&part))
+            || (!self.disabled.is_empty() && self.disabled.contains(&part))
+    }
+
+    /// The parts of the assembly's disabled instances ([`Self::disabled`]), when they changed.
+    pub fn set_disabled(&mut self, parts: HashSet<PartId>) {
+        if self.disabled != parts {
+            self.disabled = parts;
+            self.generation += 1;
+        }
+    }
+
     /// Makes parts transparent or opaque again (the Parts list's Make transparent… / Make
     /// opaque).
     pub fn set_transparent(&mut self, parts: &[PartId], on: bool) {
@@ -1932,7 +1953,7 @@ impl PartCache {
             return vec![FaceBase::of(a); part.solid.names().faces.len()];
         }
         if let Some(t) = self.tints.get(&part.id) {
-            let alpha = if self.transparent.contains(&part.id) {
+            let alpha = if self.see_through(part.id) {
                 t.alpha.min(TRANSPARENT_ALPHA)
             } else {
                 t.alpha
@@ -1944,7 +1965,7 @@ impl PartCache {
             Some(l) => face_bases(part, &l.props, &l.features),
             None => face_bases(part, self.props_for(part), &self.appearances),
         };
-        if self.transparent.contains(&part.id) {
+        if self.see_through(part.id) {
             for b in &mut bases {
                 b.alpha = b.alpha.min(TRANSPARENT_ALPHA);
             }
@@ -2599,6 +2620,10 @@ fn sync_instance_layer(
     if cache.moved != layer.cache.moved {
         cache.moved.clone_from(&layer.cache.moved);
     }
+    // #843: its disabled instances, drawn see-through and clicked through in the view.
+    if cache.disabled != layer.cache.disabled {
+        cache.set_disabled(layer.cache.disabled.clone());
+    }
     if cache.groups_version != layer.cache.groups_version
         && !std::sync::Arc::ptr_eq(&cache.groups, &layer.cache.groups)
     {
@@ -2711,6 +2736,10 @@ fn update_part_cache(
     // (A big assembly's groups are its own.)
     if !cache.groups.is_empty() && !mixed {
         cache.set_groups(Vec::new());
+    }
+    // (So are its disabled instances; a studio's own are its instance layer's.)
+    if !cache.disabled.is_empty() && !mixed {
+        cache.set_disabled(HashSet::new());
     }
     // Only an assembly's drag draws parts moved, and a CAM Studio's preview that keeps the
     // machine still (the work turning with its table, `cadrs_app_cam::machine_view::place_work`).
@@ -5647,7 +5676,7 @@ fn draw_part_edges(
             // A see-through tint (a Part Studio's assembly context) shows its back edges, as a
             // transparent part does.
             let opaque = !ghosts.faded(part.id)
-                && !cache.transparent.contains(&part.id)
+                && !cache.see_through(part.id)
                 && cache.tints.get(&part.id).is_none_or(|t| t.alpha >= 1.0);
             // An outlined part (hovered, selected, failing) gets its edges in the outline's
             // colour below, at the same depth: not black under them too.
@@ -5817,7 +5846,7 @@ fn draw_part_edges(
             // A see-through tint (a Part Studio's assembly context) shows its back edges, as a
             // transparent part does.
             let opaque = !ghosts.faded(part.id)
-                && !cache.transparent.contains(&part.id)
+                && !cache.see_through(part.id)
                 && cache.tints.get(&part.id).is_none_or(|t| t.alpha >= 1.0);
             let lines = match turned_back {
                 Some(b) => std::sync::Arc::new(part_lines_from(part, b, v.scale, opaque)),
@@ -6751,7 +6780,7 @@ pub fn pick_opaque_face(
         if cache.section.is_none() && best.is_some_and(|(.., t)| t < enters) {
             break;
         }
-        let clear = cache.transparent.contains(&part.id)
+        let clear = cache.see_through(part.id)
             || cadrs_core::appearance::part_appearance(part, cache.props_for(part)).alpha < 255;
         if clear {
             continue;
@@ -6824,7 +6853,7 @@ fn edge_under(
         let index = solid.pick_index();
         // A clear part's edges give way to the edges seen through it (the Pneumatic Cylinder's
         // barrel over the Rear Cap's rod holes, `ex3-step14.png`).
-        let clear = cache.transparent.contains(&part.id)
+        let clear = cache.see_through(part.id)
             || cadrs_core::appearance::part_appearance(part, cache.props_for(part)).alpha < 255;
         let penalty = if clear { EDGE_PICK_PX } else { 0.0 };
         for (ei, e) in solid.edges.iter().enumerate() {
@@ -7172,6 +7201,10 @@ const SAME_DEPTH: f32 = 1.0e-2;
 /// takes it away rather than adding the other part's face under it; else the face of a part
 /// that has something selected, so the next face picked for a shell is one of the part the
 /// first was on, not of the part lying in it.
+///
+/// A disabled instance's faces ([`PartCache::disabled`], #843) let the ray through: the
+/// nearest face of an enabled part behind is picked, and the disabled face only when the ray
+/// meets nothing else.
 pub fn pick_face_preferring(
     cache: &PartCache,
     view: &ViewState,
@@ -7195,6 +7228,8 @@ pub fn pick_face_preferring(
     };
     // The nearest hit, and its rank.
     let mut best: Option<(PartId, FaceName, f32, u8)> = None;
+    // The nearest hit on a disabled part, picked if there is no other.
+    let mut behind: Option<(PartId, FaceName, f32, u8)> = None;
     // Nearest box first: a part whose box starts further than the best hit (and than a face
     // lying on it, [`SAME_DEPTH`]) can't have a nearer one. Not with a ghost (its parts are
     // the ones picked) or a section view (which cuts hits away).
@@ -7221,17 +7256,22 @@ pub fn pick_face_preferring(
         }) {
             let (t, name) = (t as f32, part.solid.names().faces[f].name);
             let r = rank(part.id, name);
-            let better = match best {
+            let slot = if !cache.disabled.is_empty() && cache.disabled.contains(&part.id) {
+                &mut behind
+            } else {
+                &mut best
+            };
+            let better = match *slot {
                 None => true,
                 Some((.., bt, br)) if (t - bt).abs() <= SAME_DEPTH && r != br => r > br,
                 Some((.., bt, _)) => t < bt,
             };
             if better {
-                best = Some((part.id, name, t, r));
+                *slot = Some((part.id, name, t, r));
             }
         }
     }
-    best.map(|(p, f, t, _)| (p, f, t))
+    best.or(behind).map(|(p, f, t, _)| (p, f, t))
 }
 
 /// The closed sketch region under a screen offset (the smallest if they nest), with its
@@ -8351,6 +8391,70 @@ mod tests {
         // A part the section leaves whole is picked as ever.
         cache.section.as_mut().unwrap().excluded = vec![above.id];
         assert_eq!(picked(&cache).map(|(p, _)| p), Some(above.id));
+    }
+
+    /// #843: a face pick goes through a disabled instance's part to the enabled part behind
+    /// it; the disabled part's face is picked only where nothing else is under the pointer. It
+    /// is drawn see-through, and its edges stay pickable.
+    #[test]
+    fn a_disabled_part_is_clicked_through() {
+        let circle = cadrs_sketch::SketchOp::AddCircle {
+            center: cadrs_sketch::Vec2::new(0.0, 0.0),
+            radius: 10.0,
+            construction: false,
+        };
+        // A cylinder from Z 0 to 10, a copy above it from Z 20 to 30, and one 500 mm along X.
+        let below = extruded(circle, &[10.0]).remove(0);
+        let moved = |by: [f64; 3]| {
+            let mut p = below.clone();
+            p.id = PartId::new(FeatureId::new(), 0);
+            p.solid = cadrs_core::assembly::transform_solid(
+                &below.solid,
+                &cadrs_core::assembly::Pose::translation(by),
+            )
+            .into();
+            p
+        };
+        let (above, alone) = (moved([0.0, 0.0, 20.0]), moved([500.0, 0.0, 20.0]));
+        let mut cache = PartCache {
+            parts: vec![below.clone(), above.clone(), alone.clone()].into(),
+            ..Default::default()
+        };
+        let view = ViewState::standard(crate::camera::StandardView::Top);
+        let (at, beside) = (
+            view.project(Vec3::new(3.0, -2.0, 0.0)),
+            view.project(Vec3::new(503.0, -2.0, 0.0)),
+        );
+        let picked = |c: &PartCache, at: Vec2| pick_face(c, &view, at).map(|(p, ..)| p);
+        let edge = |c: &PartCache, at: Vec2| pick_edge(c, &view, at).map(|(p, ..)| p);
+        assert_eq!(picked(&cache, at), Some(above.id));
+        assert!(!cache.see_through(above.id));
+        let generation = cache.generation;
+        cache.set_disabled([above.id, alone.id].into_iter().collect());
+        assert!(cache.generation > generation, "drawn again");
+        assert!(cache.see_through(above.id) && !cache.see_through(below.id));
+        assert!(
+            cache
+                .bases(&cache.parts[1])
+                .iter()
+                .all(|b| b.alpha <= TRANSPARENT_ALPHA)
+        );
+        // Through the disabled cylinder to the one under it.
+        assert_eq!(picked(&cache, at), Some(below.id));
+        assert_eq!(
+            pick_opaque_face(&cache, &view, at, None).map(|(p, ..)| p),
+            Some(below.id)
+        );
+        // Its edges stay pickable (for sketches and references).
+        assert_eq!(
+            edge(&cache, view.project(Vec3::new(510.0, 0.0, 30.0))),
+            Some(alone.id)
+        );
+        // Nothing enabled behind it: the disabled part is picked as usual.
+        assert_eq!(picked(&cache, beside), Some(alone.id));
+        // Enabled again.
+        cache.set_disabled(HashSet::new());
+        assert_eq!(picked(&cache, at), Some(above.id));
     }
 
     /// What a rotate drag turns about (`crate::viewport::part_point`): the point on the part

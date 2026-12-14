@@ -72,6 +72,9 @@ pub struct Occurrence {
     /// Its placement in the coordinates of `child` (identity for a part instance).
     pub in_child: Pose,
     pub hidden: bool,
+    /// Drawn see-through and clicked through ([`Instance::disabled`]): its own instance's, or
+    /// a subassembly's it is in.
+    pub disabled: bool,
     /// `top` is fixed.
     pub fixed: bool,
     /// Its instance in the subassembly's tab (`child`) is fixed there: the subassembly's base.
@@ -104,6 +107,7 @@ fn own_occurrences(doc: &Document, inst: &Instance, out: &mut Vec<Occurrence>) {
             in_child: Pose::IDENTITY,
             appearance: inst.appearance,
             hidden: inst.hidden,
+            disabled: inst.disabled,
             fixed: inst.fixed,
             base: false,
             // (A part the studio builds is itself in the view.)
@@ -124,6 +128,7 @@ fn own_occurrences(doc: &Document, inst: &Instance, out: &mut Vec<Occurrence>) {
                     in_child: Pose::IDENTITY,
                     appearance: inst.appearance,
                     hidden: inst.hidden,
+                    disabled: inst.disabled,
                     fixed: inst.fixed,
                     base: false,
                     view_part: PartId::new(FeatureId(inst.id.0), k as u32 + 1),
@@ -325,6 +330,7 @@ fn occurrences_at(doc: &Document, asm: &Assembly, depth: usize) -> Vec<Occurrenc
                         in_child: o.in_top,
                         appearance: inst.appearance.or(o.appearance),
                         hidden: inst.hidden || o.hidden,
+                        disabled: inst.disabled || o.disabled,
                         fixed: inst.fixed,
                         base: c.fixed,
                         view_part: PartId::new(FeatureId(inst.id.0), k as u32 + 1),
@@ -379,6 +385,9 @@ pub struct GroupPlace {
     /// For one placed inside another subassembly: the next instance down is fixed there.
     pub base: bool,
     pub hidden: bool,
+    /// [`Occurrence::disabled`], for each of its occurrences (a tab with a disabled instance
+    /// in it isn't kept as a group, [`is_leaf`]).
+    pub disabled: bool,
     /// The top-level instance is fixed.
     pub fixed: bool,
     /// Its first occurrence's place among the top-level instance's (the `k - 1` of its view
@@ -423,6 +432,7 @@ impl Group {
                     },
                     appearance: o.appearance,
                     hidden: place.hidden || o.hidden,
+                    disabled: place.disabled || o.disabled,
                     fixed: place.fixed,
                     base: if deep { place.base } else { o.fixed },
                     view_part: place.view_part(j),
@@ -468,14 +478,17 @@ impl Layout {
 }
 
 /// A subassembly tab whose instances can be a [`Group`]'s placements: its instances are all
-/// of parts and Part Studios (no subassembly further down).
+/// of parts and Part Studios (no subassembly further down), and none is disabled (#843: a
+/// group's parts are drawn and picked alike, so a placement is disabled whole or not at all,
+/// [`GroupPlace::disabled`]). A disabled part in a tab therefore has every placement of the tab
+/// laid out as loose parts, as big an assembly as that makes.
 fn is_leaf(doc: &Document, element: ElementId) -> bool {
     doc.element(element)
         .and_then(|e| e.assembly_model())
         .is_some_and(|a| {
             a.instances
                 .iter()
-                .all(|i| !matches!(i.source, InstanceSource::Assembly { .. }))
+                .all(|i| !matches!(i.source, InstanceSource::Assembly { .. }) && !i.disabled)
         })
 }
 
@@ -579,6 +592,7 @@ fn layout_at(
                         in_child: None,
                         base: false,
                         hidden: inst.hidden,
+                        disabled: inst.disabled,
                         fixed: inst.fixed,
                         first: 0,
                     },
@@ -621,6 +635,7 @@ fn layout_at(
                     in_child: o.in_top,
                     appearance: inst.appearance.or(o.appearance),
                     hidden: inst.hidden || o.hidden,
+                    disabled: inst.disabled || o.disabled,
                     fixed: inst.fixed,
                     base: fixed_there,
                     view_part: PartId::new(FeatureId(inst.id.0), k as u32 + 1),
@@ -647,6 +662,7 @@ fn layout_at(
                         in_child: Some(p.in_top),
                         base: fixed_there,
                         hidden: inst.hidden || p.hidden,
+                        disabled: inst.disabled || p.disabled,
                         fixed: inst.fixed,
                         first: k as u32,
                     },
@@ -798,6 +814,7 @@ fn solver_model_at(doc: &Document, asm: &Assembly, depth: usize) -> Assembly {
             );
             i.index = o.index;
             i.hidden = o.hidden;
+            i.disabled = o.disabled;
             i.fixed = o.fixed && (o.top == o.id || base(o.top).contains(&o.id));
             i
         })
@@ -1268,6 +1285,8 @@ fn move_out(
         let mut i = c.clone();
         i.pose = s.child_pose(&c).then(&s.pose);
         i.fixed = s.fixed;
+        // (Disabled inside a disabled subassembly, it stays so out of it, #843.)
+        i.disabled |= s.disabled;
         i.index = free_index(&parent, &i);
         out.push(i);
     }
@@ -1660,7 +1679,8 @@ mod layout_tests {
     }
 
     /// The benchmark's modules, inside a "Mid" assembly placed twice (once turned), next to
-    /// loose part and Part Studio instances at each level; one module flexible, one hidden.
+    /// loose part and Part Studio instances at each level; one module flexible, one hidden, the
+    /// fixed one disabled; the turned Mid disabled (#843).
     fn nested() -> Document {
         let mut doc = bench::document(Spec {
             nest: 4,
@@ -1704,6 +1724,7 @@ mod layout_tests {
         hidden.hidden = true;
         let mut fixed = module(1, [10.0, 0.0, 0.0]);
         fixed.fixed = true;
+        fixed.disabled = true;
         // A flexible one posed: its parts where its overrides put them, not in a group.
         let mut posed = module(6, [900.0, 900.0, 0.0]);
         posed.flexible = true;
@@ -1735,6 +1756,7 @@ mod layout_tests {
         );
         b.pose.translation = [0.0, 7000.0, 0.0];
         b.fixed = true;
+        b.disabled = true;
         let mut s2 = studio;
         s2.id = id(22);
         with(
@@ -1781,11 +1803,63 @@ mod layout_tests {
             assert!(close(&a.in_top, &b.in_top), "{k}: in_top");
             assert!(close(&a.in_child, &b.in_child), "{k}: in_child");
         }
+        // #843: a disabled instance disables everything inside it, at any depth: the turned
+        // Mid's every occurrence, and the disabled module's within the other Mid.
+        let id = |n: u128| InstanceId(Uuid::from_u128(0x7e57_0000 + n));
+        for o in &want {
+            let inside = o.top == id(21) || (o.top == id(20) && o.child == Some(id(1)));
+            assert_eq!(o.disabled, inside, "{:?} in {:?}", o.id, o.top);
+        }
+        assert!(want.iter().any(|o| o.top == id(20) && o.disabled));
+        assert!(want.iter().any(|o| o.top == id(20) && !o.disabled));
+        // And so are a group's placements in them.
+        for p in g.places.iter() {
+            assert_eq!(
+                p.disabled,
+                p.path[0] == id(21) || p.path.get(1) == Some(&id(1))
+            );
+        }
         // Each placement's view parts are found again.
         for (gi, g) in lay.groups.iter().enumerate() {
             for (pi, p) in g.places.iter().enumerate() {
                 assert_eq!(lay.place_of(p.view_part(0)), Some((gi, pi)));
             }
+        }
+    }
+
+    /// #843: a part disabled in a subassembly's own tab is disabled where the top assembly
+    /// places the tab (and the module's other parts are not); such a tab isn't kept as a group
+    /// (whose parts are drawn and picked alike), and the layout still gives what
+    /// [`occurrences`] gives, flags and all, at every depth.
+    #[test]
+    fn a_tab_with_a_disabled_part_is_not_a_group() {
+        let mut doc = nested();
+        let module = doc.element_mut(bench::MODULE).unwrap();
+        let one = module.assembly.instances[0].id;
+        let mut v: Vec<Instance> = module.assembly.instances.iter().cloned().collect();
+        v[0].disabled = true;
+        module.assembly.instances = v.into();
+        let asm = &doc.element(bench::ASSEMBLY).unwrap().assembly;
+        let want = occurrences(&doc, asm);
+        let lay = layout(&doc, asm);
+        assert!(lay.groups.iter().all(|g| g.element != bench::MODULE));
+        let got = lay.occurrences();
+        assert_eq!(got.len(), want.len());
+        for (k, (a, b)) in got.iter().zip(&want).enumerate() {
+            assert_eq!((a.id, a.disabled), (b.id, b.disabled), "occurrence {k}");
+        }
+        // The disabled part in a module the top assembly places; the module's other parts not.
+        let top_module = |o: &&Occurrence| {
+            asm.instance(o.top).is_some_and(|i| {
+                i.source
+                    == InstanceSource::Assembly {
+                        element: bench::MODULE,
+                    }
+            })
+        };
+        assert!(want.iter().filter(top_module).any(|o| o.child == Some(one)));
+        for o in want.iter().filter(top_module) {
+            assert_eq!(o.disabled, o.child == Some(one), "{:?}", o.id);
         }
     }
 }

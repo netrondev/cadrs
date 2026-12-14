@@ -6,8 +6,8 @@
 use bevy::prelude::*;
 use cadrs_core::ElementId;
 use cadrs_core::assembly::commands::{
-    DeleteInstances, DeleteMateFeatures, MoveInstances, SetInstancesFixed, SetInstancesHidden,
-    SetMateFeature,
+    DeleteInstances, DeleteMateFeatures, MoveInstances, SetInstancesDisabled, SetInstancesFixed,
+    SetInstancesHidden, SetMateFeature,
 };
 use cadrs_core::assembly::mate::MateId;
 use cadrs_core::assembly::solver::SolveOptions;
@@ -184,7 +184,7 @@ pub fn delete_instances(world: &mut World, p: &tools::DeleteInstances) -> Result
     describe_assembly(doc(world)?, element)
 }
 
-/// Fixes or frees, hides or shows instances: one undo step for both.
+/// Fixes or frees, hides or shows, disables or enables instances: one undo step for all.
 pub fn set_instances(world: &mut World, p: &tools::SetInstances) -> Result<Value, String> {
     let d = doc(world)?;
     let (element, asm) = model(d, p.assembly.as_deref())?;
@@ -200,12 +200,19 @@ pub fn set_instances(world: &mut World, p: &tools::SetInstances) -> Result<Value
     if let Some(hidden) = p.hidden {
         commands.push(Box::new(SetInstancesHidden {
             element,
-            instances,
+            instances: instances.clone(),
             hidden,
         }));
     }
+    if let Some(disabled) = p.disabled {
+        commands.push(Box::new(SetInstancesDisabled {
+            element,
+            instances,
+            disabled,
+        }));
+    }
     if commands.is_empty() {
-        return Err("give fixed, hidden or both".into());
+        return Err("give fixed, hidden, disabled or a mix".into());
     }
     doc_mut(world)?
         .execute(&Batch {
@@ -569,7 +576,43 @@ mod tests {
         for i in 0..2 {
             assert!(asm["instances"][i].get("fixed").is_none(), "{asm}");
             assert_eq!(asm["instances"][i]["hidden"], true);
+            assert!(asm["instances"][i].get("disabled").is_none(), "{asm}");
         }
+        // #843: disabled, one undo step; enabled again, not listed.
+        let asm = set_instances(
+            &mut w,
+            &p(json!({
+                "assembly": "Assembly 1", "instances": ["Pedal <1>"], "disabled": true,
+            })),
+        )
+        .unwrap();
+        assert_eq!(undo_len(&w), n + 2);
+        let named = |asm: &Value, name: &str| {
+            asm["instances"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|i| i["name"] == name)
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(named(&asm, "Pedal <1>")["disabled"], true, "{asm}");
+        assert!(named(&asm, "Part 1 <1>").get("disabled").is_none(), "{asm}");
+        let asm = set_instances(
+            &mut w,
+            &p(json!({
+                "assembly": "Assembly 1", "instances": ["Pedal <1>"], "disabled": false,
+            })),
+        )
+        .unwrap();
+        assert!(named(&asm, "Pedal <1>").get("disabled").is_none(), "{asm}");
+        assert!(
+            set_instances(
+                &mut w,
+                &p(json!({ "assembly": "Assembly 1", "instances": ["Pedal <1>"] }))
+            )
+            .is_err()
+        );
         let asm = delete_instances(
             &mut w,
             &p(json!({ "assembly": "Assembly 1", "instances": ["Part 1 <1>"] })),

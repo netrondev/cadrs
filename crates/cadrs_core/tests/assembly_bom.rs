@@ -702,6 +702,35 @@ fn top_level_row_totals() {
     assert!((whole - sum).abs() < 1e-9);
 }
 
+/// #843: a disabled instance is only drawn see-through and clicked through: it stays in the
+/// BOM, and in the mass (a subassembly disabled whole as well as a part).
+#[test]
+fn disabled_instances_still_count() {
+    use cadrs_core::assembly::commands::SetInstancesDisabled;
+    let mut fx = Fx::new();
+    let mut s = fx.settings();
+    s.top_level_row = true;
+    s.columns.push(BomColumn::Property(PropertyKey::Mass));
+    fx.set(s);
+    let mass = |fx: &Fx| {
+        let asm = PropertyOwner::Assembly {
+            element: ex2::ASSEMBLY,
+        };
+        properties::mass(&fx.doc, asm, &mut |e| {
+            Some(cadrs_core::rebuild::build(fx.doc.element(e)?.features()))
+        })
+        .unwrap()
+    };
+    let (b0, m0) = (fx.bom(&all()), mass(&fx));
+    fx.run(&SetInstancesDisabled {
+        element: ex2::ASSEMBLY,
+        instances: vec![ex2::BARREL, ex3::REAR_SUB],
+        disabled: true,
+    });
+    assert_eq!(fx.bom(&all()), b0, "the BOM is the same");
+    assert!((mass(&fx) - m0).abs() < 1e-9, "the mass is the same");
+}
+
 /// A20.3: double-clicking a header sorts; the order otherwise follows the Instances list.
 #[test]
 fn sorting_by_a_column() {
