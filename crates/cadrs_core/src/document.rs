@@ -535,7 +535,9 @@ impl Element {
     }
 
     /// The dependents `feature`'s Suppress with dependents took along (#851): what unsuppressing
-    /// it with Restore state brings back. Empty if it took none, or isn't suppressed.
+    /// it with Restore state brings back. Empty if it took none. A record left behind by a
+    /// change other than Suppress (a configuration turning the feature back on) is forgotten
+    /// at the next Suppress or Unsuppress, before that reads it.
     pub fn taken_along(&self, feature: FeatureId) -> &[FeatureId] {
         match &self.kind {
             ElementKind::PartStudio { taken_along, .. } => taken_along

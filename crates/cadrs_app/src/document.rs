@@ -6236,7 +6236,7 @@ fn on_feature_context_menu(
         ResMut<crate::tab_clipboard::TabClipboard>,
         Option<ResMut<bevy::clipboard::Clipboard>>,
     ),
-    theme: Res<Theme>,
+    (theme, selection): (Res<Theme>, Res<crate::viewport::Selection>),
     mut commands: Commands,
 ) {
     let Ok(row) = q.get(ev.entity) else {
@@ -6567,7 +6567,9 @@ fn on_feature_context_menu(
             let features = el.features();
             let parents =
                 cadrs_core::feature_list::parent_map_with(features, &cache.parts, &cache.uses);
-            cadrs_core::feature_list::dependents(features, &parents, &[row.0]).is_empty()
+            // Of what the command acts on: the selection, when the row is in it.
+            let targets = crate::feature_list::menu_targets_in(doc.as_deref(), &selection, row.0);
+            cadrs_core::feature_list::dependents(features, &parents, &targets).is_empty()
         });
         menu.item(
             MenuItem::new("feature-suppress", tr("common-suppress")).disabled(editing || in_dialog),

@@ -11,10 +11,10 @@
 // 04 Unsuppress with dependents (Restore state): the plate, bosses and Fillet 1 are back;
 //    Fillet 2, suppressed on its own before, stays suppressed.
 // 05 Ctrl+Z (one undo step), then Unsuppress with all dependents: Fillet 2 is back too.
-// 06 Sketch 1 suppressed with dependents again (this time Fillet 2 goes with it), then Fillet 1
-//    unsuppressed with dependents: the features it needs (Sketch 1, Extrude 1) come back with
-//    it, and with Sketch 1 what its suppression took along: the whole bracket again, nothing
-//    in error.
+// 06 Sketch 1 suppressed with dependents again (this time Fillet 2 goes with it: everything
+//    but Sketch 2 is off), then right-click Fillet 1, a dependent: "Unsuppress with dependents".
+// 07 after it: the features Fillet 1 needs (Sketch 1, Extrude 1) come back with it, and with
+//    Sketch 1 what its suppression took along: the whole bracket again, nothing in error.
 Scenario(
     start: Some("document"),
     steps: [
@@ -58,9 +58,11 @@ Scenario(
         Click(ui("feature-suppress-with-dependents")),
         RightClick(ui("feature-fillet-1")),
         WaitFor("feature-context-menu"),
+        Hover(ui("feature-unsuppress-restore")),
+        Screenshot("06-unsuppress-fillet-1-menu"),
         Click(ui("feature-unsuppress-restore")),
         Hover(world(100.5, -8)),
         Wait(3),
-        Screenshot("06-prerequisites-come-back"),
+        Screenshot("07-prerequisites-come-back"),
     ],
 )

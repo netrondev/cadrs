@@ -370,9 +370,21 @@ pub fn show_dependencies(world: &mut World, id: FeatureId) {
 /// The features a row's menu acts on: the selected features if the row is one of them, else
 /// the row's feature.
 pub fn menu_targets(world: &World, id: FeatureId) -> Vec<FeatureId> {
+    menu_targets_in(
+        world.get_resource::<ActiveDocument>(),
+        world.resource::<Selection>(),
+        id,
+    )
+}
+
+/// [`menu_targets`] from the resources themselves (for a system that builds the menu).
+pub fn menu_targets_in(
+    doc: Option<&ActiveDocument>,
+    selection: &Selection,
+    id: FeatureId,
+) -> Vec<FeatureId> {
     // (A selected instance stands for its entry of the list.)
-    let entries: Vec<(cadrs_core::assembly::InstanceId, FeatureId)> = world
-        .get_resource::<ActiveDocument>()
+    let entries: Vec<(cadrs_core::assembly::InstanceId, FeatureId)> = doc
         .and_then(|d| d.active_element())
         .map(|e| {
             e.features()
@@ -387,8 +399,7 @@ pub fn menu_targets(world: &World, id: FeatureId) -> Vec<FeatureId> {
                 .collect()
         })
         .unwrap_or_default();
-    let picked: Vec<FeatureId> = world
-        .resource::<Selection>()
+    let picked: Vec<FeatureId> = selection
         .0
         .iter()
         .filter_map(|p| match p {

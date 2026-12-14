@@ -18,7 +18,9 @@ pub struct SetSuppressed {
     /// With a cascade: each feature's parents as the rebuild knows them
     /// ([`crate::feature_list::parent_map_with`]), from the caller's last build, so that an Add
     /// that found its part by itself follows the feature that made that part. `None`: the
-    /// references alone ([`crate::feature_list::parent_map`]).
+    /// references alone ([`crate::feature_list::parent_map`]). A build knows nothing below the
+    /// rollback bar, so there an Add that found its part by itself is followed by its
+    /// references only.
     pub parents: Option<crate::feature_list::ParentMap>,
 }
 
@@ -29,6 +31,8 @@ pub struct SetSuppressed {
 pub enum Cascade {
     /// Exactly the named features, nothing else: what depends on them is rebuilt and reports
     /// an error (Suppress / Unsuppress, importers).
+    /// Unsuppressing a feature this way also forgets what its Suppress with dependents took
+    /// along: those stay suppressed, each now by itself.
     #[default]
     Only,
     /// Suppressing also suppresses every feature that depends on them, and records the ones
@@ -62,6 +66,7 @@ impl Command for SetSuppressed {
             .into_iter()
             .filter(|f| !el.suppressed().contains(f))
             .collect();
+        let base = el.variable_base();
         let ElementKind::PartStudio {
             features: list,
             suppressed,
@@ -96,7 +101,7 @@ impl Command for SetSuppressed {
                 &self.parents_of(list),
                 &self.features,
                 cascade == Cascade::AllFeatures,
-                &by_variable,
+                &base,
                 suppressed,
                 taken_along,
             ),
@@ -104,6 +109,8 @@ impl Command for SetSuppressed {
         // In list order, so saved files don't depend on the order of the clicks.
         let order: Vec<FeatureId> = list.iter().map(|f| f.id).collect();
         suppressed.sort_by_key(|x| order.iter().position(|o| o == x));
+        // Off by its variable now (a feature that just left Suppress may be): its record stays.
+        let by_variable = crate::variables::suppressed_by_variables(&base, list, suppressed);
         tidy_taken_along(suppressed, &by_variable, taken_along);
         taken_along.sort_by_key(|(x, _)| order.iter().position(|o| o == x));
         for (_, t) in taken_along.iter_mut() {
@@ -179,15 +186,18 @@ fn nearest_ancestor(
 /// Unsuppresses `features` and the suppressed features they depend on (their prerequisites),
 /// and with them the dependents each of those features' suppression took along (and, through
 /// those, what theirs took); with `all`, also every other suppressed dependent of `features`.
-/// A dependent that still needs a feature that stays suppressed (here, or by its variable, in
-/// `by_variable`) stays suppressed, recorded under that feature, so that it comes back when that
-/// one does.
+/// A dependent that still needs a feature that stays off (suppressed here, or by its suppression
+/// variable once this is done, evaluated with `base`: a picked feature whose variable is 0
+/// leaves Suppress but stays off) stays suppressed, recorded under that feature, so that it
+/// comes back when that one does. Only dependents are held back: `features`, picked, and their
+/// prerequisites come back even when a feature they need stays off by its variable, as with
+/// plain Unsuppress (that one then rebuilds with an error).
 fn unsuppress_with_dependents(
     list: &[Feature],
     parents_of: &crate::feature_list::ParentMap,
     features: &[FeatureId],
     all: bool,
-    by_variable: &[FeatureId],
+    base: &[(String, cadrs_sketch::units::VarValue)],
     suppressed: &mut Vec<FeatureId>,
     taken_along: &mut Vec<(FeatureId, Vec<FeatureId>)>,
 ) {
@@ -218,6 +228,15 @@ fn unsuppress_with_dependents(
         .copied()
         .filter(|s| !back.contains(s) && !dependents.contains(s))
         .collect();
+    // Off by a variable once `back` leaves Suppress (a Variable among `dependents` that comes
+    // back is counted as off here: at worst a dependent waits for a feature that doesn't).
+    let without_back: Vec<FeatureId> = suppressed
+        .iter()
+        .copied()
+        .filter(|s| !back.contains(s))
+        .collect();
+    let by_variable = crate::variables::suppressed_by_variables(base, list, &without_back);
+    let mut holds: Vec<(FeatureId, FeatureId)> = Vec::new();
     // Hold back the dependents that need a feature that stays off, until none does.
     loop {
         let held: Vec<(FeatureId, FeatureId)> = dependents
@@ -238,12 +257,15 @@ fn unsuppress_with_dependents(
             dependents.retain(|x| x != d);
             stays.push(*d);
         }
-        for (d, p) in held {
-            record(taken_along, p, vec![d]);
-        }
+        holds.extend(held);
     }
+    // The records of what comes back are done with; then the holds, which may be under one of
+    // `back` that stays off by its variable.
     for f in back.iter().chain(&dependents) {
         taken_along.retain(|(k, _)| k != f);
+    }
+    for (d, p) in holds {
+        record(taken_along, p, vec![d]);
     }
     *suppressed = stays;
 }
@@ -783,6 +805,117 @@ mod tests {
                 .unwrap()
                 .taken_along(ids2.get("A"))
                 .is_empty()
+        );
+    }
+
+    /// A's suppression variable is 0: unsuppressing A with dependents takes it out of Suppress,
+    /// but it stays off, so B, which needs it, stays suppressed and recorded under A.
+    #[test]
+    fn a_dependent_waits_for_a_feature_off_by_its_variable() {
+        let (mut doc, el, ids) = studio(&["A"], &[("B", &["A"])]);
+        let mut h = History::default();
+        set(
+            &mut h,
+            &mut doc,
+            el,
+            vec![ids.get("A")],
+            true,
+            Cascade::RestoreState,
+        );
+        let a = doc.element_mut(el).unwrap().features_mut().unwrap();
+        a[0].suppress_by = Some(crate::variables::SuppressByVariable {
+            expr: "0".into(),
+            invert: false,
+        });
+        set(
+            &mut h,
+            &mut doc,
+            el,
+            vec![ids.get("A")],
+            false,
+            Cascade::RestoreState,
+        );
+        let e = doc.element(el).unwrap();
+        assert_eq!(suppressed(&doc, el, &ids), ["B"]);
+        assert!(e.is_suppressed(ids.get("A")));
+        assert_eq!(ids.names(e.taken_along(ids.get("A"))), ["B"]);
+    }
+
+    /// Undoing an Unsuppress with dependents gives back the suppression and its record; deleting
+    /// a taken-along feature forgets it in the record, deleting the one that took it the record.
+    #[test]
+    fn undo_and_delete_keep_the_record_right() {
+        let (mut doc, el, ids) = studio(&["A"], &[("B", &["A"]), ("C", &["B"])]);
+        let mut h = History::default();
+        set(
+            &mut h,
+            &mut doc,
+            el,
+            vec![ids.get("A")],
+            true,
+            Cascade::RestoreState,
+        );
+        set(
+            &mut h,
+            &mut doc,
+            el,
+            vec![ids.get("A")],
+            false,
+            Cascade::RestoreState,
+        );
+        h.undo(&mut doc);
+        assert_eq!(suppressed(&doc, el, &ids), ["A", "B", "C"]);
+        let taken = |doc: &Document| ids.names(doc.element(el).unwrap().taken_along(ids.get("A")));
+        assert_eq!(taken(&doc), ["B", "C"]);
+        let delete = |f| crate::commands::DeleteFeature {
+            element: el,
+            feature: f,
+            label: "Delete".into(),
+        };
+        h.execute(&mut doc, &delete(ids.get("C"))).unwrap();
+        assert_eq!(taken(&doc), ["B"]);
+        h.execute(&mut doc, &delete(ids.get("A"))).unwrap();
+        let ElementKind::PartStudio { taken_along, .. } = &doc.element(el).unwrap().kind else {
+            unreachable!()
+        };
+        assert!(taken_along.is_empty());
+    }
+
+    /// U unites A and D, both picked: it is recorded once, under the first pick found going up
+    /// from it, and unsuppressing that pick alone leaves U for the other, which is still off.
+    #[test]
+    fn a_union_of_two_picks_is_recorded_once() {
+        let (mut doc, el, ids) = studio(&["A", "D"], &[("U", &["A", "D"])]);
+        let mut h = History::default();
+        set(
+            &mut h,
+            &mut doc,
+            el,
+            vec![ids.get("A"), ids.get("D")],
+            true,
+            Cascade::RestoreState,
+        );
+        let e = doc.element(el).unwrap();
+        let under_a = e.taken_along(ids.get("A")).len();
+        let under_d = e.taken_along(ids.get("D")).len();
+        assert_eq!(under_a + under_d, 1);
+        let (first, other) = if under_a == 1 { ("A", "D") } else { ("D", "A") };
+        set(
+            &mut h,
+            &mut doc,
+            el,
+            vec![ids.get(first)],
+            false,
+            Cascade::RestoreState,
+        );
+        let mut left = suppressed(&doc, el, &ids);
+        left.sort();
+        let mut want = vec![other.to_string(), "U".to_string()];
+        want.sort();
+        assert_eq!(left, want);
+        assert_eq!(
+            ids.names(doc.element(el).unwrap().taken_along(ids.get(other))),
+            ["U"]
         );
     }
 }
