@@ -6,7 +6,8 @@
 //!
 //! The curvature is the curve's own, from its derivatives ([`cadrs_sketch::comb`]), so the comb
 //! does not change with how finely the curve is drawn; each comb has
-//! [`cadrs_sketch::comb::DEFAULT_TEETH`] teeth, evenly spaced along the curve's parameter. All
+//! [`cadrs_sketch::comb::DEFAULT_TEETH`] teeth, evenly spaced along the curve's parameter, and
+//! an envelope through the tips of finer samples, smooth where the curvature is. All
 //! the combs share one scale ([`cadrs_sketch::comb::auto_scale`]: the longest tooth is a fifth
 //! of the combs' size), so tooth lengths compare across curves. The scale is in the sketch's
 //! millimetres, not screen pixels as the Part Studio's combs ([`crate::analysis`]) are: the
@@ -23,6 +24,8 @@ use cadrs_sketch::comb::{Comb, DEFAULT_TEETH, auto_scale, combed_curves, combs};
 use cadrs_sketch::{CurveId, PlaneFrame, Sketch, SketchEntity};
 
 use crate::GizmoGroups;
+// The Part Studio combs' violet: clear of the sketch's blues, black and orange.
+use crate::analysis::{ENVELOPE, TOOTH};
 use crate::sketch::{SketchSession, SketchViewSettings};
 use crate::sketch_tools::{SVec2, SketchArea, SketchScreen, SketchSelection, session_sketch};
 use crate::viewport::OVERLAY_LAYER;
@@ -70,11 +73,6 @@ fn sync_layer(area: Res<SketchArea>, mut store: ResMut<GizmoConfigStore>) {
     }
 }
 
-/// The teeth, and the line through their tips. The same violet as the Part Studio's combs
-/// ([`crate::analysis`]), clear of the sketch's blues, black and orange.
-const TOOTH: Color = Color::srgb(0.42, 0.28, 0.82);
-const ENVELOPE: Color = Color::srgb(0.30, 0.16, 0.66);
-
 fn draw_combs(
     settings: Res<SketchViewSettings>,
     session: Option<Res<SketchSession>>,
@@ -100,10 +98,11 @@ fn draw_combs(
         for t in &comb.teeth {
             g.line(world(&frame, t.at), world(&frame, t.tip(scale)), TOOTH);
         }
-        if comb.teeth.len() > 1 {
-            let tips = comb.teeth.iter().map(|t| world(&frame, t.tip(scale)));
-            let back = comb.closed.then(|| world(&frame, comb.teeth[0].tip(scale)));
-            g.linestrip(tips.chain(back), ENVELOPE);
+        if comb.outline.len() > 1 {
+            g.linestrip(
+                comb.envelope(scale).into_iter().map(|p| world(&frame, p)),
+                ENVELOPE,
+            );
         }
     }
 }

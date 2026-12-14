@@ -337,17 +337,19 @@ The diagnostics button at the bottom of the sketch dialog opens two panels:
 ### Curvature combs
 
 Tick **Show curvature combs** in the sketch dialog to see how the curvature of the sketch's
-curves changes along them. Each curve gets a comb of 40 teeth, each standing square to the curve
-on the side away from its centre of curvature, as long as the curve is curved there, with a line
-joining their tips. A smooth line through the tips means the curvature changes smoothly; a jump
+curves changes along them (only the sketch you are editing is combed). Each curve gets a comb of
+40 teeth, each standing square to the curve on the side away from its centre of curvature, as
+long as the curve is curved there, and a line through their tips, drawn from the curve sampled
+more finely than the teeth so that it is smooth wherever the curvature is. A smooth line through the tips means the curvature changes smoothly; a jump
 or a kink shows where it doesn't. Where a curve bends the other way, the teeth cross to its other
 side. An arc or a circle has teeth all the same length; a line, or a Bézier curve with its
 control points in line, has no comb.
 
 The teeth are spread evenly along the curve's parameter rather than by length, so they stand
 closer together where the curve is drawn more slowly: toward the ends of an ellipse's long axis,
-or along a Bézier curve near a short handle. Where the curvature has no limit, such as at the end
-of a Bézier curve whose control point sits on that end, there is no tooth.
+or along a Bézier curve near a short handle. Where the curve has no direction, such as at the end
+of a Bézier curve whose control point sits on that end (its curvature has no limit there), there
+is no tooth.
 
 With curved curves selected, only they get combs (a construction curve too). With none selected,
 or only points and lines, every arc, circle, ellipse (an offset one too), elliptical arc, Bézier
