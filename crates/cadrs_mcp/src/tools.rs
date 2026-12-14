@@ -818,7 +818,8 @@ pub struct InsertInstance {
     #[serde(default)]
     pub fixed: bool,
     /// For a configured Part Studio (a part of it, or all of it placed whole): the instance's
-    /// configuration, input name → value (a List's row name, a Checkbox's true or false); inputs
+    /// configuration, input name → value (a List's row name, a Checkbox's true or false, a
+    /// Value's number in mm or degrees or a value with its unit, within its limits); inputs
     /// not given take the Part Studio's active values. Omitted: the active configuration.
     #[serde(default)]
     pub configuration: Option<BTreeMap<String, serde_json::Value>>,

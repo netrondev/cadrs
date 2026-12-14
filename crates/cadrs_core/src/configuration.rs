@@ -7,7 +7,9 @@
 //!
 //! - **Inputs** ([`ConfigInput`]), in order: a **List** (a table of named rows, each a
 //!   configuration: M3, M4, M5, …), a **Checkbox** (`#name` is 1 or 0) and a **Value** (`#name`
-//!   a length, an angle or a number, typed per configuration: an instance's own length).
+//!   a length, an angle or a number, typed per configuration: an instance's own length; #850:
+//!   optionally limited to a minimum, a maximum and allowed values, a value outside them
+//!   refused wherever it is set, [`ConfigInput::check_value_in`]).
 //! - **Columns** ([`ConfiguredParam`]): a List's or Checkbox's table has a column per configured
 //!   parameter, with a value for each row (a Checkbox's two: unchecked, checked). **Each column
 //!   is a variable, `#name`**: the parameter it was configured for (a feature field, a sketch

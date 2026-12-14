@@ -1038,7 +1038,7 @@ impl Cadrs {
     }
 
     #[tool(
-        description = "Pick the configuration a Part Studio shows (one undo step): input name → value. Its features take that configuration's values and rebuild; returns the parts after it."
+        description = "Pick the configuration a Part Studio shows (one undo step): input name → value. Its features take that configuration's values and rebuild; returns the parts after it. A Value outside its min, max or allowed values is refused with the limit named, and nothing changes."
     )]
     async fn set_active_configuration(
         &self,

@@ -77,5 +77,17 @@ Scenario(
         ExpectText("configuration-output-length-1", "400 mm"),
         ExpectText("feature-config-1-value", "400 mm"),
         Screenshot("03-allowed-value-picked"),
+        // The feature list's dropdown picks too: 100 mm.
+        Click(ui("feature-config-1-value")),
+        WaitFor("feature-config-1-value-option-0"),
+        Click(ui("feature-config-1-value-option-0")),
+        Wait(5),
+        ExpectText("configuration-output-length-1", "100 mm"),
+        // Its type changed to Angle: the limits (in mm) are cleared.
+        Click(ui("configuration-output-length-type")),
+        Click(ui("configuration-output-length-type-option-1")),
+        Wait(5),
+        ExpectText("configuration-config-length-min", "none"),
+        ExpectText("configuration-config-length-allowed", "any"),
     ],
 )

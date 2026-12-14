@@ -105,6 +105,8 @@ fn values_of(
             )
         })?;
         let value = value_of(input, v)?;
+        // (In mm and degrees, as the tools speak: no snapping to a limit as a workspace shows
+        // it, which the panel's typing needs and a number given here doesn't.)
         input.check_value(&value)?;
         out.set(input.id, value);
     }

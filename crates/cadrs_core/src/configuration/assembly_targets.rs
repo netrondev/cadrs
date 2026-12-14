@@ -426,9 +426,17 @@ fn set_input(
                 Err(_) => return false,
             }
         }
+        // A value outside the input's limits (#850) is not applied, as an expression that
+        // doesn't evaluate isn't: the instance keeps its value rather than one clamped behind
+        // the cell.
         (InputKind::Value { kind, .. }, CellValue::Expr(e)) => {
+            let fits = |v: f64| {
+                child
+                    .input(input)
+                    .is_none_or(|i| i.check_number_in(v, Some(units)).is_ok())
+            };
             match units.eval_vars(e, kind.variable_kind().quantity(), &env) {
-                Ok(v) if v.is_finite() => InputValue::Number(v),
+                Ok(v) if v.is_finite() && fits(v) => InputValue::Number(v),
                 _ => return false,
             }
         }
