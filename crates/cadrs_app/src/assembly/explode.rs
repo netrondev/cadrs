@@ -1282,6 +1282,7 @@ fn step_action(world: &mut World, k: usize, action: &str) {
                     rotate,
                     axis,
                     amount,
+                    auto_factor: e.auto_factor,
                 };
             }
             return;
