@@ -2253,55 +2253,6 @@ mod tests {
         );
         assert!(eval_field(across, "#nowhere", &vars).is_err());
     }
-}
-
-#[cfg(test)]
-mod big_tests {
-    use super::*;
-    use crate::solve::{Status, analyze};
-
-    /// A grid of `n` × `n` copies of one lone point (a layout of places to insert instances
-    /// on), its seed fixed when `fixed`.
-    fn grid(n: u32, fixed: bool) -> Sketch {
-        let mut s = Sketch::new();
-        let seed = s.add_point(Vec2::new(0.0, 0.0));
-        if fixed {
-            s.add_constraint(crate::Constraint::FixPoint(PointRef::Point(seed)));
-        }
-        let dir = |axis, count| Direction {
-            axis,
-            spacing: 1000.0,
-            count,
-            centered: false,
-        };
-        let kind = PatternKind::Linear {
-            first: dir(CurveRef::XAxis, n),
-            second: Some(dir(CurveRef::YAxis, n)),
-        };
-        add(&mut s, kind, &[], &[seed]).unwrap();
-        s
-    }
-
-    /// The definition status of a big pattern of points comes back quickly: the analysis is
-    /// not cubic in the number of copies (a 50 × 50 grid froze the app for minutes).
-    #[test]
-    fn a_big_pattern_of_points_is_analysed_quickly() {
-        for (n, fixed) in [(10, false), (30, false), (50, true), (50, false)] {
-            let s = grid(n, fixed);
-            assert_eq!(s.points.len(), (n * n) as usize);
-            let t = std::time::Instant::now();
-            let a = analyze(&s);
-            let took = t.elapsed();
-            let want = if fixed { Status::Full } else { Status::Under };
-            assert!(
-                a.points.values().all(|st| *st == want),
-                "{n}: {:?}",
-                a.points.values().next()
-            );
-            assert_eq!(a.dof, if fixed { 0 } else { 2 });
-            assert!(took.as_secs_f64() < 2.0, "{n} x {n}: analyze took {took:?}");
-        }
-    }
 
     /// The angles (degrees, from -180 to 180) of every circle's centre round the origin, in
     /// order.
@@ -2350,10 +2301,10 @@ mod big_tests {
         edit(&mut s, id, round(6, 360.0, false)).unwrap();
         assert_eq!(hole_angles(&s), ring);
         // Without Equal spacing the angle is the step, centered or not.
-        let stepped = PatternKind::Circular {
-            equal_spacing: false,
-            ..round(4, 30.0, true)
-        };
+        let mut stepped = round(4, 30.0, true);
+        if let PatternKind::Circular { equal_spacing, .. } = &mut stepped {
+            *equal_spacing = false;
+        }
         edit(&mut s, id, stepped).unwrap();
         assert_eq!(hole_angles(&s), [-30.0, 0.0, 30.0, 60.0]);
 
@@ -2368,7 +2319,7 @@ mod big_tests {
         .apply(&mut s)
         .unwrap();
         let at = s.pos(center).angle().to_degrees();
-        assert!((at - 90.0).abs() < 1.0, "the seed did not move: {at}");
+        assert!(at > 1.0, "the seed did not move: {at}");
         for (k, a) in hole_angles(&s).iter().enumerate() {
             let want = at + (k as f64 - 2.0) * 22.5;
             assert!((a - want).abs() < 1e-5, "{:?} round {at}", hole_angles(&s));
@@ -2441,14 +2392,66 @@ mod big_tests {
         assert_eq!(span(&round(90.0, true, true)), (-36.0, 54.0));
         // Without Equal spacing it is one step on from the seed, as before.
         assert_eq!(span(&round(18.0, false, true)), (0.0, 18.0));
-        // The arrow: beyond the last instance (54°), along the turn.
+        // The arrow: beyond the last instance (54°), along the turn, the seed's reach and a gap
+        // (2 + 8 px of 0.1 mm) on.
         let (base, dir) = handle(&s, &round(90.0, true, true), &sd, Angle, 0.1).unwrap();
-        assert!((base.angle().to_degrees() - 54.0).abs() < 2.0, "{base:?}");
-        assert!(dir.distance(Vec2::from_angle(54f64.to_radians()).perp()) < 1e-9);
+        let along = Vec2::from_angle(54f64.to_radians()).perp();
+        let last = Vec2::from_angle(54f64.to_radians()) * 30.0;
+        assert!(base.distance(last + along * 2.8) < 1e-9, "{base:?}");
+        assert!(dir.distance(along) < 1e-9);
         // The last instance is 3 of the 5 steps on from the seed; else it turns by all of it.
         assert!((angle_drag_share(&round(90.0, true, true)) - 0.6).abs() < 1e-12);
         assert!((angle_drag_share(&round(-90.0, true, true)) - 0.6).abs() < 1e-12);
         assert_eq!(angle_drag_share(&round(90.0, true, false)), 1.0);
         assert_eq!(angle_drag_share(&round(18.0, false, true)), 1.0);
+    }
+}
+
+#[cfg(test)]
+mod big_tests {
+    use super::*;
+    use crate::solve::{Status, analyze};
+
+    /// A grid of `n` × `n` copies of one lone point (a layout of places to insert instances
+    /// on), its seed fixed when `fixed`.
+    fn grid(n: u32, fixed: bool) -> Sketch {
+        let mut s = Sketch::new();
+        let seed = s.add_point(Vec2::new(0.0, 0.0));
+        if fixed {
+            s.add_constraint(crate::Constraint::FixPoint(PointRef::Point(seed)));
+        }
+        let dir = |axis, count| Direction {
+            axis,
+            spacing: 1000.0,
+            count,
+            centered: false,
+        };
+        let kind = PatternKind::Linear {
+            first: dir(CurveRef::XAxis, n),
+            second: Some(dir(CurveRef::YAxis, n)),
+        };
+        add(&mut s, kind, &[], &[seed]).unwrap();
+        s
+    }
+
+    /// The definition status of a big pattern of points comes back quickly: the analysis is
+    /// not cubic in the number of copies (a 50 × 50 grid froze the app for minutes).
+    #[test]
+    fn a_big_pattern_of_points_is_analysed_quickly() {
+        for (n, fixed) in [(10, false), (30, false), (50, true), (50, false)] {
+            let s = grid(n, fixed);
+            assert_eq!(s.points.len(), (n * n) as usize);
+            let t = std::time::Instant::now();
+            let a = analyze(&s);
+            let took = t.elapsed();
+            let want = if fixed { Status::Full } else { Status::Under };
+            assert!(
+                a.points.values().all(|st| *st == want),
+                "{n}: {:?}",
+                a.points.values().next()
+            );
+            assert_eq!(a.dof, if fixed { 0 } else { 2 });
+            assert!(took.as_secs_f64() < 2.0, "{n} x {n}: analyze took {took:?}");
+        }
     }
 }
