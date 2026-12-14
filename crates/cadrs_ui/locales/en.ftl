@@ -4921,6 +4921,7 @@ render-section-hide-plane = Hide the plane: it keeps its settings and cuts nothi
 render-section-show-plane = Show the plane: it cuts again
 # A checkbox in the Section view dialog: the cut faces are drawn with hatch lines (or plain, in each part's colour, when off).
 render-section-hatch = Hatch
+# The Hatch checkbox's tooltip: what it does, on and off.
 render-section-hatch-tooltip = Draw hatch lines across the cut faces; off, they are plain, in each part's colour
 
 ## crates/cadrs_app_cam/src/compute.rs

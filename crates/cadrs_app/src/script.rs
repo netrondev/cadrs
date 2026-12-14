@@ -220,8 +220,9 @@ fn axis_of(what: &str) -> usize {
 /// - `planes-shown`: how many of the default planes are shown; `plane-shown Front`: 1 if that
 ///   one (`Top`, `Front`, `Right`) is, else 0 (#204); `plane-features-shown`, `sketches-shown`:
 ///   how many of the shown studio's Plane features and sketches are shown (#216).
-/// - `section-cutting`, `section-caps`, `section-hatched`: the active tab's section, how many
-///   planes cut, how many caps are drawn, and 1 while they are hatched (#855,
+/// - `section-cutting`, `section-hidden`, `section-caps`, `section-hatched`: the active tab's
+///   section, how many planes cut, how many are hidden, how many caps are drawn, and 1 while
+///   they are hatched (#855,
 ///   [`crate::section_view::probe`]);
 /// - `dialogs-folded`: how many feature dialogs are folded to their title bar (#545);
 /// - `menus-open`: how many menus are open (a submenu counts); `menu-typed`: how many
@@ -286,11 +287,11 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
             })
             .ok_or_else(|| format!("no UI element named {name:?}"));
     }
-    // What a scripted press did (`tools/benchmark` checks its own steps with these):
-    // `selected`, how many things are selected; `undo-steps`, how many steps Ctrl+Z has to go.
     if let Some(v) = crate::section_view::probe(world, what) {
         return Ok(v);
     }
+    // What a scripted press did (`tools/benchmark` checks its own steps with these):
+    // `selected`, how many things are selected; `undo-steps`, how many steps Ctrl+Z has to go.
     if what == "selected" {
         return Ok(world.resource::<crate::viewport::Selection>().0.len() as f64);
     }

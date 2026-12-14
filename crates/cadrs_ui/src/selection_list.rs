@@ -29,7 +29,7 @@
 //!
 //! **Show and hide** ([`SelectionList::item_toggles`], a Section view's planes): each row has an
 //! eye before its ✕ (`<name>-item-<i>-toggle`), open while the item is on and shut while it is
-//! off, which triggers [`SelectionListToggle`]. An item that is off is drawn faint; the app keeps
+//! off, which triggers [`SelectionListToggle`]. An item that is off is drawn greyed; the app keeps
 //! it and decides what off means.
 
 use std::borrow::Cow;
@@ -253,7 +253,7 @@ impl SelectionList {
 
     /// An eye on every item, before its ✕, open for an item that is on and shut for one that
     /// is off (`off[i]`; items past its end are on). A click sends [`SelectionListToggle`];
-    /// the app switches the item and rebuilds the list. An item that is off is drawn faint.
+    /// the app switches the item and rebuilds the list. An item that is off is drawn greyed.
     /// `hide_tip` is the eye's tooltip on an item that is on, `show_tip` on one that is off.
     pub fn item_toggles(
         mut self,
@@ -515,7 +515,7 @@ fn spawn_contents(
         let color = if red {
             t.feature_error
         } else if off {
-            t.muted_foreground
+            t.tool_disabled_foreground
         } else {
             t.tool_foreground
         };
@@ -928,7 +928,7 @@ mod tests {
         assert_eq!(
             colors
                 .iter()
-                .filter(|c| **c == theme.muted_foreground)
+                .filter(|c| **c == theme.tool_disabled_foreground)
                 .count(),
             1
         );
