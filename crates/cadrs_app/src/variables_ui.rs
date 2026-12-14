@@ -6,9 +6,10 @@
 //!   may name the variables above it) and Description, and the value it evaluates to. The
 //!   feature is listed as "#name". Names: `variable-dialog`, `variable-type`,
 //!   `variable-name`, `variable-value`, `variable-description`, `variable-evaluated`.
-//!   A new Name renames the uses below the Variable too ([`RenameVariable`], issue #849; ✕
-//!   takes them back with the name); a name the Part Studio already has is refused, shown red
-//!   with why.
+//!   A new Name for a Variable already in the list renames the uses below it too
+//!   ([`RenameVariable`], issue #849; ✕ undoes the dialog's steps, uses and all); a name the
+//!   Part Studio already has, or one already used below it, is refused, shown red with why. A
+//!   new Variable takes any name (it may redefine one); an assembly's Variable is renamed alone.
 //! - [`ActiveVariables`]: the active Part Studio's variables and their values, for the value
 //!   fields of every dialog (sketch dimensions, depths, counts, hole sizes, offsets…). A field
 //!   typed as an expression naming a variable keeps the expression (the feature's `*_expr`, a
@@ -973,26 +974,14 @@ pub fn cancel(world: &mut World) {
         return;
     }
     if let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() {
-        // A rename took the uses with it: they come back first (into the step squashed below).
-        if !s.is_new
-            && let (Some(FeatureKind::Variable(was)), Some(FeatureKind::Variable(now))) = (
-                s.before.as_ref().map(|f| &f.kind),
-                cur.as_ref().map(|f| &f.kind),
-            )
-            && was.name != now.name
-            && let Err(e) = doc.execute(&RenameVariable {
-                target: VariableTarget::Feature {
-                    element: s.element,
-                    feature: s.feature,
-                },
-                from: now.name.clone(),
-                to: was.name.clone(),
-            })
-        {
-            warn!("cannot rename the variable back: {e}");
-        }
+        let renamed = matches!(
+            (s.before.as_ref().map(|f| &f.kind), cur.as_ref().map(|f| &f.kind)),
+            (Some(FeatureKind::Variable(was)), Some(FeatureKind::Variable(now))) if was.name != now.name
+        );
         let name = cur.as_ref().map(|f| f.name.clone()).unwrap_or_default();
-        if s.is_new {
+        // A rename took the uses below with it: the dialog's steps are undone exactly, uses
+        // and all (as a new Variable's are).
+        if s.is_new || renamed {
             doc.discard_element_since(s.mark, s.element);
         } else {
             doc.squash_element_since(s.mark, s.element, format!("Edit {name}"));
@@ -1145,8 +1134,9 @@ fn on_field(ev: On<NumberFieldCommit>, q: Query<&Field>, mut commands: Commands)
                 if v.name == name {
                     return;
                 }
-                // A Part Studio's Variable: its uses below it follow (issue #849).
-                if s.draft.is_none() && s.mate.is_none() {
+                // A Part Studio's Variable: its uses below it follow (issue #849). (A new one
+                // has none yet, and may take a name that is already defined, to redefine it.)
+                if !s.is_new && s.draft.is_none() && s.mate.is_none() {
                     let rename = RenameVariable {
                         target: VariableTarget::Feature {
                             element: s.element,

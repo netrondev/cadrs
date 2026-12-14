@@ -7,6 +7,9 @@
 // 04 a Part Studio Variable #gap = 5 mm above Extrude 1, whose depth is "#wall_thickness + #gap";
 //    #gap renamed #clearance in its Variable dialog: the list shows "#clearance".
 // 05 Extrude 1 opened again: its Depth reads "#wall_thickness + #clearance", 30 mm high.
+// 06 #clearance's dialog, Name "wall_thickness" (a Variable Studio's): red, with why.
+//    Then renamed #spacing and ✕: the name and Extrude 1's depth are back to #clearance.
+// 07 Ctrl+Z undoes the dialog's rename in one step: #gap, and the depth "#wall_thickness + #gap".
 Scenario(
     start: Some("document"),
     steps: [
@@ -108,6 +111,36 @@ Scenario(
         Hover(world(148, -18)),
         Wait(10),
         Screenshot("05-extrude-follows-dialog-rename"),
+        Click(ui("extrude-dialog-accept")),
+        DoubleClick(ui("feature-clearance")),
+        WaitFor("variable-dialog"),
+        Click(ui("variable-name-field")),
+        Key("Ctrl+A"),
+        Type("wall_thickness"),
+        Click(ui("variable-dialog-title")),
+        ExpectText("variable-evaluated", "#wall_thickness is already a variable"),
+        Hover(world(205.5, -99.6)),
+        Wait(3),
+        Screenshot("06-dialog-refuses-taken-name"),
+        Click(ui("variable-name-field")),
+        Key("Ctrl+A"),
+        Type("spacing"),
+        Click(ui("variable-dialog-title")),
+        WaitFor("feature-spacing"),
+        Click(ui("variable-dialog-cancel")),
+        WaitFor("feature-clearance"),
+        DoubleClick(ui("feature-extrude-1")),
+        WaitFor("extrude-dialog"),
+        ExpectText("extrude-depth-field", "#wall_thickness + #clearance"),
+        Click(ui("extrude-dialog-accept")),
+        Key("Ctrl+Z"),
+        WaitFor("feature-gap"),
+        DoubleClick(ui("feature-extrude-1")),
+        WaitFor("extrude-dialog"),
+        ExpectText("extrude-depth-field", "#wall_thickness + #gap"),
+        Hover(world(148, -18)),
+        Wait(10),
+        Screenshot("07-undo-takes-the-uses-back"),
         Click(ui("extrude-dialog-accept")),
     ],
 )

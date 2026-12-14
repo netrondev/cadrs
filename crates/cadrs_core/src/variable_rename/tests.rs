@@ -365,13 +365,86 @@ fn a_studio_rename_refuses_names_in_use() {
             .to_string();
         assert!(e.contains(why), "{to}: {e}");
     }
-    // Part Studio 2 doesn't read #wall: its #thick (undefined) is no matter.
-    t.variable(ps, "thick", "1 mm");
+    // Part Studio 1 reads #wall and has a Variable #grip: its uses would read that one.
+    t.variable(ps, "grip", "1 mm");
     let e = t
-        .rename_row(s, rows[0], "wall", "thick")
+        .rename_row(s, rows[0], "wall", "grip")
         .unwrap_err()
         .to_string();
-    assert!(e.contains("#thick is already used in Part Studio 1"), "{e}");
+    assert!(e.contains("#grip is already used in Part Studio 1"), "{e}");
     assert_eq!(t.h.undo_len(), undo);
     assert_eq!(t.rows(s)[0].0, "wall");
+    // Part Studio 2 doesn't read #wall: its own (undefined) #thick is no matter.
+    t.rename_row(s, rows[0], "wall", "thick").unwrap();
+    assert_eq!(t.rows(s)[0].0, "thick");
+}
+
+/// A row repeating a name above it (in error: it defines nothing) is renamed alone: the uses
+/// keep reading the row that defines the name.
+#[test]
+fn a_repeated_row_is_renamed_alone() {
+    let mut t = T::new();
+    let ps = t.ps;
+    let e1 = t.extrude(ps, "#wall");
+    let (s, rows) = t.studio(
+        "Dimensions",
+        &[("wall", "5 mm"), ("wall", "9 mm"), ("outer", "#wall * 2")],
+    );
+    t.rename_row(s, rows[1], "wall", "wall2").unwrap();
+    assert_eq!(
+        t.rows(s),
+        [
+            ("wall".into(), "5 mm".into()),
+            ("wall2".into(), "9 mm".into()),
+            ("outer".into(), "#wall * 2".into())
+        ]
+    );
+    assert_eq!(t.depth(ps, e1), ("#wall".into(), 5.0));
+}
+
+/// A studio inserting the renamed one live and redefining its name: its redefining row reads
+/// the renamed variable (and is rewritten), and the tabs that read its own row keep it.
+#[test]
+fn an_inserting_studio_that_redefines_the_name() {
+    let mut t = T::new();
+    let ps = t.ps;
+    let e1 = t.extrude(ps, "#wall");
+    let (a, rows) = t.studio("A", &[("wall", "5 mm")]);
+    let (b, _) = t.studio("B", &[("wall", "#wall + 2 mm"), ("deep", "#wall * 2")]);
+    let mut st = studio_of(t.d.element(b).unwrap()).unwrap().clone();
+    st.inserted.push(InsertedTable::live(a, "A", Vec::new()));
+    let set = SetVariableStudio::new(&t.d, b, st, "Insert");
+    t.run(&set).unwrap();
+    // Part Studio 1 reads B's #wall (the later studio), 7 mm.
+    assert_eq!(t.depth(ps, e1), ("#wall".into(), 7.0));
+    t.rename_row(a, rows[0], "wall", "base").unwrap();
+    assert_eq!(
+        t.rows(b),
+        [
+            ("wall".into(), "#base + 2 mm".into()),
+            ("deep".into(), "#wall * 2".into())
+        ]
+    );
+    let eval = vs::evaluate(&t.d, b).unwrap();
+    assert!(
+        eval.table.rows.iter().all(|r| r.error.is_none()),
+        "{eval:?}"
+    );
+    assert_eq!(t.depth(ps, e1), ("#wall".into(), 7.0));
+}
+
+/// A feature rename can't take a name the features it reaches already name (they would read
+/// it instead of whatever they meant).
+#[test]
+fn a_feature_rename_refuses_a_name_used_below() {
+    let mut t = T::new();
+    let ps = t.ps;
+    let wall = t.variable(ps, "wall", "5 mm");
+    t.extrude(ps, "#wall + #gap");
+    t.settle(ps);
+    let e = t
+        .rename_feature(ps, wall, "wall", "gap")
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("#gap is already used below #wall"), "{e}");
 }

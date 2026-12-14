@@ -1,6 +1,7 @@
 //! The MCP server's variable tools (#476): read a tab's variables (a Part Studio's Variable
 //! features and the Variable Studios' variables it can use, or a Variable Studio's table), set
-//! (or rename, every use following, #849) or delete one by name, and add a Variable Studio tab. Each change is one undo step of the
+//! (or rename, every use following, #849) or delete one by name, and add a Variable Studio
+//! tab. Each change is one undo step of the
 //! open document; Variable features are made with add_feature's "Variable".
 //!
 //! Also `set_threads_cosmetic` (#493): every Thread feature of a Part Studio cosmetic or
@@ -194,15 +195,16 @@ pub fn set_variable(world: &mut World, p: &tools::SetVariable) -> Result<Value, 
     let current = new_name.clone().unwrap_or(name);
     let edits = p.expr.is_some() || p.var_type.is_some() || p.description.is_some();
     if edits || new_name.is_none() {
-        if let Err(err) = change(&mut d, e.id, &current, p, &units) {
+        if let Err(err) = change(&mut d, e.id, &current, p, &units, new_name.is_some()) {
             if new_name.is_some() {
                 d.undo();
                 d.discard_since(mark);
             }
             return Err(err);
         }
-        if new_name.is_some() {
-            d.squash_since(mark, format!("Set #{current}"));
+        // The rename and the change: one step (same scope, see `change`).
+        if new_name.is_some() && !d.squash_since(mark, format!("Set #{current}")) {
+            warn!("set_variable: the rename and the change stay two undo steps");
         }
     }
     let e = tab(world, Some(&e.name))?;
@@ -241,13 +243,16 @@ fn rename(d: &mut ActiveDocument, e: &Element, from: &str, to: &str) -> Result<(
     .map_err(|e| e.to_string())
 }
 
-/// set_variable's changes but the name, to the variable `#name` of the tab `element`.
+/// set_variable's changes but the name, to the variable `#name` of the tab `element`. After a
+/// rename (`renamed`), a Variable Studio's change holds the whole document as the rename did,
+/// so the two merge into one undo step.
 fn change(
     d: &mut ActiveDocument,
     element: ElementId,
     name: &str,
     p: &tools::SetVariable,
     units: &Units,
+    renamed: bool,
 ) -> Result<(), String> {
     let e = d.doc.element(element).ok_or("the tab is gone")?.clone();
     match &e.kind {
@@ -290,7 +295,8 @@ fn change(
                         .push(StudioVariable::new(changed(&blank, p, units)?));
                 }
             }
-            let cmd = SetVariableStudio::new(&d.doc, e.id, s, format!("Set #{name}"));
+            let mut cmd = SetVariableStudio::new(&d.doc, e.id, s, format!("Set #{name}"));
+            cmd.reaches_others |= renamed;
             d.execute(&cmd).map_err(|e| e.to_string())?;
         }
         _ => return Err(format!("{:?} has no variables", e.name)),
@@ -524,6 +530,29 @@ mod tests {
 
         world.resource_mut::<ActiveDocument>().undo();
         assert_eq!(depth(&world), "#h * 2");
+
+        // A Variable Studio's row: renamed and changed in one step, the Part Studio following.
+        add_variable_studio(&mut world, &p(json!({ "name": "Sizes" }))).unwrap();
+        set_variable(
+            &mut world,
+            &p(json!({ "tab": "Sizes", "name": "side", "expr": "10 mm" })),
+        )
+        .unwrap();
+        crate::mcp::edit_feature(
+            &mut world,
+            &p(json!({ "name": "Extrude 1", "params": { "depth_expr": "#side" } })),
+        )
+        .unwrap();
+        let before = steps(&world);
+        let v = set_variable(
+            &mut world,
+            &p(json!({ "tab": "Sizes", "name": "side", "new_name": "edge", "expr": 3 })),
+        )
+        .unwrap();
+        assert_eq!(v["variables"][0]["name"], "edge");
+        assert_eq!(depth(&world), "#edge");
+        assert!((volume(&world) - 300.0).abs() < 1e-6, "{}", volume(&world));
+        assert_eq!(steps(&world), before + 1);
     }
 
     /// A Variable Studio: added, a row set (added) and changed, used by a Part Studio, deleted.

@@ -7,15 +7,19 @@
 //!   the features below it (fields, sketch dimensions and patterns, Variables, suppression
 //!   variables) down to the next Variable of the same name, whose own expression still reads it
 //!   and is rewritten too, and the configuration cells of the parameters of those features. For
-//!   a Variable Studio row: the studio's own rows; the studios that insert it live (their rows,
-//!   and the picked names of the tables that bring it in); and every Part Studio and Assembly
-//!   that sees it ([`crate::document::Element::studio_variables`]), down to the first Variable
-//!   of the list of the same name, with their configuration cells. A tab whose configuration or
-//!   assembly Variables define the old name reads its own, and is left alone.
+//!   a Variable Studio row: the studio's own rows; the studios that insert it live (the picked
+//!   names of the tables that bring it in, and their rows down to one of the same name, which
+//!   reads it and shadows it below); and every Part Studio and Assembly that uses it
+//!   ([`crate::document::Element::studio_variables`]), down to the first Variable of the list
+//!   of the same name, with their configuration cells.
+//! - **Not rewritten.** A row that repeats a name defined above it (in error, it defines
+//!   nothing) is renamed alone. A tab whose configuration or assembly Variables define the old
+//!   name reads its own and is left alone; an assembly's own Variables (mate features) aren't
+//!   renamed by this command yet.
 //! - **Refused names.** Not a variable name; the same name; a name the scope already defines
 //!   (another Variable of the list, a configuration input or column, a Variable Studio's
-//!   variable, an assembly Variable); and, for a studio row, a name that a tab reached by the
-//!   rename already defines or names (the rewritten uses would read that one instead). Nothing
+//!   variable, one a studio inserting it has, an assembly Variable); a name already used where
+//!   the uses are rewritten (they would read the renamed variable, or it theirs). Nothing
 //!   changes then.
 
 use cadrs_sketch::units::{is_variable_name, variable_names};
@@ -73,7 +77,7 @@ impl Command for RenameVariable {
     fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
         if !is_variable_name(&self.to) {
             return Err(CommandError::Invalid(format!(
-                "#{}: a name is letters, digits and _ (starting with a letter)",
+                "\"{}\" is not a name: a name is letters, digits and _, not starting with a digit",
                 self.to
             )));
         }
@@ -113,6 +117,14 @@ impl RenameVariable {
         if let Some(p) = el.configuration.name_problem(&self.to, None, &taken) {
             return Err(CommandError::Invalid(p));
         }
+        let end =
+            shadowed_at(&features[at + 1..], &self.from).map_or(features.len(), |k| at + 1 + k + 1);
+        if crate::variables::names_used(&features[at + 1..end]).contains(&self.to) {
+            return Err(CommandError::Invalid(format!(
+                "#{} is already used below #{}",
+                self.to, self.from
+            )));
+        }
         let el = doc
             .element_mut(element)
             .ok_or(CommandError::ElementNotFound(element))?;
@@ -127,7 +139,6 @@ impl RenameVariable {
         if f.name.starts_with('#') || f.name.starts_with("Variable ") {
             f.name = format!("#{}", self.to);
         }
-        let end = shadowed_at(&fs[at + 1..], &self.from).map_or(fs.len(), |k| at + 1 + k + 1);
         let reached: Vec<FeatureId> = fs[at + 1..end].iter().map(|f| f.id).collect();
         cfg::rewrite_expressions(&mut fs[at + 1..end], &|e| {
             cfg::rename_in(e, &self.from, &self.to)
@@ -178,26 +189,33 @@ impl RenameVariable {
                 self.to
             )));
         }
-        let plan = self.plan_row(doc, element)?;
+        // A row repeating a name above it defines nothing: the uses read the other one.
+        let defines = own.iter().any(|e| e.id == row && !e.live);
+        let plan = if defines {
+            self.plan_row(doc, element, row)?
+        } else {
+            RowPlan {
+                studios: Vec::new(),
+                tabs: Vec::new(),
+            }
+        };
+        if let Some(ElementKind::VariableStudio(s)) = doc.element_mut(element).map(|e| &mut e.kind)
+            && let Some(r) = s.row_mut(row)
+        {
+            r.var.name = self.to.clone();
+        }
         for (id, tables, rows) in plan.studios {
             let Some(ElementKind::VariableStudio(s)) = doc.element_mut(id).map(|e| &mut e.kind)
             else {
                 continue;
             };
-            if id == element
-                && let Some(r) = s.row_mut(row)
-            {
-                r.var.name = self.to.clone();
-            }
             for t in s.inserted.iter_mut().filter(|t| tables.contains(&t.id)) {
                 for n in t.only.iter_mut().filter(|n| **n == self.from) {
                     *n = self.to.clone();
                 }
             }
-            if rows {
-                for r in &mut s.variables {
-                    r.var.expr = cfg::rename_in(&r.var.expr, &self.from, &self.to);
-                }
+            for r in s.variables.iter_mut().take(rows) {
+                r.var.expr = cfg::rename_in(&r.var.expr, &self.from, &self.to);
             }
         }
         let rename = |e: &str| cfg::rename_in(e, &self.from, &self.to);
@@ -224,18 +242,39 @@ impl RenameVariable {
         Ok(())
     }
 
-    /// What renaming a studio row changes, worked out before anything does: the studios its
-    /// variable reaches the tabs through (each with the live tables that bring it in, and
-    /// whether its rows read it), and the Part Studios and Assemblies that read it (each with
-    /// how far down its list).
-    fn plan_row(&self, doc: &Document, element: ElementId) -> Result<RowPlan, CommandError> {
+    /// What renaming the studio row `row` of `element` changes, worked out before anything
+    /// does (refused if a use rewritten would read another variable, or one already there
+    /// would read this one): the studios its variable goes through (each with the live tables
+    /// that bring it in and how many of its rows read it), and the Part Studios and Assemblies
+    /// that use it (each with how far down its list).
+    fn plan_row(
+        &self,
+        doc: &Document,
+        element: ElementId,
+        row: Uuid,
+    ) -> Result<RowPlan, CommandError> {
+        let names_to = |e: &str| variable_names(e).contains(&self.to);
+        let used_in = |name: &str| {
+            Err(CommandError::Invalid(format!(
+                "#{} is already used in {name}",
+                self.to
+            )))
+        };
         let mut studios = Vec::new();
-        let mut carriers = Vec::new();
         for e in &doc.elements {
             let Some(s) = studio_of(e) else { continue };
             // Itself, and the studios that insert it, at any depth.
             if !vs::would_cycle(doc, element, e.id) {
                 continue;
+            }
+            if e.id != element
+                && vs::evaluate(doc, e.id)
+                    .is_some_and(|ev| ev.exported.iter().any(|x| x.var.name == self.to))
+            {
+                return Err(CommandError::Invalid(format!(
+                    "#{} is already a variable in {}",
+                    self.to, e.name
+                )));
             }
             let tables: Vec<Uuid> = s
                 .inserted
@@ -243,21 +282,30 @@ impl RenameVariable {
                 .filter(|t| t.is_live() && vs::would_cycle(doc, element, t.source.element))
                 .map(|t| t.id)
                 .collect();
-            // A studio with a row of the old name of its own reads that one.
-            let rows = e.id == element || !s.variables.iter().any(|r| r.var.name == self.from);
+            // Its own rows; in a studio inserting it, down to one of the old name (which still
+            // reads it, and defines it for the rows below).
+            let rows = if e.id == element {
+                s.variables.len()
+            } else {
+                s.variables
+                    .iter()
+                    .position(|r| r.var.name == self.from)
+                    .map_or(s.variables.len(), |k| k + 1)
+            };
+            if s.variables[..rows].iter().any(|r| names_to(&r.var.expr)) {
+                return used_in(&e.name);
+            }
             studios.push((e.id, tables, rows));
-            carriers.push(e.id);
         }
         let mut tabs = Vec::new();
         for el in &doc.elements {
             if !matches!(
                 el.kind,
                 ElementKind::PartStudio { .. } | ElementKind::Assembly
-            ) || !el
-                .studio_variables
-                .iter()
-                .any(|v| v.name == self.from && carriers.contains(&v.studio))
-            {
+            ) || !el.studio_variables.iter().any(|v| {
+                // Its expressions name it (`used`), or only its configuration cells do.
+                v.id == FeatureId(row) && (v.used || cells_name(&el.configuration, &self.from))
+            }) {
                 continue;
             }
             let mates_define = |name: &str| {
@@ -271,7 +319,6 @@ impl RenameVariable {
             }
             let features = el.features();
             let end = shadowed_at(features, &self.from).map_or(features.len(), |k| k + 1);
-            let names_to = |e: &str| variable_names(e).contains(&self.to);
             let uses_to = crate::variables::names_used(features).contains(&self.to)
                 || el.assembly.mates.iter().any(|m| {
                     m.exprs.iter().any(|(_, e)| names_to(e))
@@ -284,10 +331,7 @@ impl RenameVariable {
                     .iter()
                     .any(|f| matches!(&f.kind, FeatureKind::Variable(v) if v.name == self.to));
             if uses_to || defines_to {
-                return Err(CommandError::Invalid(format!(
-                    "#{} is already used in {}",
-                    self.to, el.name
-                )));
+                return used_in(&el.name);
             }
             tabs.push((el.id, end));
         }
@@ -315,7 +359,9 @@ impl RenameVariable {
 
 /// See [`RenameVariable::plan_row`].
 struct RowPlan {
-    studios: Vec<(ElementId, Vec<Uuid>, bool)>,
+    /// Each studio, the live tables that bring the variable in, and how many of its rows (from
+    /// the top) read it.
+    studios: Vec<(ElementId, Vec<Uuid>, usize)>,
     /// Each tab, and the end of the part of its list that reads the variable.
     tabs: Vec<(ElementId, usize)>,
 }
@@ -326,6 +372,18 @@ fn shadowed_at(features: &[Feature], name: &str) -> Option<usize> {
     features
         .iter()
         .position(|f| matches!(&f.kind, FeatureKind::Variable(v) if v.name == name))
+}
+
+/// Whether a configuration cell names `#name`.
+fn cells_name(c: &Configuration, name: &str) -> bool {
+    c.inputs
+        .iter()
+        .flat_map(|i| &i.params)
+        .filter(|p| !p.target.is_text())
+        .flat_map(|p| &p.values)
+        .any(
+            |v| matches!(v, cfg::CellValue::Expr(e) if variable_names(e).iter().any(|n| n == name)),
+        )
 }
 
 /// Rewrites `#from` as `#to` in the configuration cells of the parameters `keep` picks (a
