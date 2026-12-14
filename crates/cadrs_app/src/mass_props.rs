@@ -11,10 +11,10 @@
 //!   alike; without materials, a uniform density): the centre stays, the inertia scales. Both
 //!   are the panel's settings for this measurement, not saved with the document (as a view
 //!   setting; nothing in the document changes).
-//! - #842: **Inertia about point**: click the field, then a vertex, a mate connector, a face or edge (its
-//!   implicit connector's origin) or the origin; the inertia grid is then about that point
-//!   (parallel axes, `cadrs_core::parts::MassOptions::about`), along the reference frame's axes
-//!   when there is one, and its heading says so. Empty, it is about the centre of mass.
+//! - #842: **Inertia about point**: click the field, then a vertex, a mate connector, a face or
+//!   edge (its implicit connector's origin) or the origin; the inertia grid is then about that
+//!   point (parallel axes, `cadrs_core::parts::MassOptions::about`), along the reference frame's
+//!   axes when there is one, and its heading says so. Empty (✕), it is about the centre of mass.
 //! - **Parts to measure**: the selected parts, one row each, a name in red while its part has no
 //!   material and black once it has one (as Onshape shows them). Clicking a part (in the view or
 //!   the Parts list) adds or removes it.

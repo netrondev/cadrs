@@ -429,9 +429,10 @@ pub struct MassReport {
     pub volume: f64,
     pub surface_area: f64,
     /// Every part has a material: the mass (kg), the centre of mass (mm) and the inertia
-    /// tensor about it (or about [`MassOptions::about`]; kg·mm², axes parallel to the model's; see
-    /// [`cadrs_kernel::MassProperties::inertia`]). Onshape leaves these blank until the parts
-    /// have materials (`ex1-step6.png`).
+    /// tensor about it (kg·mm², axes parallel to the model's; see
+    /// [`cadrs_kernel::MassProperties::inertia`]); [`mass_report_with`] can shift the tensor to
+    /// [`MassOptions::about`] and turn it into a reference frame. Onshape leaves these blank
+    /// until the parts have materials (`ex1-step6.png`).
     pub mass: Option<MassOfMaterial>,
 }
 
@@ -464,11 +465,16 @@ impl MassOfMaterial {
     }
 }
 
-/// Round-off (a product of ~1e-12 against moments of ~1e4) reads as zero: entries within 1e-12
-/// of the largest are zeroed.
+/// Round-off (a product of ~1e-12 against moments of ~1e4) reads as zero: `v` within 1e-12 of
+/// `scale` is zeroed.
+fn snap(v: f64, scale: f64) -> f64 {
+    if v.abs() <= 1e-12 * scale { 0.0 } else { v }
+}
+
+/// [`snap`] for a tensor's entries, against its largest.
 fn clean_tensor(t: nalgebra::Matrix3<f64>) -> nalgebra::Matrix3<f64> {
     let scale = t.iter().fold(0.0f64, |a, v| a.max(v.abs()));
-    t.map(|v| if v.abs() <= 1e-12 * scale { 0.0 } else { v })
+    t.map(|v| snap(v, scale))
 }
 
 /// The principal moments of inertia and their axes (#842): the eigenvalues and eigenvectors of
@@ -498,8 +504,7 @@ impl PrincipalInertia {
         let mut order = [0, 1, 2];
         order.sort_by(|a, b| eig.eigenvalues[*a].total_cmp(&eig.eigenvalues[*b]));
         let scale = eig.eigenvalues.iter().fold(0.0f64, |a, v| a.max(v.abs()));
-        let clean = |v: f64, of: f64| if v.abs() <= 1e-12 * of { 0.0 } else { v };
-        let moments = order.map(|k| clean(eig.eigenvalues[k], scale));
+        let moments = order.map(|k| snap(eig.eigenvalues[k], scale));
         let axis = |k: usize| {
             let a = eig.eigenvectors.column(k).into_owned().normalize();
             let max = a.iter().fold(0.0f64, |m, v| m.max(v.abs()));
@@ -511,7 +516,7 @@ impl PrincipalInertia {
             }
         };
         let (a0, a1) = (axis(order[0]), axis(order[1]));
-        let axes = [a0, a1, a0.cross(&a1)].map(|a| a.map(|v| clean(v, 1.0)));
+        let axes = [a0, a1, a0.cross(&a1)].map(|a| a.map(|v| snap(v, 1.0)));
         Self { moments, axes }
     }
 }
@@ -1457,6 +1462,19 @@ mod tests {
                 close(a[k], w[k]);
             }
         }
+    }
+
+    #[test]
+    fn principal_of_equal_moments_is_still_a_rotation() {
+        // diag(1, 1, 2) (a cylinder about its side has two equal moments): any axes in the XY
+        // plane are principal; whatever the decomposition picks, they are orthonormal and
+        // right-handed, with the moments in order and the odd one on Z.
+        let p = PrincipalInertia::of(&Matrix3::from_diagonal(&Vector3::new(1.0, 1.0, 2.0)));
+        assert_eq!(p.moments, [1.0, 1.0, 2.0]);
+        let r = Matrix3::from_columns(&p.axes);
+        assert!((r.transpose() * r - Matrix3::identity()).norm() < 1e-12);
+        close(r.determinant(), 1.0);
+        close(p.axes[2].z.abs(), 1.0);
     }
 
     #[test]
