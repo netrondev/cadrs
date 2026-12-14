@@ -1053,7 +1053,6 @@ impl Plugin for CadrsAppPlugin {
                 sketch::SketchPlugin,
                 sketch_tools::SketchToolsPlugin,
                 sketch_draw::SketchDrawPlugin,
-                sketch_combs::SketchCombsPlugin,
                 sketch_constrain::SketchConstrainPlugin,
                 sketch_dimension::SketchDimensionPlugin,
                 viewport::ViewportPlugin,
@@ -1067,6 +1066,7 @@ impl Plugin for CadrsAppPlugin {
                 shortcuts::ShortcutsPlugin,
                 script::ScriptPlugin,
             ))
+            .add_plugins(sketch_combs::SketchCombsPlugin)
             .add_plugins(sketch3d_mode::Sketch3dModePlugin)
             .add_plugins((
                 spacemouse::SpaceMousePlugin,
