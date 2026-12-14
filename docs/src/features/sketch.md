@@ -258,9 +258,11 @@ Values are in mm unless you say otherwise. They can carry units (`25`, `2.5 cm`,
 `sqrt`, `cbrt`, `abs`, `sign`, `min`, `max`, `hypot`; `sin`, `cos`, `tan` (exact at multiples of
 90°), `asin`, `acos`, `atan`, `atan2`; `floor`, `ceil`, `round`, `trunc` (of a number, or of a
 value to a step: `round(1.26 in, 0.1 in)`); `mod` (a remainder that is never negative); `log`
-and `ln` (natural), `log10`, `exp`; and `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`. Type `#` and a variable's name to use a variable, as in
-`#width / 2`; the variable must be defined above the sketch in the feature list, or come from
-one of the document's Variable Studios. A value that can't be used turns red with a message, and isn't applied.
+and `ln` (natural), `log10`, `exp`; and `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`.
+Feet and inches are written as a sum (`5' + 3"`). Type `#` and a variable's name to use a
+variable, as in `#width / 2`; the variable must be defined above the sketch in the feature list,
+or come from one of the document's Variable Studios. A value that can't be used turns red with
+a message, and isn't applied.
 
 The first length you type into a sketch scales the whole sketch to match, so its shape is kept.
 

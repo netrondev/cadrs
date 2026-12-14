@@ -1712,7 +1712,7 @@ fn retyped(expr: &str, t: VariableType, units: &cadrs_sketch::units::Units) -> O
         return None;
     }
     if let Some(u) = unit
-        && !cadrs_sketch::units::is_unit(u)
+        && !matches!(u, "mm" | "cm" | "m" | "in" | "ft" | "yd" | "deg" | "rad")
     {
         return None;
     }
