@@ -35,7 +35,9 @@ Scenario(
         Click(ui("thicken")),
         Click(ui("surfacing-menu-thicken")),
         WaitFor("thicken-dialog"),
-        Click(xyz(-5, 5.707, 15)),
+        // The surface below the block, where nothing hides it.
+        Click(xyz(-5, 5.707, -20)),
+        ExpectText("thicken-entities-field", "Face of Extrude 2"),
         Click(ui("thicken-mid-plane-checkbox")),
         Click(ui("thicken-thickness-field")),
         Key("Ctrl+A"),
@@ -51,7 +53,11 @@ Scenario(
         Screenshot("02-keep-removed-material"),
         Click(ui("thicken-dialog-accept")),
         ExpectValue("errors", 0),
+        // Part 1 and Part 2: the block's pieces; Part 3: the insert, a 4 mm band 20 mm high
+        // along the arc's 73.7° inside the block (≈ 200 mm² a radian × 1.287 × 20). The
+        // surface is used up.
         ExpectValue("parts", 3),
+        ExpectNear("volume Part 3", 5148, 30),
         ExpectNear("volume", 48000, 1),
         Hover(world(148, -18)),
         Wait(3),
