@@ -44,6 +44,7 @@ pub struct ConfigTablePlugin;
 impl Plugin for ConfigTablePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ColumnScroll>()
+            .init_resource::<ConfigRefusals>()
             .init_resource::<FieldEdit>()
             .add_systems(
                 Update,
@@ -129,6 +130,14 @@ fn input_columns(input: &ConfigInput) -> (f32, f32) {
             let default = matches!(input.kind, InputKind::List { default, .. } if default == k);
             n.chars().count() + 2 + if default { 7 } else { 0 }
         }))
+        // A Value's allowed values (#850): its dropdown, with room for the arrow.
+        .chain(match &input.kind {
+            InputKind::Value { kind, allowed, .. } => allowed
+                .iter()
+                .map(|a| kind.show(*a).chars().count() + 3)
+                .collect(),
+            _ => Vec::new(),
+        })
         .max()
         .unwrap_or(0);
     (
@@ -885,8 +894,20 @@ pub(crate) fn run(world: &mut World, cmd: &dyn cadrs_core::Command) {
         && let Err(e) = d.execute(cmd)
     {
         toast(world, e.to_string());
-        world.resource_mut::<ActiveDocument>().set_changed();
+        refused(world);
     }
+}
+
+/// How many edits of a configuration table were refused: the tables and the feature list's
+/// Configurations block key on it, so a refused value (above a Value's maximum, #850) is
+/// replaced in its field by the value kept, not left as typed.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ConfigRefusals(pub u32);
+
+/// An edit was refused: the fields show what is kept again.
+pub(crate) fn refused(world: &mut World) {
+    world.get_resource_or_insert_with(ConfigRefusals::default).0 += 1;
+    world.resource_mut::<ActiveDocument>().set_changed();
 }
 
 pub(crate) fn toast(world: &mut World, why: String) {
@@ -1574,54 +1595,54 @@ fn commit_text(world: &mut World, element: ElementId, role: ConfigRole, value: S
                 Ok(v) => v,
                 Err(err) => {
                     toast(world, err);
-                    world.resource_mut::<ActiveDocument>().set_changed();
+                    refused(world);
                     return;
                 }
             };
+            // The default and the value shown follow into the new limits (a Value made at 0 mm
+            // would otherwise refuse a minimum of 100 mm; the default has no field of its own):
+            // limits typed in are what is meant. A value typed later is refused, not moved.
             edit_config(world, element, "Edit value limits", |c, _| {
-                let Some(InputKind::Value {
+                let shown = match c.active.get(input) {
+                    Some(cfg::InputValue::Number(x)) => Some(*x),
+                    _ => None,
+                };
+                let Some(i) = c.input_mut(input) else {
+                    return false;
+                };
+                let InputKind::Value {
                     default,
                     min,
                     max,
                     allowed,
                     ..
-                }) = c.input_mut(input).map(|i| &mut i.kind)
+                } = &mut i.kind
                 else {
                     return false;
                 };
                 match role {
-                    // The default follows into the range (a Value made at 0 mm would otherwise
-                    // refuse a minimum of 100 mm; it has no field of its own). A value shown
-                    // outside it is still refused, not moved.
-                    ConfigRole::Min(_) => {
-                        *min = values.first().copied();
-                        if let Some(lo) = *min {
-                            *default = default.max(lo);
-                        }
-                    }
-                    ConfigRole::Max(_) => {
-                        *max = values.first().copied();
-                        if let Some(hi) = *max {
-                            *default = default.min(hi);
-                        }
-                    }
-                    _ => {
-                        *allowed = values;
-                        // The default moves to the first allowed value when it isn't one
-                        // (a Value made at 0 mm would otherwise refuse every list).
-                        if let Some(first) = allowed.first()
-                            && !allowed
-                                .iter()
-                                .any(|a| (a - *default).abs() <= 1e-9 * a.abs().max(1.0))
-                        {
-                            *default = *first;
-                        }
-                    }
+                    ConfigRole::Min(_) => *min = values.first().copied(),
+                    ConfigRole::Max(_) => *max = values.first().copied(),
+                    _ => *allowed = values,
+                }
+                let (lo, hi, list) = (*min, *max, allowed.clone());
+                let fit = |x: f64| {
+                    let x = lo.map_or(x, |lo| x.max(lo));
+                    let x = hi.map_or(x, |hi| x.min(hi));
+                    // The nearest allowed value.
+                    list.iter()
+                        .copied()
+                        .min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()))
+                        .unwrap_or(x)
+                };
+                *default = fit(*default);
+                if let Some(x) = shown {
+                    c.active.set(input, cfg::InputValue::Number(fit(x)));
                 }
                 true
             });
             // (Refused: the fields show the limits as they are.)
-            world.resource_mut::<ActiveDocument>().set_changed();
+            refused(world);
         }
         // An output's `#name`, renamed wherever it is read.
         ConfigRole::OutputName(input, j) => {
@@ -1660,7 +1681,7 @@ fn commit_text(world: &mut World, element: ElementId, role: ConfigRole, value: S
                 Ok(v) => show_value(world, element, input, cfg::InputValue::Number(v)),
                 Err(err) => {
                     toast(world, err.to_string());
-                    world.resource_mut::<ActiveDocument>().set_changed();
+                    refused(world);
                 }
             }
         }

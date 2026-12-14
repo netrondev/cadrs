@@ -383,8 +383,12 @@ fn rebuild(world: &mut World) {
         .map(|(p, label)| (p.kind(el.features()), label))
         .collect();
     let own = cfg::assembly_targets::configurable_own(&el, &settings);
+    let refusals = world
+        .get_resource::<config_table::ConfigRefusals>()
+        .copied()
+        .unwrap_or_default();
     let key = PanelKey(format!(
-        "{c:?}{units:?}{problem:?}{theme_key}{outputs:?}{}",
+        "{c:?}{units:?}{problem:?}{theme_key}{outputs:?}{}{refusals:?}",
         own.len()
     ));
     let mut q = world.query_filtered::<(Entity, &PanelKey), With<ConfigurationPanel>>();
