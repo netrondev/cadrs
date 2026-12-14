@@ -66,6 +66,7 @@ impl Tooth {
 /// A curve's comb.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Comb {
+    /// The curve it combs.
     pub curve: CurveId,
     /// In order along the curve; empty for a line.
     pub teeth: Vec<Tooth>,
@@ -110,17 +111,20 @@ impl Comb {
 /// evenly spaced along its parameter: an open curve's first and last are at its ends, a closed
 /// curve's (a circle, an ellipse, a closed spline, an arc or elliptical arc whose ends meet)
 /// are spread around it once. Its outline samples the curve [`OUTLINE_PER_TOOTH`] times as
-/// finely (at least [`MIN_OUTLINE`] gaps). `None` for a curve that is not in the sketch; a
-/// line's comb has no teeth. A tooth where the curve has no tangent (see [`sample`]) is left
-/// out, and the envelope runs straight across the gap.
+/// finely (at least [`MIN_OUTLINE`] gaps, and four a spline span). `None` for a curve that is
+/// not in the sketch; a line's comb has no teeth. A tooth exactly where the curve has no
+/// tangent (see [`tooth`]) is left out, and the envelope runs straight across the gap; the
+/// samples beside it are kept, and near such a point the curvature is large (it grows without
+/// bound toward it), so such a curve's peak sets [`auto_scale`]. [`Comb::max_curvature`] is
+/// the largest of the samples, not a search between them.
 pub fn curve_comb(s: &Sketch, id: CurveId, teeth: usize) -> Option<Comb> {
     use std::f64::consts::TAU;
     let kind = s.curves.get(id)?.kind;
     let n = teeth.clamp(MIN_TEETH, MAX_TEETH);
-    // The curve's point, first and second derivatives at a parameter, over `t0..=t1`.
+    // The curve's tooth at a parameter, over `t0..=t1` (`None` where it has no tangent).
     type Eval<'a> = Box<dyn Fn(f64) -> Option<Tooth> + 'a>;
     let full_turn = |sweep: f64| sweep >= TAU - 1e-12;
-    let (eval, t0, t1, closed): (Eval, f64, f64, bool) = match kind {
+    let (eval, t0, t1, closed, least): (Eval, f64, f64, bool, usize) = match kind {
         CurveKind::Line { .. } => {
             return Some(Comb {
                 curve: id,
@@ -135,7 +139,7 @@ pub fn curve_comb(s: &Sketch, id: CurveId, teeth: usize) -> Option<Comb> {
                 let u = Vec2::from_angle(t);
                 tooth(c + u * radius, u.perp() * radius, -u * radius)
             };
-            (Box::new(eval), 0.0, TAU, true)
+            (Box::new(eval), 0.0, TAU, true, 0)
         }
         CurveKind::Arc { .. } => {
             let g = s.arc_geom(id)?;
@@ -145,7 +149,7 @@ pub fn curve_comb(s: &Sketch, id: CurveId, teeth: usize) -> Option<Comb> {
             };
             // An arc whose ends meet is a whole turn (`ArcGeom::ccw`): combed as a circle.
             let (t0, t1) = (g.start_angle, g.start_angle + g.sweep);
-            (Box::new(eval), t0, t1, full_turn(g.sweep))
+            (Box::new(eval), t0, t1, full_turn(g.sweep), 0)
         }
         CurveKind::Ellipse { .. } | CurveKind::EllipseOffset { .. } => {
             let e = s.ellipse_geom(id)?;
@@ -162,34 +166,39 @@ pub fn curve_comb(s: &Sketch, id: CurveId, teeth: usize) -> Option<Comb> {
                 }
                 out.curvature.is_finite().then_some(out)
             };
-            (Box::new(eval), 0.0, TAU, true)
+            (Box::new(eval), 0.0, TAU, true, 0)
         }
         CurveKind::EllipseArc { .. } => {
             let g = s.ellipse_arc_geom(id)?;
             let eval = move |t: f64| ellipse_tooth(&g.e, t);
             // As an arc, a full turn when its ends meet (`EllipseArcGeom::ccw`).
             let (t0, t1) = (g.t0, g.t0 + g.sweep);
-            (Box::new(eval), t0, t1, full_turn(g.sweep))
+            (Box::new(eval), t0, t1, full_turn(g.sweep), 0)
         }
         CurveKind::Bezier { .. } => {
             let g = s.bezier_geom(id)?;
             let eval = move |t: f64| tooth(g.point_at(t), g.tangent_at(t), g.second_at(t));
-            (Box::new(eval), 0.0, 1.0, false)
+            (Box::new(eval), 0.0, 1.0, false, 0)
         }
         CurveKind::Spline { .. } => {
             let data = s.splines.get(id)?;
             let pts: Vec<Vec2> = data.points.iter().map(|p| s.pos(*p)).collect();
             let spans = spline::spans(&pts, data.periodic, data.start_tangent, data.end_tangent);
             let h = spline::knots(&pts, data.periodic);
+            // At least four fine samples a span, so a spline through many points is not
+            // sampled more coarsely than it bends.
+            let least = 4 * h.len();
             let eval = move |u: f64| {
                 let (at, d1, d2) = spline_eval(&spans, &h, u)?;
                 tooth(at, d1, d2)
             };
-            (Box::new(eval), 0.0, 1.0, data.periodic)
+            (Box::new(eval), 0.0, 1.0, data.periodic, least)
         }
     };
     let gaps = if closed { n } else { n - 1 };
-    let per = OUTLINE_PER_TOOTH.max(MIN_OUTLINE.div_ceil(gaps));
+    let per = OUTLINE_PER_TOOTH
+        .max(MIN_OUTLINE.div_ceil(gaps))
+        .max(least.div_ceil(gaps));
     let fine = sample(gaps * per, t0, t1, closed, eval);
     Some(Comb {
         curve: id,
@@ -510,7 +519,8 @@ mod tests {
             },
             construction: false,
         });
-        // Odd or even, the fine samples land on the major ends.
+        // The peak is at the major ends, which the samples always include (t = 0 and π); the
+        // ellipse's own peak would be 1/1.5, the offset's is fifteen times that.
         for n in [4, 5] {
             let comb = curve_comb(&s, id, n).unwrap();
             assert_eq!(comb.teeth.len(), n);

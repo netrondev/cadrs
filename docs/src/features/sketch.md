@@ -334,6 +334,8 @@ The diagnostics button at the bottom of the sketch dialog opens two panels:
   Hover a row to highlight its geometry; each row's trash deletes it, and **Delete all** deletes
   every row the filters show.
 
+The dialog's **Show curvature combs** shows how smoothly the curves bend.
+
 ### Curvature combs
 
 Tick **Show curvature combs** in the sketch dialog to see how the curvature of the sketch's
@@ -347,9 +349,10 @@ the same length; a line, or a Bézier curve with its control points in line, has
 
 The teeth are spread evenly along the curve's parameter rather than by length, so they stand
 closer together where the curve is drawn more slowly: toward the ends of an ellipse's long axis,
-or along a Bézier curve near a short handle. Where the curve has no direction, such as at the end
-of a Bézier curve whose control point sits on that end (its curvature has no limit there), there
-is no tooth.
+or along a Bézier curve near a short handle. Where the curve has no direction, such as at the
+end of a Bézier curve whose control point sits on that end, there is no tooth; the curvature
+grows without limit toward that point, so the teeth just beside it are long and set the scale
+for every comb shown.
 
 With curved curves selected, only they get combs (a construction curve too). With none selected,
 or only points and lines, every arc, circle, ellipse (an offset one too), elliptical arc, Bézier
@@ -361,7 +364,8 @@ arc elsewhere in the sketch can make a gentle curve's teeth too short to read. S
 you are shaping to fit the scale to it.
 
 The combs follow the sketch as you edit it: drag a Bézier curve's control point, or a point a
-spline runs through, and watch its comb to shape it. The scale is fitted again as you drag.
+spline runs through (splines come in from imported drawings and **Use**), and watch its comb to
+shape it. The scale is fitted again as you drag.
 
 The curvature is taken from the curve itself, not from the line drawn on screen. The setting is
 remembered from one sketch to the next. To comb a part's edges, use
