@@ -9,8 +9,9 @@
 //! closes it.
 //!
 //! In a Part Studio (issue #854), a part's menu in the Parts list has **Check interference**: the
-//! part (or the selected parts it is among) against the studio's other parts, where its features
-//! build them; the panel says "Parts: …" and checks again when a feature changes.
+//! part (or the selected parts it is among) against the studio's other solids as the view shows
+//! them (none past the rollback bar); the panel says "Parts: …" and checks again when the parts
+//! change (a feature edited or suppressed, the rollback bar moved, a variable changed).
 //!
 //! Pairs the kernel could not check (a part it cannot build, an intersection that fails) are
 //! listed at the foot under **Not checked (n)**, each with the reason; the pairs that were
@@ -27,7 +28,7 @@ use bevy::text::FontWeight;
 use cadrs_core::assembly::interference::{self, Clash, Reason, Report};
 use cadrs_core::assembly::{Assembly, InstanceId};
 use cadrs_core::rebuild::PendingJob;
-use cadrs_core::{ElementId, Feature, PartId};
+use cadrs_core::{ElementId, PartId};
 use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::prelude::*;
 use cadrs_ui::{FeatureDialogCancel, Spinner};
@@ -69,9 +70,10 @@ pub enum Scope {
 pub struct InterferenceCheck {
     pub element: ElementId,
     pub scope: Scope,
-    /// The assembly and the studio's features the result is for: checked again when either
-    /// changes (a drag, a mate, a Part Studio's edited feature).
-    model: Option<(Assembly, Vec<Feature>)>,
+    /// The assembly and the view's parts ([`crate::parts::Tracked::version`]) the result is
+    /// for: checked again when either changes (a drag, a mate, a feature edited, suppressed or
+    /// rolled back, a variable that resizes a part).
+    model: Option<(Assembly, u64)>,
     pending: Option<PendingJob<Result<Report, String>>>,
     pub result: Option<Result<Report, String>>,
 }
@@ -97,7 +99,11 @@ fn open(world: &mut World, element: ElementId, scope: Scope) {
     });
 }
 
-fn poll_check(doc: Option<Res<ActiveDocument>>, check: Option<ResMut<InterferenceCheck>>) {
+fn poll_check(
+    doc: Option<Res<ActiveDocument>>,
+    check: Option<ResMut<InterferenceCheck>>,
+    cache: Res<PartCache>,
+) {
     let (Some(doc), Some(mut c)) = (doc, check) else {
         return;
     };
@@ -109,29 +115,24 @@ fn poll_check(doc: Option<Res<ActiveDocument>>, check: Option<ResMut<Interferenc
     let Some(asm) = cadrs_core::assembly::structure::child_assembly(&doc.doc, el.id) else {
         return;
     };
+    let version = cache.parts.version();
     let same = c
         .model
         .as_ref()
-        .is_some_and(|(a, f)| *a == *asm && f.as_slice() == el.features());
+        .is_some_and(|(a, v)| *a == *asm && *v == version);
     if !same && c.pending.is_none() {
-        // (Again when the assembly or the studio's features changed.)
         let items = interference::items(&doc.doc, &asm);
-        let among = match &c.scope {
-            Scope::Instances(among) => among.clone(),
-            // (Each part's own instance: the studio's part, or the instance that places it.)
-            Scope::Parts(parts) => {
-                let mut among: Vec<InstanceId> = items
-                    .iter()
-                    .filter(|i| parts.contains(&i.view_part))
-                    .map(|i| i.top)
-                    .collect();
-                among.sort();
-                among.dedup();
-                among
-            }
+        let solid = |p: PartId| {
+            cache
+                .part(p)
+                .is_some_and(|x| x.kind == cadrs_core::parts::PartKind::Solid)
+        };
+        // (Not yet: the studio's own parts are still being found; checked when they are.)
+        let Some((items, among)) = plan(items, &c.scope, solid) else {
+            return;
         };
         c.pending = Some(interference::check(items, among));
-        c.model = Some((asm.into_owned(), el.features().to_vec()));
+        c.model = Some((asm.into_owned(), version));
         return;
     }
     if let Some(p) = &c.pending
@@ -140,6 +141,46 @@ fn poll_check(doc: Option<Res<ActiveDocument>>, check: Option<ResMut<Interferenc
         c.result = Some(r.unwrap_or_else(|| Err(tr("asm-kernel-thread-stopped"))));
         c.pending = None;
     }
+}
+
+/// What to check for `scope`: the items, and the top-level instances their pairs are taken
+/// with (every pair when empty). An assembly's instances as they are. A Part Studio's parts as
+/// its view shows them (`shown`: a solid the view has), so a part past the rollback bar, or one
+/// a rebuild no longer makes, is not checked; the chosen parts' own instances (the studio's
+/// part, or the instance that places it). `None` while a chosen part the view shows is not
+/// among `items` yet (the studio's own parts still being found): checked once it is. Chosen
+/// parts the view no longer shows leave nothing to check against, never every pair.
+fn plan(
+    mut items: Vec<interference::Item>,
+    scope: &Scope,
+    shown: impl Fn(PartId) -> bool,
+) -> Option<(Vec<interference::Item>, Vec<InstanceId>)> {
+    let parts = match scope {
+        Scope::Instances(among) => return Some((items, among.clone())),
+        Scope::Parts(parts) => parts,
+    };
+    items.retain(|i| shown(i.view_part));
+    if parts.is_empty() {
+        return Some((items, Vec::new()));
+    }
+    let chosen: Vec<PartId> = parts.iter().copied().filter(|p| shown(*p)).collect();
+    if chosen
+        .iter()
+        .any(|p| !items.iter().any(|i| i.view_part == *p))
+    {
+        return None;
+    }
+    let mut among: Vec<InstanceId> = items
+        .iter()
+        .filter(|i| chosen.contains(&i.view_part))
+        .map(|i| i.top)
+        .collect();
+    among.sort();
+    among.dedup();
+    if among.is_empty() {
+        items.clear();
+    }
+    Some((items, among))
 }
 
 /// The clashing parts in red (in the studio the panel is for).
@@ -152,37 +193,44 @@ fn tint_clashes(
     if !doc.active_element().is_some_and(|e| e.is_studio()) {
         return;
     }
-    // (A Part Studio's assembly context keeps its own tints: `super::in_context`.)
-    let mut tints: HashMap<PartId, FaceBase> = cache
-        .tints
-        .iter()
-        .filter(|(p, _)| cadrs_core::assembly::context::is_context(p.feature))
-        .map(|(p, b)| (*p, *b))
-        .collect();
-    if let Some(c) = &check
-        && doc.active == Some(c.element)
-        && let Some(Ok(report)) = &c.result
-    {
-        // The parts see-through, so the shared volume (drawn red, `draw_clash_volumes`) shows
-        // inside them (Final part 3: the Plate × Pin volume was buried in the plate).
-        for k in &report.clashes {
-            for p in [k.a, k.b] {
-                tints.insert(
-                    p,
-                    FaceBase {
-                        rgb: [236.0, 150.0, 140.0],
-                        alpha: 0.3,
-                        share: [0; 2],
-                    },
-                );
-            }
-        }
-    }
+    let clashes: &[Clash] = match &check {
+        Some(c) if doc.active == Some(c.element) => match &c.result {
+            Some(Ok(report)) => &report.clashes[..],
+            _ => &[],
+        },
+        _ => &[],
+    };
+    let tints = tints_with(&cache.tints, clashes);
     // (Only where they differ: taking the cache to write marks it changed, and everything
     // that follows the parts would start over on every frame of every assembly.)
     if cache.tints != tints {
         cache.set_tints(tints);
     }
+}
+
+/// The tints to draw with `clashes`: the parts of each see-through, so the shared volume
+/// (drawn red, `draw_clash_volumes`) shows inside them (Final part 3: the Plate × Pin volume
+/// was buried in the plate). A Part Studio's assembly context keeps its own (`super::in_context`);
+/// clash tints from an earlier check go.
+fn tints_with(now: &HashMap<PartId, FaceBase>, clashes: &[Clash]) -> HashMap<PartId, FaceBase> {
+    let mut tints: HashMap<PartId, FaceBase> = now
+        .iter()
+        .filter(|(p, _)| cadrs_core::assembly::context::is_context(p.feature))
+        .map(|(p, b)| (*p, *b))
+        .collect();
+    for k in clashes {
+        for p in [k.a, k.b] {
+            tints.insert(
+                p,
+                FaceBase {
+                    rgb: [236.0, 150.0, 140.0],
+                    alpha: 0.3,
+                    share: [0; 2],
+                },
+            );
+        }
+    }
+    tints
 }
 
 /// A shared volume's red mesh.
@@ -280,6 +328,7 @@ fn reason_text(reason: &Reason, name: impl Fn(PartId) -> String) -> String {
 /// every pair was checked.
 fn status_text(report: &Report) -> String {
     match report.clashes.len() {
+        0 if report.pairs == 0 => tr("asm-interference-nothing-to-check"),
         // (Not "none found" while pairs are left unchecked.)
         0 if !report.unchecked.is_empty() => tr("asm-interference-none-checked"),
         0 => tr("asm-interference-none"),
@@ -406,6 +455,10 @@ fn sync_panel(
     };
     let t = theme.clone();
     let red = Color::srgb_u8(0xd2, 0x3c, 0x32);
+    let select_tip = tr(match c.scope {
+        Scope::Instances(_) => "asm-interference-select-instances",
+        Scope::Parts(_) => "asm-interference-select-parts",
+    });
     let clash = !rows.is_empty();
     let d = commands
         .spawn((
@@ -475,7 +528,7 @@ fn sync_panel(
                             },
                             BackgroundColor(Color::NONE),
                             row_visuals(&t),
-                            Tooltip::new(tr("asm-interference-select-instances")),
+                            Tooltip::new(select_tip.clone()),
                         ))
                         .observe(select_pair)
                         .with_children(|r| {
@@ -542,7 +595,7 @@ fn sync_panel(
                             },
                             BackgroundColor(Color::NONE),
                             row_visuals(&t),
-                            Tooltip::new(tr("asm-interference-select-instances")),
+                            Tooltip::new(select_tip.clone()),
                         ))
                         .observe(select_pair)
                         .with_children(|r| {
@@ -636,6 +689,8 @@ mod tests {
     #[test]
     fn no_interference_reads_as_incomplete_while_pairs_are_unchecked() {
         let mut r = Report::default();
+        assert_eq!(status_text(&r), tr("asm-interference-nothing-to-check"));
+        r.pairs = 3;
         assert_eq!(status_text(&r), tr("asm-interference-none"));
         r.unchecked.push(Unchecked {
             a: part(1),
@@ -650,6 +705,95 @@ mod tests {
             triangles: Vec::new(),
         });
         assert_eq!(status_text(&r), tr("asm-interference-one"));
+    }
+
+    fn item(n: u128) -> interference::Item {
+        interference::Item {
+            occurrence: InstanceId::from_u128(n),
+            top: InstanceId::from_u128(n),
+            view_part: part(n),
+            features: Vec::new(),
+            part: part(n),
+            pose: cadrs_core::assembly::Pose::IDENTITY,
+        }
+    }
+
+    fn view_parts(items: &[interference::Item]) -> Vec<PartId> {
+        items.iter().map(|i| i.view_part).collect()
+    }
+
+    #[test]
+    fn a_part_studio_checks_the_parts_its_view_shows() {
+        let all = || vec![item(1), item(2), item(3)];
+        // Part 3 is past the rollback bar (built for the part list, not shown): left out.
+        let shown = |p: PartId| p != part(3);
+        let (items, among) = plan(all(), &Scope::Parts(vec![part(1)]), shown).unwrap();
+        assert_eq!(view_parts(&items), vec![part(1), part(2)]);
+        assert_eq!(among, vec![InstanceId::from_u128(1)]);
+        // Every pair of the shown parts.
+        let (items, among) = plan(all(), &Scope::Parts(vec![]), shown).unwrap();
+        assert_eq!(view_parts(&items), vec![part(1), part(2)]);
+        assert!(among.is_empty());
+        // An assembly's instances as asked, whatever the view.
+        let (items, among) = plan(
+            all(),
+            &Scope::Instances(vec![InstanceId::from_u128(3)]),
+            |_| false,
+        )
+        .unwrap();
+        assert_eq!(items.len(), 3);
+        assert_eq!(among, vec![InstanceId::from_u128(3)]);
+    }
+
+    #[test]
+    fn a_chosen_part_the_view_no_longer_shows_is_not_every_pair() {
+        // Part 2 chosen, then suppressed (or a surface, or a context part): nothing to check,
+        // rather than every other pair.
+        let (items, among) = plan(
+            vec![item(1), item(2), item(3)],
+            &Scope::Parts(vec![part(2)]),
+            |p| p != part(2),
+        )
+        .unwrap();
+        assert!(items.is_empty() && among.is_empty());
+    }
+
+    #[test]
+    fn a_shown_part_not_found_yet_waits() {
+        // Part 4 is in the view, but the studio's own parts are still being found.
+        assert!(
+            plan(vec![item(1), item(2)], &Scope::Parts(vec![part(4)]), |_| {
+                true
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn clash_tints_keep_the_assembly_context_s() {
+        let base = FaceBase {
+            rgb: [1.0; 3],
+            alpha: 0.5,
+            share: [0; 2],
+        };
+        let context = PartId::new(
+            cadrs_core::assembly::context::context_id(0, InstanceId::from_u128(5)),
+            0,
+        );
+        let now: HashMap<PartId, FaceBase> = [(context, base), (part(9), base)].into();
+        let clash = Clash {
+            a: part(1),
+            b: part(2),
+            volume: 1.0,
+            triangles: Vec::new(),
+        };
+        let tints = tints_with(&now, std::slice::from_ref(&clash));
+        assert_eq!(tints.get(&context), Some(&base), "the context's stays");
+        assert!(!tints.contains_key(&part(9)), "an earlier clash's goes");
+        assert_eq!(tints[&part(1)].alpha, 0.3);
+        assert!(tints.contains_key(&part(2)));
+        // No check: only the context's.
+        assert_eq!(tints_with(&now, &[]).len(), 1);
     }
 
     #[test]

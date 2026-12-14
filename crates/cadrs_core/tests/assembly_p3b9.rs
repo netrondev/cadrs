@@ -420,13 +420,13 @@ mod documents {
                 r => panic!("not a placement failure: {r:?}"),
             }
         }
-        // Asked only about the blocks, the Pin's pairs are not asked for: nothing unchecked.
+        // Asked only about Block <2>: its pair with the Pin is the only one not checked.
         let mut items = interference::items(&doc, asm);
         items[pin].part = PartId::new(FeatureId::from_u128(0x854), 0);
         let only = interference::check_now(items, vec![p3b9::BLOCK_2]).unwrap();
         assert_eq!(only.clashes.len(), 1);
-        // (Block <2> × Pin is asked for, and listed.)
         assert_eq!(only.unchecked.len(), 1, "{:?}", only.unchecked);
+        assert_eq!(only.pairs, 3);
     }
 
     #[test]
@@ -434,7 +434,7 @@ mod documents {
         // Issue #854: the Plate and the Pin through its hole, modelled side by side in one Part
         // Studio, share 90π mm³; the Stop only touches the plate (no volume, and not failed).
         let doc = p3b9::interference_document().unwrap();
-        let items = interference::studio_items(&doc, p3b9::SIDE_BY_SIDE);
+        let items = studio_items(&doc, p3b9::SIDE_BY_SIDE);
         let mut parts: Vec<PartId> = items.iter().map(|i| i.view_part).collect();
         parts.sort();
         let mut want = vec![p3b9::SIDE_PLATE, p3b9::SIDE_PIN, p3b9::SIDE_STOP];
@@ -446,6 +446,7 @@ mod documents {
         assert!(items.iter().all(|i| i.pose == Pose::IDENTITY));
         let report = interference::check_now(items.clone(), vec![]).unwrap();
         assert!(report.unchecked.is_empty(), "{:?}", report.unchecked);
+        assert_eq!(report.pairs, 3);
         assert_eq!(report.clashes.len(), 1, "{:?}", report.clashes);
         let k = &report.clashes[0];
         let mut pair = [k.a, k.b];
@@ -465,15 +466,37 @@ mod documents {
             .find(|i| i.view_part == p3b9::SIDE_STOP)
             .unwrap()
             .top;
-        assert_eq!(
-            interference::check_now(items, vec![stop]).unwrap(),
-            interference::Report::default()
+        let report = interference::check_now(items, vec![stop]).unwrap();
+        assert_eq!(report.pairs, 2);
+        assert!(
+            report.clashes.is_empty() && report.unchecked.is_empty(),
+            "{report:?}"
         );
-        // An assembly tab is not a Part Studio with parts of its own: its instances only.
-        assert_eq!(
-            interference::studio_items(&doc, p3b9::INTERFERENCE_ASSEMBLY).len(),
-            4
-        );
+        // A Part Studio of one solid: nothing to check it against.
+        let mut one = studio_items(&doc, p3b9::SIDE_BY_SIDE);
+        one.retain(|i| i.view_part == p3b9::SIDE_PIN);
+        let report = interference::check_now(one, vec![]).unwrap();
+        assert_eq!(report, interference::Report::default());
+    }
+
+    /// A studio's items as the app checks them: its child assembly's (its own solids as ground
+    /// instances, and what it places).
+    fn studio_items(doc: &Document, el: ElementId) -> Vec<interference::Item> {
+        interference::items(doc, &structure::child_assembly(doc, el).unwrap())
+    }
+
+    #[test]
+    fn parts_that_only_touch_are_decided_not_unchecked() {
+        // Issue #854: an Intersect that fails is now "not checked", so every way two parts can
+        // touch must still read as no volume: a Ø8 dowel in a Ø8 hole (cylinder on cylinder),
+        // blocks meeting the plate along an edge and at a corner.
+        let doc = p3b9::contact_document().unwrap();
+        let items = studio_items(&doc, p3b9::CONTACT_STUDIO);
+        assert_eq!(items.len(), 4);
+        let report = interference::check_now(items, vec![]).unwrap();
+        assert_eq!(report.pairs, 6);
+        assert!(report.unchecked.is_empty(), "{:?}", report.unchecked);
+        assert!(report.clashes.is_empty(), "{:?}", report.clashes);
     }
 
     #[test]

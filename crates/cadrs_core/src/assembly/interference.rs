@@ -5,9 +5,10 @@
 //! has a volume (touching faces share none). Runs on the kernel, as a
 //! [`crate::rebuild::task::Task`].
 //!
-//! A Part Studio is checked the same way (issue #854): [`studio_items`] are its own parts where
-//! its features build them, beside any instances it places, so parts modelled side by side are
-//! checked before they are ever put in an assembly.
+//! A Part Studio is checked the same way (issue #854): the [`items`] of its
+//! [`super::structure::child_assembly`] are its own solids where its features build them, as
+//! ground instances whose view parts are the studio's own part ids, beside any instances it
+//! places. So parts modelled side by side are checked before they are ever put in an assembly.
 //!
 //! A pair that cannot be checked does not fail the whole check (issue #854): a part the kernel
 //! cannot build or place drops only its own pairs, and a failed intersection only its pair. Each
@@ -19,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use super::structure::occurrences;
 use super::{Assembly, InstanceId, Pose};
 use crate::document::{Document, Feature};
-use crate::ids::{ElementId, PartId};
+use crate::ids::PartId;
 use crate::rebuild::PendingJob;
 
 /// Smaller shared volumes (mm³) count as touching.
@@ -52,6 +53,7 @@ pub struct Clash {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Reason {
     /// The kernel could not build or place `part` (one of the pair): the kernel's message.
+    /// When neither part could be placed, `part` is the first of the pair.
     Placement { part: PartId, error: String },
     /// Both parts were placed, but the kernel could not intersect them: its message.
     Intersection(String),
@@ -71,6 +73,9 @@ pub struct Unchecked {
 pub struct Report {
     pub clashes: Vec<Clash>,
     pub unchecked: Vec<Unchecked>,
+    /// How many pairs were asked for ([`pairs`]): 0 when there was nothing to check one part
+    /// against (a Part Studio with a single solid, say).
+    pub pairs: usize,
 }
 
 /// The parts of `asm` to check: every part at any depth (suppressed instances left out). With
@@ -90,14 +95,6 @@ pub fn items(doc: &Document, asm: &Assembly) -> Vec<Item> {
             })
         })
         .collect()
-}
-
-/// The parts of the Part Studio `element` to check (issue #854): each solid its own features
-/// build, where they build it, and the parts of the instances it places, where they are placed
-/// ([`super::structure::child_assembly`]). Empty when `element` is not a studio. The view parts
-/// are the studio's own part ids, as its Parts list and view know them.
-pub fn studio_items(doc: &Document, element: ElementId) -> Vec<Item> {
-    super::structure::child_assembly(doc, element).map_or_else(Vec::new, |asm| items(doc, &asm))
 }
 
 /// The pairs to check: parts of different top-level instances (a rigid subassembly's own parts
@@ -179,7 +176,10 @@ fn run(
     let meet = |a: &([f64; 3], [f64; 3]), b: &([f64; 3], [f64; 3])| {
         (0..3).all(|i| a.0[i] <= b.1[i] + 1e-6 && b.0[i] <= a.1[i] + 1e-6)
     };
-    let mut out = Report::default();
+    let mut out = Report {
+        pairs: pairs.len(),
+        ..Report::default()
+    };
     for (i, j) in pairs {
         let (a, b) = (items[i].view_part, items[j].view_part);
         if let Some((k, e)) = [i, j]

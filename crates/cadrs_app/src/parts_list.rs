@@ -1230,10 +1230,18 @@ fn on_part_context_menu(
         menu
     };
     let menu = menu.item(MenuItem::new("part-export", tr("view-part-export")).icon("file-export"));
-    // Issue #854: the part (or the selected parts) against the studio's other parts.
-    let menu = menu.item(
-        MenuItem::new("part-interference", tr("asm-interference-title")).icon("intersection"),
-    );
+    // Issue #854: the part (or the selected parts) against the studio's other parts; a solid's
+    // only (a surface has no volume to share).
+    let solid = cache
+        .part(row.0)
+        .is_some_and(|p| p.kind == cadrs_core::parts::PartKind::Solid);
+    let menu = if solid {
+        menu.item(
+            MenuItem::new("part-interference", tr("asm-interference-title")).icon("intersection"),
+        )
+    } else {
+        menu
+    };
     // Issue #176: Send to slicer ▸ the slicers installed here (not in a browser).
     #[cfg(not(target_arch = "wasm32"))]
     let menu = menu.item(slicer_item(&mut found, last_slicer));

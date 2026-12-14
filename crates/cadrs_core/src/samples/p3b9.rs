@@ -33,7 +33,7 @@ use crate::assembly::{Instance, InstanceId, InstanceSource, Pose};
 use crate::command::{CommandError, History};
 use crate::commands::{
     AddElement, AddExtrude, AddSketch, EditSketch, NewElementKind, RenamePart, SetExtrude,
-    SetPartMaterial,
+    SetPartAppearance, SetPartMaterial,
 };
 use crate::document::{BooleanOp, Document, ExtrudeFeature, Offset};
 use crate::ids::{ElementId, FeatureId, PartId};
@@ -689,7 +689,7 @@ pub fn interference_document() -> Result<Document, CommandError> {
             "Pin",
             "Steel",
         )?;
-        part(
+        let stop = part(
             s,
             SIDE_BY_SIDE,
             0x160,
@@ -699,8 +699,74 @@ pub fn interference_document() -> Result<Document, CommandError> {
             "Stop",
             "Aluminum - 6061",
         )?;
+        // (Blue: the default colours could read as Check interference's red tint.)
+        s.run(&SetPartAppearance {
+            element: SIDE_BY_SIDE,
+            parts: vec![stop],
+            appearance: Some(crate::appearance::Appearance {
+                rgb: [90, 130, 200],
+                alpha: 255,
+            }),
+        })?;
     }
     assembly_first(&mut doc, asm);
+    Ok(doc)
+}
+
+/// The Part Studio of [`contact_document`].
+pub const CONTACT_STUDIO: ElementId = eid(16);
+
+/// Issue #854: parts that touch without sharing a volume, each a way two bodies meet that an
+/// Intersect must read as "no interference", not as a failure: in a Part Studio **Contact**, a
+/// 60 × 40 × 10 **Plate** with a Ø8 hole, a Ø8 **Dowel** in it (z −5…15: cylinder on cylinder,
+/// a slip fit), an **Edge block** meeting the plate along its vertical edge at (60, 40) and a
+/// **Corner block** meeting it at the corner (0, 0, 10) only.
+pub fn contact_document() -> Result<Document, CommandError> {
+    let mut doc = file_doc("Contact (stand-in)", 5, false);
+    let mut h = History::default();
+    studio(&mut doc, CONTACT_STUDIO, "Contact");
+    let s = &mut DocHistory(&mut doc, &mut h);
+    let el = CONTACT_STUDIO;
+    part(
+        s,
+        el,
+        0x210,
+        vec![rect(0.0, 0.0, 60.0, 40.0), circle(30.0, 20.0, 4.0)],
+        v(5.0, 5.0),
+        (0.0, 10.0),
+        "Plate",
+        "Aluminum - 6061",
+    )?;
+    part(
+        s,
+        el,
+        0x220,
+        vec![circle(30.0, 20.0, 4.0)],
+        v(30.0, 20.0),
+        (-5.0, 15.0),
+        "Dowel",
+        "Steel",
+    )?;
+    part(
+        s,
+        el,
+        0x230,
+        vec![rect(60.0, 40.0, 80.0, 60.0)],
+        v(70.0, 50.0),
+        (0.0, 10.0),
+        "Edge block",
+        "Aluminum - 6061",
+    )?;
+    part(
+        s,
+        el,
+        0x240,
+        vec![rect(-20.0, -20.0, 0.0, 0.0)],
+        v(-10.0, -10.0),
+        (10.0, 20.0),
+        "Corner block",
+        "Aluminum - 6061",
+    )?;
     Ok(doc)
 }
 
