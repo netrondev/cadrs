@@ -3,7 +3,7 @@
 //!
 //! **Writer** ([`write_dxf`]): one sheet per file, in millimetres (`$INSUNITS` 4) at paper size,
 //! so the file measures like the printed sheet; [`write_dxf_with`] writes it in inches instead
-//! ([`DxfUnits`]) or with every entity on layer `0` ([`DxfOptions::single_layer`]). Every item goes to model space on a layer named
+//! ([`DxfWriteUnits`]) or with every entity on layer `0` ([`DxfOptions::single_layer`]). Every item goes to model space on a layer named
 //! for what it is (`BORDER`, `VISIBLE`, `HIDDEN`, `PHANTOM`, `ANNOTATION`, …, see
 //! [`crate::export::Layer`]): straight lines as LINE, circular edges as ARC and CIRCLE, other
 //! curves as LWPOLYLINE, sheet splines as SPLINE (with their fit points), texts as TEXT in the
@@ -36,28 +36,29 @@ struct Out {
 /// inches (`$INSUNITS` 1, `$MEASUREMENT` 0, imperial), so a reader that goes by the header
 /// measures the same part. Line weights are pen widths on paper and stay as they are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DxfUnits {
+pub enum DxfWriteUnits {
     #[default]
     Millimetres,
     Inches,
 }
 
-impl DxfUnits {
-    pub const ALL: [DxfUnits; 2] = [DxfUnits::Millimetres, DxfUnits::Inches];
+impl DxfWriteUnits {
+    pub const ALL: [DxfWriteUnits; 2] = [DxfWriteUnits::Millimetres, DxfWriteUnits::Inches];
 
     /// Millimetres per drawing unit.
     pub fn mm(self) -> f64 {
         match self {
-            DxfUnits::Millimetres => 1.0,
-            DxfUnits::Inches => 25.4,
+            DxfWriteUnits::Millimetres => 1.0,
+            DxfWriteUnits::Inches => 25.4,
         }
     }
 
-    /// The header's `$INSUNITS` code (4 millimetres, 1 inches; [`read_dxf`] reads it back).
+    /// The header's `$INSUNITS` code (4 millimetres, 1 inches; [`read_dxf`] reads it back as
+    /// [`DxfDrawing::unit_mm`]).
     pub fn insunits(self) -> i32 {
         match self {
-            DxfUnits::Millimetres => 4,
-            DxfUnits::Inches => 1,
+            DxfWriteUnits::Millimetres => 4,
+            DxfWriteUnits::Inches => 1,
         }
     }
 
@@ -65,8 +66,8 @@ impl DxfUnits {
     /// reader picks).
     pub fn measurement(self) -> i32 {
         match self {
-            DxfUnits::Millimetres => 1,
-            DxfUnits::Inches => 0,
+            DxfWriteUnits::Millimetres => 1,
+            DxfWriteUnits::Inches => 0,
         }
     }
 }
@@ -75,7 +76,7 @@ impl DxfUnits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DxfOptions {
     pub version: DxfVersion,
-    pub units: DxfUnits,
+    pub units: DxfWriteUnits,
     /// Every entity on layer `0` and no other layers in the table (#838: cutting software that
     /// reads one layer). Entities keep their own linetype and take their role's colour, so bend
     /// lines still read as bend lines.
@@ -266,8 +267,9 @@ pub fn write_dxf_version(page: &Page, version: DxfVersion) -> String {
     write_dxf_with(page, &DxfOptions::new(version))
 }
 
-/// The page with every length divided by `k` (millimetres to [`DxfUnits`]): coordinates,
-/// radii, text heights and the paper size. Angles, knots and pen widths stay.
+/// The page with its lengths divided by `k` (millimetres to [`DxfWriteUnits`]): coordinates,
+/// radii, text heights and the paper size. Angles, knots and pen widths stay, and so do the
+/// lengths the writer doesn't write (pens' dash patterns, images).
 fn scaled(page: &Page, k: f64) -> Page {
     if k == 1.0 {
         return page.clone();
@@ -448,10 +450,11 @@ pub fn write_dxf_with(page: &Page, opts: &DxfOptions) -> String {
     o.num(22, (ext_lo[1] + ext_hi[1]) / 2.0);
     o.num(13, 0.0);
     o.num(23, 0.0);
-    o.num(14, 10.0);
-    o.num(24, 10.0);
-    o.num(15, 10.0);
-    o.num(25, 10.0);
+    // Snap and grid spacing: 10 mm.
+    o.num(14, 10.0 / unit);
+    o.num(24, 10.0 / unit);
+    o.num(15, 10.0 / unit);
+    o.num(25, 10.0 / unit);
     o.num(16, 0.0);
     o.num(26, 0.0);
     o.num(36, 1.0);
@@ -459,8 +462,8 @@ pub fn write_dxf_with(page: &Page, opts: &DxfOptions) -> String {
     o.num(27, 0.0);
     o.num(37, 0.0);
     let (ext_w, ext_h) = (
-        (ext_hi[0] - ext_lo[0]).max(1.0),
-        (ext_hi[1] - ext_lo[1]).max(1.0),
+        (ext_hi[0] - ext_lo[0]).max(1.0 / unit),
+        (ext_hi[1] - ext_lo[1]).max(1.0 / unit),
     );
     o.num(40, ext_h * 1.1);
     o.num(41, ext_w / ext_h);
@@ -560,7 +563,7 @@ pub fn write_dxf_with(page: &Page, opts: &DxfOptions) -> String {
         o.num(41, 1.0);
         o.num(50, 0.0);
         o.pair(71, 0);
-        o.num(42, 2.5);
+        o.num(42, 2.5 / unit);
         o.pair(3, font);
         o.pair(4, "");
     }
@@ -699,7 +702,11 @@ fn entity_head(
     if color == crate::export::DANGLING {
         o.pair(62, 1);
     } else if color != crate::export::INK && matches!(layer, Layer::BendUp | Layer::BendDown) {
-        // A bend line's own colour (P3I.7), as a true colour.
+        // A bend line's own colour (P3I.7), as a true colour; on layer `0` with its role's
+        // colour index too, for readers without true colour.
+        if o.single_layer {
+            o.pair(62, layer.aci());
+        }
         o.pair(
             420,
             ((color[0] as i32) << 16) | ((color[1] as i32) << 8) | color[2] as i32,
@@ -892,7 +899,8 @@ fn lwpolyline(
 // ---------------------------------------------------------------------------------------------
 // Reader
 
-/// A DXF file's entities (drawing units converted to mm) and what was skipped.
+/// A DXF file's entities, in the file's own drawing units (`unit_mm` converts them to mm), and
+/// what was skipped.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DxfDrawing {
     pub entities: Vec<Entity>,
@@ -1720,7 +1728,7 @@ mod tests {
     fn inches_scale_lengths_and_set_the_header() {
         let page = flat_like_page();
         let opts = DxfOptions {
-            units: DxfUnits::Inches,
+            units: DxfWriteUnits::Inches,
             ..DxfOptions::new(DxfVersion::R2000)
         };
         let text = write_dxf_with(&page, &opts);
@@ -1755,12 +1763,18 @@ mod tests {
                 .unwrap()
         };
         assert!(near(dash(&mm) / 25.4, dash(&text)));
-        // Millimetres stay as they were.
-        assert_eq!(
-            mm,
-            write_dxf_with(&page, &DxfOptions::new(DxfVersion::R2000))
-        );
+        // Millimetres: the page's numbers as they are, the header saying mm.
         assert!(mm.contains("  9\n$INSUNITS\n 70\n4\n"));
+        assert!(mm.contains("  9\n$MEASUREMENT\n 70\n1\n"));
+        let d = read_dxf(&mm).unwrap();
+        assert_eq!(d.unit_mm, 1.0);
+        assert_eq!(
+            d.entities[0],
+            Entity::Line {
+                a: [0.0, 0.0],
+                b: [254.0, 0.0]
+            }
+        );
     }
 
     #[test]
@@ -1779,6 +1793,19 @@ mod tests {
         // The bend line keeps its linetype and colour, the cut-out its colour.
         assert!(text.contains("  8\n0\n  6\nCENTER\n 62\n3\n"));
         assert!(text.contains("  8\n0\n 62\n5\n"));
+        // A bend line in its own colour: the true colour and its role's index beside it.
+        let mut own = page.clone();
+        let mut pen = Pen::new(0.25, Layer::BendDown);
+        pen.color = [200, 40, 40];
+        own.items.push(Item::Stroke(
+            Shape::Line {
+                a: [0.0, 10.0],
+                b: [10.0, 10.0],
+            },
+            pen,
+        ));
+        let text = write_dxf_with(&own, &opts);
+        assert!(text.contains("  8\n0\n  6\nCENTER\n 62\n1\n420\n13117480\n"));
         // By role (the default): the flat layers, no colour on the entities.
         let by_role = read_dxf(&write_dxf(&page)).unwrap();
         assert_eq!(by_role.layers, ["OUTLINE", "CUTOUTS", "BEND_UP", "NOTES"]);

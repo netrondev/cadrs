@@ -9,7 +9,8 @@
 //!   marked in the open list;
 //! - **Units** Millimetres (the default) / Inches, and **Layers** One layer per kind of line
 //!   (the default) / Single layer (0) (#838, [`FlatExportOptions::units`] and
-//!   [`FlatExportOptions::single_layer`]);
+//!   [`FlatExportOptions::single_layer`]; like the checkboxes, back to the defaults each time
+//!   the dialog opens);
 //! - **Scope**: Single flat pattern part only / All flat pattern parts in the current model /
 //!   All flat pattern parts in the Part Studio; several parts go side by side in one file, or
 //!   one file each with *Export each part as its own file*;
@@ -38,7 +39,7 @@ use cadrs_core::flat_export::{
     side_by_side,
 };
 use cadrs_core::{FeatureId, PartId};
-use cadrs_drawing::dxf::{DxfUnits, DxfVersion};
+use cadrs_drawing::dxf::{DxfVersion, DxfWriteUnits};
 use cadrs_ui::i18n::{Translated, tr, tr_with};
 use cadrs_ui::prelude::*;
 use cadrs_ui::{
@@ -83,10 +84,10 @@ fn versions() -> Vec<(&'static str, Option<DxfVersion>)> {
 }
 
 /// A unit's name in the Units list (its catalog key).
-fn units_key(u: DxfUnits) -> &'static str {
+fn units_key(u: DxfWriteUnits) -> &'static str {
     match u {
-        DxfUnits::Millimetres => "io-flat-export-units-mm",
-        DxfUnits::Inches => "io-flat-export-units-in",
+        DxfWriteUnits::Millimetres => "io-flat-export-units-mm",
+        DxfWriteUnits::Inches => "io-flat-export-units-in",
     }
 }
 
@@ -269,7 +270,7 @@ pub fn open(world: &mut World, part: PartId) {
                 b.spawn(row("flat-export-units-row")).with_children(|g| {
                     label(g, t, "common-units");
                     let mut s = Select::new("flat-export-units").bordered().width(full());
-                    for u in DxfUnits::ALL {
+                    for u in DxfWriteUnits::ALL {
                         s = s.option(tr(units_key(u)), true);
                     }
                     g.spawn(s.build(t));
@@ -505,7 +506,8 @@ fn start_export(world: &mut World) {
         form_outlines: checked(world, "flat-export-form-outlines"),
         form_centermarks: checked(world, "flat-export-form-centermarks"),
         sketches: checked(world, "flat-export-sketches"),
-        units: DxfUnits::ALL[select(world, "flat-export-units").min(DxfUnits::ALL.len() - 1)],
+        units: DxfWriteUnits::ALL
+            [select(world, "flat-export-units").min(DxfWriteUnits::ALL.len() - 1)],
         single_layer: select(world, "flat-export-layers") == 1,
     };
     world.trigger(DialogClose { entity: dialog });

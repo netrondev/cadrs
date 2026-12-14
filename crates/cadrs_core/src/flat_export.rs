@@ -25,16 +25,17 @@
 //! **Cut order** (#838): each part's cut-outs and tear slits are written before its outline, so
 //! a cutting program that follows file order cuts inside-out and the part does not drop out of
 //! the sheet before its holes are cut. Bend, form, counterbore and sketch lines (marks, not
-//! cuts) follow the outline.
+//! cuts) follow the outline. The order goes by kind of line, not by nesting: a piece that lies
+//! in another piece's cut-out (an island) has its outline written after that cut-out.
 //!
 //! **Units and layers** (#838, [`FlatExportOptions::dxf`]): millimetres or inches
-//! ([`DxfUnits`]: every length converted, the header set to match), and one layer per role or
+//! ([`DxfWriteUnits`]: every length converted, the header set to match), and one layer per role or
 //! every entity on layer `0` ([`FlatExportOptions::single_layer`]).
 //!
 //! Several parts (scope *All flat pattern parts in the current model* or *in the Part Studio*)
 //! are laid out side by side in one file, [`GAP`] apart, or written as one file each.
 
-use cadrs_drawing::dxf::{DxfOptions, DxfUnits, DxfVersion};
+use cadrs_drawing::dxf::{DxfOptions, DxfVersion, DxfWriteUnits};
 use cadrs_drawing::export::{Item, Layer, Page, Pen, Shape};
 use cadrs_sheetmetal::flat::FlatPart;
 use cadrs_sheetmetal::poly::{P2, Seg2};
@@ -63,7 +64,7 @@ pub struct FlatExportOptions {
     pub form_centermarks: bool,
     pub sketches: bool,
     /// The file's unit (#838; millimetres by default).
-    pub units: DxfUnits,
+    pub units: DxfWriteUnits,
     /// Every entity on layer `0` instead of one layer per role (#838).
     pub single_layer: bool,
 }
@@ -90,7 +91,7 @@ impl Default for FlatExportOptions {
             form_outlines: false,
             form_centermarks: false,
             sketches: true,
-            units: DxfUnits::Millimetres,
+            units: DxfWriteUnits::Millimetres,
             single_layer: false,
         }
     }
@@ -503,7 +504,7 @@ fn shift(s: &Shape, d: [f64; 2]) -> Shape {
 }
 
 /// Pages laid out side by side in one: the first where it is, each next one to its right,
-/// [`GAP`] apart, their bottoms in line.
+/// [`GAP`] apart, their bottoms in line. Each page's strokes and texts keep their order.
 pub fn side_by_side(pages: &[Page], name: &str) -> Page {
     let mut out = Page {
         name: name.to_string(),
@@ -522,8 +523,14 @@ pub fn side_by_side(pages: &[Page], name: &str) -> Page {
         };
         x = Some(hi[0] + d[0] + GAP);
         for it in &p.items {
-            if let Item::Stroke(s, pen) = it {
-                out.items.push(Item::Stroke(shift(s, d), pen.clone()));
+            match it {
+                Item::Stroke(s, pen) => out.items.push(Item::Stroke(shift(s, d), pen.clone())),
+                Item::Text(t) => {
+                    let mut t = t.clone();
+                    t.pos = [t.pos[0] + d[0], t.pos[1] + d[1]];
+                    out.items.push(Item::Text(t));
+                }
+                _ => {}
             }
         }
     }
@@ -884,9 +891,13 @@ mod tests {
             &Default::default(),
             "B",
         );
-        // In file order, per part (also side by side): no cut-out or slit after an outline
-        // entity of the same part, and the bend lines after both.
-        for (page, parts) in [(a.clone(), 1), (side_by_side(&[a, b], "AB"), 2)] {
+        // In file order, per part (also side by side, two parts with a hole and one without):
+        // no cut-out or slit after an outline entity of the same part, and the bend lines after
+        // both.
+        for (page, parts) in [
+            (a.clone(), 1),
+            (side_by_side(&[a.clone(), a.clone(), b], "AAB"), 3),
+        ] {
             let back = read_dxf(&cadrs_drawing::dxf::write_dxf(&page)).unwrap();
             let rank = |l: &str| match l {
                 "CUTOUTS" | "TEAR_SLITS" => 0,
@@ -907,7 +918,7 @@ mod tests {
         let part = box_with_hole();
         let mm = flat_page(&part, &[], &Default::default(), "Box");
         let o = FlatExportOptions {
-            units: DxfUnits::Inches,
+            units: DxfWriteUnits::Inches,
             single_layer: true,
             ..Default::default()
         };
