@@ -75,7 +75,9 @@ impl Plugin for ViewOptionsPlugin {
             )
             .add_systems(
                 Update,
+                // (After the tab's kind is known, so a tab switch is coloured in its frame.)
                 sync_distinct_colours
+                    .after(crate::viewport::apply_view_to_camera)
                     .before(crate::parts::PartsSet)
                     .run_if(in_state(AppState::Document)),
             )

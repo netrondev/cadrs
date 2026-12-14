@@ -2010,6 +2010,10 @@ impl PartCache {
                     None => FaceBase::of(appearance_of(p, &self.props_now())),
                 },
                 Some(p) => FaceBase::of(appearance_of(p, &self.props_now())),
+                // (A new part, numbered after the others.)
+                None if self.distinct => FaceBase::of(cadrs_core::appearance::distinct(
+                    (self.distinct_group_start(self.groups.len()) + self.parts.len()) as u32,
+                )),
                 None => FaceBase::of(cadrs_core::appearance::palette(self.parts.len() as u32)),
             };
             return vec![base; part.solid.names().faces.len()];

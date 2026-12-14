@@ -1446,7 +1446,8 @@ impl PartBatches {
             let plain = cache.plain_look(part) && (no_ghosts || !ghosts.faded(part.id));
             let (key, bases) = if plain && cache.distinct {
                 // (Its colours are made once, with the mesh: not for each of the placements.)
-                let n = cache.distinct_number(part.id).unwrap_or(0) as u32;
+                // (Every part of the list has a number: `place_of` finds it.)
+                let n = cache.distinct_number(part.id).unwrap_or_default() as u32;
                 let look = Look::Distinct(n % cadrs_core::appearance::DISTINCT_COUNT);
                 ((ptr, look, 0), None)
             } else if plain {

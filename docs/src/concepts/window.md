@@ -350,14 +350,15 @@ the standard views, the camera and the shading.
   colours, so in a larger model a colour comes round again, and in a very large assembly the
   copies of a subassembly placed many times share their colours. See-through parts stay
   see-through, and while a Draft analysis, Curvature or Zebra stripes is on, that analysis
-  colours the faces instead.
+  colours the faces instead. While it is on, a colour tried in Edit appearance shows only once
+  you uncheck it.
 - **Section view…** cuts the model by a plane.
 
 The shading and Colour parts differently are kept for each tab on its own. In walk mode
 <kbd>W</kbd> and <kbd>S</kbd> walk forward and back, <kbd>A</kbd> and <kbd>D</kbd> to the
 sides, <kbd>Q</kbd> and <kbd>E</kbd> go down and up, and the mouse looks round; <kbd>Esc</kbd>
-leaves it. The keys for the standard
-views are under [Keyboard shortcuts](../reference/keyboard-shortcuts.md#3d-view).
+leaves it. The keys for the standard views are under
+[Keyboard shortcuts](../reference/keyboard-shortcuts.md#3d-view).
 
 ## View ball
 
