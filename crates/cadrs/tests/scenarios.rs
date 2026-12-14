@@ -1496,12 +1496,6 @@ fn scenario_course_x7_mass_options() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
-fn scenario_asm_auto_explode() {
-    run_scenario("asm_auto_explode");
-}
-
-#[test]
-#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_ps20_loft_direction() {
     run_scenario("course_ps20_loft_direction");
 }
@@ -2234,6 +2228,12 @@ fn scenario_course_asm_ex4_connectors() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_asm_exploded_view() {
     run_scenario("course_asm_exploded_view");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_asm_auto_explode() {
+    run_scenario("asm_auto_explode");
 }
 
 #[test]

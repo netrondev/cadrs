@@ -18,7 +18,7 @@ Scenario(
         WaitFor("exploded-views-panel"),
         Click(ui("exploded-view-add")),
         WaitFor("explode-auto"),
-        ExpectText("explode-auto-factor", "1"),
+        ExpectText("explode-auto-factor-field", "1"),
         Hover(world(-172.7, 559.9)),
         Wait(3),
         Screenshot("01-auto-explode-button"),
@@ -29,6 +29,8 @@ Scenario(
         ExpectText("explode-auto-factor", "1.5"),
         Click(ui("explode-auto")),
         WaitFor("exploded-step-17"),
+        // One step per instance, the last the third O-Ring 0.185.
+        ExpectText("exploded-views-panel", "17. O-Ring"),
         ExpectText("exploded-step-10-motion", "Own direction 2.044 in"),
         ExpectText("exploded-step-1-motion", "Z "),
         Hover(world(-172.7, 559.9)),

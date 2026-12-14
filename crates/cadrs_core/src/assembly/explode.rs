@@ -252,7 +252,9 @@ pub fn auto_steps(
     }
     if !factor.is_finite() || factor == 0.0 || !AUTO_FACTOR_RANGE.contains(&factor) {
         return Err(CommandError::Invalid(format!(
-            "the scale factor must be between -100 and 100 and not 0 (got {factor})"
+            "the scale factor must be between {} and {} and not 0 (got {factor})",
+            AUTO_FACTOR_RANGE.start(),
+            AUTO_FACTOR_RANGE.end()
         )));
     }
     let n = centres.len() as f64;
@@ -272,7 +274,7 @@ pub fn auto_steps(
         .map(|(id, d, l)| ExplodeStep {
             instances: vec![id],
             motion: ExplodeMotion::Translate {
-                direction: d.map(|v| v / l),
+                direction: snap_to_axes(d.map(|v| v / l)),
                 distance: factor * l,
             },
         })
@@ -283,6 +285,16 @@ pub fn auto_steps(
         ));
     }
     Ok(steps)
+}
+
+/// A unit direction with components below 1e-6 zeroed and renormalized: the centres come from
+/// tessellated bounding boxes, whose few µm of noise would otherwise tilt a part that sits
+/// straight up its assembly's axis off Z (and the step list would show it as its own direction
+/// rather than "Z").
+fn snap_to_axes(d: Vec3) -> Vec3 {
+    let s = d.map(|v| if v.abs() < 1e-6 { 0.0 } else { v });
+    let l = s.iter().map(|v| v * v).sum::<f64>().sqrt();
+    if l > 0.0 { s.map(|v| v / l) } else { d }
 }
 
 /// Adds or replaces an exploded view (its steps, name, trails): one undo step.
@@ -411,6 +423,20 @@ mod tests {
         let moved: Vec<InstanceId> = steps.iter().flat_map(|s| s.instances.clone()).collect();
         assert_eq!(moved, vec![id(1), id(3)]);
         close(steps[1].motion.amount(), 20.0);
+    }
+
+    #[test]
+    fn auto_steps_snap_tessellation_noise_onto_an_axis() {
+        // Two parts stacked on Z whose box centres are 5 nm off it (a tessellated circle's
+        // box): their directions are exactly ±Z, not a hair off.
+        let c = [(id(1), [5e-6, 0.0, 0.0]), (id(2), [-5e-6, 0.0, 100.0])];
+        for st in auto_steps(&c, 1.0).unwrap() {
+            let ExplodeMotion::Translate { direction, .. } = st.motion else {
+                unreachable!()
+            };
+            assert_eq!([direction[0], direction[1]], [0.0, 0.0]);
+            close(direction[2].abs(), 1.0);
+        }
     }
 
     #[test]

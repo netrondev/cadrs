@@ -206,9 +206,6 @@ fn active_view(world: &World) -> Option<ExplodedView> {
 fn edit_motion(e: &StepEdit, centre: Vec3) -> ExplodeMotion {
     let mut a = [0.0; 3];
     a[e.axis.min(2)] = 1.0;
-    if let Some(d) = e.direction.filter(|_| !e.rotate) {
-        a = d;
-    }
     if e.rotate {
         ExplodeMotion::Rotate {
             point: [centre.x as f64, centre.y as f64, centre.z as f64],
@@ -216,8 +213,9 @@ fn edit_motion(e: &StepEdit, centre: Vec3) -> ExplodeMotion {
             angle: e.amount,
         }
     } else {
+        // A loaded oblique step keeps its own direction (#847).
         ExplodeMotion::Translate {
-            direction: a,
+            direction: e.direction.unwrap_or(a),
             distance: e.amount,
         }
     }
@@ -259,18 +257,23 @@ fn centre_of(cache: &PartCache, instances: &[InstanceId]) -> Option<Vec3> {
     (lo.x <= hi.x).then(|| (lo + hi) / 2.0)
 }
 
-/// The middle of the bounding box of each top-level instance's parts, in its own coordinates
-/// (for trails, and Auto explode's centres): one pass over the assembly's occurrences. An
-/// instance without geometry has none.
+/// The middle of the bounding box of each wanted top-level instance's parts, in its own
+/// coordinates (for trails, and Auto explode's centres): one pass over the assembly's
+/// occurrences, skipping the unwanted ones before their parts are built or walked. An instance
+/// without geometry has none.
 fn own_middles(
     doc: &ActiveDocument,
     parts: &mut super::AssemblyParts,
+    want: impl Fn(InstanceId) -> bool,
 ) -> HashMap<InstanceId, [f64; 3]> {
     let Some(asm) = super::active_model(doc) else {
         return HashMap::new();
     };
     let mut boxes: HashMap<InstanceId, ([f64; 3], [f64; 3])> = HashMap::new();
     for o in cadrs_core::assembly::structure::occurrences(&doc.doc, asm) {
+        if !want(o.top) {
+            continue;
+        }
         let Some(b) = parts.build(&doc.doc, o.element) else {
             continue;
         };
@@ -302,7 +305,7 @@ fn auto_centres(world: &mut World) -> Vec<(InstanceId, [f64; 3])> {
         return Vec::new();
     };
     let middles = world.resource_scope(|world, mut parts: Mut<super::AssemblyParts>| {
-        own_middles(world.resource::<ActiveDocument>(), &mut parts)
+        own_middles(world.resource::<ActiveDocument>(), &mut parts, |_| true)
     });
     asm.instances
         .iter()
@@ -729,7 +732,17 @@ fn rebuild(world: &mut World) {
         .as_ref()
         .map(|e| cadrs_core::hole::fmt(e.auto_factor))
         .unwrap_or_default();
-    let auto_ok = edit.is_some() && auto_centres(world).len() >= 2;
+    // Cheap (the panel rebuilds on every move of a triad drag): two instances shown with parts.
+    // Suppressed instances and ones without geometry have none in the cache.
+    let auto_ok = edit.is_some()
+        && world
+            .resource::<PartCache>()
+            .parts
+            .iter()
+            .map(|p| InstanceId::of_part(p.id))
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            >= 2;
     let key = PanelKey(format!(
         "{:?}|{:?}|{:.4}|{:?}|{:?}|{:?}|{}|{auto_text}|{auto_ok}",
         asm.exploded_views
@@ -1551,16 +1564,18 @@ fn compute_draw(world: &mut World) {
     let view = world.resource::<ViewportView>().view;
     let mut lines: Vec<(Vec<Vec3>, Color)> = Vec::new();
     if v.trails && t > 0.0 {
-        let ids: Vec<InstanceId> = v
+        let ids: std::collections::HashSet<InstanceId> = v
             .steps
             .iter()
             .flat_map(|s| s.instances.iter().copied())
             .collect();
-        let mut anchors: HashMap<InstanceId, [f64; 3]> =
+        // Only the moved instances' parts are walked (every frame while trails show).
+        let anchors: HashMap<InstanceId, [f64; 3]> =
             world.resource_scope(|world, mut parts: Mut<super::AssemblyParts>| {
-                own_middles(world.resource::<ActiveDocument>(), &mut parts)
+                own_middles(world.resource::<ActiveDocument>(), &mut parts, |i| {
+                    ids.contains(&i)
+                })
             });
-        anchors.retain(|i, _| ids.contains(i));
         for l in explode::trails(&asm, &v, t, |i| {
             anchors.get(&i).copied().unwrap_or([0.0; 3])
         }) {
