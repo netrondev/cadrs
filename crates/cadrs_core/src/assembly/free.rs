@@ -19,8 +19,8 @@ pub struct FreeInstance {
     pub instance: InstanceId,
     /// Its degrees of freedom left, 1 to 6.
     pub dof: u32,
-    /// The mates that hold it: the Mate features naming it or one of its parts, and for a
-    /// Replicate copy the copy of the seed mate that holds it (groups and patterns are not
+    /// The mates (constraints) that hold it: the Mate features naming it or one of its parts,
+    /// and the copies of a Replicate's seed mate on either side (groups and patterns are not
     /// counted).
     pub mates: usize,
     /// A standard fastener (standard content, [`super::standard::standard_of`]).
@@ -140,16 +140,24 @@ pub fn free_instances(
             // (they are not stored as mates of their own), while the seed mate holds: a
             // suppressed or missing one gives no copies ([`super::replicate::expand`]).
             MateKind::Replicate(r) => {
-                let holds = asm
+                let Some(seed) = asm
                     .mate(r.seed_mate)
-                    .is_some_and(|m| !m.suppressed && m.mate().is_some());
-                if !holds {
+                    .filter(|m| !m.suppressed)
+                    .and_then(|m| m.mate())
+                else {
                     continue;
-                }
-                for (copy, target) in r.instances.iter().zip(&r.targets) {
+                };
+                for (k, (copy, target)) in r.instances.iter().zip(&r.targets).enumerate() {
+                    // (A copy `expand` doesn't make holds nothing.)
+                    if super::replicate::copy_mate(r, seed, k).is_none() {
+                        continue;
+                    }
+                    // Both sides, as a stored mate's: the copy, and what it is mated to.
                     *mates.entry(*copy).or_default() += 1;
-                    if top(&target.instance).is_some_and(|t| t != *copy) {
+                    if let Some(t) = top(&target.instance).filter(|t| t != copy) {
+                        *mates.entry(t).or_default() += 1;
                         joined.insert(*copy);
+                        joined.insert(t);
                     }
                 }
             }
@@ -256,7 +264,9 @@ mod tests {
         assert_eq!(r.unseated, 0);
         // Among the selection only; suppressed ones are left out.
         let r = free_instances(&doc, &asm, &dofs, Some(&[id(4)]));
-        assert_eq!(r.free.len(), 1);
+        assert_eq!(r.free.iter().map(|f| f.instance).collect::<Vec<_>>(), vec![id(4)]);
+        // A selection of a fixed and a fully mated instance: nothing free.
+        assert!(free_instances(&doc, &asm, &dofs, Some(&[id(1), id(2)])).free.is_empty());
         asm.instances[2].suppressed = true;
         let r = free_instances(&doc, &asm, &dofs, None);
         assert_eq!(
@@ -358,6 +368,8 @@ mod tests {
             );
         }
         assert_eq!((row(11).mates, row(13).mates), (1, 0));
+        // The block holds the seed mate and the two copies onto it.
+        assert_eq!(row(1).mates, 3);
         assert!(row(14).unseated);
         assert_eq!(r.unseated, 1);
         // The seed mate suppressed: the Replicate makes no copies, so they hold nothing (and the

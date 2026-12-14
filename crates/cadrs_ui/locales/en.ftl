@@ -3655,25 +3655,25 @@ asm-free-none = No free instances
 asm-free-one = 1 free instance
 # { $count } is how many instances can still move (2 or more).
 asm-free-many = { $count } free instances
-# A standard fastener (screw, nut, washer) that no mate seats on another part.
+# A standard fastener (screw, nut, washer) that no constraint seats on another part.
 asm-free-unseated-one = 1 unseated fastener
 # { $count } is how many such fasteners there are (2 or more).
 asm-free-unseated-many = { $count } unseated fasteners
 # A row's degrees of freedom left: "6 DOF".
 asm-free-dof = { $count } DOF
-# No mate holds the instance.
-asm-free-mates-none = no mates
-# One mate holds the instance.
-asm-free-mates-one = 1 mate
+# No constraint (mate) holds the instance.
+asm-free-mates-none = no constraints
+# One constraint holds the instance.
+asm-free-mates-one = 1 constraint
 # { $count } is 2 or more.
-asm-free-mates-many = { $count } mates
+asm-free-mates-many = { $count } constraints
 # A row's tooltip: clicking it selects the instance and zooms the view to it.
 asm-free-select-instance = Select and zoom to this instance
 # The summary line: { $free } is "7 free instances", { $unseated } is "2 unseated fasteners";
 # order them as the language needs.
 asm-free-summary = { $free }, { $unseated }
 # The tooltip of the red warning on an unseated fastener's row.
-asm-free-unseated-tip = Unseated fastener: no mate seats it on another part
+asm-free-unseated-tip = Unseated fastener: no constraint seats it on another part
 
 ## crates/cadrs_app/src/assembly/interference.rs
 # An error: the geometry kernel's worker stopped before it answered.

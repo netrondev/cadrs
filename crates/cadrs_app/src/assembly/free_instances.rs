@@ -1,9 +1,9 @@
 //! **Free instances** (#857; [`cadrs_core::assembly::free`]): the empty-space menu's (and the
 //! instance menu's) **Free instances** opens a panel at the top left of the view listing the
 //! instances that are not fixed and can still move: a summary ("5 free instances, 2 unseated
-//! fasteners"), then one row per instance with its degrees of freedom and how many mates hold
-//! it ("Bolt <2> · 6 DOF · no mates"). A standard fastener that no mate seats on another part is
-//! flagged with a red warning: dropped in and never mated. On instances, only those are
+//! fasteners"), then one row per instance with its name, how many mates (constraints) hold it
+//! and its degrees of freedom ("Bolt <2>   no constraints   6 DOF"). A standard fastener that no
+//! mate seats on another part is flagged with a red warning: dropped in and never mated. On instances, only those are
 //! looked at; on empty space, every top-level instance.
 //!
 //! A click on a row selects the instance and zooms to it. The panel follows the assembly (a new
@@ -264,7 +264,6 @@ fn mates_text(n: usize) -> String {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn sync_panel(
     doc: Option<Res<ActiveDocument>>,
     check: Option<Res<FreeCheck>>,
