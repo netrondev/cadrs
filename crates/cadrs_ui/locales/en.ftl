@@ -3202,10 +3202,10 @@ model-mass-faces = Faces to measure
 # The centre of a face's area.
 model-mass-centroid = Centroid
 model-mass-reference-frame = Connector for reference frame
-# A selection field's placeholder (#842): the point the inertia is given about; empty, it is the
-# centre of mass.
-model-mass-inertia-about = Inertia about: center of mass
-model-mass-inertia-about-tip = Pick a vertex, mate connector or the origin to give the inertia about that point
+# A selection field's label (#842): the point the inertia is given about; empty, it is the centre
+# of mass.
+model-mass-inertia-about = Inertia about point
+model-mass-inertia-about-tip = Pick a vertex, mate connector or the origin to give the inertia about that point; empty, it is about the center of mass
 # The inertia grid's heading while it is about a picked point. { $units } as above ("kg mm²").
 model-mass-inertia-about-heading = Mass moments of inertia about the point ({ $units })
 # The heading of the three principal moments of inertia (the moments about the axes along which
