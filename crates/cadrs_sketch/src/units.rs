@@ -1231,8 +1231,8 @@ impl Parser<'_> {
 
 /// `sin`, `cos` or `tan` of `deg` degrees when it is a whole number of quarter turns (#848): the
 /// exact 0, 1 or -1 rather than the float functions' 6e-17 for `cos(90 deg)`, and `Some(None)`
-/// for the tangent of an odd quarter turn, which has no value. A turn read in radians (`pi/2
-/// rad`) is within rounding of one and counts. `None` for any other angle.
+/// for the tangent of an odd quarter turn, which has no value. A quarter turn typed in radians
+/// (`(pi / 2) rad`) is within rounding of one and counts. `None` for any other angle.
 fn quarter_turn(name: &str, deg: f64) -> Option<Option<f64>> {
     let k = deg / 90.0;
     let whole = k.round();
@@ -1920,8 +1920,8 @@ mod tests {
         assert_eq!(n("sin(-90 deg)"), Ok(-1.0));
         assert_eq!(n("cos(-180 deg)"), Ok(-1.0));
         assert_eq!(n("sin(450 deg)"), Ok(1.0));
-        assert_eq!(n("cos(pi / 2 rad)"), Ok(0.0));
-        assert_eq!(n("sin(pi rad)"), Ok(0.0));
+        assert_eq!(n("cos((pi / 2) rad)"), Ok(0.0));
+        assert_eq!(n("sin((pi) rad)"), Ok(0.0));
         assert_eq!(n("tan(180 deg)"), Ok(0.0));
         // Not on the axis, it was 1.6e16 from the float tangent.
         assert_eq!(n("tan(90 deg)"), Err(ParseError::Domain("tan".into())));
