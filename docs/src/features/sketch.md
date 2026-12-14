@@ -47,9 +47,9 @@ Besides the plane, the dialog has six options:
 - **Show errors:** highlights constraints that are in conflict.
 - **Show points:** shows the point markers. Turn it off to read a sketch with many points, such
   as an inserted drawing. A point still shows while the pointer is over it or it is selected, so
-  you can still pick and drag it, and selecting a line or curve shows its end and centre points.
-  A point on its own shows only under the pointer. A Bézier curve's control points stay, with
-  their handles.
+  you can still pick and drag it. Selecting a line or curve shows its points (its ends, a
+  circle's centre, a spline's through points), and selecting a constraint shows the points it
+  holds. A Bézier curve's control points stay, with their handles.
 - **Show regions:** shades the closed regions grey. Turn it off to see the model clearly
   through the sketch. The regions are still there: you can still extrude them.
 

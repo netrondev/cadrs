@@ -3501,7 +3501,8 @@ struct SketchFill;
 pub(crate) const FILL_BIAS: f32 = 16.0;
 
 /// Keeps one grey fill mesh per sketch of the active Part Studio, rebuilt when its geometry
-/// changes.
+/// changes. With Show regions off (#797), the edited sketch's fill and its copy over the parts
+/// are hidden.
 #[allow(clippy::too_many_arguments)]
 fn sync_fills(
     doc: Option<Res<ActiveDocument>>,

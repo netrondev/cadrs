@@ -368,7 +368,8 @@ pub struct SketchViewSettings {
     pub show_expressions: bool,
     pub show_errors: bool,
     /// The point markers (#797). Off, a point still shows while it is hovered, selected or
-    /// picked by a tool, so it can still be found and picked.
+    /// picked by a tool, so it can still be found and picked; so do the points of a selected
+    /// curve, constraint or pattern, and a Bézier curve's control points (with its handles).
     pub show_points: bool,
     /// The grey shading of the closed regions (#797). Off, a dimension value knocks out the
     /// plane under it instead of the shading.
