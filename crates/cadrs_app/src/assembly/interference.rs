@@ -499,11 +499,6 @@ fn sync_panel(
                                     .build(&t),
                             );
                         } else {
-                            r.spawn((
-                                // (A finished check, for scripts to wait on.)
-                                Name::new("interference-done"),
-                                Node::default(),
-                            ));
                             r.spawn(icon(
                                 if clash || warn {
                                     "warning-filled"
@@ -518,7 +513,9 @@ fn sync_panel(
                                 } else {
                                     Color::srgb_u8(0x2e, 0x9e, 0x44)
                                 },
-                            ));
+                            ))
+                            // (A finished check, for scripts to wait on.)
+                            .insert(Name::new("interference-done"));
                         }
                         r.spawn(t.text(status.clone(), 12.0, FontWeight::SEMIBOLD, t.foreground));
                     });
