@@ -1346,7 +1346,10 @@ fn draw_sketches(
         let reference_points = sketch.reference_points();
         // With Show points off (#797), a selected curve's own points still show, to drag an
         // end, and Bézier control points are left to their control polygon.
-        let (curve_ends, controls) = if settings.show_points {
+        let (curve_ends, controls): (
+            std::collections::HashSet<cadrs_sketch::PointId>,
+            std::collections::HashSet<cadrs_sketch::PointId>,
+        ) = if settings.show_points {
             Default::default()
         } else {
             (
