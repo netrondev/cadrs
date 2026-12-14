@@ -145,7 +145,7 @@ Gear makes involute gears, either cut into a face of an existing part or as a ne
   (bevel and rack). **X**, **Y**, **Z** and **Axis** place it. A bevel gear can be placed
   **Position at the apex** instead of by its back face, and turned with **Tilt**.
 - **Rotation** turns the teeth about the axis. **Backlash** makes the teeth thinner so that two
-  gears run freely; with **Backlash direction** set to **Thicker** it makes them thicker instead
+  gears run freely; with **Backlash side** set to **Thicker** it makes them thicker instead
   (for a gear whose mate carries all of the backlash, or a press-fit allowance). A rack on a face has **Teeth across the face**, to space the teeth along the
   face's short side.
 

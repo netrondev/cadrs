@@ -1,12 +1,13 @@
 // Gear tooth form (issue #841). The toolbar's Gear with nothing picked: a spur gear made whole,
-// module 2, its circles under the tooth form's fields.
+// module 2, Ø4 bore, seen from the top, its circles under the tooth form's fields.
 // 01 10 teeth: Ø pitch 20, tip 24, root 15, and the warning that its teeth are undercut short of
 //    a profile shift of 0.416 (1 − 10 sin² 20° / 2).
 // 02 Profile shift 0.42: the tip and root circles 0.84 mm larger (25.68, 16.68), the warning
 //    gone, the teeth thicker at the pitch circle.
 // 03 Root clearance 0.4: the root circle 0.6 mm smaller (16.08), deeper roots, larger fillets.
-// 04 Bore offset 3 mm and the backlash Thicker: the Ø8 bore moved 3 mm along the gear's X.
-// 05 Accepted, seen from the top.
+// 04 Bore offset 3 mm, and 0.1 mm of backlash on the Thicker side: the bore moved 3 mm along
+//    the gear's X.
+// 05 Accepted, seen from above at an angle.
 Scenario(
     start: Some("document"),
     steps: [
@@ -15,6 +16,7 @@ Scenario(
         Key("F"),
         Click(ui("gear")),
         WaitFor("gear-dialog"),
+        Custom("view 0 90 0 0 0 0.045"),
         Click(ui("gear-teeth-field")),
         Key("Ctrl+A"),
         Type("10"),
@@ -25,8 +27,7 @@ Scenario(
         Key("Tab"),
         ExpectText("gear-circles", "tip 24.00"),
         ExpectText("gear-circles", "root 15.00"),
-        ExpectText("gear-circles", "at least 0.416"),
-        Key("F"),
+        ExpectText("gear-circles", "≥ 0.416"),
         Hover(world(148, -18)),
         Wait(4),
         Screenshot("01-undercut-pinion"),
@@ -61,10 +62,9 @@ Scenario(
         Wait(4),
         Screenshot("04-bore-offset-thicker"),
         Click(ui("gear-dialog-accept")),
-        Key("Numpad7"),
-        Key("F"),
+        Custom("view 30 40 0 0 5 0.04"),
         Hover(world(159.9, -6.2)),
         Wait(4),
-        Screenshot("05-top"),
+        Screenshot("05-accepted"),
     ],
 )

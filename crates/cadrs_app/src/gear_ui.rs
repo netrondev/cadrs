@@ -18,7 +18,7 @@
 //! - A gear made whole: its *Face width*, *Bore diameter* (a spur's with its *Bore offset* along
 //!   the gear's X), *Rim thickness* (ring), *Pitch angle* (bevel), *Length* (rack), *Body
 //!   thickness* (bevel, rack), then where it is: **X**, **Y**, **Z** and its **Axis**.
-//! - *Rotation* about its axis; *Backlash* and its **Backlash direction** (Thinner: off the
+//! - *Rotation* about its axis; *Backlash* and its **Backlash side** (Thinner: off the
 //!   teeth; Thicker: onto them). A rack on a face: **Teeth across the face**.
 //! - A **Hypoid pair**'s member (`cadrs_core::gear::hypoid`): its *Axis* and its *Mate's axis*
 //!   (optional; with both, the shaft angle, the offset and the hand are theirs), its teeth and
@@ -1505,14 +1505,14 @@ fn circles_text(x: &GearFeature) -> Option<String> {
     let c = x.circles(x.module);
     let d = |v: f64| format!("{v:.2}");
     let mut text = tr_with(
-        "model-gear-circles",
-        &[
-            ("pitch", &d(c.pitch)),
-            ("base", &d(c.base)),
-            ("tip", &d(c.tip)),
-            ("root", &d(c.root)),
-        ],
+        "model-gear-circles-pitch",
+        &[("pitch", &d(c.pitch)), ("base", &d(c.base))],
     );
+    text.push('\n');
+    text.push_str(&tr_with(
+        "model-gear-circles-tip",
+        &[("tip", &d(c.tip)), ("root", &d(c.root))],
+    ));
     let least = cadrs_core::gear::min_profile_shift(x.teeth as f64, x.pressure_angle.to_radians());
     if x.gear_type == GearType::Spur && x.profile_shift < least - 1e-9 {
         text.push('\n');

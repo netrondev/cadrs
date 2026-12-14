@@ -2336,7 +2336,7 @@ fn on_select(ev: On<SelectChange>, q: Query<&Role>, mut commands: Commands) {
         Role::GearAxis => "Axis",
         Role::GearSpiral => "Spiral",
         Role::GearMember => "Cut as",
-        Role::GearBacklashSide => "Backlash direction",
+        Role::GearBacklashSide => "Backlash side",
         _ => return,
     };
     change(&mut commands, label, move |k| match (k, role) {
