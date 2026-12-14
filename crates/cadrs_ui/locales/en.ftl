@@ -3642,6 +3642,30 @@ asm-insert-no-other-assemblies = No other assemblies
 asm-insert-no-boards = No PCB Studio boards in this document
 asm-insert-no-part-studios-match = No Part Studios match
 
+## crates/cadrs_app/src/assembly/free_instances.rs
+# A menu item and panel title (#857): the instances that are not fixed and can still move.
+asm-free-title = Free instances
+# The free instances are being counted.
+asm-free-counting = Counting…
+asm-free-none = No free instances
+asm-free-one = 1 free instance
+# { $count } is how many instances can still move (2 or more).
+asm-free-many = { $count } free instances
+# A standard fastener (screw, nut, washer) that no mate seats on another part.
+asm-free-unseated-one = 1 unseated fastener
+# { $count } is how many such fasteners there are (2 or more).
+asm-free-unseated-many = { $count } unseated fasteners
+# A row's degrees of freedom left: "6 DOF".
+asm-free-dof = { $count } DOF
+# How many mates hold the instance.
+asm-free-mates-none = no mates
+asm-free-mates-one = 1 mate
+# { $count } is 2 or more.
+asm-free-mates-many = { $count } mates
+asm-free-select-instance = Select and zoom to this instance
+# The tooltip of the red warning on an unseated fastener's row.
+asm-free-unseated-tip = Unseated fastener: no mate seats it on another part
+
 ## crates/cadrs_app/src/assembly/interference.rs
 # An error: the geometry kernel's worker stopped before it answered.
 asm-kernel-thread-stopped = The kernel thread stopped

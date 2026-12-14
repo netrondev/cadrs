@@ -137,7 +137,7 @@ pub fn type_icon(t: Option<MateType>) -> &'static str {
 
 /// True once the part cache shows Assembly tab `element` with its source studios built: the
 /// checks that need their solids wait for the rebuild instead of blocking a frame on it.
-fn parts_built(world: &World, element: ElementId) -> bool {
+pub(crate) fn parts_built(world: &World, element: ElementId) -> bool {
     let cache = world.resource::<PartCache>();
     cache.shows_instances_of(element) && !cache.rebuilding && !cache.instances_rebuilding
 }

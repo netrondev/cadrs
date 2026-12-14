@@ -508,6 +508,7 @@ pub fn open_instance_menu_for(
                 MenuItem::new("asm-interference", tr("asm-interference-title"))
                     .icon("intersection"),
             )
+            .item(MenuItem::new("asm-free-instances", tr("asm-free-title")).icon("instance-dof"))
             .item(later(
                 "asm-tessellation",
                 tr("asm-menu-best-tessellation"),
@@ -691,6 +692,7 @@ pub fn open_instance_menu_for(
                 MenuItem::new("asm-interference", tr("asm-interference-title"))
                     .icon("intersection"),
             )
+            .item(MenuItem::new("asm-free-instances", tr("asm-free-title")).icon("instance-dof"))
             .item(later(
                 "asm-tessellation",
                 tr("asm-menu-best-tessellation"),
@@ -902,6 +904,7 @@ pub fn open_empty_menu(world: &mut World, at: Vec2) {
             MenuItem::new("asm-interference-all", tr("asm-interference-title"))
                 .icon("intersection"),
         )
+        .item(MenuItem::new("asm-free-instances-all", tr("asm-free-title")).icon("instance-dof"))
         .item(
             MenuItem::new(
                 "asm-drawing-asm",
@@ -1205,6 +1208,9 @@ fn act(world: &mut World, menu: &AsmMenu, handle: TriadHandle, item: &str) {
         // P3B.9 (X15).
         "asm-interference" => super::interference::check(world, element, targets.clone()),
         "asm-interference-all" => super::interference::check(world, element, Vec::new()),
+        // #857.
+        "asm-free-instances" => super::free_instances::open(world, element, targets.clone()),
+        "asm-free-instances-all" => super::free_instances::open(world, element, Vec::new()),
         "asm-connector" => {
             if let Some(i) = menu.instance {
                 super::connector_tool::open_at_instance_origin(world, i);
