@@ -1,12 +1,13 @@
 // #850: a Value input's limits (`cadrs_core::configuration`: `InputKind::Value`'s min, max and
 // allowed values; asserted in `configuration::tests`'
 // `a_value_outside_its_limits_leaves_the_configuration_unchanged`).
-// 01 Configuration panel ▸ Add input ▸ Value: "length", minimum 100 mm and maximum 400 mm typed
-//    in its table (the default follows to 100 mm); 450 typed as its value: refused ("length:
-//    450 mm is above its maximum, 400 mm"), the value stays 100 mm.
+// 01 Configuration panel ▸ Add input ▸ Value: "length", read by Extrude 1's depth (#length / 10);
+//    minimum 100 mm and maximum 400 mm typed in its table (the value moves up to 100 mm, said
+//    in a toast); 450 typed as its value: refused ("length: 450 mm is above its maximum,
+//    400 mm"), the field back at 100 mm, the block 10 mm deep.
 // 02 250 typed: taken. Allowed values "100, 250, 400": the value is a dropdown in the table and
 //    in the feature list's Configurations block, opened on 400 mm.
-// 03 400 mm picked: the configuration shown is 400 mm in both.
+// 03 400 mm picked: the configuration shown is 400 mm in both, the block 40 mm deep.
 Scenario(
     start: Some("document"),
     steps: [
@@ -36,6 +37,15 @@ Scenario(
         ExpectText("configuration-config-length-min", "100 mm"),
         ExpectText("configuration-config-length-max", "400 mm"),
         ExpectText("configuration-output-length-1", "100 mm"),
+        // Extrude 1's depth reads the value (a tenth of it, 10 mm now), so the block shows it.
+        DoubleClick(ui("feature-extrude-1")),
+        WaitFor("extrude-dialog"),
+        Click(ui("extrude-depth-field")),
+        Key("Ctrl+A"),
+        Type("#length / 10"),
+        // (Enter accepts the dialog.)
+        Key("Enter"),
+        Wait(10),
         Click(ui("configuration-output-length-1")),
         Key("Ctrl+A"),
         Type("450"),

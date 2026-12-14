@@ -4453,6 +4453,29 @@ mod tests {
         )
         .unwrap();
         assert!((volume(&world) - 2000.0).abs() < 1e-6);
+        // #850: limits through the tools: set_configuration takes them ("1 cm" is 10 mm),
+        // get_configuration lists them, and a value outside them is refused with the limit
+        // named, the configuration as it was.
+        crate::mcp_config::set_configuration(
+            &mut world,
+            &p(json!({ "inputs": [
+                { "name": "height", "kind": "Length", "default": 20, "min": "1 cm", "max": 40,
+                  "allowed": [10, 20, 40] },
+                { "name": "on", "kind": "Checkbox", "default": true },
+            ] })),
+        )
+        .unwrap();
+        let got = crate::mcp_config::get_configuration(&mut world, &p(json!({}))).unwrap();
+        assert_eq!(got["inputs"][0]["min"], 10.0);
+        assert_eq!(got["inputs"][0]["max"], 40.0);
+        assert_eq!(got["inputs"][0]["allowed"], json!([10.0, 20.0, 40.0]));
+        let err = crate::mcp_config::set_active_configuration(
+            &mut world,
+            &p(json!({ "values": { "height": 30 } })),
+        )
+        .unwrap_err();
+        assert!(err.contains("not one of its allowed values"), "{err}");
+        assert!((volume(&world) - 2000.0).abs() < 1e-6);
         // A Checkbox wired into Bypass: unchecked, no extrude.
         connect_parameter(
             &mut world,

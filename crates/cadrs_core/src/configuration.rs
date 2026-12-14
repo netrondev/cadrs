@@ -263,12 +263,6 @@ impl Configuration {
                     if let Some(p) = input.limits_problem() {
                         return Some(p);
                     }
-                    // Limits set below the value shown are refused, not applied behind it.
-                    if let Some(InputValue::Number(x)) = self.active.get(input.id)
-                        && let Err(e) = input.check_number(*x)
-                    {
-                        return Some(format!("{e} (the value shown)"));
-                    }
                 }
             }
             let n = input.row_count();
@@ -524,8 +518,16 @@ impl ConfigInput {
         }
     }
 
-    /// Whether `value` is one it can take (why not: a deleted row, the wrong kind of value).
+    /// Whether `value` is one it can take (why not: a deleted row, the wrong kind of value, a
+    /// Value outside its limits), lengths in messages in mm ([`ConfigInput::check_value_in`]
+    /// for a document's units).
     pub fn check_value(&self, value: &InputValue) -> Result<(), String> {
+        self.check_value_in(value, None)
+    }
+
+    /// [`ConfigInput::check_value`], a Value's limits named in `units` ("17.7 in is above its
+    /// maximum, 15.748 in").
+    pub fn check_value_in(&self, value: &InputValue, units: Option<&Units>) -> Result<(), String> {
         match (&self.kind, value) {
             (InputKind::List { rows, .. }, InputValue::Row(r)) => rows
                 .iter()
@@ -534,7 +536,7 @@ impl ConfigInput {
                 .ok_or_else(|| format!("{}: no such configuration", self.name)),
             (InputKind::Checkbox { .. }, InputValue::Checked(_)) => Ok(()),
             (InputKind::Value { .. }, InputValue::Number(x)) if x.is_finite() => {
-                self.check_number(*x)
+                self.check_number_in(*x, units)
             }
             _ => Err(format!("{}: the wrong kind of value", self.name)),
         }
@@ -542,45 +544,19 @@ impl ConfigInput {
 
     /// Whether a Value input may take `x` (mm, degrees or a number): within its minimum and
     /// maximum, ends included, and one of its allowed values when it has any (#850). Why not
-    /// names the limit: "Length: 450 mm is above its maximum, 400 mm". (Equal within 1e-9 of
-    /// the larger, so a value typed in another unit that converts back isn't refused for
-    /// round-off.)
+    /// names the limit: "length: 450 mm is above its maximum, 400 mm".
     pub fn check_number(&self, x: f64) -> Result<(), String> {
-        let InputKind::Value {
-            kind,
-            min,
-            max,
-            allowed,
-            ..
-        } = &self.kind
-        else {
+        self.check_number_in(x, None)
+    }
+
+    /// [`ConfigInput::check_number`], the message in `units` (else mm and degrees).
+    pub fn check_number_in(&self, x: f64, units: Option<&Units>) -> Result<(), String> {
+        let InputKind::Value { kind, allowed, .. } = &self.kind else {
             return Ok(());
         };
-        let near = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0);
-        let show = |v: f64| kind.show(v);
-        if let Some(lo) = *min
-            && x < lo
-            && !near(x, lo)
-        {
-            return Err(format!(
-                "{}: {} is below its minimum, {}",
-                self.name,
-                show(x),
-                show(lo)
-            ));
-        }
-        if let Some(hi) = *max
-            && x > hi
-            && !near(x, hi)
-        {
-            return Err(format!(
-                "{}: {} is above its maximum, {}",
-                self.name,
-                show(x),
-                show(hi)
-            ));
-        }
-        if !allowed.is_empty() && !allowed.iter().any(|a| near(*a, x)) {
+        let show = |v: f64| kind.show_in(v, units);
+        self.check_range(x, units)?;
+        if !allowed.is_empty() && !allowed.iter().any(|a| same_limit_value(*a, x)) {
             let list: Vec<String> = allowed.iter().map(|a| show(*a)).collect();
             return Err(format!(
                 "{}: {} is not one of its allowed values ({})",
@@ -592,8 +568,60 @@ impl ConfigInput {
         Ok(())
     }
 
+    /// Its minimum and maximum alone (an allowed value outside them could never be picked).
+    fn check_range(&self, x: f64, units: Option<&Units>) -> Result<(), String> {
+        let InputKind::Value { kind, min, max, .. } = &self.kind else {
+            return Ok(());
+        };
+        let show = |v: f64| kind.show_in(v, units);
+        if let Some(lo) = *min
+            && x < lo
+            && !same_limit_value(x, lo)
+        {
+            return Err(format!(
+                "{}: {} is below its minimum, {}",
+                self.name,
+                show(x),
+                show(lo)
+            ));
+        }
+        if let Some(hi) = *max
+            && x > hi
+            && !same_limit_value(x, hi)
+        {
+            return Err(format!(
+                "{}: {} is above its maximum, {}",
+                self.name,
+                show(x),
+                show(hi)
+            ));
+        }
+        Ok(())
+    }
+
+    /// The value nearest `x` that a Value input may take (#850): `x` brought within its minimum
+    /// and maximum, then the nearest of its allowed values when it has any. Where a value set
+    /// before the limits (an assembly instance's, a parent table's) resolves to, and what the
+    /// limits typed in the table move the default and the value shown to.
+    pub fn fit(&self, x: f64) -> f64 {
+        let InputKind::Value {
+            min, max, allowed, ..
+        } = &self.kind
+        else {
+            return x;
+        };
+        let x = min.map_or(x, |lo| x.max(lo));
+        let x = max.map_or(x, |hi| x.min(hi));
+        allowed
+            .iter()
+            .copied()
+            .min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()))
+            .unwrap_or(x)
+    }
+
     /// Its limits make sense (#850): finite, the minimum not above the maximum, the allowed
-    /// values and the default within them (and the default one of the allowed values).
+    /// values within them and each listed once, and the default one it may take (which
+    /// [`EditConfiguration`] sees to when the limits change).
     fn limits_problem(&self) -> Option<String> {
         let InputKind::Value {
             min,
@@ -613,23 +641,12 @@ impl ConfigInput {
         {
             return Some(format!("{}: the minimum is above the maximum", self.name));
         }
-        for a in allowed {
-            // (The range alone: an allowed value outside it could never be picked.)
-            let range = Self {
-                kind: match &self.kind {
-                    InputKind::Value { kind, .. } => InputKind::Value {
-                        kind: *kind,
-                        default: 0.0,
-                        min: *min,
-                        max: *max,
-                        allowed: Vec::new(),
-                    },
-                    k => k.clone(),
-                },
-                ..self.clone()
-            };
-            if let Err(e) = range.check_number(*a) {
+        for (k, a) in allowed.iter().enumerate() {
+            if let Err(e) = self.check_range(*a, None) {
                 return Some(e);
+            }
+            if allowed[..k].iter().any(|b| same_limit_value(*a, *b)) {
+                return Some(format!("{}: an allowed value is listed twice", self.name));
             }
         }
         self.check_number(*default)
@@ -637,9 +654,26 @@ impl ConfigInput {
             .map(|e| format!("{e} (the default)"))
     }
 
+    /// Whether its limits differ from `other`'s (the same input before an edit).
+    fn limits_changed(&self, other: &ConfigInput) -> bool {
+        let limits = |i: &ConfigInput| match &i.kind {
+            InputKind::Value {
+                min, max, allowed, ..
+            } => Some((*min, *max, allowed.clone())),
+            _ => None,
+        };
+        limits(self) != limits(other)
+    }
+
     /// Its value as the features see it: `value`, or its default where `value` is missing or
-    /// doesn't fit.
+    /// doesn't fit; a Value stored outside limits set since (an instance's, a parent table's)
+    /// as the nearest it may take ([`ConfigInput::fit`]), not its default.
     pub fn resolve_value(&self, value: Option<&InputValue>) -> Resolved {
+        if let (InputKind::Value { .. }, Some(InputValue::Number(x))) = (&self.kind, value)
+            && x.is_finite()
+        {
+            return Resolved::Number(self.fit(*x));
+        }
         let value = value
             .filter(|v| self.check_value(v).is_ok())
             .cloned()
@@ -664,6 +698,19 @@ impl ConfigInput {
             Resolved::Number(_) => 0,
         }
     }
+}
+
+/// Two values the same as a Value's limits see them (#850): within 1e-9 of the larger (at
+/// least of 1), so a value that converts back from another unit isn't refused for round-off.
+pub fn same_limit_value(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
+}
+
+/// A number as typed, without trailing zeros ("2.5", "400"; never "-0"), to 6 decimals.
+pub fn plain_number(v: f64) -> String {
+    let s = format!("{v:.6}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".into() } else { s.to_string() }
 }
 
 /// What kind of input.
@@ -748,13 +795,16 @@ impl ValueKind {
 
     /// A value of this kind in its stored unit, for messages: "400 mm", "90 deg", "3".
     pub fn show(self, v: f64) -> String {
-        let s = format!("{v:.6}");
-        let s = s.trim_end_matches('0').trim_end_matches('.');
-        let s = if s == "-0" { "0" } else { s };
-        match self {
-            ValueKind::Length => format!("{s} mm"),
-            ValueKind::Angle => format!("{s} deg"),
-            ValueKind::Number => s.to_string(),
+        self.show_in(v, None)
+    }
+
+    /// [`ValueKind::show`] with lengths in `units` when given ("15.748 in").
+    pub fn show_in(self, v: f64, units: Option<&Units>) -> String {
+        match (self, units) {
+            (ValueKind::Length, Some(u)) => u.with_unit(v, Quantity::Length),
+            (ValueKind::Length, None) => format!("{} mm", plain_number(v)),
+            (ValueKind::Angle, _) => format!("{} deg", plain_number(v)),
+            (ValueKind::Number, _) => plain_number(v),
         }
     }
 
@@ -2597,6 +2647,30 @@ impl Command for EditConfiguration {
         let taken = taken_names(el);
         let old = el.configuration.clone();
         let mut configuration = self.configuration.clone();
+        // A Value's limits changed (#850): its default and the value shown are brought into
+        // them ([`ConfigInput::fit`]), as typing them in the table means.
+        for k in 0..configuration.inputs.len() {
+            let input = &configuration.inputs[k];
+            let changed = old
+                .input(input.id)
+                .is_none_or(|before| input.limits_changed(before));
+            if !changed {
+                continue;
+            }
+            let id = input.id;
+            if let Some(InputValue::Number(x)) = configuration.active.get(id).cloned() {
+                let x = configuration.inputs[k].fit(x);
+                configuration.active.set(id, InputValue::Number(x));
+            }
+            let input = &mut configuration.inputs[k];
+            let fitted = match &input.kind {
+                InputKind::Value { default, .. } => Some(input.fit(*default)),
+                _ => None,
+            };
+            if let (Some(f), InputKind::Value { default, .. }) = (fitted, &mut input.kind) {
+                *default = f;
+            }
+        }
         // Columns without a name: named after their parameter.
         for k in 0..configuration.inputs.len() {
             for j in 0..configuration.inputs[k].params.len() {
@@ -2878,7 +2952,9 @@ impl Command for SetActiveConfiguration {
                 .configuration
                 .input(*id)
                 .ok_or_else(|| CommandError::Invalid("no such configuration input".into()))?;
-            input.check_value(v).map_err(CommandError::Invalid)?;
+            input
+                .check_value_in(v, Some(&doc.units))
+                .map_err(CommandError::Invalid)?;
         }
         let mut values = el.configuration.active.clone();
         for (id, v) in &self.values.0 {
@@ -3125,7 +3201,7 @@ impl Command for SetInstanceConfiguration {
                             .ok_or_else(|| {
                                 CommandError::Invalid("no such configuration input".into())
                             })?
-                            .check_value(x)
+                            .check_value_in(x, Some(&doc.units))
                             .map_err(CommandError::Invalid)?;
                     }
                     let values = el.configuration.complete(v);

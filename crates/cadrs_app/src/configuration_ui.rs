@@ -4,11 +4,11 @@
 //! - **The Configuration panel** (the tab bar's `panel-configuration`, icon `configurations`;
 //!   Part Studios only) docks beside the viewport. **Add input** adds a **List**, a
 //!   **Checkbox** or a **Value** (#850: a length, angle or number typed per configuration, with
-//!   a minimum, a maximum and allowed values in its table), its name open for editing. Each input has its title (a menu: **Rename**,
-//!   **Move up**, **Move down**, **Delete**, and for a Checkbox **Checked by default**) and its
-//!   configuration table, the same one the node view's input nodes show
-//!   ([`crate::config_table`]): a column per configuration (click one to show it: its ✓ and
-//!   its column tinted), a row per configured parameter, + Output.
+//!   a minimum, a maximum and allowed values in its table), its name open for editing. Each
+//!   input has its title (a menu: **Rename**, **Move up**, **Move down**, **Delete**, and for a
+//!   Checkbox **Checked by default**) and its configuration table, the same one the node
+//!   view's input nodes show ([`crate::config_table`]): a column per configuration (click one
+//!   to show it: its ✓ and its column tinted), a row per configured parameter, + Output.
 //!
 //!   Values typed in are Variable features (or a Variable Studio's): a List's column can set a
 //!   Variable feature's value.

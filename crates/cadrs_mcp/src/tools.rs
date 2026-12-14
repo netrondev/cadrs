@@ -856,6 +856,16 @@ pub struct ConfigInputSpec {
     /// Value's number or value with its unit.
     #[serde(default)]
     pub default: Option<serde_json::Value>,
+    /// A Value's lowest and highest values, ends included (a number in mm or degrees, or a
+    /// value with its unit; omitted: none). A value outside them is refused when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<serde_json::Value>,
+    /// A Value's only allowed values (omitted or empty: any), compared as numbers in mm or
+    /// degrees ("1 in" is 25.4 mm).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed: Vec<serde_json::Value>,
     /// Its configured parameters: the table's columns.
     #[serde(default)]
     pub parameters: Vec<ConfigParamSpec>,

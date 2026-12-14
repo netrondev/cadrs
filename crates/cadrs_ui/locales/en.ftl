@@ -8161,18 +8161,6 @@ node-view-input-value = Input Value
 node-view-output-name = name
 node-view-output-type = type
 node-view-output-value = value
-# A Value input's limits (#850), rows of its table: its lowest and highest values, and the only
-# values it may take (a list separated by commas). Lower case, like the table's headings.
-config-limit-min = minimum
-config-limit-max = maximum
-config-limit-allowed = allowed
-# What an empty limit field means: no limit.
-config-limit-none = none
-# What an empty allowed-values field means: any value (within the minimum and maximum).
-config-limit-allowed-hint = any
-config-limit-min-tip = The lowest value it may take (empty: no minimum). A lower one is refused wherever it is set
-config-limit-max-tip = The highest value it may take (empty: no maximum). A higher one is refused wherever it is set
-config-limit-allowed-tip = The only values it may take, separated by commas ("100 mm, 200 mm"): then picked from a list (empty: any)
 # Tooltip of a configuration's heading in an input node.
 node-view-show-configuration = Show this configuration (double-click to rename)
 # An input node's button: a new output (a row, a value per configuration, wired out on the right).
@@ -8233,6 +8221,21 @@ config-list = List
 config-checkbox = Checkbox
 # An input kind (#850): one value (a length, angle or number) typed per configuration.
 config-value = Value
+# A Value input's limits (#850), rows of its table: its lowest and highest values, and the only
+# values it may take (a list separated by commas). Lower case, like the table's headings.
+config-limit-min = minimum
+config-limit-max = maximum
+config-limit-allowed = allowed
+# What an empty limit field means: no limit.
+config-limit-none = none
+# What an empty allowed-values field means: any value (within the minimum and maximum).
+config-limit-allowed-hint = any
+config-limit-min-tip = The lowest value it may take (empty: no minimum). A lower one is refused wherever it is set
+config-limit-max-tip = The highest value it may take (empty: no maximum). A higher one is refused wherever it is set
+config-limit-allowed-tip = The only values it may take, separated by commas ("100 mm, 200 mm"): then picked from a list (empty: any)
+# A toast: typing a limit moved the value shown into it. { $name } is the input, { $value }
+# the value it now has ("400 mm").
+config-limit-moved = { $name } moved to { $value } to fit its limits
 config-move-up = Move up
 config-move-down = Move down
 config-move-left = Move left

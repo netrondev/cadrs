@@ -303,7 +303,11 @@ Configuration opens a Part Studio's Configuration panel. A configuration is a va
 Part Studio: the panel's inputs set dimensions and turn features on or off, so one Part Studio
 makes several versions of its parts.
 
-- **Add input** adds a **List**, a table of configurations, or a **Checkbox**.
+- **Add input** adds a **List**, a table of configurations, a **Checkbox**, or a **Value**: a
+  length, angle or number typed for the configuration shown. A Value's table has a
+  **minimum** and **maximum** (empty: none) and **allowed** values (a list separated by commas,
+  then picked from a dropdown); a value outside them is refused wherever it is set, with a
+  message naming the limit. Typing a limit brings the value shown into it.
 - Right-click a feature and choose **Configure** to put one of its values in an input's table.
   **Suppress by configuration…** does the same for whether the feature is suppressed.
 - Type each configuration's values in the table, and click a configuration to show it in the
