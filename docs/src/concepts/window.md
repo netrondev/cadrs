@@ -311,7 +311,7 @@ makes several versions of its parts.
 - An input's title is a menu with **Rename**, **Move up**, **Move down** and **Delete**.
 
 A part's menu in the Parts list has **Configure** too, for its name, part number and other
-properties. Its **Check interference** finds the parts it overlaps (see
+properties, and **Check interference**, which finds the parts it overlaps (see
 [Check interference](../features/assembly.md#check-interference)). In an assembly, an instance's menu has **Configuration**, which chooses the
 configuration that instance shows.
 

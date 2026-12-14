@@ -5,10 +5,10 @@
 //! has a volume (touching faces share none). Runs on the kernel, as a
 //! [`crate::rebuild::task::Task`].
 //!
-//! A Part Studio is checked the same way (issue #854): the [`items`] of its
-//! [`super::structure::child_assembly`] are its own solids where its features build them, as
-//! ground instances whose view parts are the studio's own part ids, beside any instances it
-//! places. So parts modelled side by side are checked before they are ever put in an assembly.
+//! A Part Studio is checked the same way (issue #854): [`studio_items`] are its own solids as
+//! its view shows them (at the rollback bar), where its features build them, beside the parts of
+//! any instances it places. So parts modelled side by side are checked before they are ever put
+//! in an assembly.
 //!
 //! A pair that cannot be checked does not fail the whole check (issue #854): a part the kernel
 //! cannot build or place drops only its own pairs, and a failed intersection only its pair. Each
@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use super::structure::occurrences;
 use super::{Assembly, InstanceId, Pose};
 use crate::document::{Document, Feature};
-use crate::ids::PartId;
+use crate::ids::{ElementId, PartId};
 use crate::rebuild::PendingJob;
 
 /// Smaller shared volumes (mm³) count as touching.
@@ -95,6 +95,41 @@ pub fn items(doc: &Document, asm: &Assembly) -> Vec<Item> {
             })
         })
         .collect()
+}
+
+/// The parts of the studio `element` to check (issue #854): each of `solids`, the studio's own
+/// solids as its view shows them, built by its features as they stand (to the rollback bar)
+/// where they build it, each its own top-level instance; and the parts of the instances it
+/// places, where they are placed. A part of `solids` that is not one of the studio's own (a
+/// placed instance's, which comes with its instance; a context's) is left out. Empty when
+/// `element` is not a studio.
+pub fn studio_items(doc: &Document, element: ElementId, solids: &[PartId]) -> Vec<Item> {
+    let Some(el) = doc.element(element).filter(|e| e.is_studio()) else {
+        return Vec::new();
+    };
+    let placed = el.studio_assembly().map_or_else(Vec::new, |asm| {
+        let mut placed = asm.clone();
+        placed.instances.retain(|i| !i.own);
+        items(doc, &placed)
+    });
+    let features = el.active_part_features();
+    let own = solids
+        .iter()
+        .filter(|p| el.feature(p.feature).is_some())
+        .filter(|p| !placed.iter().any(|i| i.view_part == **p))
+        .map(|&part| {
+            let id = super::structure::own_part_instance(part);
+            Item {
+                occurrence: id,
+                top: id,
+                view_part: part,
+                features: features.clone(),
+                part,
+                pose: Pose::IDENTITY,
+            }
+        })
+        .collect::<Vec<_>>();
+    own.into_iter().chain(placed).collect()
 }
 
 /// The pairs to check: parts of different top-level instances (a rigid subassembly's own parts

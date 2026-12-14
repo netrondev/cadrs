@@ -386,6 +386,10 @@ listed under **Not checked**, with the reason, below the pairs that were checked
 left unchecked, a check that found nothing says **No interference in the pairs checked**, not
 **No interference found**.
 
+Several selected parts are each checked against all the others, and against one another. With
+nothing to check against (a Part Studio with a single solid, or a chosen part that has since
+been suppressed or deleted), the panel says **Nothing to check against**.
+
 ## Display states
 
 Display states is in the toolbar button's menu but not available yet: cadrs has no named display

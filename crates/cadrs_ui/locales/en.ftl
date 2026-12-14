@@ -3655,7 +3655,7 @@ asm-interference-none = No interference found
 # Issue #854: the check had no pair of parts to look at (a Part Studio with one solid, or the chosen part is gone).
 asm-interference-nothing-to-check = Nothing to check against
 # Issue #854: no overlap among the pairs that were checked, but some pairs could not be checked (listed under "Not checked"), so the result is incomplete.
-asm-interference-none-checked = No interference in the pairs checked
+asm-interference-none-in-checked = No interference in the pairs checked
 asm-interference-one = 1 interference
 # { $count } is how many interferences (overlaps between parts) were found (2 or more).
 asm-interference-many = { $count } interferences
@@ -3673,7 +3673,7 @@ asm-interference-select-instances = Select these instances
 asm-interference-select-parts = Select these parts
 # The heading over the pairs the check could not decide; { $count } is how many (1 or more).
 asm-interference-unchecked-heading = Not checked ({ $count })
-# Why a pair was not checked: the geometry kernel could not build or place one of its parts. { $part } is that part's name, { $error } the kernel's message.
+# Why a pair was not checked: the geometry kernel could not build or place one of its parts ("built" covers both). { $part } is that part's name, { $error } the kernel's message.
 asm-interference-unchecked-placement = { $part } could not be built: { $error }
 # Why a pair was not checked: the geometry kernel failed to intersect the two parts. { $error } is the kernel's message.
 asm-interference-unchecked-intersection = The intersection failed: { $error }

@@ -107,8 +107,12 @@ fn poll_check(
     let (Some(doc), Some(mut c)) = (doc, check) else {
         return;
     };
-    // (With the parts the studio's own features build: an instance can run into one, and they
-    // are what a Part Studio checks.)
+    // (Only while its tab is active: the view's parts below are the active tab's. Coming back,
+    // it checks again if they changed meanwhile.)
+    if doc.active != Some(c.element) {
+        return;
+    }
+    // (With the parts the studio's own features build: an instance can run into one.)
     let Some(el) = doc.doc.element(c.element).filter(|e| e.is_studio()) else {
         return;
     };
@@ -121,16 +125,21 @@ fn poll_check(
         .as_ref()
         .is_some_and(|(a, v)| *a == *asm && *v == version);
     if !same && c.pending.is_none() {
-        let items = interference::items(&doc.doc, &asm);
-        let solid = |p: PartId| {
-            cache
-                .part(p)
-                .is_some_and(|x| x.kind == cadrs_core::parts::PartKind::Solid)
+        let items = match &c.scope {
+            Scope::Instances(_) => interference::items(&doc.doc, &asm),
+            // (The studio's solids as its view shows them, to the rollback bar.)
+            Scope::Parts(_) => {
+                let solids: Vec<PartId> = cache
+                    .parts
+                    .iter()
+                    .filter(|p| p.kind == cadrs_core::parts::PartKind::Solid)
+                    .filter(|p| !cadrs_core::assembly::context::is_context(p.feature))
+                    .map(|p| p.id)
+                    .collect();
+                interference::studio_items(&doc.doc, el.id, &solids)
+            }
         };
-        // (Not yet: the studio's own parts are still being found; checked when they are.)
-        let Some((items, among)) = plan(items, &c.scope, solid) else {
-            return;
-        };
+        let (items, among) = plan(items, &c.scope);
         c.pending = Some(interference::check(items, among));
         c.model = Some((asm.into_owned(), version));
         return;
@@ -143,47 +152,40 @@ fn poll_check(
     }
 }
 
-/// What to check for `scope`: the items, and the top-level instances their pairs are taken
-/// with (every pair when empty). An assembly's instances as they are. A Part Studio's parts as
-/// its view shows them (`shown`: a solid the view has), so a part past the rollback bar, or one
-/// a rebuild no longer makes, is not checked; the chosen parts' own instances (the studio's
-/// part, or the instance that places it). `None` while a chosen part the view shows is not
-/// among `items` yet (the studio's own parts still being found): checked once it is. Chosen
-/// parts the view no longer shows leave nothing to check against, never every pair.
+/// What to check for `scope`: the items, and the instances (occurrences) their pairs are taken
+/// with (every pair when empty). An assembly's top-level instances as asked. A Part Studio's
+/// chosen parts each on its own ([`interference::Item::occurrence`] as its top): a part of a
+/// multi-part instance the studio places is checked, not that whole instance. Chosen parts that
+/// are no longer there (suppressed, deleted) leave nothing to check against, never every pair.
 fn plan(
     mut items: Vec<interference::Item>,
     scope: &Scope,
-    shown: impl Fn(PartId) -> bool,
-) -> Option<(Vec<interference::Item>, Vec<InstanceId>)> {
+) -> (Vec<interference::Item>, Vec<InstanceId>) {
     let parts = match scope {
-        Scope::Instances(among) => return Some((items, among.clone())),
+        Scope::Instances(among) => return (items, among.clone()),
         Scope::Parts(parts) => parts,
     };
-    items.retain(|i| shown(i.view_part));
-    if parts.is_empty() {
-        return Some((items, Vec::new()));
+    for i in &mut items {
+        i.top = i.occurrence;
     }
-    let chosen: Vec<PartId> = parts.iter().copied().filter(|p| shown(*p)).collect();
-    if chosen
-        .iter()
-        .any(|p| !items.iter().any(|i| i.view_part == *p))
-    {
-        return None;
+    if parts.is_empty() {
+        return (items, Vec::new());
     }
     let mut among: Vec<InstanceId> = items
         .iter()
-        .filter(|i| chosen.contains(&i.view_part))
-        .map(|i| i.top)
+        .filter(|i| parts.contains(&i.view_part))
+        .map(|i| i.occurrence)
         .collect();
     among.sort();
     among.dedup();
     if among.is_empty() {
         items.clear();
     }
-    Some((items, among))
+    (items, among)
 }
 
-/// The clashing parts in red (in the studio the panel is for).
+/// The clashing parts in red (in the studio the panel is for). Runs on every frame in every
+/// studio, writing the tints only when they change.
 fn tint_clashes(
     doc: Option<Res<ActiveDocument>>,
     check: Option<Res<InterferenceCheck>>,
@@ -330,7 +332,7 @@ fn status_text(report: &Report) -> String {
     match report.clashes.len() {
         0 if report.pairs == 0 => tr("asm-interference-nothing-to-check"),
         // (Not "none found" while pairs are left unchecked.)
-        0 if !report.unchecked.is_empty() => tr("asm-interference-none-checked"),
+        0 if !report.unchecked.is_empty() => tr("asm-interference-none-in-checked"),
         0 => tr("asm-interference-none"),
         1 => tr("asm-interference-one"),
         n => tr_with("asm-interference-many", &[("count", &n.to_string())]),
@@ -442,7 +444,8 @@ fn sync_panel(
             tr_with("asm-interference-parts", &[("parts", &names.join(", "))])
         }
     };
-    let busy = c.pending.is_some();
+    // (Not started yet counts as checking.)
+    let busy = c.pending.is_some() || c.result.is_none();
     let key = format!("{status}{rows:?}{unchecked:?}{scope}{busy}");
     if let Some((e, p)) = q.iter().next() {
         if p.0 == key {
@@ -496,6 +499,11 @@ fn sync_panel(
                                     .build(&t),
                             );
                         } else {
+                            r.spawn((
+                                // (A finished check, for scripts to wait on.)
+                                Name::new("interference-done"),
+                                Node::default(),
+                            ));
                             r.spawn(icon(
                                 if clash || warn {
                                     "warning-filled"
@@ -697,7 +705,7 @@ mod tests {
             b: part(2),
             reason: Reason::Intersection("the shells did not close".into()),
         });
-        assert_eq!(status_text(&r), tr("asm-interference-none-checked"));
+        assert_eq!(status_text(&r), tr("asm-interference-none-in-checked"));
         r.clashes.push(Clash {
             a: part(1),
             b: part(3),
@@ -723,50 +731,37 @@ mod tests {
     }
 
     #[test]
-    fn a_part_studio_checks_the_parts_its_view_shows() {
-        let all = || vec![item(1), item(2), item(3)];
-        // Part 3 is past the rollback bar (built for the part list, not shown): left out.
-        let shown = |p: PartId| p != part(3);
-        let (items, among) = plan(all(), &Scope::Parts(vec![part(1)]), shown).unwrap();
-        assert_eq!(view_parts(&items), vec![part(1), part(2)]);
+    fn a_part_studio_checks_the_chosen_parts_each_on_its_own() {
+        // Two parts of one placed instance (top 7) and a studio's own part.
+        let mut a = item(1);
+        let mut b = item(2);
+        a.top = InstanceId::from_u128(7);
+        b.top = InstanceId::from_u128(7);
+        let all = || vec![a.clone(), b.clone(), item(3)];
+        let (items, among) = plan(all(), &Scope::Parts(vec![part(1)]));
+        assert_eq!(view_parts(&items), vec![part(1), part(2), part(3)]);
+        // Part 1's own occurrence, not its whole instance (whose part 2 is not chosen).
         assert_eq!(among, vec![InstanceId::from_u128(1)]);
-        // Every pair of the shown parts.
-        let (items, among) = plan(all(), &Scope::Parts(vec![]), shown).unwrap();
-        assert_eq!(view_parts(&items), vec![part(1), part(2)]);
-        assert!(among.is_empty());
-        // An assembly's instances as asked, whatever the view.
-        let (items, among) = plan(
-            all(),
-            &Scope::Instances(vec![InstanceId::from_u128(3)]),
-            |_| false,
-        )
-        .unwrap();
+        assert!(items.iter().all(|i| i.top == i.occurrence));
+        // Every pair.
+        let (items, among) = plan(all(), &Scope::Parts(vec![]));
         assert_eq!(items.len(), 3);
-        assert_eq!(among, vec![InstanceId::from_u128(3)]);
+        assert!(among.is_empty());
+        // An assembly's top-level instances as asked.
+        let (items, among) = plan(all(), &Scope::Instances(vec![InstanceId::from_u128(7)]));
+        assert_eq!(items[0].top, InstanceId::from_u128(7));
+        assert_eq!(among, vec![InstanceId::from_u128(7)]);
     }
 
     #[test]
-    fn a_chosen_part_the_view_no_longer_shows_is_not_every_pair() {
-        // Part 2 chosen, then suppressed (or a surface, or a context part): nothing to check,
-        // rather than every other pair.
+    fn a_chosen_part_no_longer_there_is_not_every_pair() {
+        // Part 4 chosen, then suppressed (or deleted): nothing to check, rather than every
+        // other pair.
         let (items, among) = plan(
             vec![item(1), item(2), item(3)],
-            &Scope::Parts(vec![part(2)]),
-            |p| p != part(2),
-        )
-        .unwrap();
-        assert!(items.is_empty() && among.is_empty());
-    }
-
-    #[test]
-    fn a_shown_part_not_found_yet_waits() {
-        // Part 4 is in the view, but the studio's own parts are still being found.
-        assert!(
-            plan(vec![item(1), item(2)], &Scope::Parts(vec![part(4)]), |_| {
-                true
-            })
-            .is_none()
+            &Scope::Parts(vec![part(4)]),
         );
+        assert!(items.is_empty() && among.is_empty());
     }
 
     #[test]
@@ -807,5 +802,11 @@ mod tests {
         );
         assert!(text.contains("Pin"), "{text}");
         assert!(text.contains("the part no longer exists"), "{text}");
+        let text = reason_text(
+            &Reason::Intersection("the shells did not close".into()),
+            |_| unreachable!("an intersection names no part"),
+        );
+        assert!(text.contains("the shells did not close"), "{text}");
+        assert_ne!(text, "asm-interference-unchecked-intersection");
     }
 }

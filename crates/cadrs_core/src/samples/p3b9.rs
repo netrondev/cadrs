@@ -719,8 +719,10 @@ pub const CONTACT_STUDIO: ElementId = eid(16);
 /// Issue #854: parts that touch without sharing a volume, each a way two bodies meet that an
 /// Intersect must read as "no interference", not as a failure: in a Part Studio **Contact**, a
 /// 60 × 40 × 10 **Plate** with a Ø8 hole, a Ø8 **Dowel** in it (z −5…15: cylinder on cylinder,
-/// a slip fit), an **Edge block** meeting the plate along its vertical edge at (60, 40) and a
-/// **Corner block** meeting it at the corner (0, 0, 10) only.
+/// a slip fit), an **Edge block** meeting the plate along its vertical edge at (60, 40), a
+/// **Corner block** meeting it at the corner (0, 0, 10) only, a 20 × 40 × 5 **Lid** on the
+/// plate (face on face; x 0…20, clear of the dowel) and a Ø20 **Roller** at (90, 50) against the
+/// Edge block's +X face (a cylinder tangent to a plane).
 pub fn contact_document() -> Result<Document, CommandError> {
     let mut doc = file_doc("Contact (stand-in)", 5, false);
     let mut h = History::default();
@@ -766,6 +768,26 @@ pub fn contact_document() -> Result<Document, CommandError> {
         (10.0, 20.0),
         "Corner block",
         "Aluminum - 6061",
+    )?;
+    part(
+        s,
+        el,
+        0x250,
+        vec![rect(0.0, 0.0, 20.0, 40.0)],
+        v(10.0, 20.0),
+        (10.0, 15.0),
+        "Lid",
+        "Aluminum - 6061",
+    )?;
+    part(
+        s,
+        el,
+        0x260,
+        vec![circle(90.0, 50.0, 10.0)],
+        v(90.0, 50.0),
+        (0.0, 10.0),
+        "Roller",
+        "Steel",
     )?;
     Ok(doc)
 }

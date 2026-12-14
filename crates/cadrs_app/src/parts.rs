@@ -1134,8 +1134,8 @@ pub struct PartCache {
     /// the parts it makes, which the Parts list shows (`t0101.0.png`) though the view shows
     /// the parts before it. Empty otherwise.
     pub staged_parts: Vec<Part>,
-    /// P3B.9: parts drawn in another colour: an assembly's interfering parts (red), a Part
-    /// Studio's assembly context (translucent grey). Change with [`PartCache::set_tints`].
+    /// P3B.9: parts drawn in another colour: a studio's (assembly or Part Studio) interfering
+    /// parts (red), a Part Studio's assembly context (translucent grey). Change with [`PartCache::set_tints`].
     pub tints: HashMap<PartId, FaceBase>,
     /// The generations that only placed some parts again, and which
     /// ([`Self::patch_placements`]); the last few.

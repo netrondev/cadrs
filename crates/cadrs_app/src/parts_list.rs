@@ -1452,7 +1452,16 @@ fn on_part_menu_action(
             crate::export_dialog::open_export_dialog(world, parts);
         }),
         "part-interference" => commands.queue(move |world: &mut World| {
-            let parts = targets(world, part);
+            // (Solids only: a selected surface has no volume to share.)
+            let cache = world.resource::<PartCache>();
+            let parts: Vec<PartId> = targets(world, part)
+                .into_iter()
+                .filter(|p| {
+                    cache
+                        .part(*p)
+                        .is_some_and(|x| x.kind == cadrs_core::parts::PartKind::Solid)
+                })
+                .collect();
             let Some(element) = world
                 .get_resource::<ActiveDocument>()
                 .and_then(|d| d.active_element())

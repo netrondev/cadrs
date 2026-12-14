@@ -482,22 +482,57 @@ mod documents {
         assert_eq!(report, interference::Report::default());
     }
 
-    /// A studio's items as the app checks them: its child assembly's (its own solids as ground
-    /// instances, and what it places).
+    /// A studio's items as the app checks them: its own solids as its features build them now
+    /// (the view's), and what it places.
     fn studio_items(doc: &Document, el: ElementId) -> Vec<interference::Item> {
-        interference::items(doc, &structure::child_assembly(doc, el).unwrap())
+        interference::studio_items(doc, el, &solids(doc, el))
+    }
+
+    fn solids(doc: &Document, el: ElementId) -> Vec<PartId> {
+        let e = doc.element(el).unwrap();
+        cadrs_core::rebuild::build(&e.active_part_features())
+            .parts
+            .iter()
+            .filter(|p| p.kind == cadrs_core::PartKind::Solid)
+            .map(|p| p.id)
+            .collect()
+    }
+
+    #[test]
+    fn a_studio_checks_the_solids_its_view_shows() {
+        // Issue #854: the view's solids, not every part the full feature list makes (a part
+        // past the rollback bar, say): with the Stop not shown, only the Plate and the Pin.
+        let doc = p3b9::interference_document().unwrap();
+        let shown: Vec<PartId> = solids(&doc, p3b9::SIDE_BY_SIDE)
+            .into_iter()
+            .filter(|p| *p != p3b9::SIDE_STOP)
+            .collect();
+        let items = interference::studio_items(&doc, p3b9::SIDE_BY_SIDE, &shown);
+        let parts: Vec<PartId> = items.iter().map(|i| i.view_part).collect();
+        assert_eq!(parts.len(), 2);
+        assert!(!parts.contains(&p3b9::SIDE_STOP));
+        // A part id not of this studio (another's, a context's) is not one of its own.
+        let other =
+            interference::studio_items(&doc, p3b9::SIDE_BY_SIDE, &[p3b9::BLOCK_1.part_id()]);
+        assert!(other.is_empty());
+        // An assembly: its instances, as placed.
+        assert_eq!(
+            interference::studio_items(&doc, p3b9::INTERFERENCE_ASSEMBLY, &[]).len(),
+            4
+        );
     }
 
     #[test]
     fn parts_that_only_touch_are_decided_not_unchecked() {
         // Issue #854: an Intersect that fails is now "not checked", so every way two parts can
         // touch must still read as no volume: a Ø8 dowel in a Ø8 hole (cylinder on cylinder),
-        // blocks meeting the plate along an edge and at a corner.
+        // blocks meeting the plate along an edge and at a corner, a lid face on face, a roller
+        // tangent to a block's side.
         let doc = p3b9::contact_document().unwrap();
         let items = studio_items(&doc, p3b9::CONTACT_STUDIO);
-        assert_eq!(items.len(), 4);
+        assert_eq!(items.len(), 6);
         let report = interference::check_now(items, vec![]).unwrap();
-        assert_eq!(report.pairs, 6);
+        assert_eq!(report.pairs, 15);
         assert!(report.unchecked.is_empty(), "{:?}", report.unchecked);
         assert!(report.clashes.is_empty(), "{:?}", report.clashes);
     }

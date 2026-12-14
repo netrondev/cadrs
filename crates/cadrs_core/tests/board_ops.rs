@@ -428,11 +428,11 @@ fn interference_finds_a_board_component_in_a_part() {
     // Moved 40 mm aside, nothing.
     let (doc, _, asm_id, ..) = assembly_with_board([40.0, -19.5, 0.0]);
     let items = interference::items(&doc, doc.element(asm_id).unwrap().assembly_model().unwrap());
+    let apart = interference::check_now(items, vec![]).unwrap();
+    // (Decided, not failed: a board's component meshes intersect like any body.)
     assert!(
-        interference::check_now(items, vec![])
-            .unwrap()
-            .clashes
-            .is_empty()
+        apart.clashes.is_empty() && apart.unchecked.is_empty(),
+        "{apart:?}"
     );
     let _ = bi;
 }
