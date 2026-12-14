@@ -2,7 +2,7 @@
 // "Cylinder assembly", the clear Barrel round the Piston & Rod).
 // 01 a click on the cylinder's axis, half way up: the clear Barrel takes it (its face selected),
 //    though the rod is what shows through it.
-// 02 the Barrel and the Top Cap selected in the Instances list, right-click: Disable (its
+// 02 the Barrel and the Top Cap selected in the feature list, right-click: Disable (its
 //    tooltip) beside Make transparent….
 // 03 disabled: both drawn see-through, a marker on their rows.
 // 04 the same click: it goes through the Barrel to the Piston & Rod.
@@ -39,7 +39,7 @@ Scenario(
         Wait(3),
         Screenshot("04-click-goes-through-to-the-rod"),
         Key("Escape"),
-        Click(xyz(28, 28, 165.1)),
+        Click(xyz(-28, 0, 165.1)),
         Hover(ui("tab-cylinder-assembly")),
         Wait(3),
         Screenshot("05-nothing-behind-picks-the-top-cap"),

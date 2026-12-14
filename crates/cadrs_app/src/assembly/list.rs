@@ -1125,6 +1125,24 @@ fn spawn_folder_row(
     });
 }
 
+/// The marker on a disabled instance's row (#843), in this list and in a studio's feature list:
+/// it is drawn see-through and face clicks go through it.
+pub(crate) fn spawn_disabled_marker(r: &mut ChildSpawnerCommands, name: String) {
+    r.spawn((
+        Name::new(name),
+        cadrs_ui::icon::icon_in(
+            "appearance",
+            14.0,
+            HIDDEN_FG,
+            Node {
+                flex_shrink: 0.0,
+                ..default()
+            },
+        ),
+        Tooltip::new(tr("asm-list-disabled")),
+    ));
+}
+
 /// What an instance row shows.
 struct InstanceRowSpec<'a> {
     k: usize,
@@ -1287,21 +1305,8 @@ fn spawn_instance_row(c: &mut ChildSpawnerCommands, t: &Theme, spec: &InstanceRo
                 Tooltip::new(tr_with("asm-list-follows-position", &[("name", pos)])),
             ));
         }
-        // #843: disabled, drawn see-through and clicked through.
         if disabled {
-            r.spawn((
-                Name::new(format!("{row_name}-disabled")),
-                cadrs_ui::icon::icon_in(
-                    "appearance",
-                    14.0,
-                    HIDDEN_FG,
-                    Node {
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                ),
-                Tooltip::new(tr("asm-list-disabled")),
-            ));
+            spawn_disabled_marker(r, format!("{row_name}-disabled"));
         }
         if let Some((state_icon, suffix, tip)) = state {
             r.spawn((
