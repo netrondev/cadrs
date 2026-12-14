@@ -8,8 +8,8 @@
 //! `PHANTOM`, `ANNOTATION`, …, see [`crate::export::Layer`]): straight lines as LINE, circular
 //! edges as ARC and CIRCLE, other curves as LWPOLYLINE, sheet splines as SPLINE (with their fit
 //! points), texts as TEXT in the `INTER` style, arrowheads as SOLID. Hidden and phantom lines
-//! use the `HIDDEN` and `PHANTOM` linetypes (the dash patterns on paper, in mm). Shaded views
-//! and images are not written.
+//! use the `HIDDEN` and `PHANTOM` linetypes (the dash patterns on paper, in the file's unit).
+//! Shaded views and images are not written.
 //!
 //! **Reader** ([`read_dxf`]): LINE, ARC, CIRCLE, LWPOLYLINE (with bulges), POLYLINE/VERTEX,
 //! SPLINE, ELLIPSE, TEXT, MTEXT, SOLID and TRACE, and INSERT and DIMENSION (their blocks,
