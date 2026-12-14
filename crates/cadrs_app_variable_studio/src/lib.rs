@@ -1458,6 +1458,18 @@ fn rename_row(world: &mut World, row: Uuid, from: &str, to: &str) {
     };
     if let Err(e) = world.resource_mut::<ActiveDocument>().execute(&rename) {
         linked::error_toast(world, e.to_string());
+        // Nothing changed, so the table isn't rebuilt: the cell shows the name it has again
+        // rather than the one refused.
+        let key = CellKey {
+            row: RowKey::Row(row),
+            col: Col::Name,
+        };
+        let mut q = world.query::<(&CellKey, &mut cadrs_ui::GridCellState)>();
+        for (k, mut st) in q.iter_mut(world) {
+            if *k == key {
+                st.text = from.to_string();
+            }
+        }
     }
 }
 
