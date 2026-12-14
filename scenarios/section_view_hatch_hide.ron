@@ -3,11 +3,12 @@
 // plane with a Ø24 hole).
 // 01 the Front and Right planes picked: the wedge past both goes; the Front plane's caps are
 //    hatched at 45°, the Right plane's at 135°, so the two cuts meeting in the corner differ.
-//    Each plane row has an eye before its ✕.
-// 02 the Front plane's eye: it is hidden (its row faint, the eye shut) and cuts nothing; only
-//    the Right plane cuts, its caps still at 135°.
+//    Each plane row has an eye before its ✕. 01b closer, on the corner where the caps meet.
+// 02 the Front plane's eye: it is hidden (its row faint, the eye shut, the Front plane no longer
+//    selected) and cuts nothing; only the Right plane cuts, its caps still at 135°.
 // 03 the eye again: the Front plane cuts as before.
-// 04 Hatch off: the caps are plain, in the part's colour.
+// 04 the Right plane flipped: its caps keep their 135° (a flip doesn't mirror the hatch).
+// 05 Hatch off: the caps are plain, in the part's colour.
 Scenario(
     start: Some("document"),
     steps: [
@@ -22,18 +23,40 @@ Scenario(
         ExpectText("section-planes", "Right plane"),
         Hover(ui("section-rotation-axis")),
         Wait(5),
+        ExpectValue("section-cutting", 2),
+        ExpectValue("section-hatched", 1),
+        ExpectValue("selected", 2),
+        ExpectValue("ui-named section-planes-item-0-toggle", 1),
+        ExpectValue("ui-named section-planes-item-1-toggle", 1),
         Screenshot("01-two-planes-hatch-angles"),
+        Custom("view 40 20 0 0 25 0.08"),
+        Hover(ui("section-rotation-axis")),
+        Wait(5),
+        Screenshot("01b-caps-meeting-close"),
+        Key("F"),
         Click(ui("section-planes-item-0-toggle")),
         Hover(ui("section-rotation-axis")),
         Wait(5),
+        ExpectValue("section-cutting", 1),
+        ExpectValue("selected", 1),
+        ExpectValue("ui-named section-planes-item-0-toggle", 1),
         Screenshot("02-front-plane-hidden"),
         Click(ui("section-planes-item-0-toggle")),
         Hover(ui("section-rotation-axis")),
         Wait(5),
+        ExpectValue("section-cutting", 2),
+        ExpectValue("selected", 2),
         Screenshot("03-front-plane-shown-again"),
+        Click(ui("section-flip")),
+        Hover(ui("section-rotation-axis")),
+        Wait(5),
+        ExpectValue("section-cutting", 2),
+        Screenshot("04-right-plane-flipped"),
         Click(ui("section-hatch")),
         Hover(ui("section-rotation-axis")),
         Wait(5),
-        Screenshot("04-hatch-off"),
+        ExpectValue("section-hatched", 0),
+        ExpectValue("section-cutting", 2),
+        Screenshot("05-hatch-off"),
     ],
 )

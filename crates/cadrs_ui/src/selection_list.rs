@@ -867,7 +867,75 @@ fn show_replace_on_hover(
 
 #[cfg(test)]
 mod tests {
-    use super::rows_moved;
+    use super::*;
+
+    /// The rows' eyes ([`SelectionList::item_toggles`]): open on an item that is on, shut on
+    /// one that is off (whose label is faint), each with its tooltip, and a click sends
+    /// [`SelectionListToggle`] for its row. A list that doesn't ask for them has none.
+    #[test]
+    fn item_toggles_show_each_rows_state_and_send_its_index() {
+        #[derive(Resource, Default)]
+        struct Toggled(Vec<usize>);
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Theme>()
+            .init_resource::<Toggled>()
+            .add_systems(PostUpdate, sync_selection_lists)
+            .add_observer(|ev: On<SelectionListToggle>, mut t: ResMut<Toggled>| t.0.push(ev.index));
+        let theme = Theme::default();
+        let items = vec!["Plane 1".to_string(), "Plane 2".to_string()];
+        app.world_mut().spawn(
+            SelectionList::new("planes")
+                .items(items.clone())
+                .item_toggles(vec![true], "Hide it", "Show it")
+                .build(&theme),
+        );
+        app.world_mut()
+            .spawn(SelectionList::new("plain").items(items).build(&theme));
+        app.update();
+        app.update();
+        let named = |app: &mut App, name: &str| {
+            let mut q = app.world_mut().query::<(Entity, &Name)>();
+            q.iter(app.world())
+                .find(|(_, n)| n.as_str() == name)
+                .map(|(e, _)| e)
+        };
+        let eye_icon = |app: &mut App, e: Entity| {
+            let mut q = app.world_mut().query::<(&Icon, &ChildOf)>();
+            q.iter(app.world())
+                .find(|(_, c)| c.parent() == e)
+                .map(|(i, _)| i.name.to_string())
+        };
+        let label_colors = |app: &mut App| {
+            let mut q = app.world_mut().query::<(&Text, &TextColor)>();
+            q.iter(app.world())
+                .filter(|(t, _)| t.0.starts_with("Plane"))
+                .map(|(_, c)| c.0)
+                .collect::<Vec<Color>>()
+        };
+        let off = named(&mut app, "planes-item-0-toggle").expect("row 0's eye");
+        let on = named(&mut app, "planes-item-1-toggle").expect("row 1's eye");
+        assert_eq!(eye_icon(&mut app, off).as_deref(), Some("hidden"));
+        assert_eq!(eye_icon(&mut app, on).as_deref(), Some("visible"));
+        let tip = |app: &App, e: Entity| app.world().get::<Tooltip>(e).map(|t| t.text.clone());
+        assert_eq!(tip(&app, off).as_deref(), Some("Show it"));
+        assert_eq!(tip(&app, on).as_deref(), Some("Hide it"));
+        assert!(named(&mut app, "plain-item-0-toggle").is_none());
+        // The labels: the first list's row 0 faint, every other row as usual.
+        let colors = label_colors(&mut app);
+        assert_eq!(colors.len(), 4);
+        assert_eq!(
+            colors
+                .iter()
+                .filter(|c| **c == theme.muted_foreground)
+                .count(),
+            1
+        );
+        app.world_mut().trigger(Activate { entity: on });
+        app.world_mut().trigger(Activate { entity: off });
+        app.world_mut().flush();
+        assert_eq!(app.world().resource::<Toggled>().0, [1, 0]);
+    }
 
     #[test]
     fn a_drag_moves_by_whole_rows() {
