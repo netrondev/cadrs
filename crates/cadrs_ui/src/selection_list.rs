@@ -26,6 +26,11 @@
 //!
 //! **Clearing** ([`SelectionList::clearable`], a Merge scope): with two or more items the
 //! caption has a **Clear all** button (`<name>-clear`), which triggers [`SelectionListClear`].
+//!
+//! **Show and hide** ([`SelectionList::item_toggles`], a Section view's planes): each row has an
+//! eye before its ✕ (`<name>-item-<i>-toggle`), open while the item is on and shut while it is
+//! off, which triggers [`SelectionListToggle`]. An item that is off is drawn faint; the app keeps
+//! it and decides what off means.
 
 use std::borrow::Cow;
 
@@ -136,6 +141,21 @@ struct ItemHandle {
     row: Entity,
 }
 
+/// A row's eye was clicked ([`SelectionList::item_toggles`]): the item is to be switched on or
+/// off. Targets the list.
+#[derive(EntityEvent, Debug, Clone, Copy)]
+pub struct SelectionListToggle {
+    pub entity: Entity,
+    pub index: usize,
+}
+
+/// A row's eye: the list and the item.
+#[derive(Component, Debug, Clone, Copy)]
+struct ItemToggle {
+    list: Entity,
+    index: usize,
+}
+
 /// The list was clicked. Targets the list.
 #[derive(EntityEvent, Debug, Clone, Copy)]
 pub struct SelectionListActivate {
@@ -152,6 +172,8 @@ struct ListMeta {
     chevrons: bool,
     /// An icon before each item's ✕ (named `<name>-item-<i>-icon`) and its tooltip.
     item_icon: Option<(Cow<'static, str>, String)>,
+    /// An eye on every item ([`SelectionList::item_toggles`]).
+    toggles: Option<ItemToggles>,
     /// Long items are cut in the middle, keeping their ends apart.
     middle_ellipsis: bool,
     /// A filled field keeps the pale blue box (Onshape's mate dialog, `ex2-step18.png`).
@@ -175,8 +197,18 @@ pub struct SelectionList {
     clearable: bool,
     chevrons: bool,
     item_icon: Option<(Cow<'static, str>, String)>,
+    toggles: Option<ItemToggles>,
     middle_ellipsis: bool,
     tint_filled: bool,
+}
+
+/// The rows' eyes: which items are off, and the eye's tooltip while an item is on (it hides
+/// it) and while it is off (it shows it).
+#[derive(Debug, Clone, PartialEq)]
+struct ItemToggles {
+    off: Vec<bool>,
+    hide_tip: String,
+    show_tip: String,
 }
 
 impl SelectionList {
@@ -196,6 +228,7 @@ impl SelectionList {
             clearable: false,
             chevrons: false,
             item_icon: None,
+            toggles: None,
             middle_ellipsis: false,
             tint_filled: false,
         }
@@ -215,6 +248,24 @@ impl SelectionList {
         tooltip: impl Into<String>,
     ) -> Self {
         self.item_icon = Some((icon.into(), tooltip.into()));
+        self
+    }
+
+    /// An eye on every item, before its ✕, open for an item that is on and shut for one that
+    /// is off (`off[i]`; items past its end are on). A click sends [`SelectionListToggle`];
+    /// the app switches the item and rebuilds the list. An item that is off is drawn faint.
+    /// `hide_tip` is the eye's tooltip on an item that is on, `show_tip` on one that is off.
+    pub fn item_toggles(
+        mut self,
+        off: Vec<bool>,
+        hide_tip: impl Into<String>,
+        show_tip: impl Into<String>,
+    ) -> Self {
+        self.toggles = Some(ItemToggles {
+            off,
+            hide_tip: hide_tip.into(),
+            show_tip: show_tip.into(),
+        });
         self
     }
 
@@ -277,6 +328,7 @@ impl SelectionList {
             clearable: self.clearable,
             chevrons: self.chevrons,
             item_icon: self.item_icon,
+            toggles: self.toggles,
             middle_ellipsis: self.middle_ellipsis,
             tint_filled: self.tint_filled,
         };
@@ -456,8 +508,14 @@ fn spawn_contents(
         let marked = s.red.get(i).copied().unwrap_or(false);
         // With single items marked, an error field reds only them (P3D.1).
         let red = marked || s.red_items || (s.error && !s.red.iter().any(|r| *r));
+        let off = meta
+            .toggles
+            .as_ref()
+            .is_some_and(|g| g.off.get(i).copied().unwrap_or(false));
         let color = if red {
             t.feature_error
+        } else if off {
+            t.muted_foreground
         } else {
             t.tool_foreground
         };
@@ -612,6 +670,32 @@ fn spawn_contents(
                     flex_shrink: 0.0,
                     ..default()
                 });
+            }
+            if let Some(g) = &meta.toggles {
+                r.spawn((
+                    ItemToggle { list, index: i },
+                    Button::new(format!("{}-item-{i}-toggle", meta.name))
+                        .icon(if off { "hidden" } else { "visible" })
+                        .icon_size(12.0)
+                        .ghost()
+                        .tooltip(if off {
+                            g.show_tip.clone()
+                        } else {
+                            g.hide_tip.clone()
+                        })
+                        .build(t),
+                    observe(
+                        |a: On<Activate>, q: Query<&ItemToggle>, mut commands: Commands| {
+                            if let Ok(c) = q.get(a.entity) {
+                                commands.trigger(SelectionListToggle {
+                                    entity: c.list,
+                                    index: c.index,
+                                });
+                            }
+                        },
+                    ),
+                ))
+                .insert((ghost_visuals(t), small_square()));
             }
             r.spawn((
                 ItemRemove { list, index: i },

@@ -195,7 +195,7 @@ pub use selection_field::{
 pub use selection_list::{
     SelectionList, SelectionListActivate, SelectionListClear, SelectionListItem, SelectionListMove,
     SelectionListRemove, SelectionListReorder, SelectionListReplace, SelectionListReplaceable,
-    SelectionListState,
+    SelectionListState, SelectionListToggle,
 };
 pub use shortcut_key::ShortcutKey;
 pub use side_nav::{SideNav, SideNavSelect, SideNavState};

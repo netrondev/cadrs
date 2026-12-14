@@ -2601,6 +2601,14 @@ fn scenario_section_view_planes() {
     run_scenario_images("section_view_planes");
 }
 
+/// Issue #855: each section plane's caps hatched at their own angle, a plane hidden by its
+/// row's eye and shown again, and Hatch off.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_section_view_hatch_hide() {
+    run_scenario("section_view_hatch_hide");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_assembly_section_default_plane() {

@@ -1,0 +1,39 @@
+// Issue #855: Section view hatching and hidden planes, on the drawing bracket
+// (`samples::drawing_bracket`: a 120 × 80 × 12 plate with four holes and an upright on the Front
+// plane with a Ø24 hole).
+// 01 the Front and Right planes picked: the wedge past both goes; the Front plane's caps are
+//    hatched at 45°, the Right plane's at 135°, so the two cuts meeting in the corner differ.
+//    Each plane row has an eye before its ✕.
+// 02 the Front plane's eye: it is hidden (its row faint, the eye shut) and cuts nothing; only
+//    the Right plane cuts, its caps still at 135°.
+// 03 the eye again: the Front plane cuts as before.
+// 04 Hatch off: the caps are plain, in the part's colour.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("drawing-bracket"),
+        Key("F"),
+        Click(ui("view-section")),
+        WaitFor("section-dialog"),
+        Click(ui("feature-front")),
+        Click(ui("feature-right")),
+        ExpectText("section-planes", "Front plane"),
+        ExpectText("section-planes", "Right plane"),
+        Hover(ui("section-rotation-axis")),
+        Wait(5),
+        Screenshot("01-two-planes-hatch-angles"),
+        Click(ui("section-planes-item-0-toggle")),
+        Hover(ui("section-rotation-axis")),
+        Wait(5),
+        Screenshot("02-front-plane-hidden"),
+        Click(ui("section-planes-item-0-toggle")),
+        Hover(ui("section-rotation-axis")),
+        Wait(5),
+        Screenshot("03-front-plane-shown-again"),
+        Click(ui("section-hatch")),
+        Hover(ui("section-rotation-axis")),
+        Wait(5),
+        Screenshot("04-hatch-off"),
+    ],
+)
