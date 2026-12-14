@@ -1568,7 +1568,8 @@ mod tests {
         };
         let old = r#"(type: "offset", chain: [], distance: 1.0, left: true, label: (0.0, 0.0))"#;
         assert_eq!(ron::from_str::<SketchOp>(old).unwrap(), plain);
-        assert_eq!(ron::to_string(&plain).unwrap(), old);
+        // (Saved compactly, without the spaces.)
+        assert_eq!(ron::to_string(&plain).unwrap(), old.replace(' ', ""));
         let both = SketchOp::Offset {
             chain: vec![],
             distance: 1.0,
