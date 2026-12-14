@@ -3,7 +3,8 @@
 // 01 the new units and functions: #wire = 25 um (0.025 mm), #span = 12' (3657.6 mm),
 //    #pitch = 10 mil (0.254 mm), #diag = hypot(30 mm, 4 cm) (50 mm), #left = mod(-1 mm, 3 mm)
 //    (2 mm, never negative), #cut = trunc(-2.7) (-2), #dir = sign(-#span) (-1),
-//    #quarter = cos(90 deg) (exactly 0), #k = tanh(1) (0.761594).
+//    #quarter = cos(90 deg) (0; exactness itself is pinned by unit tests, the display rounds),
+//    #k = tanh(1) (0.761594).
 // 02 out of range: #bad = acosh(0.5) is red ("Value out of range for acosh"), as is
 //    #steep = tan(90 deg), which has no value (the float tangent gave 1.6e16).
 Scenario(
@@ -66,9 +67,13 @@ Scenario(
         Click(ui("type-number")),
         ExpectText("variable-studio-row-1-result", "0.025 mm"),
         ExpectText("variable-studio-row-2-result", "3657.6 mm"),
+        ExpectText("variable-studio-row-3-result", "0.254 mm"),
         ExpectText("variable-studio-row-4-result", "50 mm"),
         ExpectText("variable-studio-row-5-result", "2 mm"),
+        ExpectText("variable-studio-row-6-result", "-2"),
+        ExpectText("variable-studio-row-7-result", "-1"),
         ExpectText("variable-studio-row-8-result", "0"),
+        ExpectText("variable-studio-row-9-result", "0.761594"),
         Hover(ui_at("variable-studio-content", 0.8914, 0.99)),
         Wait(3),
         Screenshot("01-units-and-functions"),

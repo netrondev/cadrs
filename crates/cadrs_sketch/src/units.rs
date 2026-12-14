@@ -15,8 +15,9 @@
 //! evaluate with their units. The functions are listed in [`FUNCTIONS`]: roots, trigonometry
 //! (taking an angle; a plain number there is in degrees, as angles are by default, and whole
 //! quarter turns give exact results), `min`, `max`, `abs`, `sign`, `hypot`, rounding, `mod`,
-//! logarithms and the hyperbolic functions; `pi` is π. `×`, `÷` and `−` read as `*`, `/` and `-`. Values carry length and angle
-//! exponents, so `sqrt(#a * #b)` of two lengths is a length and `#len + #angle` is an error.
+//! logarithms and the hyperbolic functions; `pi` is π. `×`, `÷` and `−` read as `*`, `/` and
+//! `-`. Values carry length and angle exponents, so `sqrt(#a * #b)` of two lengths is a length
+//! and `#len + #angle` is an error.
 //!
 //! **Workspace units** (X1): a document chooses the length unit values are shown in and a bare
 //! number is read in ([`Units`]: mm, cm, m, in, ft or yd, and how many decimals dimensions
@@ -103,7 +104,7 @@ enum Tok {
     Op(char),
     /// `#name` (P3F.4).
     Var(String),
-    /// A function name right before its `(`: sqrt, sin, cos, tan, min, max, abs.
+    /// A function name right before its `(`: one of [`FUNCTIONS`].
     Func(String),
     /// `pi`.
     Pi,
@@ -200,6 +201,16 @@ fn tokenize(text: &str) -> Result<Vec<Tok>, ParseError> {
             while j < chars.len() && chars[j].is_whitespace() {
                 j += 1;
             }
+            // `5'-3"` is how US drawings write 5 ft 3 in; until feet and inches read as one
+            // length (#848) it is refused, not read as 5 ft minus 3 in.
+            if matches!(c, '\'' | '′')
+                && matches!(chars.get(i), Some('-' | '−'))
+                && chars
+                    .get(i + 1)
+                    .is_some_and(|d| d.is_ascii_digit() || *d == '.')
+            {
+                return Err(ParseError::Unexpected(chars[i].to_string()));
+            }
             let lower = word.to_ascii_lowercase();
             if chars.get(j) == Some(&'(') && c.is_alphabetic() {
                 if !FUNCTIONS.contains(&lower.as_str()) {
@@ -239,7 +250,14 @@ fn tokenize(text: &str) -> Result<Vec<Tok>, ParseError> {
     Ok(out)
 }
 
-/// A unit's factor to mm (a length) or degrees (an angle), and which it is.
+/// Whether `unit` is a unit an expression reads after a number (`mm`, `um`, `'`, `deg`, …),
+/// in any case.
+pub fn is_unit(unit: &str) -> bool {
+    unit_of(unit).is_some()
+}
+
+/// A unit's factor to mm (a length) or degrees (an angle), and which it is. Names are read in
+/// any case, so `NM` is nanometres as `M` is metres (a torque has no unit here).
 fn unit_of(unit: &str) -> Option<(f64, Quantity)> {
     let u = unit.to_ascii_lowercase();
     Some(match u.as_str() {
@@ -1061,9 +1079,10 @@ impl Parser<'_> {
                     ..a
                 })
             }
-            // The remainder as a count of whole `b`s leaves it: never negative, unlike `%` (which
-            // keeps the dividend's sign, as FeatureScript's). A quotient within rounding of a
-            // whole number counts as whole, so `mod(3 in, 1 in)` is 0, not 25.39999.
+            // The remainder in [0, |b|) whatever the signs (`mod(-1, 3)` is 2, `mod(7, -3)` is 1),
+            // unlike `%`, which keeps the dividend's sign as FeatureScript's does. A quotient
+            // within rounding of a whole number other than 0 gives 0 (see [`near_whole`]), so
+            // `mod(3 in, 1 in)` is 0, not 25.39999 mm.
             "mod" => {
                 let [a, b] = args[..] else {
                     return Err(ParseError::Arguments(name.to_string()));
@@ -1076,16 +1095,19 @@ impl Parser<'_> {
                     return Ok(a);
                 }
                 let q = a.v / b.v;
-                let r = if (q - q.round()).abs() <= 1e-9 * q.abs().max(1.0) {
+                let r = a.v.rem_euclid(b.v);
+                // (`rem_euclid` can round up to |b| itself for a dividend just below a multiple.)
+                let r = if (q.round() != 0.0 && near_whole(q)) || r >= b.v.abs() {
                     0.0
                 } else {
-                    a.v.rem_euclid(b.v)
+                    r
                 };
                 Ok(Val { v: r, ..a })
             }
             // A plain number, or a value to a multiple of the same kind: `round(1.26 in, 0.1 in)`
             // (rounding a length's millimetres would depend on the unit it was typed in). `trunc`
-            // rounds toward zero.
+            // rounds toward zero. A value within rounding of a multiple is that multiple, so
+            // `floor(3 in, 1 in)` is 3 in although 76.2 / 25.4 is 2.9999999999999996.
             "floor" | "ceil" | "round" | "trunc" => {
                 let (a, step) = match args[..] {
                     [a] if a.is_plain() => (a, Val::plain(1.0)),
@@ -1100,6 +1122,7 @@ impl Parser<'_> {
                     return Ok(a);
                 }
                 let q = a.v / step.v;
+                let q = if near_whole(q) { q.round() } else { q };
                 let q = match name {
                     "floor" => q.floor(),
                     "ceil" => q.ceil(),
@@ -1233,10 +1256,11 @@ impl Parser<'_> {
 /// exact 0, 1 or -1 rather than the float functions' 6e-17 for `cos(90 deg)`, and `Some(None)`
 /// for the tangent of an odd quarter turn, which has no value. A quarter turn typed in radians
 /// (`(pi / 2) rad`) is within rounding of one and counts. `None` for any other angle.
+/// At 0 the float functions are exact already, and a tiny angle keeps its tiny sine.
 fn quarter_turn(name: &str, deg: f64) -> Option<Option<f64>> {
     let k = deg / 90.0;
     let whole = k.round();
-    if (k - whole).abs() > 1e-12 * whole.abs().max(1.0) {
+    if !k.is_finite() || whole == 0.0 || (k - whole).abs() > 1e-12 * whole.abs() {
         return None;
     }
     // The quarter turn within one turn: 0 (0°), 1 (90°), 2 (180°) or 3 (270°).
@@ -1248,6 +1272,14 @@ fn quarter_turn(name: &str, deg: f64) -> Option<Option<f64>> {
         // (0 on the axis, not the -0 of 0 / -1)
         _ => (cos != 0.0).then_some(0.0),
     })
+}
+
+/// Whether `q` is within rounding of a whole number: a few units in the last place of `q`, as
+/// a quotient of two values typed in a unit other than millimetres (76.2 / 25.4 is
+/// 2.9999999999999996) is off by. Relative, so a large quotient with a real fraction left
+/// (`mod(2 km, 3 um)`) keeps it.
+fn near_whole(q: f64) -> bool {
+    (q - q.round()).abs() <= 8.0 * f64::EPSILON * q.abs()
 }
 
 /// Evaluates a value typed for a quantity: millimetres for a length, degrees for an angle.
@@ -1855,6 +1887,23 @@ mod tests {
         assert!(is_value_with_unit("5 µm"));
         // `'` is a unit, not a quote around a name.
         assert_eq!(len("'a'"), Err(ParseError::Unexpected("'".into())));
+        // With the existing helpers: one value, a unit after a variable, a unit for all.
+        assert!(!is_formula("3'"));
+        assert_eq!(without_unit_after_variable("#w'"), Some("#w".into()));
+        close(len("153/2'"), 76.5 * 304.8);
+        // Feet and inches as one length are not read yet (#848): `5'-3"` would otherwise be
+        // 5 ft minus 3 in, and `5' 3"` is two values side by side.
+        assert_eq!(len("5'-3\""), Err(ParseError::Unexpected("-".into())));
+        assert_eq!(len("5′−3\""), Err(ParseError::Unexpected("−".into())));
+        assert_eq!(len("5' 3\""), Err(ParseError::Unexpected("3".into())));
+        // A subtraction spelled out still is one.
+        close(len("5' - 3\""), 5.0 * 304.8 - 3.0 * 25.4);
+        // Unit names in any case.
+        close(len("10 MIL"), 0.254);
+        close(len("1 KM"), 1e6);
+        close(len("1 UM"), 0.001);
+        close(len("1 NM"), 1e-6);
+        assert!(is_unit("µm") && is_unit("'") && is_unit("Deg") && !is_unit("l"));
     }
 
     #[test]
@@ -1871,6 +1920,10 @@ mod tests {
         close(n("trunc(2.7)"), 2.0);
         close(e("trunc(-1.26 in, 0.1 in)"), -1.2 * 25.4);
         assert_eq!(e("trunc(2 mm)"), Err(ParseError::Units));
+        // A multiple is that multiple despite the rounding of the inch or of 0.1.
+        close(e("trunc(3 in, 1 in)"), 76.2);
+        close(n("floor(0.3, 0.1)"), 0.3);
+        close(n("ceil(0.7, 0.1)"), 0.7);
         close(e("hypot(3 mm, 4 mm)"), 5.0);
         close(e("hypot(30 mm, 4 cm)"), 50.0);
         // A plain number beside a length is in the default unit, as in a sum.
@@ -1889,6 +1942,10 @@ mod tests {
         // A whole quotient is whole despite the rounding of the inch.
         close(e("mod(3 in, 1 in)"), 0.0);
         close(e("mod(0.3, 0.1)"), 0.0);
+        // A large quotient keeps its real remainder.
+        close(e("mod(2 km, 3 um)"), 0.002);
+        close(e("mod(1 km, 0.7 um)"), 0.0004);
+        close(n("mod(1e-12, 1)"), 1e-12);
         assert_eq!(n("mod(1, 0)"), Err(ParseError::DivideByZero));
         assert_eq!(e("mod(1 mm, 1 deg)"), Err(ParseError::Units));
         // In a branch not taken, a zero divisor is no error.
@@ -1927,6 +1984,10 @@ mod tests {
         assert_eq!(n("tan(90 deg)"), Err(ParseError::Domain("tan".into())));
         assert_eq!(n("tan(-270)"), Err(ParseError::Domain("tan".into())));
         close(n("1 < 0 ? tan(90) : 2"), 2.0);
+        // A tiny angle keeps its tiny sine; an infinite one is refused, not a quarter turn.
+        let tiny = n("sin(1e-13 deg)").unwrap();
+        assert!(tiny > 0.0 && (tiny - 1e-13f64.to_radians()).abs() < 1e-28);
+        assert_eq!(n("sin(exp(1000) deg)"), Err(ParseError::DivideByZero));
         // Off a quarter turn the float functions answer as before.
         close(n("sin(30 deg)"), 0.5);
         close(n("cos(90.5 deg)"), 90.5f64.to_radians().cos());
