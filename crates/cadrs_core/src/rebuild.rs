@@ -3628,6 +3628,9 @@ mod kernel_ops {
         /// Parts an Add that finds its parts by itself leaves alone.
         skip: &'a [PartId],
         surface: bool,
+        /// A Remove also keeps what it takes out: each part it cuts yields new parts of its
+        /// overlap with the new body (Thicken's Keep removed material).
+        keep_removed: bool,
     }
 
     mod advanced;
@@ -3731,6 +3734,7 @@ mod kernel_ops {
                 scope_set: false,
                 skip: &[],
                 surface: true,
+                keep_removed: false,
             };
             let geoms = state.geoms.clone();
             self.combine(id, &merge, tool, state, geoms)
@@ -3844,6 +3848,7 @@ mod kernel_ops {
                 scope_set: e.merge_scope_set,
                 skip: &e.merge_skip,
                 surface: false,
+                keep_removed: false,
             };
             let geoms = state.geoms.clone();
             self.combine(id, &merge, tool, state, geoms)
@@ -3938,6 +3943,7 @@ mod kernel_ops {
                 scope_set: e.merge_scope_set,
                 skip: &e.merge_skip,
                 surface: false,
+                keep_removed: false,
             };
             let geoms = state.geoms.clone();
             self.combine(id, &merge, tool, state, geoms)
@@ -4208,6 +4214,7 @@ mod kernel_ops {
                 scope_set: e.merge_scope_set,
                 skip: &e.merge_skip,
                 surface: e.body == BodyType::Surface,
+                keep_removed: false,
             };
             let mut o = self.combine(id, &merge, tool, state, geoms)?;
             if e.merge_faces {
@@ -4503,6 +4510,13 @@ mod kernel_ops {
                         let mut placed = Vec::new();
                         for part in &scope {
                             placed.extend(self.cut(id, *part, kind, &[&tool], &mut next)?);
+                        }
+                        if e.keep_removed && e.op == BooleanOp::Remove {
+                            for part in &scope {
+                                let kept =
+                                    self.removed_parts(id, *part, &tool, state, &next, &placed)?;
+                                placed.extend(kept);
+                            }
                         }
                         Ok(placed)
                     }
@@ -4816,6 +4830,42 @@ mod kernel_ops {
             let pieces = self.split_named(body, op, &names, &from_face);
             self.kernel.release(body);
             pieces
+        }
+
+        /// What a Remove with Keep removed material takes out of the part `part` (as it was
+        /// before the cut, in `before`): its overlap with `tool`, each piece a new part. A part
+        /// the tool doesn't reach yields nothing. The ids go after those already `placed`.
+        fn removed_parts(
+            &mut self,
+            id: FeatureId,
+            part: PartId,
+            tool: &(BodyId, BodyNames),
+            before: &State,
+            next: &State,
+            placed: &[Placed],
+        ) -> Result<Vec<Placed>, String> {
+            let Some(p) = before.part(part) else {
+                return Ok(Vec::new());
+            };
+            let Some(body) = p.body else {
+                return Ok(Vec::new());
+            };
+            let inputs = [(body, &*p.names), (tool.0, &tool.1)];
+            let r = match self.kernel.boolean(BoolOp::Intersect, body, &[tool.0]) {
+                Ok(r) => r,
+                Err(cadrs_kernel::KernelError::EmptyResult(_)) => return Ok(Vec::new()),
+                Err(e) => return Err(format!("Keep removed material failed: {e}")),
+            };
+            let mut pieces = self.split_result(r, id.0, &inputs)?;
+            pieces.sort_by(|a, b| b.volume.total_cmp(&a.volume));
+            let mut taken: Vec<PartId> = placed.iter().map(|(p, _)| *p).collect();
+            let mut out: Vec<Placed> = Vec::new();
+            for piece in pieces {
+                let pid = Self::new_id(id, next, &taken);
+                taken.push(pid);
+                out.push((pid, piece));
+            }
+            Ok(out)
         }
 
         /// Splits a named body into its solids (each named from it), with the input bodies
@@ -5419,6 +5469,7 @@ mod kernel_ops {
                 scope_set: r.merge_scope_set,
                 skip: &r.merge_skip,
                 surface: r.body == BodyType::Surface,
+                keep_removed: false,
             };
             self.combine(id, &merge, tool, state, geoms).map(|mut o| {
                 o.warning = o.warning.or(missing_error);

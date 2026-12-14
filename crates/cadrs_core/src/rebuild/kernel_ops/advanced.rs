@@ -595,6 +595,7 @@ impl Rebuilder {
             scope_set: false,
             skip: &[],
             surface: x.body == BodyType::Surface,
+            keep_removed: false,
         };
         let geoms = state.geoms.clone();
         self.combine(id, &merge, tool, state, geoms).map(|mut o| {
@@ -756,6 +757,7 @@ impl Rebuilder {
             scope_set: false,
             skip: &[],
             surface: x.body == BodyType::Surface,
+            keep_removed: false,
         };
         let geoms = state.geoms.clone();
         self.combine(id, &merge, tool, state, geoms).map(|mut o| {
@@ -809,6 +811,7 @@ impl Rebuilder {
             scope_set: false,
             skip: &[],
             surface: true,
+            keep_removed: false,
         };
         let geoms = state.geoms.clone();
         self.combine(id, &merge, tool, state, geoms)
@@ -901,6 +904,7 @@ impl Rebuilder {
             scope_set: false,
             skip: &[],
             surface: true,
+            keep_removed: false,
         };
         let geoms = state.geoms.clone();
         self.combine(id, &merge, tool, state, geoms)

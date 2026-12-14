@@ -53,6 +53,11 @@ pub struct ThickenFeature {
     /// Keep the surfaces it thickened (else they are consumed, as in Onshape).
     #[serde(default)]
     pub keep_tools: bool,
+    /// Remove only: each part the cut takes material from also yields new parts of exactly
+    /// what was taken (its overlap with the thickened solid), e.g. a seal and the housing it
+    /// was cut from. The parts that were cut are the same as without it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_removed: bool,
 }
 
 impl Default for ThickenFeature {
@@ -72,6 +77,7 @@ impl Default for ThickenFeature {
             merge_all: false,
             merge_scope: Vec::new(),
             keep_tools: false,
+            keep_removed: false,
         }
     }
 }

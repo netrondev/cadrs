@@ -286,6 +286,114 @@ fn thicken_a_surface_and_a_face() {
 }
 
 #[test]
+fn thicken_remove_keeps_the_removed_material() {
+    // A 20 × 20 × 10 block and a 10 × 10 × 10 box well away from it, both in the merge scope;
+    // a surface standing across the block at x = 10, thickened 2 mm about its middle and
+    // removed. The block is cut in two halves of 1800 mm³; the box is out of reach.
+    let mut st = Studio::new();
+    let s = st.sketch(PlaneRef::Top, vec![rect(20.0, 20.0)]);
+    st.extrude(ExtrudeFeature {
+        sketches: vec![s],
+        depth: 10.0,
+        depth_expr: "10 mm".into(),
+        ..Default::default()
+    });
+    let block = st.parts()[0].id;
+    let s = st.sketch(
+        PlaneRef::Top,
+        vec![SketchOp::AddPolyline {
+            points: vec![
+                Vec2::new(40.0, 0.0),
+                Vec2::new(50.0, 0.0),
+                Vec2::new(50.0, 10.0),
+                Vec2::new(40.0, 10.0),
+            ],
+            closed: true,
+            construction: false,
+            label: "Add rectangle",
+        }],
+    );
+    st.extrude(ExtrudeFeature {
+        sketches: vec![s],
+        depth: 10.0,
+        depth_expr: "10 mm".into(),
+        ..Default::default()
+    });
+    let far = st.parts().iter().find(|p| p.id != block).unwrap().id;
+    let s = st.sketch(PlaneRef::Top, vec![line((10.0, -5.0), (10.0, 25.0))]);
+    st.extrude(ExtrudeFeature {
+        sketches: vec![s],
+        body: BodyType::Surface,
+        depth: 20.0,
+        depth_expr: "20 mm".into(),
+        ..Default::default()
+    });
+    let surface = st
+        .parts()
+        .iter()
+        .find(|p| p.kind == PartKind::Surface)
+        .unwrap()
+        .id;
+    let cut = |keep_removed| ThickenFeature {
+        parts: vec![surface],
+        mid_plane: true,
+        thickness1: 2.0,
+        op: cadrs_core::BooleanOp::Remove,
+        merge_scope: vec![block, far],
+        keep_removed,
+        ..Default::default()
+    };
+    let t = st.add("Thicken", FeatureKind::Thicken(cut(false)));
+    let without = st.parts();
+    let volumes = |parts: &[Part]| {
+        let mut v: Vec<f64> = parts.iter().map(volume).collect();
+        v.sort_by(f64::total_cmp);
+        v
+    };
+    let v = volumes(&without);
+    assert_eq!(v.len(), 3, "{v:?}");
+    assert!(close(v[0], 1000.0, 1e-6) && close(v[1], 1800.0, 1e-6) && close(v[2], 1800.0, 1e-6));
+
+    // Keep removed material: the same parts, plus the 2 × 20 × 10 slab taken out of the block
+    // (only from the block: the box yields nothing).
+    st.set(t, FeatureKind::Thicken(cut(true)));
+    let with = st.parts();
+    assert_eq!(with.len(), 4);
+    for p in &without {
+        let same = with
+            .iter()
+            .find(|q| q.id == p.id)
+            .expect("a cut part kept its id");
+        assert!(close(volume(same), volume(p), 1e-9));
+    }
+    let kept: Vec<&Part> = with
+        .iter()
+        .filter(|p| without.iter().all(|q| q.id != p.id))
+        .collect();
+    assert_eq!(kept.len(), 1);
+    let insert = kept[0];
+    assert_eq!(insert.kind, PartKind::Solid);
+    assert!(close(volume(insert), 400.0, 1e-6), "{}", volume(insert));
+    let bb = insert.solid.bounds().unwrap();
+    assert!(
+        close(bb.0[0], 9.0, 1e-6) && close(bb.1[0], 11.0, 1e-6),
+        "{bb:?}"
+    );
+    assert!(
+        close(bb.0[1], 0.0, 1e-6) && close(bb.1[1], 20.0, 1e-6),
+        "{bb:?}"
+    );
+    // The removed volume: what the block lost.
+    let total: f64 = with.iter().map(volume).sum();
+    assert!(close(total, 4000.0 + 1000.0, 1e-6), "{total}");
+    // The same id on every rebuild.
+    assert_eq!(
+        st.parts().iter().map(|p| p.id).collect::<Vec<_>>(),
+        with.iter().map(|p| p.id).collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn a_helix_is_a_sweep_path() {
     let mut st = Studio::new();
     // The axis: a vertical construction line on the Front plane (world Z).
