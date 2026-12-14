@@ -2011,6 +2011,28 @@ mod tests {
         let mut back = ArrowDrag::new(&c, PatternField::Angle, on(30.0)).unwrap();
         back.moved(&s, &c, on(0.0));
         assert!(dragged(&s, &c, back, on(0.0), px).is_none());
+
+        // #803: Centered, 6 over 90°: the arrow is at the last instance (54° on from the hole),
+        // and dragged on to 72° the angle becomes 120°, which puts the last instance (3 of 5
+        // steps on) at 72°, under the pointer.
+        let seed = 20f64.atan2(10.0).to_degrees();
+        let mut m = Draft::new(&s, true, vec![hole], vec![]);
+        m.count = 6;
+        m.angle = 90.0;
+        m.centered = true;
+        let at = arrows(&s, &m, px)[0].base;
+        assert!(
+            (at.angle().to_degrees() - seed - 54.0).abs() < 6.0,
+            "{at:?}"
+        );
+        let mut turn = ArrowDrag::new(&m, PatternField::Angle, on(seed + 54.0)).unwrap();
+        let mut now = m.clone();
+        for k in 1..=18 {
+            let to = on(seed + 54.0 + k as f64);
+            turn.moved(&s, &now, to);
+            now = dragged(&s, &m, turn, to, px).unwrap();
+        }
+        assert!((now.angle - 120.0).abs() < 1e-9, "{}", now.angle);
     }
 
     /// #346: the dialog's draft makes one AddPattern of what was selected, and on a pattern

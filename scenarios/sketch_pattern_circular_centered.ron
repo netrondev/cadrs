@@ -51,6 +51,8 @@ Scenario(
         Click(ui("sketch-variant-circular-pattern")),
         WaitFor("sketch-pattern-dialog"),
         ExpectText("sketch-pattern-count-field", "6"),
+        Hover(world(60, -40)),
+        Screenshot("04-reopened"),
         Click(ui("sketch-pattern-angle-field")),
         Key("Ctrl+A"),
         Type("-90"),
@@ -59,7 +61,7 @@ Scenario(
         ExpectNear("sketch-min-y", -24.27, 0.3),
         ExpectNear("sketch-max-y", 17.63, 0.3),
         Hover(world(60, -40)),
-        Screenshot("04-centered-flipped"),
+        Screenshot("05-centered-flipped"),
         // Undone: centered over +90° again, then no pattern.
         Key("Ctrl+Z"),
         ExpectNear("sketch-min-y", -17.63, 0.3),
