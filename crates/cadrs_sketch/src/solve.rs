@@ -1375,6 +1375,7 @@ impl System {
                         angle,
                         equal_spacing,
                         rotate,
+                        ..
                     } => {
                         if let PointRef::Point(c) = center
                             && !s.points.contains_key(c)
