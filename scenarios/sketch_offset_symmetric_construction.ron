@@ -6,7 +6,7 @@
 // 04 a fresh Offset use: the rectangle's chain picked by a drag, then Q as well: the prompt says
 //    both sides as construction, the picked rectangle itself stays regular geometry, and the
 //    preview is inside and outside it.
-// 05 placed and 4 typed: dashed (construction) rectangles 4 inside and 4 outside it, meeting at
+// 05 placed and 4 typed: construction (dash-dot) rectangles 4 inside and 4 outside it, meeting at
 //    their corners, one dimension.
 Scenario(
     start: Some("document"),

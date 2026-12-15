@@ -605,7 +605,10 @@ pub fn offset(
 ) -> Result<Vec<CurveId>, String> {
     let mut sides = vec![offset_geometry(s, chain, distance, left)?];
     if options.symmetric {
-        sides.push(offset_geometry(s, chain, distance, !left)?);
+        // (Said so: the side refused may not be the one the pointer is on.)
+        let other = offset_geometry(s, chain, distance, !left)
+            .map_err(|e| format!("on the other side, {e}"))?;
+        sides.push(other);
     }
     if sides[0].is_empty() {
         return Err("nothing to offset".into());
@@ -1515,7 +1518,10 @@ mod tests {
         }
         .apply(&mut s)
         .unwrap_err();
-        assert!(err.contains("radius"), "{err}");
+        assert_eq!(
+            err,
+            "on the other side, the offset is larger than the circle's radius"
+        );
         assert_eq!(s.curves.len(), before.curves.len());
         assert!(s.dimensions.is_empty());
     }

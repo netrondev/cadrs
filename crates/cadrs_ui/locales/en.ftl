@@ -2365,7 +2365,7 @@ sketch-offset-nothing = nothing to offset
 sketch-offset-failed = Offset could not be created at this distance.
 # The Offset tool's prompt while Symmetric is on (S): the copies go to both sides of the picked curves, at one distance; S goes back to one side.
 sketch-offset-symmetric = Offset to both sides. S for one side.
-# The Offset tool's prompt while the construction mode is on (Q): the copies are construction geometry (drawn dash-dot); Q goes back to regular geometry.
+# The Offset tool's prompt while its Construction option is on (Q): the copies are construction geometry (drawn dash-dot); Q goes back to regular geometry.
 sketch-offset-construction = Offset as construction geometry. Q for regular geometry.
 # The Offset tool's prompt while both of the above are on.
 sketch-offset-symmetric-construction = Offset to both sides as construction geometry. S for one side, Q for regular geometry.

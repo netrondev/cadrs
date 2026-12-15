@@ -131,11 +131,23 @@ dimensions hold while you drag.
 | **Trim** (<kbd>M</kbd>) | Click a curve to remove the piece between its nearest crossings, or the whole curve if nothing crosses it. Drag a trail across curves to trim every piece it crosses. |
 | **Extend** (<kbd>X</kbd>) | Click a line or arc near the end to grow, then click where it should end; it stops at the first curve in the way. |
 | **Split** | Click a curve to cut it in two there. A circle takes two clicks. |
-| **Offset** (<kbd>O</kbd>) | Click curves (or drag along one to take its chain), then click empty space or press <kbd>Enter</kbd>, choose the side with the pointer and type the distance. In a sketch on a face, clicking inside the face offsets its outline. While the tool is on, <kbd>S</kbd> offsets to both sides at the one distance (Symmetric: no side to choose, and one dimension drives both sides), and the construction mode (<kbd>Q</kbd> or the Construction button, the same switch as for drawing, so it stays on for the tools used next) makes the copies construction geometry, whatever the curves they copy are; a prompt shows which of these is on. In the Offset tool <kbd>Q</kbd> changes only the mode, never the picked curves. A face's outline is always offset to one side, as regular geometry. |
+| **Offset** (<kbd>O</kbd>) | Click curves (or drag along one to take its chain), then click empty space or press <kbd>Enter</kbd>, choose the side with the pointer and type the distance. In a sketch on a face, clicking inside the face offsets its outline. <kbd>S</kbd> and <kbd>Q</kbd> set its options (see below). |
 | **Slot** | Click a line or arc (usually construction) to make it the centre line of a slot, then type the width. Further picks make slots of the same width. |
 | **Mirror** | Pick the mirror line first, then each curve to mirror (or drag a box around several). Each copy is held to its original by a Symmetric constraint. <kbd>Enter</kbd> or <kbd>Esc</kbd> ends the tool. |
 | **Linear pattern** (Pattern ▾) | Select what to pattern (click, or drag a box), then choose the tool. Set the instance count and the distance along the direction (the sketch X axis; click the field, then a line or axis, for another, or a part's straight edge: it is used as a construction line, linked to the edge, which ✓ keeps and undoes with the pattern), and a second direction's count above 1 for a grid. **Centered** puts the original in the middle of its row instead of at the start (with an even count, one more on the far side); each direction has its own. The copies are previewed; ✓ makes them as one undo step. |
 | **Circular pattern** (Pattern ▾) | The same, round a centre point (the origin; click the field, then a point, a circle or arc for its centre, or a part's corner, which is used as a point held where the corner is) with the instance count and the angle they span (360° spaces them evenly). Clear **Equal spacing** to give the angle from one instance to the next instead; the angle shown changes to match, so the pattern stays as it is. Each copy is the original turned round the centre; clear **Rotate instances** for copies that keep the original's orientation (slots that must all stay upright, say): each only moves, as far as the original's first point (a circle's or arc's centre) goes round (with this cleared, the original can't touch the centre point). |
+
+The Offset tool has two options, each switched on and off with a key while the tool is on, and
+kept until the sketch closes; a prompt at the top shows which are on:
+
+- **Symmetric** (<kbd>S</kbd>): the curves are offset to both sides at the one distance, so
+  there is no side to choose. One dimension drives both sides. If either side can't be made
+  (a circle smaller than the distance, inside), neither is.
+- **Construction** (<kbd>Q</kbd> or the Construction button): the copies are construction
+  geometry, whatever the curves they copy are. In the Offset tool these change only this
+  option, never the picked curves or the construction mode the drawing tools use.
+
+A face's outline is always offset to one side, as regular geometry.
 
 The copies of a pattern follow their original: change its dimensions or drag it and every copy
 changes with it.
