@@ -8,8 +8,9 @@
 //!   (only that part is shown until "Exit isolate" or Esc) and **Delete** (a "Delete part"
 //!   feature at the end of the list, as Onshape does), **Assign material…** and **Edit
 //!   appearance…** and **Make transparent…** (P3.5), **Export…** (STEP, see
-//!   [`crate::export_dialog`]). The other items of Onshape's menu are
-//!   shown disabled until their milestones.
+//!   [`crate::export_dialog`]), **Check interference** (the part, or the selected parts,
+//!   against the studio's others: [`crate::assembly::interference`]). The other items of
+//!   Onshape's menu are shown disabled until their milestones.
 //! - A right-click opens the menu without selecting the part (it does not turn orange in the
 //!   view, `ex2-step8.png`).
 //! - A hidden part's row is greyed, with a crossed eye. A row's eye shows while it is hovered;
@@ -1339,6 +1340,18 @@ fn on_part_context_menu(
         menu
     };
     let menu = menu.item(MenuItem::new("part-export", tr("view-part-export")).icon("file-export"));
+    // Issue #854: the part (or the selected parts) against the studio's other parts; a solid's
+    // only (a surface has no volume to share).
+    let solid = cache
+        .part(row.0)
+        .is_some_and(|p| p.kind == cadrs_core::parts::PartKind::Solid);
+    let menu = if solid {
+        menu.item(
+            MenuItem::new("part-interference", tr("asm-interference-title")).icon("intersection"),
+        )
+    } else {
+        menu
+    };
     // Issue #176: Send to slicer ▸ the slicers installed here (not in a browser).
     #[cfg(not(target_arch = "wasm32"))]
     let menu = menu.item(slicer_item(&mut found, last_slicer));
@@ -1547,6 +1560,28 @@ fn on_part_menu_action(
         "part-export" => commands.queue(move |world: &mut World| {
             let parts = targets(world, part);
             crate::export_dialog::open_export_dialog(world, parts);
+        }),
+        "part-interference" => commands.queue(move |world: &mut World| {
+            // (The studio's solids only: a selected surface has no volume to share, and an
+            // assembly context's parts are not the studio's.)
+            let cache = world.resource::<PartCache>();
+            let parts: Vec<PartId> = targets(world, part)
+                .into_iter()
+                .filter(|p| !cadrs_core::assembly::context::is_context(p.feature))
+                .filter(|p| {
+                    cache
+                        .part(*p)
+                        .is_some_and(|x| x.kind == cadrs_core::parts::PartKind::Solid)
+                })
+                .collect();
+            let Some(element) = world
+                .get_resource::<ActiveDocument>()
+                .and_then(|d| d.active_element())
+                .map(|e| e.id)
+            else {
+                return;
+            };
+            crate::assembly::interference::check_parts(world, element, parts);
         }),
         // Issue #176: the part (or the selected parts it is among) to a slicer.
         #[cfg(not(target_arch = "wasm32"))]

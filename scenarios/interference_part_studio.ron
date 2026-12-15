@@ -1,0 +1,64 @@
+// Issue #854: Check interference in a Part Studio, and the pairs a check could not decide, on the
+// interference stand-in (`fixtures/interference_standin.cadrs`). Its Part Studio "Plate and pin"
+// models a 60 × 40 × 10 Plate with a Ø8 hole, the Ø10 Pin through it (z −8…17) and a 20 × 40 × 10
+// Stop against the plate's +X face, side by side: the Plate and the Pin share
+// π(5² − 4²)·10 = 90π ≈ 282.743 mm³, the Stop only touches the plate.
+// 01 The Part Studio "Plate and pin": the Plate, the Pin through its hole, the Stop beside it.
+// 02 The Pin's menu in the Parts list: Check interference.
+// 03 Checked: "Parts: Pin", 1 interference, Plate × Pin · 282.743 mm³; both see-through, the
+//    shared ring red inside the plate.
+// 04 The Stop's Check interference: "No interference found" (it touches the plate, no volume).
+// 05 The Pin studio's Extrude 1 suppressed, so the assembly's Pin <1> has no part to place; the
+//    assembly's every-pair check still reports Block <1> × Block <2> (3000 mm³) and lists the
+//    Pin's three pairs under "Not checked (3)", each saying the Pin could not be built.
+Scenario(
+    start: Some("document"),
+    steps: [
+        Custom("fixture interference_standin"),
+        Click(ui("tab-plate-and-pin")),
+        Wait(10),
+        Key("Numpad0"),
+        Key("F"),
+        Wait(10),
+        Hover(ui("part-row-stop")),
+        Wait(3),
+        Screenshot("01-part-studio-plate-pin-stop"),
+        RightClick(ui("part-row-pin")),
+        WaitFor("part-interference"),
+        Hover(ui("part-interference")),
+        Wait(3),
+        Screenshot("02-part-menu-check-interference"),
+        Click(ui("part-interference")),
+        WaitFor("interference-row-1"),
+        Hover(ui("interference-status")),
+        Wait(5),
+        Screenshot("03-plate-pin-282mm3"),
+        Click(ui("interference-dialog-cancel")),
+        RightClick(ui("part-row-stop")),
+        WaitFor("part-interference"),
+        Click(ui("part-interference")),
+        WaitFor("interference-done"),
+        Wait(3),
+        Hover(ui("interference-status")),
+        Wait(3),
+        Screenshot("04-stop-touches-no-interference"),
+        Click(ui("interference-dialog-cancel")),
+        Click(ui("tab-pin")),
+        Wait(10),
+        RightClick(ui("feature-extrude-1")),
+        WaitFor("feature-suppress"),
+        Click(ui("feature-suppress")),
+        Wait(10),
+        Click(ui("tab-interference-assembly")),
+        Wait(10),
+        Custom("view 30 30 80 20 5 0.2"),
+        Wait(10),
+        RightClick(xyz(60, 80, 0)),
+        WaitFor("asm-interference-all"),
+        Click(ui("asm-interference-all")),
+        WaitFor("interference-unchecked"),
+        Hover(ui("interference-status")),
+        Wait(5),
+        Screenshot("05-assembly-pin-pairs-not-checked"),
+    ],
+)

@@ -4,13 +4,23 @@
 //! intersected (the kernel's boolean **Intersect**) and the pair interferes when the shared solid
 //! has a volume (touching faces share none). Runs on the kernel, as a
 //! [`crate::rebuild::task::Task`].
+//!
+//! A Part Studio is checked the same way (issue #854): [`studio_items`] are its own solids as
+//! its view shows them (at the rollback bar), where its features build them, beside the parts of
+//! any instances it places. So parts modelled side by side are checked before they are ever put
+//! in an assembly.
+//!
+//! A pair that cannot be checked does not fail the whole check (issue #854): a part the kernel
+//! cannot build or place drops only its own pairs, and a failed intersection only its pair. Each
+//! is listed in [`Report::unchecked`] with the reason, so "no interference" with pairs left
+//! unchecked reads as incomplete.
 
 use serde::{Deserialize, Serialize};
 
 use super::structure::occurrences;
 use super::{Assembly, InstanceId, Pose};
 use crate::document::{Document, Feature};
-use crate::ids::PartId;
+use crate::ids::{ElementId, PartId};
 use crate::rebuild::PendingJob;
 
 /// Smaller shared volumes (mm³) count as touching.
@@ -39,6 +49,35 @@ pub struct Clash {
     pub triangles: Vec<[[f32; 3]; 3]>,
 }
 
+/// Why a pair was not checked.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Reason {
+    /// The kernel could not build or place `part` (one of the pair): the kernel's message.
+    /// When neither part could be placed, `part` is the first of the pair.
+    Placement { part: PartId, error: String },
+    /// Both parts were placed, but the kernel could not intersect them: its message.
+    Intersection(String),
+}
+
+/// A pair of parts (view parts, as in [`Clash`]) the check could not decide, and why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Unchecked {
+    pub a: PartId,
+    pub b: PartId,
+    pub reason: Reason,
+}
+
+/// What a check found: the overlapping pairs, largest volume first, and the pairs it could not
+/// check, in the order they were met.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Report {
+    pub clashes: Vec<Clash>,
+    pub unchecked: Vec<Unchecked>,
+    /// How many pairs were asked for ([`pairs`]): 0 when there was nothing to check one part
+    /// against (a Part Studio with a single solid, say).
+    pub pairs: usize,
+}
+
 /// The parts of `asm` to check: every part at any depth (suppressed instances left out). With
 /// `among` given, only pairs with at least one part of those top-level instances are checked.
 pub fn items(doc: &Document, asm: &Assembly) -> Vec<Item> {
@@ -56,6 +95,41 @@ pub fn items(doc: &Document, asm: &Assembly) -> Vec<Item> {
             })
         })
         .collect()
+}
+
+/// The parts of the studio `element` to check (issue #854): each of `solids`, the studio's own
+/// solids as its view shows them, built by its features as they stand (to the rollback bar)
+/// where they build it, each its own top-level instance; and the parts of the instances it
+/// places, where they are placed. A part of `solids` that is not one of the studio's own (a
+/// placed instance's, which comes with its instance; a context's) is left out. Empty when
+/// `element` is not a studio.
+pub fn studio_items(doc: &Document, element: ElementId, solids: &[PartId]) -> Vec<Item> {
+    let Some(el) = doc.element(element).filter(|e| e.is_studio()) else {
+        return Vec::new();
+    };
+    let placed = el.studio_assembly().map_or_else(Vec::new, |asm| {
+        let mut placed = asm.clone();
+        placed.instances.retain(|i| !i.own);
+        items(doc, &placed)
+    });
+    let features = el.active_part_features();
+    let own = solids
+        .iter()
+        .filter(|p| el.feature(p.feature).is_some())
+        .filter(|p| !placed.iter().any(|i| i.view_part == **p))
+        .map(|&part| {
+            let id = super::structure::own_part_instance(part);
+            Item {
+                occurrence: id,
+                top: id,
+                view_part: part,
+                features: features.clone(),
+                part,
+                pose: Pose::IDENTITY,
+            }
+        })
+        .collect::<Vec<_>>();
+    own.into_iter().chain(placed).collect()
 }
 
 /// The pairs to check: parts of different top-level instances (a rigid subassembly's own parts
@@ -77,8 +151,9 @@ pub fn pairs(items: &[Item], among: &[InstanceId]) -> Vec<(usize, usize)> {
     out
 }
 
-/// Checks `items` on the kernel thread: the clashes, largest first.
-pub fn check(items: Vec<Item>, among: Vec<InstanceId>) -> PendingJob<Result<Vec<Clash>, String>> {
+/// Checks `items` on the kernel thread. An error only when nothing could be checked at all (no
+/// kernel); a pair that fails is in [`Report::unchecked`].
+pub fn check(items: Vec<Item>, among: Vec<InstanceId>) -> PendingJob<Result<Report, String>> {
     crate::rebuild::task::run(Check { items, among })
 }
 
@@ -91,14 +166,14 @@ pub(crate) struct Check {
 
 impl crate::rebuild::task::Task for Check {
     const NAME: &'static str = "interference-check";
-    type Output = Result<Vec<Clash>, String>;
+    type Output = Result<Report, String>;
     fn run(self, r: &mut crate::rebuild::Rebuilder) -> Self::Output {
         run(r, &self.items, &self.among)
     }
 }
 
 /// [`check`], waiting for the result.
-pub fn check_now(items: Vec<Item>, among: Vec<InstanceId>) -> Result<Vec<Clash>, String> {
+pub fn check_now(items: Vec<Item>, among: Vec<InstanceId>) -> Result<Report, String> {
     check(items, among)
         .wait()
         .unwrap_or_else(|| Err("The kernel thread stopped".into()))
@@ -109,7 +184,7 @@ fn run(
     r: &mut crate::rebuild::Rebuilder,
     items: &[Item],
     among: &[InstanceId],
-) -> Result<Vec<Clash>, String> {
+) -> Result<Report, String> {
     let pairs = pairs(items, among);
     let mut needed: Vec<usize> = pairs.iter().flat_map(|(a, b)| [*a, *b]).collect();
     needed.sort_unstable();
@@ -117,7 +192,8 @@ fn run(
     let mut bodies: std::collections::HashMap<usize, cadrs_kernel::BodyId> =
         std::collections::HashMap::new();
     let mut boxes = std::collections::HashMap::new();
-    let mut result = Ok(());
+    // (A part that cannot be placed: why, for each of its pairs.)
+    let mut unplaced: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
     for k in needed {
         let it = &items[k];
         match r.placed_body(&it.features, it.part, it.pose.rotation, it.pose.translation) {
@@ -128,45 +204,60 @@ fn run(
                 bodies.insert(k, b);
             }
             Err(e) => {
-                result = Err(e);
-                break;
+                unplaced.insert(k, e);
             }
         }
     }
-    let mut out = Vec::new();
-    if result.is_ok() {
-        let meet = |a: &([f64; 3], [f64; 3]), b: &([f64; 3], [f64; 3])| {
-            (0..3).all(|i| a.0[i] <= b.1[i] + 1e-6 && b.0[i] <= a.1[i] + 1e-6)
+    let meet = |a: &([f64; 3], [f64; 3]), b: &([f64; 3], [f64; 3])| {
+        (0..3).all(|i| a.0[i] <= b.1[i] + 1e-6 && b.0[i] <= a.1[i] + 1e-6)
+    };
+    let mut out = Report {
+        pairs: pairs.len(),
+        ..Report::default()
+    };
+    for (i, j) in pairs {
+        let (a, b) = (items[i].view_part, items[j].view_part);
+        if let Some((k, e)) = [i, j]
+            .into_iter()
+            .find_map(|k| unplaced.get(&k).map(|e| (k, e)))
+        {
+            out.unchecked.push(Unchecked {
+                a,
+                b,
+                reason: Reason::Placement {
+                    part: items[k].view_part,
+                    error: e.clone(),
+                },
+            });
+            continue;
+        }
+        if let (Some(x), Some(y)) = (boxes.get(&i), boxes.get(&j))
+            && !meet(x, y)
+        {
+            continue;
+        }
+        let (Some(x), Some(y)) = (bodies.get(&i), bodies.get(&j)) else {
+            continue;
         };
-        for (i, j) in pairs {
-            if let (Some(a), Some(b)) = (boxes.get(&i), boxes.get(&j))
-                && !meet(a, b)
-            {
-                continue;
-            }
-            let (Some(a), Some(b)) = (bodies.get(&i), bodies.get(&j)) else {
-                continue;
-            };
-            match r.common_volume_mesh(*a, *b) {
-                Ok((v, triangles)) if v > MIN_VOLUME => out.push(Clash {
-                    a: items[i].view_part,
-                    b: items[j].view_part,
-                    volume: v,
-                    triangles,
-                }),
-                Ok(_) => {}
-                Err(e) => {
-                    result = Err(e);
-                    break;
-                }
-            }
+        match r.common_volume_mesh(*x, *y) {
+            Ok((volume, triangles)) if volume > MIN_VOLUME => out.clashes.push(Clash {
+                a,
+                b,
+                volume,
+                triangles,
+            }),
+            Ok(_) => {}
+            Err(e) => out.unchecked.push(Unchecked {
+                a,
+                b,
+                reason: Reason::Intersection(e),
+            }),
         }
     }
     for b in bodies.into_values() {
         r.release_body(b);
     }
-    result?;
-    out.sort_by(|a, b| b.volume.total_cmp(&a.volume));
+    out.clashes.sort_by(|a, b| b.volume.total_cmp(&a.volume));
     Ok(out)
 }
 
@@ -175,7 +266,7 @@ fn run(
     _r: &mut crate::rebuild::Rebuilder,
     _items: &[Item],
     _among: &[InstanceId],
-) -> Result<Vec<Clash>, String> {
+) -> Result<Report, String> {
     Err("Check interference needs the solid-modelling kernel".into())
 }
 
@@ -270,4 +361,41 @@ fn export_run(
     _individual: bool,
 ) -> Result<Vec<crate::export::StepFile>, String> {
     Err("STEP export needs the solid-modelling kernel".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::FeatureId;
+
+    fn item(occurrence: u128, top: u128) -> Item {
+        Item {
+            occurrence: InstanceId::from_u128(occurrence),
+            top: InstanceId::from_u128(top),
+            view_part: PartId::new(FeatureId::from_u128(occurrence), 0),
+            features: Vec::new(),
+            part: PartId::new(FeatureId::from_u128(1), 0),
+            pose: Pose::IDENTITY,
+        }
+    }
+
+    #[test]
+    fn a_studio_s_parts_are_each_paired_with_the_others() {
+        // Issue #854: a Part Studio's own parts are each their own top-level instance.
+        let items = [item(1, 1), item(2, 2), item(3, 3)];
+        assert_eq!(pairs(&items, &[]), vec![(0, 1), (0, 2), (1, 2)]);
+        // One part against the rest.
+        assert_eq!(
+            pairs(&items, &[InstanceId::from_u128(3)]),
+            vec![(0, 2), (1, 2)]
+        );
+    }
+
+    #[test]
+    fn parts_of_one_occurrence_are_not_paired() {
+        // Two solids of one occurrence (a part of a rigid studio, say): never against itself;
+        // two occurrences of one top-level instance are.
+        let items = [item(1, 9), item(1, 9), item(2, 9)];
+        assert_eq!(pairs(&items, &[]), vec![(0, 2), (1, 2)]);
+    }
 }

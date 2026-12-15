@@ -12,7 +12,9 @@
 //!   A limited to ±25 mm). No relations yet: `course_asm_relations` adds them.
 //! - [`interference_document`] (`fixtures/interference_standin.cadrs`): two 50 × 30 × 20 Blocks,
 //!   the second at (40, 10, 5), so they share 10 × 20 × 15 = 3000 mm³; a 60 × 40 × 10 Plate with
-//!   a Ø8 hole and a Ø10 Pin through it, sharing π(5² − 4²)·10 = 90π ≈ 282.743 mm³.
+//!   a Ø8 hole and a Ø10 Pin through it, sharing π(5² − 4²)·10 = 90π ≈ 282.743 mm³; and a Part
+//!   Studio **Plate and pin** with the plate, the pin through it and a **Stop** against the
+//!   plate, modelled side by side (issue #854: a Part Studio's own check).
 //! - [`context_document`] (`fixtures/context_standin.cadrs`): a **Base** plate 140 × 90 × 10
 //!   (z −10…0) with two Ø10 holes at x ±40, and a **Cover** plate 120 × 80 × 6 on top (fixed; the
 //!   Base's top face shows round it),
@@ -31,7 +33,7 @@ use crate::assembly::{Instance, InstanceId, InstanceSource, Pose};
 use crate::command::{CommandError, History};
 use crate::commands::{
     AddElement, AddExtrude, AddSketch, EditSketch, NewElementKind, RenamePart, SetExtrude,
-    SetPartMaterial,
+    SetPartAppearance, SetPartMaterial,
 };
 use crate::document::{BooleanOp, Document, ExtrudeFeature, Offset};
 use crate::ids::{ElementId, FeatureId, PartId};
@@ -567,6 +569,14 @@ pub const BLOCK_2_AT: [f64; 3] = [40.0, 10.0, 5.0];
 /// The blocks' and the plate's and pin's shared volumes (mm³).
 pub const BLOCKS_OVERLAP: f64 = 3000.0;
 pub const PIN_OVERLAP: f64 = 90.0 * std::f64::consts::PI;
+/// The Part Studio **Plate and pin** (issue #854): the 60 × 40 × 10 Plate with its Ø8 hole and
+/// the Ø10 Pin through it (z −8…17), sharing [`PIN_OVERLAP`], modelled side by side; and a
+/// 20 × 40 × 10 **Stop** against the plate's +X face (x 60…80), touching it: no volume.
+pub const SIDE_BY_SIDE: ElementId = eid(15);
+/// The parts of [`SIDE_BY_SIDE`].
+pub const SIDE_PLATE: PartId = PartId::new(fid(0x141), 0);
+pub const SIDE_PIN: PartId = PartId::new(fid(0x151), 0);
+pub const SIDE_STOP: PartId = PartId::new(fid(0x161), 0);
 
 /// "Interference (stand-in)": see the module doc.
 pub fn interference_document() -> Result<Document, CommandError> {
@@ -663,7 +673,130 @@ pub fn interference_document() -> Result<Document, CommandError> {
             fixed: true,
         },
     )?;
+    // Issue #854: parts modelled side by side in one Part Studio, checked there.
+    studio(&mut doc, SIDE_BY_SIDE, "Plate and pin");
+    {
+        let s = &mut DocHistory(&mut doc, &mut h);
+        part(
+            s,
+            SIDE_BY_SIDE,
+            0x140,
+            vec![rect(0.0, 0.0, 60.0, 40.0), circle(30.0, 20.0, 4.0)],
+            v(5.0, 5.0),
+            (0.0, 10.0),
+            "Plate",
+            "Aluminum - 6061",
+        )?;
+        part(
+            s,
+            SIDE_BY_SIDE,
+            0x150,
+            vec![circle(30.0, 20.0, 5.0)],
+            v(30.0, 20.0),
+            (-8.0, 17.0),
+            "Pin",
+            "Steel",
+        )?;
+        let stop = part(
+            s,
+            SIDE_BY_SIDE,
+            0x160,
+            vec![rect(60.0, 0.0, 80.0, 40.0)],
+            v(70.0, 20.0),
+            (0.0, 10.0),
+            "Stop",
+            "Aluminum - 6061",
+        )?;
+        // (Blue: the default colours could read as Check interference's red tint.)
+        s.run(&SetPartAppearance {
+            element: SIDE_BY_SIDE,
+            parts: vec![stop],
+            appearance: Some(crate::appearance::Appearance {
+                rgb: [90, 130, 200],
+                alpha: 255,
+            }),
+        })?;
+    }
     assembly_first(&mut doc, asm);
+    Ok(doc)
+}
+
+/// The Part Studio of [`contact_document`].
+pub const CONTACT_STUDIO: ElementId = eid(16);
+
+/// Issue #854: parts that touch without sharing a volume, each a way two bodies meet that an
+/// Intersect must read as "no interference", not as a failure: in a Part Studio **Contact**, a
+/// 60 × 40 × 10 **Plate** with a Ø8 hole, a Ø8 **Dowel** in it (z −5…15: cylinder on cylinder,
+/// a slip fit), an **Edge block** meeting the plate along its vertical edge at (60, 40), a
+/// **Corner block** meeting it at the corner (0, 0, 10) only, a 20 × 40 × 5 **Lid** on the
+/// plate (face on face; x 0…20, clear of the dowel) and a Ø20 **Roller** at (90, 50) against the
+/// Edge block's +X face (a cylinder tangent to a plane).
+pub fn contact_document() -> Result<Document, CommandError> {
+    let mut doc = file_doc("Contact (stand-in)", 5, false);
+    let mut h = History::default();
+    studio(&mut doc, CONTACT_STUDIO, "Contact");
+    let s = &mut DocHistory(&mut doc, &mut h);
+    let el = CONTACT_STUDIO;
+    part(
+        s,
+        el,
+        0x210,
+        vec![rect(0.0, 0.0, 60.0, 40.0), circle(30.0, 20.0, 4.0)],
+        v(5.0, 5.0),
+        (0.0, 10.0),
+        "Plate",
+        "Aluminum - 6061",
+    )?;
+    part(
+        s,
+        el,
+        0x220,
+        vec![circle(30.0, 20.0, 4.0)],
+        v(30.0, 20.0),
+        (-5.0, 15.0),
+        "Dowel",
+        "Steel",
+    )?;
+    part(
+        s,
+        el,
+        0x230,
+        vec![rect(60.0, 40.0, 80.0, 60.0)],
+        v(70.0, 50.0),
+        (0.0, 10.0),
+        "Edge block",
+        "Aluminum - 6061",
+    )?;
+    part(
+        s,
+        el,
+        0x240,
+        vec![rect(-20.0, -20.0, 0.0, 0.0)],
+        v(-10.0, -10.0),
+        (10.0, 20.0),
+        "Corner block",
+        "Aluminum - 6061",
+    )?;
+    part(
+        s,
+        el,
+        0x250,
+        vec![rect(0.0, 0.0, 20.0, 40.0)],
+        v(10.0, 20.0),
+        (10.0, 15.0),
+        "Lid",
+        "Aluminum - 6061",
+    )?;
+    part(
+        s,
+        el,
+        0x260,
+        vec![circle(90.0, 50.0, 10.0)],
+        v(90.0, 50.0),
+        (0.0, 10.0),
+        "Roller",
+        "Steel",
+    )?;
     Ok(doc)
 }
 

@@ -311,7 +311,7 @@ mod documents {
     use cadrs_core::commands::{AddExtrude, AddSketch, EditSketch, SetExtrude};
     use cadrs_core::links::LinkContext;
     use cadrs_core::samples::{flange as fl, p3b9};
-    use cadrs_core::{BooleanOp, Document, ElementId, ExtrudeFeature, FeatureId, History};
+    use cadrs_core::{BooleanOp, Document, ElementId, ExtrudeFeature, FeatureId, History, PartId};
     use cadrs_sketch::{Link, SketchOp};
 
     fn builds(doc: &Document) -> HashMap<ElementId, Arc<cadrs_core::rebuild::Build>> {
@@ -334,7 +334,10 @@ mod documents {
             .unwrap();
         let items = interference::items(&doc, asm);
         assert_eq!(items.len(), 4);
-        let clashes = interference::check_now(items.clone(), vec![]).unwrap();
+        let report = interference::check_now(items.clone(), vec![]).unwrap();
+        // (Every pair decided: the plate and the blocks apart, not failed.)
+        assert!(report.unchecked.is_empty(), "{:?}", report.unchecked);
+        let clashes = report.clashes;
         assert_eq!(clashes.len(), 2, "{clashes:?}");
         let rel = |got: f64, want: f64| (got - want).abs() <= 1e-6 * want;
         assert!(
@@ -353,7 +356,9 @@ mod documents {
             p3b9::PIN_OVERLAP
         );
         // Only the pairs of the instances asked about.
-        let only = interference::check_now(items, vec![p3b9::PIN]).unwrap();
+        let only = interference::check_now(items, vec![p3b9::PIN])
+            .unwrap()
+            .clashes;
         assert_eq!(only.len(), 1);
         assert!(rel(only[0].volume, p3b9::PIN_OVERLAP));
         // Moved apart, no interference.
@@ -373,11 +378,213 @@ mod documents {
             .unwrap()
             .assembly_model()
             .unwrap();
+        let apart =
+            interference::check_now(interference::items(&doc2, asm2), vec![p3b9::BLOCK_2]).unwrap();
+        assert_eq!(apart.pairs, 3);
         assert!(
-            interference::check_now(interference::items(&doc2, asm2), vec![p3b9::BLOCK_2])
-                .unwrap()
-                .is_empty()
+            apart.clashes.is_empty() && apart.unchecked.is_empty(),
+            "{apart:?}"
         );
+    }
+
+    #[test]
+    fn a_part_that_cannot_be_placed_drops_only_its_own_pairs() {
+        // Issue #854: the Pin's part gone (its feature deleted, say), the check still reports
+        // the blocks, and lists the Pin's three pairs as not checked, saying which part failed.
+        let doc = p3b9::interference_document().unwrap();
+        let asm = doc
+            .element(p3b9::INTERFERENCE_ASSEMBLY)
+            .unwrap()
+            .assembly_model()
+            .unwrap();
+        let mut items = interference::items(&doc, asm);
+        let pin = items
+            .iter()
+            .position(|i| i.top == p3b9::PIN)
+            .expect("the pin is checked");
+        items[pin].part = PartId::new(FeatureId::from_u128(0x854), 0);
+        let report = interference::check_now(items, vec![]).expect("the rest is checked");
+        assert_eq!(report.clashes.len(), 1, "{:?}", report.clashes);
+        assert_eq!(
+            [report.clashes[0].a, report.clashes[0].b],
+            [p3b9::BLOCK_1.part_id(), p3b9::BLOCK_2.part_id()]
+        );
+        assert_eq!(report.unchecked.len(), 3, "{:?}", report.unchecked);
+        for u in &report.unchecked {
+            assert!(
+                u.a == p3b9::PIN.part_id() || u.b == p3b9::PIN.part_id(),
+                "{u:?}"
+            );
+            match &u.reason {
+                interference::Reason::Placement { part, error } => {
+                    assert_eq!(*part, p3b9::PIN.part_id());
+                    assert!(!error.is_empty());
+                }
+                r => panic!("not a placement failure: {r:?}"),
+            }
+        }
+        // Asked only about Block <2>: its pair with the Pin is the only one not checked.
+        let mut items = interference::items(&doc, asm);
+        items[pin].part = PartId::new(FeatureId::from_u128(0x854), 0);
+        let only = interference::check_now(items, vec![p3b9::BLOCK_2]).unwrap();
+        assert_eq!(only.clashes.len(), 1);
+        assert_eq!(only.unchecked.len(), 1, "{:?}", only.unchecked);
+        assert_eq!(only.pairs, 3);
+    }
+
+    #[test]
+    fn a_part_studio_checks_its_own_parts() {
+        // Issue #854: the Plate and the Pin through its hole, modelled side by side in one Part
+        // Studio, share 90π mm³; the Stop only touches the plate (no volume, and not failed).
+        let doc = p3b9::interference_document().unwrap();
+        let items = studio_items(&doc, p3b9::SIDE_BY_SIDE);
+        let mut parts: Vec<PartId> = items.iter().map(|i| i.view_part).collect();
+        parts.sort();
+        let mut want = vec![p3b9::SIDE_PLATE, p3b9::SIDE_PIN, p3b9::SIDE_STOP];
+        want.sort();
+        assert_eq!(
+            parts, want,
+            "the studio's own parts, as its view knows them"
+        );
+        assert!(items.iter().all(|i| i.pose == Pose::IDENTITY));
+        let report = interference::check_now(items.clone(), vec![]).unwrap();
+        assert!(report.unchecked.is_empty(), "{:?}", report.unchecked);
+        assert_eq!(report.pairs, 3);
+        assert_eq!(report.clashes.len(), 1, "{:?}", report.clashes);
+        let k = &report.clashes[0];
+        let mut pair = [k.a, k.b];
+        pair.sort();
+        let mut want = [p3b9::SIDE_PLATE, p3b9::SIDE_PIN];
+        want.sort();
+        assert_eq!(pair, want);
+        assert!(
+            (k.volume - p3b9::PIN_OVERLAP).abs() <= 1e-6 * p3b9::PIN_OVERLAP,
+            "{}",
+            k.volume
+        );
+        assert!(!k.triangles.is_empty(), "the shared volume is drawn");
+        // Only the Stop's pairs: it touches the plate, overlaps nothing.
+        let stop = items
+            .iter()
+            .find(|i| i.view_part == p3b9::SIDE_STOP)
+            .unwrap()
+            .top;
+        let report = interference::check_now(items, vec![stop]).unwrap();
+        assert_eq!(report.pairs, 2);
+        assert!(
+            report.clashes.is_empty() && report.unchecked.is_empty(),
+            "{report:?}"
+        );
+        // A Part Studio of one solid: nothing to check it against.
+        let mut one = studio_items(&doc, p3b9::SIDE_BY_SIDE);
+        one.retain(|i| i.view_part == p3b9::SIDE_PIN);
+        let report = interference::check_now(one, vec![]).unwrap();
+        assert_eq!(report, interference::Report::default());
+    }
+
+    /// A studio's items as the app checks them: its own solids as its features build them now
+    /// (the view's), and what it places.
+    fn studio_items(doc: &Document, el: ElementId) -> Vec<interference::Item> {
+        interference::studio_items(doc, el, &solids(doc, el))
+    }
+
+    fn solids(doc: &Document, el: ElementId) -> Vec<PartId> {
+        let e = doc.element(el).unwrap();
+        cadrs_core::rebuild::build(&e.active_part_features())
+            .parts
+            .iter()
+            .filter(|p| p.kind == cadrs_core::PartKind::Solid)
+            .map(|p| p.id)
+            .collect()
+    }
+
+    #[test]
+    fn a_studio_checks_the_solids_its_view_shows() {
+        // Issue #854: the view's solids, not every part the full feature list makes (a part
+        // past the rollback bar, say): with the Stop not shown, only the Plate and the Pin.
+        let doc = p3b9::interference_document().unwrap();
+        let shown: Vec<PartId> = solids(&doc, p3b9::SIDE_BY_SIDE)
+            .into_iter()
+            .filter(|p| *p != p3b9::SIDE_STOP)
+            .collect();
+        let items = interference::studio_items(&doc, p3b9::SIDE_BY_SIDE, &shown);
+        let parts: Vec<PartId> = items.iter().map(|i| i.view_part).collect();
+        assert_eq!(parts.len(), 2);
+        assert!(!parts.contains(&p3b9::SIDE_STOP));
+        // A part id not of this studio (another's, a context's) is not one of its own.
+        let other =
+            interference::studio_items(&doc, p3b9::SIDE_BY_SIDE, &[p3b9::BLOCK_1.part_id()]);
+        assert!(other.is_empty());
+        // An assembly: its instances, as placed.
+        assert_eq!(
+            interference::studio_items(&doc, p3b9::INTERFERENCE_ASSEMBLY, &[]).len(),
+            4
+        );
+    }
+
+    #[test]
+    fn a_studio_checks_its_own_parts_against_what_it_places() {
+        // Issue #854: a Block placed into "Plate and pin" at its origin (50 × 30 × 20) runs
+        // into the Plate and the Pin; the studio's own parts and the placed one are checked
+        // together, the placed part once although the view lists it among its solids.
+        let mut doc = p3b9::interference_document().unwrap();
+        let block = doc
+            .element(p3b9::INTERFERENCE_ASSEMBLY)
+            .unwrap()
+            .assembly_model()
+            .unwrap()
+            .instance(p3b9::BLOCK_1)
+            .unwrap()
+            .source
+            .clone();
+        let placed = InstanceId::from_u128(0x854);
+        History::default()
+            .execute(
+                &mut doc,
+                &assembly::commands::InsertInstance {
+                    element: p3b9::SIDE_BY_SIDE,
+                    instance: assembly::Instance::new(placed, block, Pose::IDENTITY),
+                },
+            )
+            .unwrap();
+        let mut shown = solids(&doc, p3b9::SIDE_BY_SIDE);
+        shown.push(placed.part_id());
+        let items = interference::studio_items(&doc, p3b9::SIDE_BY_SIDE, &shown);
+        let mut parts: Vec<PartId> = items.iter().map(|i| i.view_part).collect();
+        parts.sort();
+        let mut want = vec![
+            p3b9::SIDE_PLATE,
+            p3b9::SIDE_PIN,
+            p3b9::SIDE_STOP,
+            placed.part_id(),
+        ];
+        want.sort();
+        assert_eq!(parts, want, "each once");
+        let report = interference::check_now(items, vec![placed]).unwrap();
+        assert!(report.unchecked.is_empty(), "{:?}", report.unchecked);
+        let with: Vec<PartId> = report
+            .clashes
+            .iter()
+            .map(|k| if k.a == placed.part_id() { k.b } else { k.a })
+            .collect();
+        assert!(with.contains(&p3b9::SIDE_PLATE), "{:?}", report.clashes);
+        assert!(with.contains(&p3b9::SIDE_PIN), "{:?}", report.clashes);
+        assert!(!with.contains(&p3b9::SIDE_STOP), "{:?}", report.clashes);
+    }
+
+    #[test]
+    fn parts_that_only_touch_are_decided_not_unchecked() {
+        // Issue #854: an Intersect that fails is now "not checked", so every way two parts can
+        // touch must still read as no volume: a Ø8 dowel in a Ø8 hole (cylinder on cylinder),
+        // blocks meeting the plate along an edge and at a corner, a lid face on face, a roller
+        // tangent to a block's side.
+        let doc = p3b9::contact_document().unwrap();
+        let items = studio_items(&doc, p3b9::CONTACT_STUDIO);
+        assert_eq!(items.len(), 6);
+        let report = interference::check_now(items, vec![]).unwrap();
+        assert_eq!(report.pairs, 15);
+        assert!(report.unchecked.is_empty(), "{:?}", report.unchecked);
+        assert!(report.clashes.is_empty(), "{:?}", report.clashes);
     }
 
     #[test]
