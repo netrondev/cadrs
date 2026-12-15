@@ -44,6 +44,7 @@ depth = glyph([
     [(250, 400), (500, 150), (750, 400)],
 ])
 
+
 def arc_band(cx, cy, r_out, r_in, a0, a1, steps=24):
     """A band between two concentric arcs from angle `a0` round to `a1` (degrees, a0 > a1):
     over the outer arc, then back under the inner one (clockwise, so it fills)."""

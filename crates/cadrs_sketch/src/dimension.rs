@@ -490,8 +490,11 @@ fn complete(s: &Sketch, a: Pick, b: Pick) -> bool {
             }
         }
         (Pick::Line(a), Pick::Line(b)) => a != b,
-        // With its centre or one of its ends, an arc's angle or length ([`arc_own`]).
-        (Pick::Point(_), Pick::Arc(_)) | (Pick::Arc(_), Pick::Point(_)) => true,
+        // With its centre or one of its ends, an arc's angle or length ([`arc_own`]), unless
+        // its ends meet; with any other point, the distance to it.
+        (Pick::Point(p), Pick::Arc(c)) | (Pick::Arc(c), Pick::Point(p)) => {
+            arc_own(s, c, p).is_none() || !whole_turn(s, c)
+        }
         (Pick::Point(p), Pick::Circle(c)) | (Pick::Circle(c), Pick::Point(p)) => {
             // Not the circle's own center (that is its diameter).
             let center = match s.curves.get(c).map(|c| c.kind) {
@@ -676,12 +679,7 @@ pub fn propose_at(
         _ => return None,
     };
     let value = measure(s, kind)?;
-    // Not one of nothing, nor one with a value it may not have: an arc whose ends meet sweeps
-    // a whole turn, which no arc angle is (#799).
-    if value.is_nan()
-        || value <= 1e-9
-        || crate::ops::check_value(&Dimension::new(kind, value, 0.0), value).is_err()
-    {
+    if value.is_nan() || value <= 1e-9 {
         return None;
     }
     let mut d = Dimension::new(kind, value, 0.0);
@@ -691,13 +689,18 @@ pub fn propose_at(
     Some(d)
 }
 
-/// What an arc and one of its own points measure (#799): with its centre, the angle it sweeps;
-/// with one of its ends, its length. `None` for another point (the distance to the arc).
+/// What an arc and one of its own points measure (#799): with its centre (or the origin, where
+/// the centre is), the angle it sweeps; with one of its ends, its length. `None` for another
+/// point (the distance to the arc).
 fn arc_own(s: &Sketch, arc: crate::CurveId, p: PointRef) -> Option<DimensionKind> {
     let CurveKind::Arc { center, start, end } = s.curves.get(arc)?.kind else {
         return None;
     };
-    let PointRef::Point(p) = p else { return None };
+    let p = match p {
+        PointRef::Point(p) => p,
+        PointRef::Origin if s.pos(center).length() < 1e-9 => center,
+        PointRef::Origin => return None,
+    };
     if p == center {
         Some(DimensionKind::ArcAngle { curve: arc })
     } else if p == start || p == end {
@@ -705,6 +708,13 @@ fn arc_own(s: &Sketch, arc: crate::CurveId, p: PointRef) -> Option<DimensionKind
     } else {
         None
     }
+}
+
+/// True for an arc whose ends meet: a whole turn, which has no length or angle the solver can
+/// hold (it reads such an arc as sweeping nothing).
+fn whole_turn(s: &Sketch, arc: crate::CurveId) -> bool {
+    s.arc_geom(arc)
+        .is_some_and(|g| g.sweep > std::f64::consts::TAU - 1e-9)
 }
 
 /// True for a construction line (a centreline a diametral dimension can double across).
@@ -1820,7 +1830,30 @@ mod tests {
             },
             construction: false,
         });
-        assert!(propose(&s, &[SketchEntity::Curve(whole), p(center)], cursor).is_none());
+        for q in [center, start] {
+            assert!(!accepts(&s, &[SketchEntity::Curve(whole), p(q)]));
+            assert!(propose(&s, &[SketchEntity::Curve(whole), p(q)], cursor).is_none());
+        }
+
+        // An arc round the origin: the origin, picked where its centre is, gives the angle.
+        let mut s = Sketch::new();
+        SketchOp::AddArc {
+            center: v(0.0, 0.0),
+            start: v(10.0, 0.0),
+            end: v(0.0, 10.0),
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let arc = s.curves.keys().next().unwrap();
+        let d = propose(
+            &s,
+            &[SketchEntity::Curve(arc), SketchEntity::Origin],
+            v(5.0, 5.0),
+        )
+        .unwrap();
+        assert_eq!(d.kind, DimensionKind::ArcAngle { curve: arc });
+        assert!((d.value - 90.0).abs() < 1e-9);
     }
 
     #[test]

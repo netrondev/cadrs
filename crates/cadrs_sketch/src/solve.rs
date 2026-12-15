@@ -347,8 +347,9 @@ pub enum Kind {
     /// far it turns (#96: through 180°, past 360°).
     Angle(f64, bool),
     /// `[c, s, e]`: the length of the arc round `c` from `s` anticlockwise to `e`, its radius
-    /// `|s − c|` times the angle it sweeps (from 0 up to, not including, a whole turn: ends that
-    /// meet sweep 0 here), less `value`.
+    /// `|s − c|` times the angle it sweeps (from 0 up to, not including, a whole turn), less
+    /// `value`. Ends that meet read as sweeping nothing here, though [`crate::ArcGeom`] draws
+    /// such an arc as a whole turn: the Dimension tool offers neither arc dimension on one.
     ArcLength(f64),
     /// `[p, q, a, b]`: the signed distance of the midpoint of `p`–`q` from the line `a`–`b`
     /// (symmetry: the midpoint is on the axis).

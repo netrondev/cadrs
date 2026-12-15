@@ -432,7 +432,7 @@ impl SketchOp {
         let edited = (!changed.is_empty()).then(|| s.clone());
         swing_angles(s, &changed);
         // An angle turned far goes round in steps, as a hinge would, what hangs on it following;
-        // so does an arc's end (#799), rather than cutting back across its start.
+        // so does an arc's angle (#799).
         let far = changed.iter().any(|(k, old, new)| {
             matches!(
                 s.dimensions[*k].kind,
@@ -1771,10 +1771,10 @@ mod tests {
     }
 
     #[test]
-    fn an_arc_angle_set_far_goes_round_the_long_way() {
+    fn an_arc_angle_set_far_is_held() {
         // #799: a quarter arc of R10 round the origin, its start held at (10, 0) and a line
-        // hanging off its end. Set to 300°, the end goes on round anticlockwise (in steps, as
-        // an angle's hinge does) rather than back across the start, and the line follows it.
+        // hanging off its end, set to 300° (solved in steps, as a far angle is): the end is at
+        // 300° and the line still hangs off it.
         let mut s = Sketch::new();
         SketchOp::AddArc {
             center: Vec2::ZERO,

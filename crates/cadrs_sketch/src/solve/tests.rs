@@ -342,7 +342,10 @@ fn an_arc_longer_than_its_circle_conflicts() {
     let CurveKind::Arc { center, start, .. } = s.curves[a].kind else {
         unreachable!()
     };
-    add(&mut s, ConstraintOf::Coincident(pref(center), PointRef::Origin));
+    add(
+        &mut s,
+        ConstraintOf::Coincident(pref(center), PointRef::Origin),
+    );
     add(&mut s, ConstraintOf::FixPoint(pref(start)));
     set_dim(&mut s, DimensionKind::Radius { curve: a }, 10.0);
     set_dim(&mut s, DimensionKind::ArcLength { curve: a }, 70.0);
