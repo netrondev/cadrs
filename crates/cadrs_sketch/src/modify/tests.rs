@@ -755,7 +755,10 @@ fn meet_lines_refusals() {
     assert_eq!(err(&mut s, h, p), "the lines are parallel");
     assert_eq!(err(&mut s, h, on), "the lines lie on one line");
     assert_eq!(err(&mut s, h, near), "the lines are parallel");
-    assert_eq!(err(&mut s, h, h), "a corner by its sides takes two lines");
+    assert_eq!(
+        err(&mut s, h, h),
+        "a corner by its sides takes two different lines"
+    );
     assert_eq!(err(&mut s, h, a), "a corner by its sides takes two lines");
     assert_eq!(kinds(&s), kinds(&t));
     assert_eq!(s.points.len(), t.points.len());
@@ -781,6 +784,40 @@ fn meet_lines_refusals() {
         "the end is held by a constraint or dimension"
     );
     assert_eq!(s.dimensions.len(), 1);
+
+    // A constraint holding it: refused, the constraint kept.
+    let mut s = Sketch::new();
+    let h = line(&mut s, v(0.0, 0.0), v(40.0, 0.0));
+    let w = line(&mut s, v(50.0, 10.0), v(50.0, 40.0));
+    let b = s.curve_ends(h).unwrap().1;
+    s.add_constraint(ConstraintOf::FixPoint(PointRef::Point(b)));
+    let n = s.constraints.len();
+    assert_eq!(
+        err(&mut s, h, w),
+        "the end is held by a constraint or dimension"
+    );
+    assert_eq!(s.constraints.len(), n);
+
+    // A third curve already ends at the crossing, free there or at `h`'s end: no corner of two
+    // curves can go there.
+    for (from, to) in [
+        (v(50.0, 10.0), v(50.0, 40.0)),
+        (v(40.0, 10.0), v(40.0, 40.0)),
+    ] {
+        let mut s = Sketch::new();
+        let h = line(&mut s, v(0.0, 0.0), v(40.0, 0.0));
+        let w = line(&mut s, from, to);
+        let crossing = v(from.x, 0.0);
+        if from.x == 40.0 {
+            // `h` already ends at the crossing, where a third line starts.
+            line(&mut s, crossing, v(40.0, -20.0));
+        } else {
+            line(&mut s, crossing, v(60.0, -20.0));
+        }
+        let t = s.clone();
+        assert_eq!(err(&mut s, h, w), "another curve already ends there");
+        assert_eq!(kinds(&s), kinds(&t));
+    }
 }
 
 #[test]
@@ -831,6 +868,32 @@ fn meet_lines_keeps_what_still_holds() {
     // The cut-off end went with its piece, and its dimension with it, as a trim does.
     assert!(!s.points.contains_key(a));
     assert_eq!(s.dimensions.keys().collect::<Vec<_>>(), vec![kept]);
+    assert!(solve::conflicts(&s).is_empty());
+
+    // A constraint on a cut-off end nothing else uses goes with it.
+    let mut s = Sketch::new();
+    let h = line(&mut s, v(0.0, 0.0), v(100.0, 0.0));
+    let w = line(&mut s, v(70.0, 10.0), v(70.0, 50.0));
+    let far = s.curve_ends(h).unwrap().1;
+    s.add_constraint(ConstraintOf::FixPoint(PointRef::Point(far)));
+    meet_lines(&mut s, h, w).unwrap();
+    assert!(!s.points.contains_key(far));
+    assert!(s.constraints.is_empty(), "{:?}", s.constraints);
+
+    // An arc joined there keeps the point, and stays tangent to the line's carrier with no
+    // conflict.
+    let mut s = Sketch::new();
+    let h = line(&mut s, v(0.0, 0.0), v(100.0, 0.0));
+    let w = line(&mut s, v(70.0, 10.0), v(70.0, 50.0));
+    let tip = arc(&mut s, v(100.0, 10.0), v(100.0, 0.0), v(110.0, 10.0));
+    let far = s.curve_ends(h).unwrap().1;
+    s.add_constraint(ConstraintOf::Tangent(
+        CurveRef::Curve(h),
+        CurveRef::Curve(tip),
+    ));
+    meet_lines(&mut s, h, w).unwrap();
+    assert!(ends_are(&s, h, v(0.0, 0.0), v(70.0, 0.0)));
+    assert!(s.curves_at(far).eq([tip]));
     assert!(solve::conflicts(&s).is_empty());
 
     // A point already at the crossing is the corner.

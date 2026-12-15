@@ -14,6 +14,9 @@
 //! - **Extend** ([`extension`], [`extend`]): a line or arc's free end grows along the line or
 //!   round the circle to the first curve in the way, or to the cursor if nothing is in the way
 //!   before it. The new end lies on that curve.
+//! - **Meet** ([`meet_lines`], #801): two lines are brought to where they would cross, for a
+//!   fillet or chamfer given by its sides: one that stops short grows there, one that runs past
+//!   is cut there and loses its shorter piece, so the two share the corner.
 //! - **Split** ([`split`]): a line or arc is cut in two at a point (a circle at two points),
 //!   without removing anything. The pieces share the split point, which is a real point that
 //!   can be dimensioned. The pieces of a line stay collinear, the pieces of an arc or circle
@@ -846,24 +849,29 @@ pub fn extend(
 enum Reach {
     /// The line already ends there, at this point.
     At(PointId),
-    /// This end moves to the crossing: the line's nearer end when it stops short, or the end
-    /// of its shorter piece when it runs past.
-    Move(PointId),
+    /// The line stops short: this end, the nearer, grows to the crossing (an extend).
+    Grow(PointId),
+    /// The line runs past: this end, of the shorter piece, comes back to the crossing (a cut).
+    Cut(PointId),
 }
 
-/// How line `id` reaches `x`, a point on its carrier.
-fn reach(s: &Sketch, id: CurveId, x: Vec2) -> Option<Reach> {
-    let (a, b) = s.curve_ends(id)?;
+/// How the line from `a` to `b` reaches `x`, a point on its carrier.
+fn reach(s: &Sketch, (a, b): (PointId, PointId), x: Vec2) -> Reach {
     let (pa, pb) = (s.pos(a), s.pos(b));
     if pa.distance(x) <= EPS {
-        return Some(Reach::At(a));
+        return Reach::At(a);
     }
     if pb.distance(x) <= EPS {
-        return Some(Reach::At(b));
+        return Reach::At(b);
     }
     // Where `x` is along the line, 0 at `a` and 1 at `b`.
     let t = (x - pa).dot(pb - pa) / (pb - pa).dot(pb - pa);
-    Some(Reach::Move(if t < 0.5 { a } else { b }))
+    match t {
+        t if t < 0.0 => Reach::Grow(a),
+        t if t > 1.0 => Reach::Grow(b),
+        t if t < 0.5 => Reach::Cut(a),
+        _ => Reach::Cut(b),
+    }
 }
 
 /// How far (as a multiple of the longer line's length) two lines may be from where they meet:
@@ -871,66 +879,75 @@ fn reach(s: &Sketch, id: CurveId, x: Vec2) -> Option<Reach> {
 const MEET_REACH: f64 = 100.0;
 
 /// Brings two lines to where they meet (#801), for a fillet or chamfer given by its sides, and
-/// returns the corner they then share. A line that stops short of the crossing has its nearer
-/// end moved there (as [`extend`] does: that end must be free); a line that runs past it is
-/// cut there and loses its shorter piece, whichever side is wanted (as [`trim`] does: whatever
-/// was joined to that piece's end keeps its point). A line already ending there keeps that end,
-/// so two lines that share an end give that end, and a point already at the crossing is used.
+/// returns the corner they then share.
+///
+/// - A line that stops short of the crossing has its nearer end moved there, as [`extend`]
+///   does. Unlike [`extend`], which drops what holds that end, an end held by another curve,
+///   a constraint or a dimension is refused (the line would come off it).
+/// - A line that runs past it is cut there and loses its shorter piece, as [`trim`] does:
+///   whatever was joined to that piece's end keeps its point, and constraints and dimensions
+///   on that end, if nothing else uses it, go with it.
+/// - A line already ending there keeps that end (two lines that share an end give that end),
+///   and a free point already at the crossing becomes the corner.
 ///
 /// Refused, with the sketch unchanged: anything but two different lines; parallel lines, or
-/// lines meeting further away than [`MEET_REACH`] times the longer one; and a line that would
-/// grow from an end another curve, a constraint or a dimension holds (it would come off it).
+/// lines meeting further away than [`MEET_REACH`] times the longer one; a held end that would
+/// grow (above); and a crossing where another curve already ends, which no corner of two
+/// curves can take.
 pub fn meet_lines(s: &mut Sketch, l1: CurveId, l2: CurveId) -> Result<PointId, String> {
+    if l1 == l2 {
+        return Err("a corner by its sides takes two different lines".into());
+    }
     let line = |k: CurveId| match s.curves.get(k).map(|c| c.kind) {
-        Some(CurveKind::Line { a, b }) if l1 != l2 && s.pos(a).distance(s.pos(b)) > EPS => {
-            Some((s.pos(a), s.pos(b)))
-        }
+        Some(CurveKind::Line { a, b }) if s.pos(a).distance(s.pos(b)) > EPS => Some((a, b)),
         _ => None,
     };
-    let (Some((a1, b1)), Some((a2, b2))) = (line(l1), line(l2)) else {
+    let (Some(e1), Some(e2)) = (line(l1), line(l2)) else {
         return Err("a corner by its sides takes two lines".into());
     };
+    let ((a1, b1), (a2, b2)) = ((s.pos(e1.0), s.pos(e1.1)), (s.pos(e2.0), s.pos(e2.1)));
     let (u1, u2) = ((b1 - a1).normalize(), (b2 - a2).normalize());
-    let reach_max = MEET_REACH * a1.distance(b1).max(a2.distance(b2));
     let x = match line_line(a1, u1, a2, u2) {
         Some(x) if u1.cross(u2).abs() >= 1e-9 => x,
         _ if (a2 - a1).cross(u1).abs() <= EPS => return Err("the lines lie on one line".into()),
         _ => return Err("the lines are parallel".into()),
     };
+    let reach_max = MEET_REACH * a1.distance(b1).max(a2.distance(b2));
     if x.distance(a1).min(x.distance(b1)) > reach_max
         || x.distance(a2).min(x.distance(b2)) > reach_max
     {
         return Err("the lines are parallel".into());
     }
-    let (Some(r1), Some(r2)) = (reach(s, l1, x), reach(s, l2, x)) else {
-        return Err("a corner by its sides takes two lines".into());
-    };
-    // Growing from an end something else holds would pull the line off it.
-    for (k, r, (a, b)) in [(l1, r1, (a1, b1)), (l2, r2, (a2, b2))] {
-        let Reach::Move(end) = r else { continue };
-        let inside = (x - a).dot(b - a) > 0.0 && (x - b).dot(a - b) > 0.0;
-        if inside {
-            continue;
-        }
-        if s.curves_at(end).any(|c| c != k) {
-            return Err("the end is joined to another curve".into());
-        }
-        if s.constraints.values().any(|c| c.uses_point(end))
-            || s.dimensions.values().any(|d| d.kind.uses_point(end))
-        {
-            return Err("the end is held by a constraint or dimension".into());
+    let (r1, r2) = (reach(s, e1, x), reach(s, e2, x));
+    for (k, r) in [(l1, r1), (l2, r2)] {
+        match r {
+            Reach::At(p) if s.curves_at(p).any(|c| c != l1 && c != l2) => {
+                return Err("another curve already ends there".into());
+            }
+            Reach::Grow(end) if s.curves_at(end).any(|c| c != k) => {
+                return Err("the end is joined to another curve".into());
+            }
+            Reach::Grow(end)
+                if s.constraints.values().any(|c| c.uses_point(end))
+                    || s.dimensions.values().any(|d| d.kind.uses_point(end)) =>
+            {
+                return Err("the end is held by a constraint or dimension".into());
+            }
+            _ => {}
         }
     }
     let corner = match (r1, r2) {
         (Reach::At(p), _) | (_, Reach::At(p)) => p,
-        _ => s
-            .point_at(x, MERGE_EPS * 10.0)
-            .unwrap_or_else(|| s.add_point(x)),
+        _ => match s.point_at(x, MERGE_EPS * 10.0) {
+            Some(p) if s.point_in_use(p) => return Err("another curve already ends there".into()),
+            Some(p) => p,
+            None => s.add_point(x),
+        },
     };
     for (k, r) in [(l1, r1), (l2, r2)] {
         match r {
             Reach::At(p) => s.merge_points(corner, p),
-            Reach::Move(end) => {
+            Reach::Grow(end) | Reach::Cut(end) => {
                 replace_point(s, k, end, corner);
                 drop_if_unused(s, end);
                 drop_extent_constraints(s, k);

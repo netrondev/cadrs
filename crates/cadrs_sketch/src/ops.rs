@@ -1222,7 +1222,7 @@ impl SketchOp {
                 let corner = crate::modify::meet_lines(s, *l1, *l2)?;
                 // The chamfer takes its distances in its own order of the corner's lines (a
                 // linked one pairs them with the first chamfer's edges itself).
-                let linked = equal_to.is_some_and(|e| e.iter().all(|k| s.curves.contains_key(*k)));
+                let linked = crate::entity::chamfer_link(s, *equal_to).is_some();
                 let swapped = !linked
                     && crate::entity::corner_lines(s, corner)
                         .is_some_and(|[(first, _), _]| first == *l2);

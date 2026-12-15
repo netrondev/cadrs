@@ -118,7 +118,7 @@ impl CornerKind {
 
 /// Where a corner tool puts its fillet or chamfer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CornerAt {
+enum CornerAt {
     /// A point where its two curves meet.
     Point(PointId),
     /// Two lines that share no end (#801): they are brought to where they meet first.
@@ -258,27 +258,30 @@ fn shared_corner(s: &Sketch, l1: CurveId, l2: CurveId, chamfer: bool) -> Option<
 }
 
 /// Two lines that share no end brought to where they meet (#801), on a copy of the sketch:
-/// the copy and the corner, if a fillet (or, with `chamfer`, a chamfer) can go there.
-fn lines_corner(s: &Sketch, l1: CurveId, l2: CurveId, chamfer: bool) -> Option<(Sketch, PointId)> {
+/// the copy and the corner, if a fillet or chamfer of `kind` can go there (a
+/// curvature-continuous corner takes a corner only). The tools size the corner on the copy;
+/// the sketch is copied for each pick, as the edit itself replays the same steps.
+fn lines_corner(s: &Sketch, [l1, l2]: [CurveId; 2], kind: CornerKind) -> Option<(Sketch, PointId)> {
+    if kind == CornerKind::Curvature {
+        return None;
+    }
     let mut t = s.clone();
     let p = meet_lines(&mut t, l1, l2).ok()?;
-    corner_ok(&t, p, chamfer).then_some((t, p))
+    corner_ok(&t, p, kind.lines_only()).then_some((t, p))
 }
 
-/// The virtual sharp of the corner just made at `at`: the point itself, or for two lines the
-/// point held on both (the fillet or chamfer keeps it there by a point-on-curve to each).
-fn made_corner(s: &Sketch, at: CornerAt) -> Option<PointId> {
-    let [l1, l2] = match at {
-        CornerAt::Point(p) => return Some(p),
-        CornerAt::Lines(l) => l,
+/// The virtual sharp of the corner just made at `at`. For two lines it is `corner`, the point
+/// [`lines_corner`] made on its copy: the edit makes the same point in the same steps, so it
+/// has the same id; checked by its being held on both lines, as a virtual sharp is.
+fn made_corner(s: &Sketch, at: CornerAt, corner: PointId) -> Option<PointId> {
+    let CornerAt::Lines(lines) = at else {
+        return Some(corner);
     };
-    let on = |l: CurveId| {
-        s.constraints.values().filter_map(move |c| match *c {
-            ConstraintOf::PointOnCurve(PointRef::Point(p), CurveRef::Curve(k)) if k == l => Some(p),
-            _ => None,
-        })
+    let held = |l: CurveId| {
+        let on = ConstraintOf::PointOnCurve(PointRef::Point(corner), CurveRef::Curve(l));
+        s.constraints.values().any(|c| *c == on)
     };
-    on(l1).find(|p| on(l2).any(|q| q == *p))
+    lines.iter().all(|l| held(*l)).then_some(corner)
 }
 
 /// Runs `op` on the edited sketch and returns what it added: curves and dimensions.
@@ -360,10 +363,8 @@ fn make_corner(world: &mut World, at: CornerAt, kind: CornerKind, size: Option<f
     };
     let (met, corner) = match at {
         CornerAt::Point(p) => (None, p),
-        // A curvature-continuous corner takes a corner only.
-        CornerAt::Lines(_) if kind == CornerKind::Curvature => return,
-        CornerAt::Lines([l1, l2]) => {
-            let Some((t, p)) = lines_corner(sk, l1, l2, kind.lines_only()) else {
+        CornerAt::Lines(lines) => {
+            let Some((t, p)) = lines_corner(sk, lines, kind) else {
                 return;
             };
             (Some(t), p)
@@ -449,7 +450,7 @@ fn make_corner(world: &mut World, at: CornerAt, kind: CornerKind, size: Option<f
         let Some(sk) = world_sketch(world) else {
             return;
         };
-        let corner = made_corner(sk, at);
+        let corner = made_corner(sk, at, corner);
         let ext: Vec<CurveId> = curves
             .into_iter()
             .filter(|c| sk.curves[*c].construction)
@@ -503,7 +504,7 @@ fn make_corner(world: &mut World, at: CornerAt, kind: CornerKind, size: Option<f
     let Some(sk) = world_sketch(world) else {
         return;
     };
-    let corner = made_corner(sk, at);
+    let corner = made_corner(sk, at, corner);
     let arc = curves.into_iter().find(|c| {
         matches!(
             sk.curves.get(*c).map(|c| c.kind),
@@ -696,11 +697,7 @@ fn corner_pick(
             match t.first_line.take() {
                 Some(l) if l != c => match shared_corner(s, l, c, chamfer) {
                     Some(p) => Some(CornerAt::Point(p)),
-                    None if kind != CornerKind::Curvature
-                        && is_line(l)
-                        && is_line(c)
-                        && lines_corner(s, l, c, chamfer).is_some() =>
-                    {
+                    None if is_line(l) && is_line(c) && lines_corner(s, [l, c], kind).is_some() => {
                         Some(CornerAt::Lines([l, c]))
                     }
                     None => {
@@ -911,6 +908,106 @@ fn use_selection(world: &mut World, tool: SketchTool, picks: &[SketchEntity]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A sketch of lines, each from `a` to `b`, and their ids in order.
+    fn lines(ends: &[((f64, f64), (f64, f64))]) -> (Sketch, Vec<CurveId>) {
+        let mut s = Sketch::new();
+        let mut ids = Vec::new();
+        for &((ax, ay), (bx, by)) in ends {
+            SketchOp::AddPolyline {
+                points: vec![SVec2::new(ax, ay), SVec2::new(bx, by)],
+                closed: false,
+                construction: false,
+                label: "Add line",
+            }
+            .apply(&mut s)
+            .unwrap();
+            ids.push(s.curves.keys().find(|k| !ids.contains(k)).unwrap());
+        }
+        (s, ids)
+    }
+
+    /// Picks curve `first`, then `second`, in a fresh use of a corner tool.
+    fn pick(
+        s: &Sketch,
+        kind: CornerKind,
+        first: CurveId,
+        second: CurveId,
+    ) -> (Option<CornerAt>, EntityTools) {
+        let mut t = EntityTools::default();
+        let hit = |c| Some(SketchEntity::Curve(c));
+        assert_eq!(corner_pick(s, &mut t, hit(first), kind), None);
+        assert_eq!(t.first_line, Some(first));
+        let at = corner_pick(s, &mut t, hit(second), kind);
+        (at, t)
+    }
+
+    #[test]
+    fn two_unconnected_lines_are_a_corner() {
+        // A gap L: the fillet and chamfer tools take the two lines (#801).
+        let (s, l) = lines(&[((0.0, 0.0), (40.0, 0.0)), ((50.0, 10.0), (50.0, 40.0))]);
+        for kind in [CornerKind::Fillet, CornerKind::Chamfer] {
+            let (at, t) = pick(&s, kind, l[0], l[1]);
+            assert_eq!(at, Some(CornerAt::Lines([l[0], l[1]])));
+            assert_eq!(t.first_line, None);
+        }
+        // The curvature-continuous corner takes a corner only: the second line waits instead.
+        let (at, t) = pick(&s, CornerKind::Curvature, l[0], l[1]);
+        assert_eq!(at, None);
+        assert_eq!(t.first_line, Some(l[1]));
+        // The corner the tool sizes on is where they meet, on a copy: the sketch is untouched.
+        let (met, p) = lines_corner(&s, [l[0], l[1]], CornerKind::Fillet).unwrap();
+        assert!(met.pos(p).distance(SVec2::new(50.0, 0.0)) < 1e-9);
+        assert_eq!(s.points.len(), 4);
+
+        // Lines that share a corner still give the point.
+        let (s, l) = lines(&[((0.0, 0.0), (40.0, 0.0)), ((40.0, 0.0), (40.0, 30.0))]);
+        let corner = s.point_at(SVec2::new(40.0, 0.0), 1e-9).unwrap();
+        let (at, _) = pick(&s, CornerKind::Chamfer, l[0], l[1]);
+        assert_eq!(at, Some(CornerAt::Point(corner)));
+    }
+
+    #[test]
+    fn lines_that_cannot_meet_keep_the_pick_waiting() {
+        // Parallel lines, and a line and an arc that share no end: the second pick waits for a
+        // curve that makes a corner with it.
+        let (mut s, l) = lines(&[((0.0, 0.0), (40.0, 0.0)), ((0.0, 10.0), (40.0, 10.0))]);
+        let (at, t) = pick(&s, CornerKind::Fillet, l[0], l[1]);
+        assert_eq!(at, None);
+        assert_eq!(t.first_line, Some(l[1]));
+        SketchOp::AddArc {
+            center: SVec2::new(80.0, 0.0),
+            start: SVec2::new(90.0, 0.0),
+            end: SVec2::new(70.0, 0.0),
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let arc = s.curves.keys().find(|k| !l.contains(k)).unwrap();
+        let (at, t) = pick(&s, CornerKind::Fillet, l[0], arc);
+        assert_eq!(at, None);
+        assert_eq!(t.first_line, Some(arc));
+    }
+
+    #[test]
+    fn the_corner_made_is_the_one_sized() {
+        // The edit makes the copy's corner again, with the same id, held on both lines.
+        let (mut s, l) = lines(&[((0.0, 0.0), (40.0, 0.0)), ((50.0, 10.0), (50.0, 40.0))]);
+        let at = CornerAt::Lines([l[0], l[1]]);
+        let (_, p) = lines_corner(&s, [l[0], l[1]], CornerKind::Fillet).unwrap();
+        SketchOp::FilletLines {
+            lines: [l[0], l[1]],
+            radius: 5.0,
+            equal_to: None,
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert_eq!(made_corner(&s, at, p), Some(p));
+        assert!(s.pos(p).distance(SVec2::new(50.0, 0.0)) < 1e-9);
+        // Another point is not taken for it.
+        let other = s.curve_ends(l[0]).unwrap().0;
+        assert_eq!(made_corner(&s, at, other), None);
+    }
 
     #[test]
     fn round_default_sizes() {

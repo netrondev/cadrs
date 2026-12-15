@@ -969,6 +969,12 @@ pub struct ChamferParts {
     pub dims: Vec<crate::DimensionId>,
 }
 
+/// The extensions of the earlier chamfer `equal_to` names, if both are still there: what a
+/// chamfer is linked to.
+pub fn chamfer_link(s: &Sketch, equal_to: Option<[CurveId; 2]>) -> Option<[CurveId; 2]> {
+    equal_to.filter(|e| e.iter().all(|k| s.curves.contains_key(*k)))
+}
+
 /// Chamfers the corner where two lines meet (S9.2): `d1` along the first line, `d2` along the
 /// second. With `equal_to` (the extensions of a chamfer made earlier in the same use), its two
 /// distances are held equal to that chamfer's instead of getting dimensions of their own.
@@ -983,7 +989,7 @@ pub fn chamfer(
     // A linked chamfer takes each distance along the edge running the same way as the first
     // chamfer's (the horizontal distance along a horizontal edge, T3 judge).
     let (mut d1, mut d2, mut equal_to) = (d1, d2, equal_to);
-    if let Some(e) = equal_to.filter(|e| e.iter().all(|k| s.curves.contains_key(*k))) {
+    if let Some(e) = chamfer_link(s, equal_to) {
         let dir = |k: CurveId| {
             s.curve_ends(k)
                 .map(|(a, b)| (s.pos(b) - s.pos(a)).normalize())
@@ -1022,7 +1028,7 @@ pub fn chamfer(
         ));
     }
     let ext = [ext[0], ext[1]];
-    if let Some(e) = equal_to.filter(|e| e.iter().all(|k| s.curves.contains_key(*k))) {
+    if let Some(e) = chamfer_link(s, equal_to) {
         for i in 0..2 {
             s.add_quiet_constraint(ConstraintOf::Equal(
                 CurveRef::Curve(e[i]),

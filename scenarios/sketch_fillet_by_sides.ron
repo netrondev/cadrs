@@ -38,6 +38,7 @@ Scenario(
         Wait(3),
         Screenshot("02-first-line-picked"),
         ClickWorld(5, 5),
+        Wait(3),
         Screenshot("03-extended-and-filleted-radius-box"),
         Type("8"),
         Key("Enter"),
