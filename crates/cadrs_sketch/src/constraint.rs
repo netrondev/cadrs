@@ -13,12 +13,13 @@
 //! Every variant is a plain equation the M6 solver can evaluate:
 //! - `Coincident(a, b)`: `a − b = 0` (2 equations);
 //! - `PointOnCurve(p, c)`: distance from `p` to the line or circle is 0;
-//! - `Midpoint(p, l)`: `p − (l.a + l.b)/2 = 0`;
+//! - `Midpoint(p, c)`: `p − (l.a + l.b)/2 = 0` for a line; for an arc, `p` on its circle and
+//!   as far from its start as from its end (halfway along it, not the middle of its chord);
 //! - `Horizontal(o)` / `Vertical(o)`: `Δy = 0` / `Δx = 0` over a line's ends or two points;
 //! - `Parallel(a, b)`, `Perpendicular(a, b)`: cross / dot product of the directions is 0;
 //! - `Tangent(a, b)`: a line–circle or circle–circle tangency (arcs count as circles), a
 //!   line–ellipse tangency, or G1 where a Bézier curve meets another curve end to end;
-//! - `Equal(a, b)`: equal line lengths, or equal radii;
+//! - `Equal(a, b)`: equal line lengths, equal radii, or (two ellipses) equal half-axes;
 //! - `Normal(l, c)`: the line passes through the circle's center (or, for an ellipse, meets
 //!   it square to it at the line's nearer end);
 //! - `Concentric(a, b)`: two circles or arcs share a center;
@@ -116,14 +117,15 @@ pub enum Orient<P, C> {
 pub enum ConstraintOf<P, C> {
     Coincident(P, P),
     PointOnCurve(P, C),
-    /// The point is the line's midpoint.
+    /// The point is the line's midpoint, or halfway along the arc.
     Midpoint(P, C),
     Horizontal(Orient<P, C>),
     Vertical(Orient<P, C>),
     Parallel(C, C),
     Perpendicular(C, C),
     Tangent(C, C),
-    /// Equal lengths (two lines) or equal radii (two circles or arcs).
+    /// Equal lengths (two lines), equal radii (two circles or arcs), or equal major and minor
+    /// half-axes (two ellipses or elliptical arcs).
     Equal(C, C),
     /// The line (first) is normal to the curve (second): through a circle's or arc's center,
     /// or square to an ellipse where the line's nearer end meets it (S12.10).
@@ -519,7 +521,8 @@ enum Pick {
     Point(PointRef),
     Line(CurveRef),
     Round(CurveRef),
-    /// An ellipse: only a point on it (Coincident) and Fix apply.
+    /// An ellipse or elliptical arc: a point on it (Coincident), Tangent and Normal to a line,
+    /// Equal to another ellipse, and Fix.
     Ellipse(CurveRef),
     /// A Bézier curve: Tangent and Curvature where it meets another curve end to end,
     /// Symmetric and Fix.
@@ -668,10 +671,11 @@ pub(crate) fn fit_using(
 /// The constraints a tool adds for a selection (in pick order), following Onshape: two points
 /// coincide; a point and a curve make a point on the curve; two lines made coincident become
 /// collinear; Horizontal and Vertical take lines or two points; Parallel and Equal take two or
-/// more (the first against each other); Midpoint takes a point and a line; Concentric two
-/// circles or arcs (or a point and one: the point goes to the center); Symmetric takes the axis
-/// line first, then two points or two curves of the same type; Normal a line and a circle, arc
-/// or ellipse; Fix takes anything.
+/// more (the first against each other; Equal also ellipses, all of one kind); Midpoint takes a
+/// point and a line or arc; Concentric two circles or arcs (or a point and one: the point goes
+/// to the center); Symmetric takes an axis line and two points or two curves of the same type,
+/// in any order ([`symmetric_axis`]); Normal a line and a circle, arc or ellipse; Fix takes
+/// anything.
 pub fn fit(kind: ConstraintKind, s: &Sketch, sel: &[crate::SketchEntity]) -> Fit {
     use ConstraintOf as C;
     let picks: Option<Vec<Pick>> = sel.iter().map(|e| classify(s, *e)).collect();
@@ -793,14 +797,18 @@ pub fn fit(kind: ConstraintKind, s: &Sketch, sel: &[crate::SketchEntity]) -> Fit
             _ => None,
         }),
         ConstraintKind::Equal => pairwise(&|a, b| match (a, b) {
-            (Pick::Line(a), Pick::Line(b)) | (Pick::Round(a), Pick::Round(b)) => {
-                Some(vec![C::Equal(a, b)])
-            }
+            (Pick::Line(a), Pick::Line(b))
+            | (Pick::Round(a), Pick::Round(b))
+            | (Pick::Ellipse(a), Pick::Ellipse(b)) => Some(vec![C::Equal(a, b)]),
             _ => None,
         }),
         ConstraintKind::Midpoint if picks.len() <= 2 => pairwise(&|a, b| match (a, b) {
             (Pick::Point(p), Pick::Line(l)) | (Pick::Line(l), Pick::Point(p)) => {
                 Some(vec![C::Midpoint(p, l)])
+            }
+            // Halfway along an arc (a full circle has no middle).
+            (Pick::Point(p), Pick::Round(c)) | (Pick::Round(c), Pick::Point(p)) if is_arc(s, c) => {
+                Some(vec![C::Midpoint(p, c)])
             }
             _ => None,
         }),
@@ -817,33 +825,12 @@ pub fn fit(kind: ConstraintKind, s: &Sketch, sel: &[crate::SketchEntity]) -> Fit
             }
             _ => None,
         }),
-        ConstraintKind::Symmetric => match picks.as_slice() {
-            [Pick::Line(_)] | [Pick::Line(_), _] => Fit::Partial,
-            [Pick::Line(axis), a, b] => {
-                let kind_of = |c: CurveRef| match c {
-                    CurveRef::Curve(id) => {
-                        s.curves.get(id).map(|c| std::mem::discriminant(&c.kind))
-                    }
-                    _ => None,
-                };
-                match (*a, *b) {
-                    (Pick::Point(p), Pick::Point(q)) if p != q => {
-                        Fit::Complete(vec![C::SymmetricPoints(p, q, *axis)])
-                    }
-                    (
-                        Pick::Line(x) | Pick::Round(x) | Pick::Bezier(x),
-                        Pick::Line(y) | Pick::Round(y) | Pick::Bezier(y),
-                    ) if x != y
-                        && x != *axis
-                        && y != *axis
-                        && kind_of(x).is_some()
-                        && kind_of(x) == kind_of(y) =>
-                    {
-                        Fit::Complete(vec![C::SymmetricCurves(x, y, *axis)])
-                    }
-                    _ => Fit::Invalid,
-                }
-            }
+        ConstraintKind::Symmetric => match picks.len() {
+            1 | 2 if symmetric_could_complete(s, &picks) => Fit::Partial,
+            3 => match symmetric_reading(s, &picks) {
+                Some((_, c)) => Fit::Complete(vec![c]),
+                None => Fit::Invalid,
+            },
             _ => Fit::Invalid,
         },
         ConstraintKind::Fix => {
@@ -886,6 +873,88 @@ pub fn fit(kind: ConstraintKind, s: &Sketch, sel: &[crate::SketchEntity]) -> Fit
         }
         f => f,
     }
+}
+
+/// True if the curve is a circular arc (not a full circle).
+fn is_arc(s: &Sketch, c: CurveRef) -> bool {
+    let CurveRef::Curve(k) = c else { return false };
+    matches!(s.curves.get(k).map(|c| c.kind), Some(CurveKind::Arc { .. }))
+}
+
+/// The pair a Symmetric constraint mirrors, given its axis: two different points, or two
+/// different curves of the same kind (lines, circles, arcs or Bézier curves) other than the axis.
+fn symmetric_pair(s: &Sketch, axis: CurveRef, a: Pick, b: Pick) -> Option<Constraint> {
+    let kind_of = |c: CurveRef| match c {
+        CurveRef::Curve(id) => s.curves.get(id).map(|c| std::mem::discriminant(&c.kind)),
+        _ => None,
+    };
+    match (a, b) {
+        (Pick::Point(p), Pick::Point(q)) if p != q => {
+            Some(ConstraintOf::SymmetricPoints(p, q, axis))
+        }
+        (
+            Pick::Line(x) | Pick::Round(x) | Pick::Bezier(x),
+            Pick::Line(y) | Pick::Round(y) | Pick::Bezier(y),
+        ) if x != y
+            && x != axis
+            && y != axis
+            && kind_of(x).is_some()
+            && kind_of(x) == kind_of(y) =>
+        {
+            Some(ConstraintOf::SymmetricCurves(x, y, axis))
+        }
+        _ => None,
+    }
+}
+
+/// How three Symmetric picks read: which of them is the axis (its index) and the constraint.
+/// The axis may be picked first, second or last. Only three lines can be read more than one way:
+/// then the one construction line among them is the axis, otherwise the first pick (so an axis
+/// the tool keeps for the next pair stays the axis).
+fn symmetric_reading(s: &Sketch, picks: &[Pick]) -> Option<(usize, Constraint)> {
+    let [a, b, c] = *picks else { return None };
+    let readings: Vec<(usize, Constraint)> = [(0, a, b, c), (1, b, a, c), (2, c, a, b)]
+        .into_iter()
+        .filter_map(|(i, axis, x, y)| match axis {
+            Pick::Line(axis) => Some((i, symmetric_pair(s, axis, x, y)?)),
+            _ => None,
+        })
+        .collect();
+    if readings.len() <= 1 {
+        return readings.into_iter().next();
+    }
+    let construction = |p: Pick| matches!(p, Pick::Line(CurveRef::Curve(k)) if s.curves.get(k).is_some_and(|c| c.construction));
+    let marked: Vec<&(usize, Constraint)> = readings
+        .iter()
+        .filter(|(i, _)| construction(picks[*i]))
+        .collect();
+    match (construction(picks[0]), marked.as_slice()) {
+        (false, [only]) => Some(**only),
+        _ => readings.into_iter().next(),
+    }
+}
+
+/// True if one or two Symmetric picks can still become a symmetry once the rest are picked: an
+/// axis line and the start of a pair, or a pair still waiting for its axis.
+fn symmetric_could_complete(s: &Sketch, picks: &[Pick]) -> bool {
+    let pairable = |p: &Pick| !matches!(p, Pick::Ellipse(_));
+    match *picks {
+        [p] => pairable(&p),
+        [a, b] => {
+            let line_and_start = |x: Pick, y: Pick| matches!(x, Pick::Line(_)) && pairable(&y);
+            // Any line will do as the axis to test the pair with: only its identity matters.
+            let pair = symmetric_pair(s, CurveRef::XAxis, a, b).is_some();
+            line_and_start(a, b) || line_and_start(b, a) || pair
+        }
+        _ => false,
+    }
+}
+
+/// Which of a Symmetric selection's three picks is its axis (see [`fit`]), so a tool can keep it
+/// for the next pair. `None` if the selection is not a symmetry.
+pub fn symmetric_axis(s: &Sketch, sel: &[crate::SketchEntity]) -> Option<usize> {
+    let picks: Vec<Pick> = sel.iter().map(|e| classify(s, *e)).collect::<Option<_>>()?;
+    symmetric_reading(s, &picks).map(|(i, _)| i)
 }
 
 impl Sketch {

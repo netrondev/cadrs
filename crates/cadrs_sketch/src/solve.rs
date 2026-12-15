@@ -1180,6 +1180,15 @@ impl System {
                     (self.round(s, a), self.round(s, b))
                 {
                     self.push(Kind::EqualRadius(r1, r2), [i1, i2].concat(), src);
+                } else if let (Some(e1), Some(e2)) = (self.ellipse(s, a), self.ellipse(s, b)) {
+                    // Ellipses alike in both half-axes: the center-to-major-point distances
+                    // match, and so do the minor radii.
+                    self.push(Kind::EqualLength, [&e1[..4], &e2[..4]].concat(), src);
+                    self.push(
+                        Kind::EqualRadius(Rad::Scalar, Rad::Scalar),
+                        vec![e1[4], e2[4]],
+                        src,
+                    );
                 }
             }
             ConstraintOf::Normal(l, c) => {

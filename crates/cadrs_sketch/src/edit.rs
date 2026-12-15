@@ -1055,7 +1055,7 @@ mod tests {
     }
 
     #[test]
-    fn symmetric_fit_takes_the_axis_first() {
+    fn symmetric_fit_takes_the_axis_first_or_anywhere() {
         use crate::SketchEntity as E;
         use crate::constraint::{ConstraintKind, Fit, fit};
         let mut s = Sketch::new();
@@ -1071,12 +1071,13 @@ mod tests {
             fit(k, &s, &[E::Curve(axis), E::Curve(l1), E::Curve(l2)]),
             Fit::Complete(_)
         ));
-        // A line and a point are not the same type; a point first is not an axis.
+        // A line and a point are not the same type, whichever line is the axis. A point first
+        // waits for its pair and the axis (the axis may come in any position, #798).
         assert_eq!(
             fit(k, &s, &[E::Curve(axis), E::Curve(l1), E::Point(p)]),
             Fit::Invalid
         );
-        assert_eq!(fit(k, &s, &[E::Point(p)]), Fit::Invalid);
+        assert_eq!(fit(k, &s, &[E::Point(p)]), Fit::Partial);
         // Solving two lines symmetric.
         let Fit::Complete(cs) = fit(k, &s, &[E::Curve(axis), E::Curve(l1), E::Curve(l2)]) else {
             unreachable!()

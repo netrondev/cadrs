@@ -1935,3 +1935,221 @@ fn a_new_value_drops_a_formula_of_constants_but_not_one_of_variables() {
     driven(true).apply(&mut s).unwrap();
     assert_eq!(s.expression(id), None);
 }
+
+// ---------------------------------------------------------------------------------------------
+// More selections for Midpoint, Equal and Symmetric (#798)
+
+/// Applies what a tool makes of a selection (it must fit).
+fn apply_fit(s: &mut Sketch, kind: ConstraintKind, sel: &[SketchEntity]) -> Vec<Constraint> {
+    let Fit::Complete(cs) = fit(kind, s, sel) else {
+        panic!("{kind:?} fits {sel:?}: {:?}", fit(kind, s, sel))
+    };
+    add_all(s, &cs);
+    cs
+}
+
+fn add_all(s: &mut Sketch, cs: &[Constraint]) {
+    SketchOp::AddConstraint {
+        constraints: cs.to_vec(),
+        label: "test",
+    }
+    .apply(s)
+    .unwrap();
+}
+
+fn ellipse(s: &mut Sketch, center: Vec2, major: Vec2, minor: f64) -> CurveId {
+    SketchOp::AddEllipse {
+        center,
+        major,
+        minor,
+        construction: false,
+    }
+    .apply(s)
+    .unwrap();
+    s.curves.keys().last().unwrap()
+}
+
+/// The ellipse's half-axes: major, minor.
+fn half_axes(s: &Sketch, e: CurveId) -> (f64, f64) {
+    let CurveKind::Ellipse {
+        center,
+        major,
+        minor,
+    } = s.curves[e].kind
+    else {
+        panic!("an ellipse")
+    };
+    (s.pos(center).distance(s.pos(major)), minor)
+}
+
+/// A point and an arc take Midpoint: the point goes halfway along the arc (on it, equally far
+/// from both ends), not to the middle of its chord. A full circle has no middle.
+#[test]
+fn midpoint_of_an_arc() {
+    let mut s = Sketch::new();
+    // A quarter arc round (0, 0), radius 10, from (10, 0) to (0, 10).
+    let ar = arc(&mut s, v(0.0, 0.0), v(10.0, 0.0), v(0.0, 10.0));
+    let p = s.add_point(v(3.0, 2.0));
+    let cs = apply_fit(
+        &mut s,
+        ConstraintKind::Midpoint,
+        &[SketchEntity::Point(p), SketchEntity::Curve(ar)],
+    );
+    assert_eq!(cs, vec![ConstraintOf::Midpoint(pref(p), cref(ar))]);
+    assert!(conflicts(&s).is_empty());
+    let mid = s.curve_mid(ar).unwrap();
+    assert!(s.pos(p).distance(mid) < 1e-6, "{:?} vs {mid:?}", s.pos(p));
+    let g = s.arc_geom(ar).unwrap();
+    assert!(
+        (s.pos(p).distance(g.center) - g.radius).abs() < 1e-6,
+        "on the arc"
+    );
+    // The arc first works too.
+    let q = s.add_point(v(-4.0, -4.0));
+    assert!(matches!(
+        fit(
+            ConstraintKind::Midpoint,
+            &s,
+            &[SketchEntity::Curve(ar), SketchEntity::Point(q)]
+        ),
+        Fit::Complete(_)
+    ));
+    let c = circle(&mut s, v(40.0, 0.0), 5.0);
+    assert_eq!(
+        fit(
+            ConstraintKind::Midpoint,
+            &s,
+            &[SketchEntity::Point(q), SketchEntity::Curve(c)]
+        ),
+        Fit::Invalid
+    );
+    check_jacobian(&s);
+}
+
+/// Equal takes two or more ellipses: each is made alike the first in both half-axes. A list
+/// must be all of one kind.
+#[test]
+fn equal_ellipses() {
+    let mut s = Sketch::new();
+    let e1 = ellipse(&mut s, v(0.0, 0.0), v(30.0, 0.0), 10.0);
+    let e2 = ellipse(&mut s, v(80.0, 0.0), v(80.0, 22.0), 14.0);
+    let e3 = ellipse(&mut s, v(0.0, 80.0), v(25.0, 95.0), 6.0);
+    let sel = [e1, e2, e3].map(SketchEntity::Curve);
+    let cs = apply_fit(&mut s, ConstraintKind::Equal, &sel);
+    assert_eq!(
+        cs,
+        vec![
+            ConstraintOf::Equal(cref(e1), cref(e2)),
+            ConstraintOf::Equal(cref(e1), cref(e3)),
+        ]
+    );
+    assert!(conflicts(&s).is_empty());
+    let (a1, b1) = half_axes(&s, e1);
+    for e in [e2, e3] {
+        let (a, b) = half_axes(&s, e);
+        assert!(
+            (a - a1).abs() < 1e-6 && (b - b1).abs() < 1e-6,
+            "{a}, {b} vs {a1}, {b1}"
+        );
+    }
+    check_jacobian(&s);
+    // An ellipse and a circle, or a line, are not alike.
+    let c = circle(&mut s, v(0.0, -50.0), 5.0);
+    let (l, ..) = line(&mut s, v(50.0, -50.0), v(60.0, -50.0));
+    for other in [c, l] {
+        assert_eq!(
+            fit(
+                ConstraintKind::Equal,
+                &s,
+                &[SketchEntity::Curve(e1), SketchEntity::Curve(other)]
+            ),
+            Fit::Invalid
+        );
+    }
+}
+
+/// Symmetric takes its axis line in any position among the three picks; while picking, one or
+/// two picks that can still become a symmetry wait for the rest.
+#[test]
+fn symmetric_in_any_pick_order() {
+    use crate::constraint::symmetric_axis;
+    let pt = SketchEntity::Point;
+    let cv = SketchEntity::Curve;
+    let mut s = Sketch::new();
+    let (axis, ..) = line(&mut s, v(0.0, -20.0), v(0.0, 20.0));
+    let a = s.add_point(v(-7.0, 3.0));
+    let b = s.add_point(v(5.0, 4.0));
+    let c1 = circle(&mut s, v(-10.0, -10.0), 3.0);
+    let c2 = circle(&mut s, v(12.0, -9.0), 4.0);
+    let want_points = Fit::Complete(vec![ConstraintOf::SymmetricPoints(
+        pref(a),
+        pref(b),
+        cref(axis),
+    )]);
+    for (sel, i) in [
+        ([cv(axis), pt(a), pt(b)], 0),
+        ([pt(a), cv(axis), pt(b)], 1),
+        ([pt(a), pt(b), cv(axis)], 2),
+    ] {
+        assert_eq!(fit(ConstraintKind::Symmetric, &s, &sel), want_points);
+        assert_eq!(symmetric_axis(&s, &sel), Some(i));
+    }
+    // Two curves, the axis last.
+    assert_eq!(
+        fit(ConstraintKind::Symmetric, &s, &[cv(c1), cv(c2), cv(axis)]),
+        Fit::Complete(vec![ConstraintOf::SymmetricCurves(
+            cref(c1),
+            cref(c2),
+            cref(axis)
+        )])
+    );
+    // Waiting for the rest: a pair without its axis, an axis with half a pair.
+    for sel in [
+        &[pt(a)][..],
+        &[cv(c1)],
+        &[pt(a), pt(b)],
+        &[cv(c1), cv(c2)],
+        &[pt(a), cv(axis)],
+        &[cv(c1), cv(axis)],
+    ] {
+        assert_eq!(
+            fit(ConstraintKind::Symmetric, &s, sel),
+            Fit::Partial,
+            "{sel:?}"
+        );
+    }
+    // A point and a circle never pair, whichever is the axis.
+    assert_eq!(
+        fit(ConstraintKind::Symmetric, &s, &[pt(a), cv(c1)]),
+        Fit::Invalid
+    );
+    assert_eq!(
+        fit(ConstraintKind::Symmetric, &s, &[pt(a), cv(c1), cv(axis)]),
+        Fit::Invalid
+    );
+    // Three lines: the construction line among them is the axis, wherever it is; with none (or
+    // the first one a construction line, as an axis the tool kept), the first.
+    let (l1, ..) = line(&mut s, v(-5.0, 0.0), v(-15.0, 10.0));
+    let (l2, ..) = line(&mut s, v(5.0, 0.0), v(15.0, 10.0));
+    assert_eq!(symmetric_axis(&s, &[cv(axis), cv(l1), cv(l2)]), Some(0));
+    assert_eq!(symmetric_axis(&s, &[cv(l1), cv(l2), cv(axis)]), Some(0));
+    s.curves[axis].construction = true;
+    assert_eq!(symmetric_axis(&s, &[cv(l1), cv(l2), cv(axis)]), Some(2));
+    assert_eq!(symmetric_axis(&s, &[cv(l1), cv(axis), cv(l2)]), Some(1));
+    let cs = apply_fit(
+        &mut s,
+        ConstraintKind::Symmetric,
+        &[cv(l1), cv(l2), cv(axis)],
+    );
+    assert_eq!(
+        cs,
+        vec![ConstraintOf::SymmetricCurves(
+            cref(l1),
+            cref(l2),
+            cref(axis)
+        )]
+    );
+    assert!(conflicts(&s).is_empty());
+    s.curves[l1].construction = true;
+    assert_eq!(symmetric_axis(&s, &[cv(l1), cv(l2), cv(axis)]), Some(0));
+}
