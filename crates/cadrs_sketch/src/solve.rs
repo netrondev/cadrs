@@ -332,6 +332,11 @@ pub enum Kind {
     EqualRadius(Rad, Rad),
     /// `[c, s, e]`: `|e − c| − |s − c|` (an arc's end stays on its circle).
     ArcEnd,
+    /// `[p, c, s, e]`: the counter-clockwise angle from `s` to `p` round `c`, minus half the
+    /// one from `s` to `e` (both in `[0, 2π)`): `p` is halfway along the arc. One-sided: the
+    /// point opposite the arc's middle, as far from both ends, is the complement's middle, not
+    /// a solution.
+    ArcMid,
     /// `[a, b]`: `|b − a| − value`.
     Distance(f64),
     /// `[a1, b1, a2, b2]`: `|b1 − a1| − k·|b2 − a2|` (a text box's width and height).
@@ -499,6 +504,20 @@ impl Kind {
             Kind::ArcEnd => {
                 let c = pt(x, 0);
                 pt(x, 4).sub(c).len() - pt(x, 2).sub(c).len()
+            }
+            Kind::ArcMid => {
+                let c = pt(x, 2);
+                let (u, st, en) = (pt(x, 0).sub(c), pt(x, 4).sub(c), pt(x, 6).sub(c));
+                // Counter-clockwise from `a` to `b`, in [0, 2π).
+                let ccw = |a: P2, b: P2| {
+                    let t = D::atan2(a.cross(b), a.dot(b));
+                    if t.v < 0.0 {
+                        t + D::c(std::f64::consts::TAU)
+                    } else {
+                        t
+                    }
+                };
+                ccw(st, u) - ccw(st, en) * 0.5
             }
             Kind::Distance(v) => pt(x, 2).sub(pt(x, 0)).len() - D::c(v),
             Kind::Ratio(k) => pt(x, 2).sub(pt(x, 0)).len() - pt(x, 6).sub(pt(x, 4)).len() * k,
@@ -1066,7 +1085,7 @@ impl System {
                     && let Some(CurveKind::Arc { center, start, end }) =
                         s.curves.get(k).map(|c| c.kind)
                 {
-                    // On the arc, as far from its start as from its end.
+                    // On the arc's circle, halfway round from its start to its end.
                     let pp = self.point(s, p).to_vec();
                     let (cc, st, en) = (
                         self.point(s, PointRef::Point(center)).to_vec(),
@@ -1075,10 +1094,10 @@ impl System {
                     );
                     self.push(
                         Kind::PointCircle(Rad::Arc),
-                        [pp.clone(), cc.clone(), cc, st.clone()].concat(),
+                        [pp.clone(), cc.clone(), cc.clone(), st.clone()].concat(),
                         src,
                     );
-                    self.push(Kind::EqualLength, [st, pp.clone(), en, pp].concat(), src);
+                    self.push(Kind::ArcMid, [pp, cc, st, en].concat(), src);
                 }
             }
             ConstraintOf::Horizontal(o) | ConstraintOf::Vertical(o) => {

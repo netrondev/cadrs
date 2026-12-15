@@ -881,36 +881,45 @@ fn is_arc(s: &Sketch, c: CurveRef) -> bool {
     matches!(s.curves.get(k).map(|c| c.kind), Some(CurveKind::Arc { .. }))
 }
 
-/// The pair a Symmetric constraint mirrors, given its axis: two different points, or two
-/// different curves of the same kind (lines, circles, arcs or Bézier curves) other than the axis.
-fn symmetric_pair(s: &Sketch, axis: CurveRef, a: Pick, b: Pick) -> Option<Constraint> {
+/// True if two picks can be mirrored in some axis: two different points, or two different
+/// curves of the same kind (lines, circles, arcs or Bézier curves).
+fn mirror_pair(s: &Sketch, a: Pick, b: Pick) -> bool {
     let kind_of = |c: CurveRef| match c {
         CurveRef::Curve(id) => s.curves.get(id).map(|c| std::mem::discriminant(&c.kind)),
         _ => None,
     };
     match (a, b) {
-        (Pick::Point(p), Pick::Point(q)) if p != q => {
-            Some(ConstraintOf::SymmetricPoints(p, q, axis))
-        }
+        (Pick::Point(p), Pick::Point(q)) => p != q,
         (
             Pick::Line(x) | Pick::Round(x) | Pick::Bezier(x),
             Pick::Line(y) | Pick::Round(y) | Pick::Bezier(y),
-        ) if x != y
-            && x != axis
-            && y != axis
-            && kind_of(x).is_some()
-            && kind_of(x) == kind_of(y) =>
-        {
-            Some(ConstraintOf::SymmetricCurves(x, y, axis))
-        }
+        ) => x != y && kind_of(x).is_some() && kind_of(x) == kind_of(y),
+        _ => false,
+    }
+}
+
+/// The Symmetric constraint mirroring `a` and `b` in `axis` ([`mirror_pair`], neither of them
+/// the axis itself).
+fn symmetric_pair(s: &Sketch, axis: CurveRef, a: Pick, b: Pick) -> Option<Constraint> {
+    if !mirror_pair(s, a, b) {
+        return None;
+    }
+    match (a, b) {
+        (Pick::Point(p), Pick::Point(q)) => Some(ConstraintOf::SymmetricPoints(p, q, axis)),
+        (
+            Pick::Line(x) | Pick::Round(x) | Pick::Bezier(x),
+            Pick::Line(y) | Pick::Round(y) | Pick::Bezier(y),
+        ) if x != axis && y != axis => Some(ConstraintOf::SymmetricCurves(x, y, axis)),
         _ => None,
     }
 }
 
 /// How three Symmetric picks read: which of them is the axis (its index) and the constraint.
 /// The axis may be picked first, second or last. Only three lines can be read more than one way:
-/// then the one construction line among them is the axis, otherwise the first pick (so an axis
-/// the tool keeps for the next pair stays the axis).
+/// then the axis is the first pick, unless that is not a construction line and exactly one of
+/// the other two is (an axis drawn as construction may come last). So an axis the tool keeps
+/// for the next pair stays the axis, except when it is an ordinary line and the next pair has a
+/// construction line in it.
 fn symmetric_reading(s: &Sketch, picks: &[Pick]) -> Option<(usize, Constraint)> {
     let [a, b, c] = *picks else { return None };
     let readings: Vec<(usize, Constraint)> = [(0, a, b, c), (1, b, a, c), (2, c, a, b)]
@@ -940,24 +949,34 @@ fn symmetric_reading(s: &Sketch, picks: &[Pick]) -> Option<(usize, Constraint)> 
 /// True if one or two Symmetric picks can still become a symmetry once the rest are picked: an
 /// axis line and the start of a pair, or a pair still waiting for its axis.
 fn symmetric_could_complete(s: &Sketch, picks: &[Pick]) -> bool {
-    let pairable = |p: &Pick| !matches!(p, Pick::Ellipse(_));
+    let pairable = |p: Pick| !matches!(p, Pick::Ellipse(_));
+    let line_and_start = |x: Pick, y: Pick| matches!(x, Pick::Line(_)) && pairable(y);
     match *picks {
-        [p] => pairable(&p),
-        [a, b] => {
-            let line_and_start = |x: Pick, y: Pick| matches!(x, Pick::Line(_)) && pairable(&y);
-            // Any line will do as the axis to test the pair with: only its identity matters.
-            let pair = symmetric_pair(s, CurveRef::XAxis, a, b).is_some();
-            line_and_start(a, b) || line_and_start(b, a) || pair
-        }
+        [p] => pairable(p),
+        [a, b] => line_and_start(a, b) || line_and_start(b, a) || mirror_pair(s, a, b),
         _ => false,
     }
 }
 
 /// Which of a Symmetric selection's three picks is its axis (see [`fit`]), so a tool can keep it
-/// for the next pair. `None` if the selection is not a symmetry.
+/// for the next pair. `None` if the selection is not a symmetry. A part vertex not used yet
+/// ([`crate::SketchEntity::Link`]) is a point: the axis is then the one line among the picks.
 pub fn symmetric_axis(s: &Sketch, sel: &[crate::SketchEntity]) -> Option<usize> {
-    let picks: Vec<Pick> = sel.iter().map(|e| classify(s, *e)).collect::<Option<_>>()?;
-    symmetric_reading(s, &picks).map(|(i, _)| i)
+    let picks: Vec<Option<Pick>> = sel.iter().map(|e| classify(s, *e)).collect();
+    if let Some(picks) = picks.iter().copied().collect::<Option<Vec<Pick>>>() {
+        return symmetric_reading(s, &picks).map(|(i, _)| i);
+    }
+    let unused_vertex = |i: usize| matches!(sel[i], crate::SketchEntity::Link(_));
+    if sel.len() != 3 || (0..3).any(|i| picks[i].is_none() && !unused_vertex(i)) {
+        return None;
+    }
+    let lines: Vec<usize> = (0..3)
+        .filter(|i| matches!(picks[*i], Some(Pick::Line(_))))
+        .collect();
+    match lines.as_slice() {
+        [axis] => Some(*axis),
+        _ => None,
+    }
 }
 
 impl Sketch {

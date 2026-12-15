@@ -1969,6 +1969,25 @@ fn ellipse(s: &mut Sketch, center: Vec2, major: Vec2, minor: f64) -> CurveId {
     s.curves.keys().last().unwrap()
 }
 
+/// An elliptical arc centred at `c`, lying flat with half-axes `a` and `b`, from its major
+/// point a quarter turn round.
+fn ellipse_arc(s: &mut Sketch, c: Vec2, a: f64, b: f64) -> CurveId {
+    let center = s.add_point(c);
+    let major = s.add_point(c + v(a, 0.0));
+    let start = s.add_point(c + v(a, 0.0));
+    let end = s.add_point(c + v(0.0, b));
+    s.curves.insert(Curve {
+        kind: CurveKind::EllipseArc {
+            center,
+            major,
+            minor: b,
+            start,
+            end,
+        },
+        construction: false,
+    })
+}
+
 /// The ellipse's half-axes: major, minor.
 fn half_axes(s: &Sketch, e: CurveId) -> (f64, f64) {
     let CurveKind::Ellipse {
@@ -2026,6 +2045,36 @@ fn midpoint_of_an_arc() {
     check_jacobian(&s);
 }
 
+/// The point goes to the arc's middle even from right by the point opposite it (as far from
+/// both ends, but on the rest of the circle), and on an arc of more than half a turn.
+#[test]
+fn midpoint_of_an_arc_is_one_sided() {
+    // (arc center, start, end, where the point starts)
+    let cases = [
+        // A quarter arc; the point just off the opposite point (−7.07, −7.07).
+        (v(0.0, 0.0), v(10.0, 0.0), v(0.0, 10.0), v(-7.5, -6.5)),
+        // Three quarters, from (10, 0) round through (−10, 0) to (0, −10): its middle is at
+        // 135°, the point starts near −45°.
+        (v(0.0, 0.0), v(10.0, 0.0), v(0.0, -10.0), v(6.0, -8.0)),
+    ];
+    for (c, a, b, start) in cases {
+        let mut s = Sketch::new();
+        let ar = arc(&mut s, c, a, b);
+        let p = s.add_point(start);
+        let want = s.curve_mid(ar).unwrap();
+        // The arc held, so only the point can move.
+        s.add_constraint(ConstraintOf::FixCurve(cref(ar)));
+        apply_fit(
+            &mut s,
+            ConstraintKind::Midpoint,
+            &[SketchEntity::Point(p), SketchEntity::Curve(ar)],
+        );
+        assert!(conflicts(&s).is_empty());
+        assert!(s.pos(p).distance(want) < 1e-6, "{:?} vs {want:?}", s.pos(p));
+        check_jacobian(&s);
+    }
+}
+
 /// Equal takes two or more ellipses: each is made alike the first in both half-axes. A list
 /// must be all of one kind.
 #[test]
@@ -2052,7 +2101,46 @@ fn equal_ellipses() {
             "{a}, {b} vs {a1}, {b1}"
         );
     }
+    // Only sizes are made equal: each keeps its tilt.
+    for (e, tilt) in [(e1, 0.0), (e2, 90f64.to_radians()), (e3, 15f64.atan2(25.0))] {
+        let CurveKind::Ellipse { center, major, .. } = s.curves[e].kind else {
+            unreachable!()
+        };
+        let d = s.pos(major) - s.pos(center);
+        assert!((d.y.atan2(d.x) - tilt).abs() < 1e-6, "{e:?}");
+    }
     check_jacobian(&s);
+    // Elliptical arcs: with each other and with a whole ellipse. The second arc is larger.
+    let arc1 = ellipse_arc(&mut s, v(0.0, -120.0), 20.0, 8.0);
+    let arc2 = ellipse_arc(&mut s, v(80.0, -120.0), 28.0, 4.0);
+    let cs = apply_fit(
+        &mut s,
+        ConstraintKind::Equal,
+        &[arc1, arc2, e1].map(SketchEntity::Curve),
+    );
+    assert_eq!(cs.len(), 2);
+    assert!(conflicts(&s).is_empty());
+    let axes = |k| {
+        let (CurveKind::EllipseArc {
+            center,
+            major,
+            minor,
+            ..
+        }
+        | CurveKind::Ellipse {
+            center,
+            major,
+            minor,
+        }) = s.curves[k].kind
+        else {
+            unreachable!()
+        };
+        (s.pos(center).distance(s.pos(major)), minor)
+    };
+    for k in [arc2, e1] {
+        let ((a, b), (a1, b1)) = (axes(k), axes(arc1));
+        assert!((a - a1).abs() < 1e-6 && (b - b1).abs() < 1e-6, "{k:?}");
+    }
     // An ellipse and a circle, or a line, are not alike.
     let c = circle(&mut s, v(0.0, -50.0), 5.0);
     let (l, ..) = line(&mut s, v(50.0, -50.0), v(60.0, -50.0));
@@ -2118,6 +2206,13 @@ fn symmetric_in_any_pick_order() {
             "{sel:?}"
         );
     }
+    // An ellipse never pairs: refused from the first pick.
+    let el = ellipse(&mut s, v(60.0, 60.0), v(70.0, 60.0), 4.0);
+    assert_eq!(fit(ConstraintKind::Symmetric, &s, &[cv(el)]), Fit::Invalid);
+    assert_eq!(
+        fit(ConstraintKind::Symmetric, &s, &[cv(axis), cv(el)]),
+        Fit::Invalid
+    );
     // A point and a circle never pair, whichever is the axis.
     assert_eq!(
         fit(ConstraintKind::Symmetric, &s, &[pt(a), cv(c1)]),
@@ -2150,6 +2245,41 @@ fn symmetric_in_any_pick_order() {
         )]
     );
     assert!(conflicts(&s).is_empty());
+    // Two construction lines (none first): no one construction line, so the first pick.
     s.curves[l1].construction = true;
+    assert_eq!(symmetric_axis(&s, &[cv(l2), cv(l1), cv(axis)]), Some(0));
+    // A construction line first (an axis the tool kept) stays the axis.
     assert_eq!(symmetric_axis(&s, &[cv(l1), cv(l2), cv(axis)]), Some(0));
+    // An ordinary line first with one construction line after it: the construction line (so
+    // an ordinary axis kept for a pair with a construction line in it gives way).
+    s.curves[l1].construction = false;
+    assert_eq!(symmetric_axis(&s, &[cv(l1), cv(axis), cv(l2)]), Some(1));
+}
+
+/// A part vertex not used yet is a point: with it among the picks, the axis is the one line.
+#[test]
+fn symmetric_axis_with_unused_part_vertices() {
+    use crate::constraint::symmetric_axis;
+    use crate::{FaceName, FaceOrigin, Link, VertexName};
+    let vertex = |i: u64| Link::Vertex {
+        feature: uuid::Uuid::nil(),
+        vertex: VertexName {
+            faces: [i, i + 1, i + 2].map(|curve| {
+                FaceName::new(uuid::Uuid::nil(), FaceOrigin::Side { region: 1, curve })
+            }),
+            index: 0,
+        },
+    };
+    let mut s = Sketch::new();
+    let (axis, ..) = line(&mut s, v(0.0, -20.0), v(0.0, 20.0));
+    let p = s.add_point(v(5.0, 5.0));
+    let (va, vb) = (SketchEntity::Link(vertex(1)), SketchEntity::Link(vertex(4)));
+    let ax = SketchEntity::Curve(axis);
+    assert_eq!(symmetric_axis(&s, &[va, vb, ax]), Some(2));
+    assert_eq!(
+        symmetric_axis(&s, &[va, ax, SketchEntity::Point(p)]),
+        Some(1)
+    );
+    assert_eq!(symmetric_axis(&s, &[ax, va, vb]), Some(0));
+    assert_eq!(symmetric_axis(&s, &[va, vb]), None);
 }

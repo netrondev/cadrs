@@ -195,7 +195,7 @@ fits gets the constraint, until <kbd>Esc</kbd> or another tool.
 | **Midpoint** | <kbd>Shift</kbd>+<kbd>M</kbd> | A point and a line (the point goes to its middle), or a point and an arc (the point goes halfway along the arc, not to the middle of its chord). |
 | **Normal** | <kbd>Shift</kbd>+<kbd>K</kbd> | A line and a circle, arc or ellipse. Or a line, then a default plane or Plane feature: the line is held normal to that plane. |
 | **Pierce** | <kbd>Shift</kbd>+<kbd>G</kbd> | A point and a part edge (or another sketch's curve, or a curve) that crosses the sketch plane: the point stays where it crosses. |
-| **Symmetric** | <kbd>Shift</kbd>+<kbd>Q</kbd> | An axis line and two points or two curves of the same kind, picked in any order. Among three lines, a construction line is taken as the axis, otherwise the first line picked. The axis stays picked for the next pair. |
+| **Symmetric** | <kbd>Shift</kbd>+<kbd>Q</kbd> | An axis line and two points or two curves of the same kind, picked in any order. Among three lines the first is the axis, unless it is an ordinary line and exactly one of the other two is a construction line: then that one is. The axis stays picked for the next pair. |
 | **Fix** | <kbd>Shift</kbd>+<kbd>J</kbd> | Anything: it stays where it is. |
 | **Curvature** | | Two curves meeting end to end, at least one a Bézier curve: they join smoothly, with the same curvature. |
 

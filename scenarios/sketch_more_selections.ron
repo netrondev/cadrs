@@ -17,7 +17,7 @@ Scenario(
         WaitFor("sketch-dialog"),
         Click(ui("feature-top")),
         Key("N"),
-        // The arc: from (-90, 40) to (-50, 40) through (-70, 55); a point below it.
+        // The arc: from (-90, 40) to (-50, 40) through (-70, 55); a point below its chord.
         Key("A"),
         ClickWorld(-90, 40),
         ClickWorld(-50, 40),
@@ -25,7 +25,7 @@ Scenario(
         Key("Escape"),
         Key("Escape"),
         Key("Shift+S"),
-        ClickWorld(-60, 15),
+        ClickWorld(-66, 30),
         Key("Escape"),
         // Two ellipses: 50 × 20 lying flat, 60 × 30 standing up.
         Hover(ui("sketch-circle-caret")),
@@ -75,7 +75,7 @@ Scenario(
         Screenshot("01-before"),
         // Midpoint: the point, then the arc.
         Key("Shift+M"),
-        Click(world(-60, 15)),
+        Click(world(-66, 30)),
         Click(world(-70, 55)),
         Key("Escape"),
         Hover(world(123.1, -81.8)),
