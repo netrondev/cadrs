@@ -84,23 +84,31 @@ fn sync_tree(
 }
 
 /// What the rows show: the inputs (not their columns) and the configuration shown.
-fn key_of(el: &cadrs_core::Element, open: bool) -> String {
+fn key_of(el: &cadrs_core::Element, open: bool, refusals: config_table::ConfigRefusals) -> String {
     let inputs: Vec<_> = el
         .configuration
         .inputs
         .iter()
         .map(|i| (i.id, &i.name, &i.kind))
         .collect();
-    format!("{:?}{inputs:?}{:?}{open}", el.id, el.configuration.active)
+    // (A refused value typed in is put back: [`config_table::ConfigRefusals`].)
+    format!(
+        "{:?}{inputs:?}{:?}{open}{refusals:?}",
+        el.id, el.configuration.active
+    )
 }
 
 fn fill(world: &mut World) {
     let open = world.resource::<ConfigTreeOpen>().0;
+    let refusals = world
+        .get_resource::<config_table::ConfigRefusals>()
+        .copied()
+        .unwrap_or_default();
     let studio = world.get_resource::<ActiveDocument>().and_then(|d| {
         d.active_element()
             .filter(|e| e.is_studio())
             .filter(|e| !e.configuration.is_empty())
-            .map(|e| (key_of(e, open), e.id, e.configuration.clone()))
+            .map(|e| (key_of(e, open, refusals), e.id, e.configuration.clone()))
     });
     let key = studio.as_ref().map(|s| s.0.clone()).unwrap_or_default();
     let mut q = world.query::<(Entity, &mut ConfigTreeSection)>();
@@ -218,13 +226,24 @@ fn input_row(
                     TreeCheck(element, input.id),
                 ));
             }
-            // (Committed by the configuration table's own handler: the block is a
-            // `ConfigElement`.)
+            // Allowed values (#850): a dropdown, picked through the configuration table's own
+            // handler (the block is a `ConfigElement`), as the typed value below is committed.
+            (InputKind::Value { allowed, .. }, cfg::Resolved::Number(x)) if !allowed.is_empty() => {
+                if let Some(sel) = config_table::allowed_select(
+                    format!("feature-config-{k}-value"),
+                    &input.kind,
+                    x,
+                    units,
+                ) {
+                    row.spawn((ConfigRole::Value(input.id), sel.build(t)));
+                }
+            }
             (InputKind::Value { kind, .. }, cfg::Resolved::Number(x)) => {
                 row.spawn((
                     ConfigRole::Value(input.id),
                     TextInput::new(format!("feature-config-{k}-value"))
-                        .value(units.with_unit(x, kind.quantity()))
+                        // (A Number unrounded, as the table shows it.)
+                        .value(config_table::limit_text(units, *kind, x))
                         .width(Val::Percent(100.0))
                         .height(22.0)
                         .select_all_on_focus()

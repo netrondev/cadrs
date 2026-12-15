@@ -3236,6 +3236,12 @@ fn scenario_node_view_config_values() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_config_value_limits() {
+    run_scenario("config_value_limits");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_configurations_checkbox_variable() {
     run_scenario("configurations_checkbox_variable");
 }

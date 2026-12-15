@@ -96,7 +96,7 @@ impl Command for InsertInstance {
                         .configuration
                         .input(*input)
                         .ok_or_else(|| CommandError::Invalid("no such configuration input".into()))?
-                        .check_value(v)
+                        .check_value_in(v, Some(&doc.units))
                         .map_err(CommandError::Invalid)?;
                 }
                 completed = Some(studio.configuration.complete(&c.values));

@@ -105,6 +105,8 @@ fn values_of(
             )
         })?;
         let value = value_of(input, v)?;
+        // (In mm and degrees, as the tools speak: no snapping to a limit as a workspace shows
+        // it, which the panel's typing needs and a number given here doesn't.)
         input.check_value(&value)?;
         out.set(input.id, value);
     }
@@ -288,7 +290,25 @@ pub fn describe(world: &World, element: ElementId) -> Result<Value, String> {
                     v["default"] = json!(rows.get(*default).map(|r| &r.name));
                 }
                 InputKind::Checkbox { default } => v["default"] = json!(default),
-                InputKind::Value { default, .. } => v["default"] = json!(default),
+                InputKind::Value {
+                    default,
+                    min,
+                    max,
+                    allowed,
+                    ..
+                } => {
+                    v["default"] = json!(default);
+                    // #850: its limits (mm, degrees or a number), when it has any.
+                    if let Some(m) = min {
+                        v["min"] = json!(m);
+                    }
+                    if let Some(m) = max {
+                        v["max"] = json!(m);
+                    }
+                    if !allowed.is_empty() {
+                        v["allowed"] = json!(allowed);
+                    }
+                }
             }
             // `#name` in expressions: a Checkbox's and a Value's own, each column's.
             if i.defines_variable() {
@@ -392,15 +412,37 @@ fn build(
                     "angle" => cadrs_core::configuration::ValueKind::Angle,
                     _ => cadrs_core::configuration::ValueKind::Number,
                 };
-                let default = match &s.default {
-                    None => 0.0,
-                    Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
-                    Some(Value::String(t)) => units
-                        .eval(t, kind.quantity())
-                        .map_err(|e| format!("{}: {t}: {e}", s.name))?,
-                    Some(v) => return Err(format!("{}: the default {v} is not a value", s.name)),
+                // A number (mm, degrees) or a value with its unit.
+                let number = |v: &Value, what: &str| -> Result<f64, String> {
+                    match v {
+                        Value::Number(n) => n
+                            .as_f64()
+                            .ok_or_else(|| format!("{}: the {what} {v} is not a value", s.name)),
+                        Value::String(t) => units
+                            .eval(t, kind.quantity())
+                            .map_err(|e| format!("{}: {t}: {e}", s.name)),
+                        v => Err(format!("{}: the {what} {v} is not a value", s.name)),
+                    }
                 };
-                InputKind::Value { kind, default }
+                let default = s
+                    .default
+                    .as_ref()
+                    .map(|v| number(v, "default"))
+                    .transpose()?
+                    .unwrap_or(0.0);
+                // #850: limits (checked, and the default brought into them, by
+                // EditConfiguration).
+                InputKind::Value {
+                    kind,
+                    default,
+                    min: s.min.as_ref().map(|v| number(v, "minimum")).transpose()?,
+                    max: s.max.as_ref().map(|v| number(v, "maximum")).transpose()?,
+                    allowed: s
+                        .allowed
+                        .iter()
+                        .map(|v| number(v, "allowed value"))
+                        .collect::<Result<_, _>>()?,
+                }
             }
             k => {
                 return Err(format!(

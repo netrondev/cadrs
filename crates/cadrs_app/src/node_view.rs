@@ -213,8 +213,15 @@ struct ConfigNode {
 }
 
 /// What an input node's look depends on: the configuration (an output's kind may follow a
-/// feature's field), the units, the theme, the value a feature can't take (outlined red).
-type ConfigKey = (Configuration, Units, u64, Option<ProblemAt>);
+/// feature's field), the units, the theme, the value a feature can't take (outlined red), and
+/// the refused edits (a refused value typed in is put back: [`crate::config_table::ConfigRefusals`]).
+type ConfigKey = (
+    Configuration,
+    Units,
+    u64,
+    Option<ProblemAt>,
+    crate::config_table::ConfigRefusals,
+);
 
 /// A node's copy of its feature's dialog (hidden while the live dialog is in the node).
 #[derive(Component, Debug, Clone, Copy)]
@@ -1191,7 +1198,11 @@ fn sync_nodes(
         }
     }
     // The input nodes, one per configuration input.
-    let ckey = (el.configuration.clone(), units, tk, *last_problem);
+    let refusals = world
+        .get_resource::<crate::config_table::ConfigRefusals>()
+        .copied()
+        .unwrap_or_default();
+    let ckey = (el.configuration.clone(), units, tk, *last_problem, refusals);
     let mut q_cfg = world.query::<(Entity, &ConfigNode)>();
     let cfg_have: Vec<(Entity, ConfigNode)> =
         q_cfg.iter(world).map(|(e, c)| (e, c.clone())).collect();
@@ -2525,13 +2536,32 @@ fn config_type(el: &Element, name: &str) -> u32 {
 
 /// An input node's width: its table's (at least a feature node's).
 fn input_node_width(input: &ConfigInput) -> f32 {
-    // (Ten configurations in view at most: the others are scrolled to.)
-    (12.0 + config_table::table_width_showing(input, 10)).max(NODE_W)
+    // (Ten configurations in view at most: the others are scrolled to. A Value's allowed
+    // values, #850, can be a long row of their own.)
+    let allowed = match &input.kind {
+        InputKind::Value { kind, allowed, .. } if !allowed.is_empty() => {
+            let text: usize = allowed
+                .iter()
+                .map(|a| kind.show(*a).chars().count() + 6)
+                .sum();
+            150.0 + text as f32 * 7.5
+        }
+        _ => 0.0,
+    };
+    (12.0 + config_table::table_width_showing(input, 10))
+        .max(allowed)
+        .max(NODE_W)
 }
 
 /// A guess of an input node's height before it is laid out (its heading and rows, + Output).
 fn input_node_height(input: &ConfigInput) -> f32 {
-    let rows = input.params.len() + usize::from(input.defines_variable());
+    // (A Value's minimum, maximum and allowed rows too, #850.)
+    let limits = if matches!(input.kind, InputKind::Value { .. }) {
+        3
+    } else {
+        0
+    };
+    let rows = input.params.len() + usize::from(input.defines_variable()) + limits;
     30.0 + 12.0 + 28.0 * (rows + 1) as f32 + 34.0
 }
 
