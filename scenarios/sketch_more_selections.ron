@@ -1,0 +1,107 @@
+// #798: more selections for the Midpoint, Equal and Symmetric constraints, every step through
+// the UI. One sketch on Top: an arc and a loose point (top left), two ellipses of different
+// sizes (top right), a vertical construction axis with two points and two lines either side
+// (bottom).
+// 01 the geometry before any constraint.
+// 02 Midpoint (Shift+M), the point, then the arc: the point goes halfway along the arc (to its
+//    top), not to the middle of its chord, with the midpoint glyph.
+// 03 Equal (E), then the two ellipses: the second takes the first's size (50 × 20) and both
+//    show the "=" glyph.
+// 04 Symmetric (Shift+Q), the two points, then the axis last: the points mirror each other.
+// 05 the axis stays picked, so the two lines picked next mirror about it too.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Click(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Click(ui("feature-top")),
+        Key("N"),
+        // The arc: from (-90, 40) to (-50, 40) through (-70, 55); a point below it.
+        Key("A"),
+        ClickWorld(-90, 40),
+        ClickWorld(-50, 40),
+        ClickWorld(-70, 55),
+        Key("Escape"),
+        Key("Escape"),
+        Key("Shift+S"),
+        ClickWorld(-60, 15),
+        Key("Escape"),
+        // Two ellipses: 50 × 20 lying flat, 60 × 30 standing up.
+        Hover(ui("sketch-circle-caret")),
+        WaitFor("sketch-variant-ellipse"),
+        Click(ui("sketch-variant-ellipse")),
+        ClickWorld(20, 45),
+        ClickWorld(45, 45),
+        ClickWorld(30, 52),
+        Type("50"),
+        Key("Enter"),
+        Type("20"),
+        Key("Enter"),
+        Key("Escape"),
+        Hover(ui("sketch-circle-caret")),
+        WaitFor("sketch-variant-ellipse"),
+        Click(ui("sketch-variant-ellipse")),
+        ClickWorld(95, 35),
+        ClickWorld(95, 65),
+        ClickWorld(105, 40),
+        Type("60"),
+        Key("Enter"),
+        Type("30"),
+        Key("Enter"),
+        Key("Escape"),
+        // A vertical construction axis, two points and two lines.
+        Key("Q"),
+        Key("L"),
+        ClickWorld(0, -80),
+        ClickWorld(0, 0),
+        Key("Escape"),
+        Key("Escape"),
+        Key("Q"),
+        Key("Shift+S"),
+        ClickWorld(-40, -65),
+        ClickWorld(30, -50),
+        Key("Escape"),
+        Key("L"),
+        ClickWorld(-50, -35),
+        ClickWorld(-20, -10),
+        Key("Escape"),
+        ClickWorld(15, -30),
+        ClickWorld(45, -20),
+        Key("Escape"),
+        Key("Escape"),
+        Hover(world(123.1, -81.8)),
+        Wait(2),
+        Screenshot("01-before"),
+        // Midpoint: the point, then the arc.
+        Key("Shift+M"),
+        Click(world(-60, 15)),
+        Click(world(-70, 55)),
+        Key("Escape"),
+        Hover(world(123.1, -81.8)),
+        Wait(2),
+        Screenshot("02-midpoint-of-arc"),
+        // Equal: the two ellipses (each picked on its rim, off its points).
+        Key("E"),
+        Click(world(20, 55)),
+        Click(world(110, 35)),
+        Key("Escape"),
+        Hover(world(123.1, -81.8)),
+        Wait(2),
+        Screenshot("03-equal-ellipses"),
+        // Symmetric: the two points first, the axis last.
+        Key("Shift+Q"),
+        Click(world(-40, -65)),
+        Click(world(30, -50)),
+        Click(world(0, -40)),
+        Hover(world(123.1, -81.8)),
+        Wait(2),
+        Screenshot("04-symmetric-axis-picked-last"),
+        // The axis is kept: the two lines.
+        Click(world(-35, -22.5)),
+        Click(world(30, -25)),
+        Hover(world(123.1, -81.8)),
+        Wait(2),
+        Screenshot("05-axis-kept-lines-symmetric"),
+    ],
+)
