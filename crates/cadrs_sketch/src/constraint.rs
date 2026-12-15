@@ -923,7 +923,10 @@ fn symmetric_reading(s: &Sketch, picks: &[Pick]) -> Option<(usize, Constraint)> 
     if readings.len() <= 1 {
         return readings.into_iter().next();
     }
-    let construction = |p: Pick| matches!(p, Pick::Line(CurveRef::Curve(k)) if s.curves.get(k).is_some_and(|c| c.construction));
+    let construction = |p: Pick| match p {
+        Pick::Line(CurveRef::Curve(k)) => s.curves.get(k).is_some_and(|c| c.construction),
+        _ => false,
+    };
     let marked: Vec<&(usize, Constraint)> = readings
         .iter()
         .filter(|(i, _)| construction(picks[*i]))
