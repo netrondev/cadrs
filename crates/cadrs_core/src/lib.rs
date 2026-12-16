@@ -63,6 +63,7 @@ pub mod pattern;
 pub mod pcb;
 pub mod picture;
 pub mod plane;
+pub mod point_class;
 pub mod popup_toolbars;
 pub mod preferences;
 pub mod properties;

@@ -6886,6 +6886,27 @@ impl Rebuilder {
         Ok((body, names))
     }
 
+    /// `part`'s own exact solid body after `features` (rebuilt first, from the cache where it
+    /// can be) and its names, where it was made: to query, not to keep or release (the rebuild
+    /// cache owns it). An error (worded to follow the part's name) for a part that is gone, a
+    /// surface, or one with no exact body (a derived board's component, a mesh gear).
+    pub fn exact_solid(
+        &mut self,
+        features: &[Feature],
+        part: PartId,
+    ) -> Result<(BodyId, Arc<cadrs_kernel::BodyNames>), String> {
+        self.rebuild(features);
+        let p = self
+            .last
+            .part(part)
+            .ok_or_else(|| "it no longer exists".to_string())?;
+        if p.part.kind != PartKind::Solid {
+            return Err("it is a surface: only solids have an inside".into());
+        }
+        let body = p.body.ok_or("it has no exact body, only a display mesh")?;
+        Ok((body, p.names.clone()))
+    }
+
     /// The kernel, for queries on bodies from [`Rebuilder::placed_body`] (P3H.5: PCB Studio's
     /// Sync reads the board part's faces and edges).
     pub fn kernel(&self) -> &dyn cadrs_kernel::Kernel {

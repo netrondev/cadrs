@@ -58,6 +58,10 @@ fn registry() -> &'static RwLock<HashMap<&'static str, Handler>> {
         );
         add(crate::section::Caps::NAME, handle::<crate::section::Caps>);
         add(
+            crate::point_class::ClassifyPoints::NAME,
+            handle::<crate::point_class::ClassifyPoints>,
+        );
+        add(
             crate::cam::geometry::CamModel::NAME,
             handle::<crate::cam::geometry::CamModel>,
         );

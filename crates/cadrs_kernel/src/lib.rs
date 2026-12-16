@@ -1019,6 +1019,47 @@ pub trait Kernel {
             .map(|p| self.classify(body, *p, tol))
             .collect()
     }
+
+    /// [`Kernel::classify_many`] with, for each point on the boundary, the faces that hold it
+    /// in the body's face order: one face for a point inside a face, every face meeting there
+    /// for a point on an edge or a vertex. Points inside or outside have none. The outward
+    /// normal there is [`Kernel::face_normals_at`]'s.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use cadrs_kernel::{DefaultKernel, Extent, Kernel, PointClass};
+    /// # use nalgebra::Point3;
+    /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
+    /// # fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Profile {
+    /// #     let c = [nalgebra::Point2::new(x0, y0), nalgebra::Point2::new(x1, y0), nalgebra::Point2::new(x1, y1), nalgebra::Point2::new(x0, y1)];
+    /// #     let curves = (0..4).map(|i| Curve2::Line { a: c[i], b: c[(i + 1) % 4], source: None }).collect();
+    /// #     Profile::new(Plane::top(), vec![Region { outer: Loop { curves }, holes: vec![], source: None }])
+    /// # }
+    /// let mut k = DefaultKernel::new();
+    /// let block = k.extrude(&rect(0.0, 0.0, 20.0, 10.0), Extent::Blind(5.0))?.bodies[0];
+    /// let points = [
+    ///     Point3::new(10.0, 5.0, 2.5),  // inside
+    ///     Point3::new(10.0, 5.0, 5.0),  // on the top face
+    ///     Point3::new(20.0, 10.0, 5.0), // on a corner, where three faces meet
+    /// ];
+    /// let c = k.classify_faces(block, &points, 1e-6)?;
+    /// assert_eq!(c[0], (PointClass::Inside, vec![]));
+    /// assert_eq!((c[1].0, c[1].1.len()), (PointClass::OnBoundary, 1));
+    /// assert_eq!((c[2].0, c[2].1.len()), (PointClass::OnBoundary, 3));
+    /// # Ok::<(), cadrs_kernel::KernelError>(())
+    /// ```
+    fn classify_faces(
+        &self,
+        body: BodyId,
+        points: &[Point3<f64>],
+        tol: f64,
+    ) -> Result<Vec<(PointClass, Vec<FaceId>)>> {
+        let _ = (body, points, tol);
+        Err(KernelError::Unsupported(
+            "classifying points with their faces",
+        ))
+    }
     /// Rounds `edges` (and the edges tangent to them) with a constant `radius`: the rolling-ball
     /// fillet, [`Kernel::fillet_with`] with [`FilletSpec::radius`].
     ///

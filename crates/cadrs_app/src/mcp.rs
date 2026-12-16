@@ -375,6 +375,7 @@ pub(crate) fn run(world: &mut World, call: &Call) -> Result<Value, String> {
         Call::ListFaces(p) => list_faces(world, p.part_studio.as_deref()),
         Call::ListEdges(p) => list_edges(world, p.part_studio.as_deref()),
         Call::ListVertices(p) => list_vertices(world, p.part_studio.as_deref()),
+        Call::ClassifyPoints(p) => classify_points(world, p),
         Call::GetSelection => get_selection(world),
         Call::Undo => {
             let mut d = doc_mut(world)?;
@@ -3637,6 +3638,102 @@ fn list_vertices(world: &mut World, studio: Option<&str>) -> Result<Value, Strin
     })
 }
 
+/// Issue #787: whether each point is inside a solid part, outside it or on it, against its
+/// exact body on the kernel thread ([`cadrs_core::point_class`]). A point on the part comes with
+/// the face it is on as list_faces gives it and the outward normal there; on an edge or a
+/// vertex, the first of the faces meeting there in list_faces order, with every such face under
+/// "faces".
+fn classify_points(world: &mut World, p: &tools::ClassifyPoints) -> Result<Value, String> {
+    use cadrs_core::point_class;
+    point_class::check_points(&p.points)?;
+    let (features, props) = {
+        let d = doc(world)?;
+        let element = part_studio(d, p.part_studio.as_deref())?;
+        let e = d.doc.element(element).ok_or("the Part Studio is gone")?;
+        (e.active_features(), e.part_props().to_vec())
+    };
+    let p = p.clone();
+    let build = features.clone();
+    after_build(world, build, move |b| {
+        let part = b
+            .parts
+            .iter()
+            .find(|q| cadrs_core::parts::display_name(q, &props) == p.part || q.name == p.part)
+            .ok_or_else(|| {
+                let names: Vec<&str> = b
+                    .parts
+                    .iter()
+                    .map(|q| cadrs_core::parts::display_name(q, &props))
+                    .collect();
+                format!(
+                    "no part named {:?}; the parts are {}",
+                    p.part,
+                    names.join(", ")
+                )
+            })?;
+        let classified = point_class::classify(features, part.id, p.points.clone())
+            .wait()
+            .ok_or("the kernel stopped")?
+            .map_err(|e| format!("{:?}: {e}", p.part))?;
+        let points: Vec<Value> = p
+            .points
+            .iter()
+            .zip(classified)
+            .map(|(at, c)| classified_json(part, *at, c))
+            .collect();
+        Ok(json!({ "part": p.part, "points": points }))
+    })
+}
+
+/// A point as classify_points gives it: the point and its class, and on the boundary its face
+/// and normal (see [`classify_points`]). The faces are put in list_faces order by the names
+/// they are known by now ([`cadrs_core::solid::Solid::canonical_face`]), each once; a face the
+/// part's faces don't list (none a rebuild makes) is left out.
+fn classified_json(
+    part: &cadrs_core::parts::Part,
+    at: [f64; 3],
+    c: cadrs_core::point_class::Classified,
+) -> Value {
+    use cadrs_kernel::PointClass;
+    let class = match c.class {
+        PointClass::Inside => "inside",
+        PointClass::Outside => "outside",
+        PointClass::OnBoundary => "on",
+    };
+    let mut v = json!({ "point": at, "class": class });
+    if c.class != PointClass::OnBoundary {
+        return v;
+    }
+    let solid = &part.solid;
+    let mut faces: Vec<(usize, Value)> = Vec::new();
+    for f in &c.faces {
+        let name = solid.canonical_face(&f.face);
+        let Some(i) = solid.faces.iter().position(|g| g.name == name) else {
+            continue;
+        };
+        if faces.iter().any(|(j, _)| *j == i) {
+            continue;
+        }
+        let Some(r) = face_json(part, i).map(|j| j["ref"].clone()) else {
+            continue;
+        };
+        let mut on = json!({ "ref": r });
+        if let Some(n) = f.normal {
+            on["normal"] = json!(n);
+        }
+        faces.push((i, on));
+    }
+    faces.sort_by_key(|(i, _)| *i);
+    if let Some((_, first)) = faces.first() {
+        v["face"] = first["ref"].clone();
+        if let Some(n) = first.get("normal") {
+            v["normal"] = n.clone();
+        }
+    }
+    v["faces"] = json!(faces.into_iter().map(|(_, f)| f).collect::<Vec<_>>());
+    v
+}
+
 fn edges_of(parts: &[cadrs_core::parts::Part]) -> Value {
     let out: Vec<Value> = parts
         .iter()
@@ -4238,6 +4335,135 @@ mod tests {
         // Base 2232 × 6 + 1872 × 4, upright 1836.9 × 8, boss 690.3 × 5, gusset 418 × 10.
         let volume = part.mass.as_ref().expect("mass").volume;
         assert!((volume - 43206.8).abs() < 5.0, "volume {volume}");
+    }
+
+    /// classify_points (issue #787) on a 20 × 10 × 5 block with a Ø6 boss 8 high at its middle:
+    /// each point inside, on or outside in order; a point on the top face with that face's
+    /// list_faces ref and an upward normal, one on the boss's wall with its cylindrical face and
+    /// a radial normal, one on an edge with both faces; too many points, an unknown part and a
+    /// surface refused.
+    #[test]
+    fn points_are_classified_against_the_exact_part() {
+        let mut world = World::new();
+        world.insert_resource(ActiveDocument::new(Document::new("Doc")));
+        fn p<T: serde::de::DeserializeOwned>(v: Value) -> T {
+            serde_json::from_value(v).unwrap()
+        }
+        for (entity, depth, operation) in [
+            (
+                json!({ "type": "rectangle", "x0": 0, "y0": 0, "x1": 20, "y1": 10 }),
+                5,
+                "new",
+            ),
+            (
+                json!({ "type": "circle", "cx": 10, "cy": 5, "r": 3 }),
+                8,
+                "add",
+            ),
+        ] {
+            let sketch = add_sketch(
+                &mut world,
+                &p(json!({ "plane": "Top", "entities": [entity] })),
+            )
+            .unwrap();
+            super::extrude(
+                &mut world,
+                &p(json!({ "sketch": sketch["sketch"], "depth": depth, "operation": operation })),
+            )
+            .unwrap();
+        }
+        let classify = |world: &mut World, points: Value| {
+            classify_points(world, &p(json!({ "part": "Part 1", "points": points })))
+        };
+        let v = classify(
+            &mut world,
+            json!([
+                [10, 5, 2.5],
+                [3, 5, 5],
+                [30, 5, 2.5],
+                [13, 5, 6.5],
+                [20, 10, 2.5]
+            ]),
+        )
+        .unwrap();
+        let points = v["points"].as_array().unwrap();
+        let classes: Vec<&str> = points
+            .iter()
+            .map(|q| q["class"].as_str().unwrap())
+            .collect();
+        assert_eq!(classes, ["inside", "on", "outside", "on", "on"]);
+        assert_eq!(points[1]["point"], json!([3.0, 5.0, 5.0]));
+        assert!(points[0].get("face").is_none() && points[2].get("face").is_none());
+
+        let faces = list_faces(&mut world, None).unwrap();
+        let face = |r: &Value| {
+            faces["faces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["ref"] == *r)
+                .unwrap_or_else(|| panic!("{r} is not in list_faces"))
+                .clone()
+        };
+        let near = |n: &Value, want: [f64; 3]| {
+            let n: Vec<f64> = serde_json::from_value(n.clone()).unwrap();
+            n.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-9)
+        };
+        let top = face(&points[1]["face"]);
+        assert_eq!(top["normal"], json!([0.0, 0.0, 1.0]));
+        assert!(near(&points[1]["normal"], [0.0, 0.0, 1.0]), "{}", points[1]);
+        assert_eq!(points[1]["faces"].as_array().unwrap().len(), 1);
+
+        let wall = face(&points[3]["face"]);
+        assert_eq!(wall["surface"], "Cylinder");
+        assert!(near(&points[3]["normal"], [1.0, 0.0, 0.0]), "{}", points[3]);
+
+        // On the edge where the walls x = 20 and y = 10 meet: both, the first as "face".
+        let edge = points[4]["faces"].as_array().unwrap();
+        assert_eq!(edge.len(), 2);
+        assert_eq!(points[4]["face"], edge[0]["ref"]);
+        for f in edge {
+            face(&f["ref"]);
+        }
+        let normal = |want| edge.iter().any(|f| near(&f["normal"], want));
+        assert!(
+            normal([1.0, 0.0, 0.0]) && normal([0.0, 1.0, 0.0]),
+            "{edge:?}"
+        );
+
+        let many = vec![[0.0; 3]; cadrs_core::point_class::MAX_POINTS + 1];
+        assert!(classify(&mut world, json!(many)).is_err());
+        let e = classify_points(
+            &mut world,
+            &p(json!({ "part": "Part 9", "points": [[0, 0, 0]] })),
+        )
+        .unwrap_err();
+        assert!(e.contains("no part named") && e.contains("Part 1"), "{e}");
+
+        // A surface has no inside: refused, by the name it was asked by.
+        let sketch = add_sketch(
+            &mut world,
+            &p(json!({ "plane": "Top", "entities": [
+                { "type": "rectangle", "x0": 40, "y0": 0, "x1": 50, "y1": 10 },
+            ] })),
+        )
+        .unwrap();
+        super::extrude(
+            &mut world,
+            &p(json!({ "sketch": sketch["sketch"], "depth": 5 })),
+        )
+        .unwrap();
+        edit_feature(
+            &mut world,
+            &p(json!({ "name": "Extrude 3", "params": { "body": "Surface" } })),
+        )
+        .unwrap();
+        let e = classify_points(
+            &mut world,
+            &p(json!({ "part": "Surface 1", "points": [[45, 5, 2.5]] })),
+        )
+        .unwrap_err();
+        assert!(e.starts_with("\"Surface 1\": it is a surface"), "{e}");
     }
 
     /// get_selection (issue #177): the picks in order, faces and edges with the refs list_faces
