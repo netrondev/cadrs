@@ -239,7 +239,103 @@ pub fn edge_samples_with(body: &Body, p: &TessParams) -> EdgeSamples {
             }
         }
     }
-    let one = |(ei, e): (usize, &super::topo::Edge)| {
+    let one = |(ei, e): (usize, &super::topo::Edge)| sample_edge(body, e, &sides[ei], p);
+    // (On the threads when the edges are many or curved: see `par`.)
+    let curved = body
+        .edges
+        .iter()
+        .any(|e| matches!(e.curve, super::curve::Curve::Nurbs(_)));
+    let mut out: EdgeSamples = if super::par::threads_for(body.edges.len(), curved) {
+        body.edges.par_iter().enumerate().map(one).collect()
+    } else {
+        body.edges.iter().enumerate().map(one).collect()
+    };
+    apart_by_the_chord(body, &sides, p, &mut out);
+    out
+}
+
+/// Re-samples the edges of a face's loops that come closer together than their chords can
+/// pass (a ring a ten-thousandth wide meshed to a hundredth): chords of one loop would cross
+/// the other's and the face would have no mesh. Each such loop's edges are sampled again to a
+/// quarter of the gap their polylines leave, a few times at most and never below the point
+/// tolerance, so loops that touch are left as they are.
+fn apart_by_the_chord(
+    body: &Body,
+    sides: &[Vec<(&Surface, &super::curve::Curve)>],
+    p: &TessParams,
+    out: &mut EdgeSamples,
+) {
+    let mut chord: Vec<f64> = vec![p.chord; body.edges.len()];
+    for _ in 0..4 {
+        let mut finer: Vec<(usize, f64)> = Vec::new();
+        for f in &body.faces {
+            if f.loops.len() < 2 {
+                continue;
+            }
+            let polys: Vec<(Vec<P3>, Bbox, Vec<usize>)> = f
+                .loops
+                .iter()
+                .map(|lp| {
+                    let mut pts: Vec<P3> = Vec::new();
+                    let mut bb = Bbox::empty();
+                    let edges: Vec<usize> = lp.iter().map(|c| c.edge).collect();
+                    for &e in &edges {
+                        for q in &out[e].1 {
+                            pts.push(*q);
+                            bb.add(q);
+                        }
+                    }
+                    (pts, bb, edges)
+                })
+                .collect();
+            for i in 0..polys.len() {
+                for j in i + 1..polys.len() {
+                    let (a, b) = (&polys[i], &polys[j]);
+                    let c =
+                        a.2.iter()
+                            .chain(&b.2)
+                            .map(|&e| chord[e])
+                            .fold(0.0, f64::max);
+                    if !a.1.grow(2.0 * c).overlaps(&b.1) {
+                        continue;
+                    }
+                    let gap = loop_gap(&a.0, &b.0).min(loop_gap(&b.0, &a.0));
+                    if gap < 2.0 * c && gap / 4.0 > tol::point() {
+                        for &e in a.2.iter().chain(&b.2) {
+                            finer.push((e, gap / 4.0));
+                        }
+                    }
+                }
+            }
+        }
+        if finer.is_empty() {
+            return;
+        }
+        for (e, c) in finer {
+            if c < chord[e] {
+                chord[e] = c;
+                let q = TessParams { chord: c, ..*p };
+                out[e] = sample_edge(body, &body.edges[e], &sides[e], &q);
+            }
+        }
+    }
+}
+
+/// The least distance from a vertex of polyline `a` to a segment of polyline `b`.
+fn loop_gap(a: &[P3], b: &[P3]) -> f64 {
+    a.iter()
+        .flat_map(|q| b.windows(2).map(move |w| seg_dist3(q, &w[0], &w[1])))
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// One edge's sample parameters and points ([`edge_samples_with`]).
+fn sample_edge(
+    body: &Body,
+    e: &super::topo::Edge,
+    sides: &[(&Surface, &super::curve::Curve)],
+    p: &TessParams,
+) -> (Vec<f64>, Vec<P3>) {
+    {
         if e.degenerate {
             return (
                 vec![e.t[0], e.t[1]],
@@ -248,7 +344,7 @@ pub fn edge_samples_with(body: &Body, p: &TessParams) -> EdgeSamples {
         }
         let ts = e.curve.mesh_params(e.t[0], e.t[1], p.chord, p.ang());
         let ts = refine_polyline(|t| e.point(t), &ts, p);
-        let ts = refine_by_faces(|t| e.point(t), &ts, &sides[ei], p);
+        let ts = refine_by_faces(|t| e.point(t), &ts, sides, p);
         let mut pts: Vec<P3> = ts.iter().map(|&t| e.point(t)).collect();
         let n = pts.len();
         pts[0] = body.verts[e.v[0]].p;
@@ -269,16 +365,6 @@ pub fn edge_samples_with(body: &Body, p: &TessParams) -> EdgeSamples {
         kt.push(ts[n - 1]);
         kp.push(pts[n - 1]);
         (kt, kp)
-    };
-    // (On the threads when the edges are many or curved: see `par`.)
-    let curved = body
-        .edges
-        .iter()
-        .any(|e| matches!(e.curve, super::curve::Curve::Nurbs(_)));
-    if super::par::threads_for(body.edges.len(), curved) {
-        body.edges.par_iter().enumerate().map(one).collect()
-    } else {
-        body.edges.iter().enumerate().map(one).collect()
     }
 }
 
