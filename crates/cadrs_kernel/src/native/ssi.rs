@@ -2915,7 +2915,7 @@ fn numeric(
         work += w;
         if !sides.is_empty() {
             let near = on_within(10.0 * tc, bb.diagonal());
-            polys = off_sides(polys, &sides, a, b, near, &mut side_ends);
+            polys = off_sides(polys, &sides, a, b, near, &res_singular, &mut side_ends);
             side_curves = sides.into_iter().map(|s| s.curve).collect();
         }
     }
@@ -3013,9 +3013,16 @@ fn off_sides(
     a: &Surface,
     b: &Surface,
     near: f64,
+    singular: &[P3],
     ends: &mut Vec<P3>,
 ) -> Vec<(Vec<super::ssi_numeric::Pt>, bool)> {
     use super::ssi_numeric::Pt;
+    // A traced point put on a solved singular point (exactly: see `snap_through`).
+    let solved = |q: &Pt| {
+        singular
+            .iter()
+            .any(|s| (s - q.p).norm() <= tol::ROUNDOFF * (1.0 + s.coords.norm()))
+    };
     // The nearest side's point at the same parameter along it, and how far.
     let to_side = |q: &Pt| -> Option<(f64, Pt)> {
         sides
@@ -3116,13 +3123,24 @@ fn off_sides(
                         s1 -= 1;
                     }
                 }
+                // (Unless the run comes off the side at a branch point solved there: it ends
+                // on that point, where the side's point by its last one is off along the side
+                // as far as the run leaves it shallowly.)
                 let mut run: Vec<Pt> = Vec::with_capacity(s1 - s0 + 3);
                 if k > 0 {
-                    run.extend(feet[s0].or(feet[k - 1]));
+                    run.extend(if solved(&pts[k - 1]) {
+                        Some(pts[k - 1])
+                    } else {
+                        feet[s0].or(feet[k - 1])
+                    });
                 }
                 run.extend_from_slice(&pts[s0..=s1]);
                 if e + 1 < n {
-                    run.extend(feet[s1].or(feet[e + 1]));
+                    run.extend(if solved(&pts[e + 1]) {
+                        Some(pts[e + 1])
+                    } else {
+                        feet[s1].or(feet[e + 1])
+                    });
                 }
                 for (i, j) in [(k > 0, 0), (e + 1 < n, run.len() - 1)] {
                     if i {
