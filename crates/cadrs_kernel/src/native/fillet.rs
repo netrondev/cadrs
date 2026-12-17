@@ -3321,10 +3321,27 @@ fn free_end(b: &Body, ef: &EdgeFillet, j: usize) -> Result<[Exit; 2]> {
                 .norm()
                 .max(tol::TINY);
             let more = reach / speed;
+            let t = [y.t[0] - more, y.t[1] + more];
+            // (A fitted p-curve holds on the edge alone: run on, the curve's own projection,
+            // as near a sphere's pole, where the longitude turns fast past the vertex.)
+            let fitted;
+            let pc = if matches!(c.pc, Curve::Nurbs(_)) {
+                let mid = c.pc.point(y.mid_t());
+                fitted = super::pcurve::pcurve(
+                    &b.faces[fk].surf,
+                    &y.curve,
+                    t[0],
+                    t[1],
+                    Some(P2::new(mid.x, mid.y)),
+                );
+                &fitted
+            } else {
+                &c.pc
+            };
             let bd = Boundary {
                 curve: &y.curve,
-                pc: &c.pc,
-                t: [y.t[0] - more, y.t[1] + more],
+                pc,
+                t,
             };
             let tv = y.t[if y.v[0] == v { 0 } else { 1 }];
             let outside = |t: f64| match (far_end, y.v[0] == v) {
