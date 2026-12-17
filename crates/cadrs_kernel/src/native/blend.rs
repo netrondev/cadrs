@@ -4586,8 +4586,13 @@ fn fillet_together(
     let mut all: Vec<EdgeId> = Vec::new();
     let mut local_error: Option<KernelError> = None;
     for &e in edges {
+        // (Not on along an edge no ball of the radius touches both faces of: a round wider
+        // than two earlier ones down whose crease the chain runs. It runs on past its edge's
+        // end there, into the faces beyond.)
         let chain = if spec.propagate {
-            k.tangent_chain(body, e)?
+            let b = k.get(body)?;
+            let ball = |c: EdgeId| !super::fillet::takes_no_ball(b, c.0 as usize, r);
+            k.tangent_chain_where(body, e, &ball)?
         } else {
             vec![e]
         };

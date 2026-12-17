@@ -13103,6 +13103,44 @@ pub fn fillet_edges(
 /// An edge and its radius law: (fraction along the edge, radius) points, linear between.
 pub type RadiusLaw = (usize, Vec<(f64, f64)>);
 
+/// Whether no ball of radius `r` touches either face of edge `e`: both cylinders or spheres
+/// narrower than the ball, curving toward it (the ball inside them), which no ball of `r`
+/// touches from within (the crease where two earlier rounds meet; with one such face, the
+/// round closes over it with a patch).
+pub(crate) fn takes_no_ball(b: &Body, e: usize, r: f64) -> bool {
+    let ed = &b.edges[e];
+    let Some(convex) = edge_convexity(b, e) else {
+        return false;
+    };
+    let Ok(sides) = sides(b, e) else {
+        return false;
+    };
+    let p = ed.point(ed.mid_t());
+    sides.iter().all(|&(fi, _)| {
+        let f = &b.faces[fi];
+        let seen = match &f.surf {
+            Surface::Nurbs(n) => super::recognize::surface(n),
+            _ => None,
+        };
+        // The offset from the surface's axis (or centre) to the point, and the radius.
+        let (w, rad) = match seen.as_ref().unwrap_or(&f.surf) {
+            Surface::Cylinder { f: fr, r: rc } => {
+                let z = fr.z.normalize();
+                let w = p - fr.o;
+                (w - z * w.dot(&z), *rc)
+            }
+            Surface::Sphere { f: fr, r: rs } => (p - fr.o, *rs),
+            _ => return false,
+        };
+        let (u, v) = f.surf.project(&p, None);
+        let n = geom::contact(f, P2::new(u, v)).n;
+        // The ball's centre off the face along its outward normal (inside a convex edge).
+        let k = if convex { -r } else { r };
+        // Toward the axis by more than the radius: past it.
+        w.dot(&(w + n * k)) < 0.0 && r > rad
+    })
+}
+
 /// The first of `edges` (with its face) at whose middle a round of radius `r` reaches past the
 /// far side of a face: the ball's contact there lies off the face across an edge the face
 /// doesn't run on over smoothly (a shell's wall or rim narrower than the round, a hole in the

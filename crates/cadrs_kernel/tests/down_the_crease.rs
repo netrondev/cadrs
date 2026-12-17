@@ -29,8 +29,8 @@ fn edge_at(k: &NativeKernel, body: BodyId, p: [f64; 3]) -> EdgeId {
 
 /// The box 20 × 20 × 10 (or the room: a block with that box taken from it, its floor z = 0),
 /// its two edges at the corner along the top (the floor) rounded 2, then the upright through
-/// `up` rounded `r`; the result's volume and area.
-fn crease(room: bool, at: f64, up: f64, r: f64) -> (f64, f64) {
+/// `up` rounded `r`; the result's volume and area, and the volume after the first call.
+fn crease(room: bool, at: f64, up: f64, r: f64) -> (f64, f64, f64) {
     let mut k = NativeKernel::new();
     let mut make = |min: [f64; 3], max: [f64; 3]| {
         one(k
@@ -55,15 +55,16 @@ fn crease(room: bool, at: f64, up: f64, r: f64) -> (f64, f64) {
         edge_at(&k, base, [0.0, at, z]),
     ];
     let first = one(k.fillet(base, &edges, 2.0).unwrap());
+    let before = k.mass_properties(first).unwrap().volume;
     let upright = edge_at(&k, first, [0.0, 0.0, up]);
     let out = one(k.fillet(first, &[upright], r).unwrap());
     let issues = k.get(out).unwrap().check();
     assert!(issues.is_empty(), "{issues:?}");
     let m = k.mass_properties(out).unwrap();
-    (m.volume, m.surface_area)
+    (m.volume, m.surface_area, before)
 }
 
-fn near(got: (f64, f64), want: (f64, f64)) {
+fn near(got: (f64, f64, f64), want: (f64, f64)) {
     for (g, w, what) in [(got.0, want.0, "volume"), (got.1, want.1, "area")] {
         assert!(
             (g - w).abs() <= 1e-7 * w,
@@ -95,4 +96,13 @@ fn room_corner_a_hair_narrower_than_the_rounds() {
         ),
         (4105.58111695076, 2455.08849160681),
     );
+}
+
+/// Wider than the rounds: no ball of its radius touches either round from within, so the
+/// upright's round doesn't run on down the crease but past its edge's end, into the faces
+/// beyond (between what the balls leave and the box as the first call left it).
+#[test]
+fn box_corner_wider_than_the_rounds_runs_past_the_crease() {
+    let (v, _, before) = crease(false, 9.0, 3.0, 2.3);
+    assert!(v < before, "{v} not under {before}");
 }
