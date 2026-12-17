@@ -1047,8 +1047,12 @@ impl Surface {
                 return bb;
             }
             Surface::Revolution { f, m } => {
+                // The meridian's piece in the frame: a box of it, the radii and angles about the
+                // axis it spans; turned through u, an annular sector of those radii, its angles
+                // u's plus the piece's own (the whole ring where the piece's box reaches the
+                // axis or the sector closes).
                 let mb = super::boolean::curve_bbox(m, v.0, v.1);
-                let (mut rho, mut h) = (0.0f64, (f64::MAX, f64::MIN));
+                let (mut lo, mut hi) = (V3::repeat(f64::MAX), V3::repeat(f64::MIN));
                 for i in 0..8 {
                     let c = P3::new(
                         if i & 1 == 0 { mb.min.x } else { mb.max.x },
@@ -1056,12 +1060,52 @@ impl Surface {
                         if i & 4 == 0 { mb.min.z } else { mb.max.z },
                     );
                     let l = f.local(&c);
-                    rho = rho.max((l.x * l.x + l.y * l.y).sqrt());
-                    h = (h.0.min(l.z), h.1.max(l.z));
+                    lo = lo.inf(&l);
+                    hi = hi.sup(&l);
                 }
-                for (a, b) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
-                    for z in [h.0, h.1] {
-                        bb.add(&(f.o + f.x * (a * rho) + f.y * (b * rho) + f.z * z));
+                let corners = [(lo.x, lo.y), (lo.x, hi.y), (hi.x, lo.y), (hi.x, hi.y)];
+                let rho = corners.iter().map(|c| c.0.hypot(c.1)).fold(0.0, f64::max);
+                let off_axis = lo.x > 0.0 || hi.x < 0.0 || lo.y > 0.0 || hi.y < 0.0;
+                // (Rounding of the frame's turn and the corners' angles.)
+                let grow = tol::ROUNDOFF * (1.0 + rho + lo.z.abs().max(hi.z.abs()));
+                let sector = off_axis.then(|| {
+                    let mid = (0.5 * (lo.y + hi.y)).atan2(0.5 * (lo.x + hi.x));
+                    let near = |a: f64| mid + (a - mid + PI).rem_euclid(TAU) - PI;
+                    let angles = corners.map(|c| near(c.1.atan2(c.0)));
+                    let a0 = u.0.min(u.1) + angles.iter().copied().fold(f64::MAX, f64::min);
+                    let a1 = u.0.max(u.1) + angles.iter().copied().fold(f64::MIN, f64::max);
+                    (a0, a1)
+                });
+                let (x, y) = match sector {
+                    Some((a0, a1)) if a1 - a0 < TAU => {
+                        let dx = lo.x.max(-hi.x).max(0.0);
+                        let dy = lo.y.max(-hi.y).max(0.0);
+                        let rmin = dx.hypot(dy);
+                        let mut x = (f64::MAX, f64::MIN);
+                        let mut y = (f64::MAX, f64::MIN);
+                        let mut add = |r: f64, a: f64| {
+                            let (sn, cs) = a.sin_cos();
+                            x = (x.0.min(r * cs), x.1.max(r * cs));
+                            y = (y.0.min(r * sn), y.1.max(r * sn));
+                        };
+                        for a in [a0, a1] {
+                            add(rmin, a);
+                            add(rho, a);
+                        }
+                        let mut k = (a0 / std::f64::consts::FRAC_PI_2).ceil();
+                        while k * std::f64::consts::FRAC_PI_2 < a1 {
+                            add(rho, k * std::f64::consts::FRAC_PI_2);
+                            k += 1.0;
+                        }
+                        ((x.0 - grow, x.1 + grow), (y.0 - grow, y.1 + grow))
+                    }
+                    _ => ((-rho - grow, rho + grow), (-rho - grow, rho + grow)),
+                };
+                for a in [x.0, x.1] {
+                    for b in [y.0, y.1] {
+                        for z in [lo.z - grow, hi.z + grow] {
+                            bb.add(&(f.o + f.x * a + f.y * b + f.z * z));
+                        }
                     }
                 }
                 return bb;
