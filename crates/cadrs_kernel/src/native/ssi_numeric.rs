@@ -2297,11 +2297,50 @@ pub fn intersect_stats(
             singular.push(q);
         }
     }
+    // A curve run onto another where the two branches meet at a shallow angle stops a merge's
+    // reach short of the other (the branch point found by no touching seed: the surfaces a
+    // hair off tangent there, a plane a rounding error off the line a patch has in it). The
+    // branch point by that end, as by a touching point.
+    // (Only where the curve crosses cleanly: surfaces touching along a stretch, a cylinder a
+    // hair inside a bore of its radius, have tangent points all along it.)
+    for (c, _) in &traced {
+        let n = c.pts.len();
+        for (end, p) in [(c.ends[0], c.pts[0]), (c.ends[1], c.pts[n - 1])] {
+            if end != End::Merged
+                || !transversal(&ctx, &p)
+                || singular.iter().any(|q| (q.p - p.p).norm() < 4.0 * ctx.tiny)
+            {
+                continue;
+            }
+            if let Some(q) = singular_point(&ctx, p) {
+                singular.push(q);
+            }
+        }
+    }
     if dbg {
         eprintln!(
             "  singular points {:?}",
             singular.iter().map(|q| (q.p, q.a, q.b)).collect::<Vec<_>>()
         );
+    }
+    // A curve run onto another by a branch point ends there: its merged end, short of the point
+    // by the merge's reach, moved onto it.
+    for (c, _) in traced.iter_mut() {
+        let n = c.pts.len();
+        for (side, k) in [(0, 0), (1, n - 1)] {
+            if c.ends[side] != End::Merged {
+                continue;
+            }
+            let p = c.pts[k].p;
+            if let Some(q) = singular
+                .iter()
+                .filter(|q| (q.p - p).norm() < 4.0 * ctx.tiny)
+                .min_by(|x, y| (x.p - p).norm().total_cmp(&(y.p - p).norm()))
+            {
+                c.pts[k] = *q;
+                c.ends[side] = End::Singular;
+            }
+        }
     }
     // Every curve passing a singular point is put through it, whether the curves cross there
     // (a branch point) or only touch (two loops kissing): the faces a boolean splits along

@@ -4272,13 +4272,32 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         // found 0.02 mm either side of the point or not at all.)
         let ed = &pool.edges[e];
         let surf = &faces[fi].surf;
-        let p = ed.curve.point(t);
+        let (p, d1, d2) = ed.curve.d2(t);
         let (u, v) = surf.project(&p, None);
-        let tn = ed.curve.tangent(t);
-        let l = tn.norm();
-        l > 0.0
-            && (tn.dot(&surf.normal(u, v)) / l).abs()
-                < if fitted { 1e-2 } else { tol::ANGULAR_POINT }
+        let l = d1.norm();
+        if l == 0.0 {
+            return false;
+        }
+        let n = surf.normal(u, v);
+        let sin = (d1.dot(&n) / l).abs();
+        if sin < if fitted { 1e-2 } else { tol::ANGULAR_POINT } {
+            return true;
+        }
+        if fitted {
+            return false;
+        }
+        // Tangent to rounding: an edge crossing at the angle θ, bent off the surface at κ (its
+        // curvature along the normal less the surface's own the same way), dips θ²/2κ past it
+        // and back: no deeper than rounding, the crossing is a touch the rounding parted (a
+        // round's end circle touching a wall's plane at its end, found crossing a micron short
+        // of there, 4e-12 off).
+        let tt = d1 / l;
+        let bend = (d2 - tt * tt.dot(&d2)) / (l * l);
+        let Some(own) = Surface::normal_curvature(&surf.d2(u, v), &n, &tt) else {
+            return false;
+        };
+        let kappa = (bend.dot(&n) - own).abs();
+        kappa > 0.0 && sin * sin / (2.0 * kappa) <= tol::ROUNDOFF
     };
     let meets: Vec<Meet> = near_pairs
         .iter()

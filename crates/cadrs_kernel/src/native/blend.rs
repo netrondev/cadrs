@@ -184,8 +184,14 @@ pub enum SectionKind {
     Circle { r: f64 },
     /// Straight, with the contact distances on the first and second face.
     Chamfer { d1: f64, d2: f64 },
-    /// A conic with the circle's contact points for radius r and shape `rho`.
-    Conic { r: f64, rho: f64 },
+    /// A conic with the circle's contact points for radius r and shape `rho`; or, given a
+    /// `setback`, its contacts that straight distance from the edge on each face (the same
+    /// points between planes, not on a curved face).
+    Conic {
+        r: f64,
+        rho: f64,
+        setback: Option<f64>,
+    },
     /// A curvature-continuous quintic with the circle's contact points.
     /// `near` and `far`: how far its second and third poles lie from a contact point towards
     /// the corner (0 at the contact, 1 at the corner).
@@ -409,6 +415,41 @@ fn solved_section_loop(
         }
     };
     Ok(finish(section, 0.0, 1.0, c1, c2, c, src)?.0)
+}
+
+/// The section loop of a conic of shoulder `rho` from contact `k[0]` to `k[1]` (2D, the corner
+/// at the origin) where the faces' normals there are `n`: its corner where the faces' tangents
+/// through the contacts cross.
+fn conic_section_loop(
+    c: &Corner2,
+    rho: f64,
+    k: [P2; 2],
+    n: [V2; 2],
+    src: Src,
+) -> Result<Vec<Piece>> {
+    if !(rho > 0.0 && rho < 1.0) {
+        return Err(KernelError::InvalidParameter(
+            "The conic's rho must lie between 0 and 1".into(),
+        ));
+    }
+    // k₀ + s d₀ = k₁ + u d₁, the tangents' directions square to the normals.
+    let d = n.map(|m| V2::new(-m.y, m.x));
+    let det = d[0].x * (-d[1].y) - d[0].y * (-d[1].x);
+    if det.abs() < tol::ANGULAR * d[0].norm() * d[1].norm() {
+        return Err(KernelError::InvalidGeometry {
+            op: "blend",
+            why: "the faces at the blend's contacts are parallel".into(),
+        });
+    }
+    let w = k[1] - k[0];
+    let s = (w.x * (-d[1].y) - w.y * (-d[1].x)) / det;
+    let p = k[0] + d[0] * s;
+    let pt = |q: P2| P3::new(q.x, q.y, 0.0);
+    let section = Curve::Nurbs(std::sync::Arc::new(NurbsCurve::bezier(
+        &[pt(k[0]), pt(p), pt(k[1])],
+        &[1.0, rho / (1.0 - rho), 1.0],
+    )));
+    Ok(finish(section, 0.0, 1.0, k[0], k[1], c, src)?.0)
 }
 
 /// The ball's centre in the plane through `p` square to `tan` (see [`ball_in_plane`]): Newton on
@@ -961,8 +1002,21 @@ pub fn edge_tool_range(
             // A rim: one face a plane square to the axis, the other a coaxial surface of
             // revolution; the section is the same all round, so the tool is a revolve.
             let axis_dir = cx.cross(cy).normalize();
+            // (Any line through a sphere's centre is its axis. A round's or a chamfer's tool on a
+            // sphere's rim is the general one, lofted: its ends meet the neighbouring tools as
+            // theirs do. A profile's section there is solved on the exact surfaces, which the
+            // general tool doesn't, and revolved.)
+            let profile = matches!(
+                section,
+                SectionKind::Conic { .. }
+                    | SectionKind::Curvature { .. }
+                    | SectionKind::Thumbweight { .. }
+            );
             let coaxial = |s: &Surface| match s {
                 Surface::Plane { f } => f.x.cross(&f.y).cross(&axis_dir).norm() < tol::ANGULAR,
+                Surface::Sphere { f, .. } if profile => {
+                    (f.o - c).cross(&axis_dir).norm() < tol::CONFUSION
+                }
                 _ => s.axis().is_some_and(|(o, z)| {
                     z.cross(&axis_dir).norm() < tol::ANGULAR
                         && (o - c).cross(&axis_dir).norm() < tol::CONFUSION
@@ -1019,6 +1073,34 @@ pub fn edge_tool_range(
                     let on_axis = (q - c).norm();
                     open_chamfer_loop(&corner, [d1, d2], to2(&(f.o - q)), *r, on_axis, src)
                         .ok_or_else(too_wide)?
+                }
+                // A conic of a setback: its contacts that straight distance from the edge on
+                // each face, its corner where the faces' tangents there cross.
+                SectionKind::Conic {
+                    rho,
+                    setback: Some(d),
+                    ..
+                } if curved(f1) || curved(f2) => {
+                    let (fa, fb) = (&b.faces[s1.0], &b.faces[s2.0]);
+                    let on = |f: &Face, w: &V3| {
+                        let at = super::fillet_geom::foot(f, &q, None);
+                        super::fillet_geom::straight_contact(f, &q, &t, w, d, at)
+                    };
+                    let (Some(k1), Some(k2)) = (on(fa, &w1), on(fb, &w2)) else {
+                        return Err(KernelError::TooLarge {
+                            op: "blend",
+                            why: "the blend's setback is too large for the faces at the edge"
+                                .into(),
+                        });
+                    };
+                    let p2 = |x: &P3| P2::new((x - q).dot(&radial), (x - q).dot(&y));
+                    conic_section_loop(
+                        &corner,
+                        rho,
+                        [p2(&k1.p), p2(&k2.p)],
+                        [to2(&k1.n), to2(&k2.n)],
+                        src,
+                    )?
                 }
                 // (A conic's, a curvature section's: between the same ball's contacts.)
                 SectionKind::Circle { r }
@@ -2006,7 +2088,14 @@ fn fillet_section(spec: &FilletSpec, phi: f64) -> SectionKind {
     };
     match spec.profile {
         FilletProfile::Circular => SectionKind::Circle { r },
-        FilletProfile::Conic { rho } => SectionKind::Conic { r, rho },
+        FilletProfile::Conic { rho } => SectionKind::Conic {
+            r,
+            rho,
+            setback: match spec.size {
+                FilletSize::Setback(d) => Some(d),
+                _ => None,
+            },
+        },
         FilletProfile::Curvature { magnitude } => SectionKind::Curvature {
             r,
             near: magnitude / 2.0,
@@ -4617,6 +4706,8 @@ fn fillet_together(
                     let axis = x.cross(y).normalize();
                     let about = |s: &Surface| match s {
                         Surface::Plane { f } => f.x.cross(&f.y).cross(&axis).norm() < tol::ANGULAR,
+                        // (Any line through a sphere's centre is its axis.)
+                        Surface::Sphere { f, .. } => (f.o - c).cross(&axis).norm() < tol::CONFUSION,
                         _ => s.axis().is_some_and(|(o, z)| {
                             z.cross(&axis).norm() < tol::ANGULAR
                                 && (o - c).cross(&axis).norm() < tol::CONFUSION

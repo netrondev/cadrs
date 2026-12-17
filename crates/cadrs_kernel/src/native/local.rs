@@ -499,8 +499,14 @@ fn line_meet(c: &Curve, surfs: &[&Surface], p: P3) -> Option<P3> {
                 num += d * g;
                 den += g * g;
             }
-            // The curve runs along every surface: no step.
+            // The curve runs along every surface: no step. (Or it touches them, and has come
+            // to where it does: a torus's meridian meeting the plane tangent to the torus along
+            // its top circle, whose slope there falls away as Newton nears it.)
             if den < 1e-24 {
+                let q = c.point(t);
+                if surfs.iter().all(|s| s.distance(&q) < tol::CONFUSION) {
+                    break;
+                }
                 return None;
             }
             let dt = num / den;
