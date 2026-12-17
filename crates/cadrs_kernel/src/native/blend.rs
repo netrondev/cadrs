@@ -4896,11 +4896,25 @@ pub fn chamfer(
     let sharp = sharp_edges(&b, edges)?;
     // (Between picked edges at both its ends the chamfer fans instead: their edges on the face
     // meet short of the bend.)
+    // (Only at a kink: where the next edge runs on smoothly the two are one curve, which may
+    // still bend tighter than the chamfer.)
+    let out_of = |e: usize, v: usize| {
+        let ed = &b.edges[e];
+        let (t, sign) = if ed.v[0] == v {
+            (ed.t[0], 1.0)
+        } else {
+            (ed.t[1], -1.0)
+        };
+        ed.curve.tangent(t).normalize() * sign
+    };
     let runs_on = |e: usize| {
-        b.edges[e].v.iter().all(|v| {
-            sharp
-                .iter()
-                .any(|x| x.0 as usize != e && b.edges[x.0 as usize].v.contains(v))
+        b.edges[e].v.iter().all(|&v| {
+            sharp.iter().any(|x| {
+                let x = x.0 as usize;
+                x != e
+                    && b.edges[x].v.contains(&v)
+                    && out_of(e, v).dot(&out_of(x, v)) > -1.0 + tol::ANGULAR_POINT
+            })
         })
     };
     // The distances given outright, an edge's two in [`edge_sides`] order.

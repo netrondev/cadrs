@@ -596,6 +596,7 @@ impl Rebuilder {
                 corners,
                 first_on: Vec::new(),
                 overflow: true,
+                propagate: false,
             };
             k.chamfer_with(body, &edges[i], &opts)
         })

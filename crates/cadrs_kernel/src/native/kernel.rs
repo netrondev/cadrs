@@ -2923,6 +2923,21 @@ impl Kernel for NativeKernel {
         opts: &ChamferOpts,
     ) -> Result<OpResult> {
         no_edges(edges, "chamfer")?;
+        if opts.propagate {
+            let mut chained: Vec<EdgeId> = Vec::new();
+            for &e in edges {
+                for c in self.tangent_chain(body, e)? {
+                    if !chained.contains(&c) {
+                        chained.push(c);
+                    }
+                }
+            }
+            let opts = ChamferOpts {
+                propagate: false,
+                ..opts.clone()
+            };
+            return self.chamfer_with(body, &chained, &opts);
+        }
         // The faces named for the first distance are a set (an edge with one of its faces among
         // them takes it there): it must take on some chamfered edge (or an edge of its tangent
         // chain, which the chamfer runs along too), else it names nothing the chamfer has.

@@ -1471,6 +1471,10 @@ pub struct ChamferOpts {
     /// as too large for its faces. True by default.
     #[serde(default = "yes")]
     pub overflow: bool,
+    /// Tangent propagation: each edge's tangent chain is chamfered too (as
+    /// [`FilletSpec::propagate`]). Off by default: the edges given are the chamfer's.
+    #[serde(default)]
+    pub propagate: bool,
 }
 
 impl ChamferOpts {
@@ -1491,6 +1495,7 @@ impl ChamferOpts {
             corners: ChamferCorners::Miter,
             first_on: Vec::new(),
             overflow: true,
+            propagate: false,
         }
     }
 }
