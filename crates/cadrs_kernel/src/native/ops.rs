@@ -565,7 +565,20 @@ pub fn boundary_normals(
                 return Ok(None);
             }
             let mut faces: Vec<usize> = match r.b_at {
-                DistanceLocation::Face(f, ..) => vec![f.0 as usize],
+                // (On a face, and on an edge of it within reach: on the edge, as a point the
+                // search found nearest the face's inside rather than its boundary.)
+                DistanceLocation::Face(f, ..) => {
+                    let f = f.0 as usize;
+                    let mut fs = vec![f];
+                    for c in b.faces[f].loops.iter().flatten() {
+                        if !b.edges[c.edge].degenerate
+                            && super::fillet::edge_distance(b, c.edge, p) <= within
+                        {
+                            fs.extend(ef[c.edge].iter().copied());
+                        }
+                    }
+                    fs
+                }
                 DistanceLocation::Edge(e, _) => ef[e.0 as usize].to_vec(),
                 DistanceLocation::Vertex(v) => (0..b.edges.len())
                     .filter(|&e| b.edges[e].v.contains(&(v.0 as usize)))

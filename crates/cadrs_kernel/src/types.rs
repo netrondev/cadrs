@@ -1406,6 +1406,13 @@ pub struct FilletSpec {
     /// only the edges are, stopping square where they run on smoothly into others.
     #[serde(default = "yes")]
     pub propagate: bool,
+    /// Where a face beside the edge is narrower than the round and ends at a rim that opens
+    /// away from the ball (a ledge's front edge, under a round at the foot of a wall standing on
+    /// it), the ball rides that rim, touching the other face and the rim, as a rolling ball does
+    /// (Parasolid's cliff-edge overflow). Off (the default, as Onshape does it), the round runs
+    /// on as though the narrow face did, and the face past the rim grows over it.
+    #[serde(default)]
+    pub ride_rims: bool,
 }
 
 fn yes() -> bool {
@@ -1413,13 +1420,14 @@ fn yes() -> bool {
 }
 
 impl FilletSpec {
-    /// A circular fillet of radius `r`, overflow allowed, tangent edges propagated.
+    /// A circular fillet of radius `r`, overflow allowed, tangent edges propagated, rims not ridden.
     pub fn radius(r: f64) -> Self {
         Self {
             size: FilletSize::Radius(r),
             allow_overflow: true,
             profile: FilletProfile::Circular,
             propagate: true,
+            ride_rims: false,
         }
     }
 }

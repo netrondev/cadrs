@@ -569,6 +569,7 @@ fn fillet_round_a_window_across_a_seam() {
         allow_overflow: true,
         profile: FilletProfile::Circular,
         propagate: true,
+        ride_rims: false,
     };
     let out = k.fillet_with(id, &window, &spec).unwrap().bodies[0];
     assert!(
@@ -1307,6 +1308,7 @@ fn fillet_all_convex_edges_is_an_opening() {
         allow_overflow: true,
         profile: FilletProfile::Circular,
         propagate: false,
+        ride_rims: false,
     };
     let filleted = k.fillet_with(prism, &edges, &spec).unwrap().bodies[0];
     assert!(k.get(filleted).unwrap().check().is_empty());

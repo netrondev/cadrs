@@ -313,7 +313,7 @@ pub fn section_loop(c: &Corner2, kind: SectionKind, src: Src) -> Result<(Vec<Pie
 
 /// The section loop of a circular blend whose centre and contact points are known (solved on
 /// curved faces): the short arc from `c1` to `c2` about `centre`.
-fn arc_section_loop(
+pub(crate) fn arc_section_loop(
     c: &Corner2,
     centre: P2,
     c1: P2,
@@ -782,7 +782,7 @@ pub(crate) fn edge_sides(b: &Body, e: usize) -> Result<[(usize, bool); 2]> {
 
 /// The outward normal and the unit direction into the face, square to the edge, at the edge's
 /// parameter t (the coedge's p-curve gives the face's uv there).
-fn face_dirs(b: &Body, fi: usize, e: usize, fwd: bool, t: f64) -> (V3, V3) {
+pub(crate) fn face_dirs(b: &Body, fi: usize, e: usize, fwd: bool, t: f64) -> (V3, V3) {
     let f = &b.faces[fi];
     let c = f
         .loops
@@ -913,7 +913,20 @@ pub fn edge_tool_range(
                 convex,
                 back,
             };
-            let (lp, _, _) = section_loop(&corner, section, src)?;
+            // A face narrower than the round, ending at a rim the ball rides.
+            let riding = match section {
+                SectionKind::Circle { r } => {
+                    super::blend_ride::ride(b, e, [s1, s2], &corner, (p0, x, y, t), None, r)
+                        .map(|rd| (rd, r))
+                }
+                _ => None,
+            };
+            let lp = match riding {
+                Some((rd, r)) => {
+                    arc_section_loop(&corner, rd.centre, rd.contacts[0], rd.contacts[1], r, src)?
+                }
+                None => section_loop(&corner, section, src)?.0,
+            };
             let len = (ed.t[1] - ed.t[0]) * d.norm();
             let size = lp
                 .iter()
@@ -981,7 +994,24 @@ pub fn edge_tool_range(
             // A face curved in the meridian plane (a sphere, a torus): the rolling ball's centre
             // solved on the exact surfaces, not on the faces' tangent lines at the edge.
             let curved = |s: &Surface| matches!(s, Surface::Sphere { .. } | Surface::Torus { .. });
+            // A face narrower than the round, ending at a rim the ball rides.
+            let riding = match section {
+                SectionKind::Circle { r } => super::blend_ride::ride(
+                    b,
+                    e,
+                    [s1, s2],
+                    &corner,
+                    (q, radial, y, t),
+                    Some((*c, axis_dir)),
+                    r,
+                )
+                .map(|rd| (rd, r)),
+                _ => None,
+            };
             let lp = match section {
+                _ if let Some((rd, r)) = riding => {
+                    arc_section_loop(&corner, rd.centre, rd.contacts[0], rd.contacts[1], r, src)?
+                }
                 SectionKind::Chamfer { d1, d2 } if open => {
                     let Surface::Sphere { f, r } = f2 else {
                         return Err(too_wide());
@@ -2060,7 +2090,7 @@ pub fn blend(
 
 /// Whether edge `e` has an exact tool ([`edge_tool_range`]): a line between planes, or a rim (a
 /// circle between a plane square to its axis and a surface about it, or two such surfaces).
-fn exact_tool(b: &Body, e: usize) -> bool {
+pub(crate) fn exact_tool(b: &Body, e: usize) -> bool {
     let ed = &b.edges[e];
     let Ok([s1, s2]) = edge_sides(b, e) else {
         return false;
@@ -3376,6 +3406,12 @@ fn fits(
     {
         return Ok(());
     }
+    // (A ball that rides a rim: its contact is the rim, not a point of the narrow face.)
+    if let SectionKind::Circle { r } = kind(phi)
+        && super::blend_ride::rides(b, e, r)
+    {
+        return Ok(());
+    }
     // The contact lines must reach the faces somewhere along the edge (a fillet running into a
     // hole beside the edge is the boolean's business, not a misfit).
     let narrow = narrow_wedge(theta);
@@ -4412,6 +4448,7 @@ pub fn fillet(
     spec: &FilletSpec,
 ) -> Result<OpResult> {
     let was = OVERFLOW.replace(spec.allow_overflow);
+    let _riding = super::blend_ride::Riding::set(spec.ride_rims);
     let r = fillet_or_apart(k, body, edges, spec);
     OVERFLOW.set(was);
     r
@@ -4675,8 +4712,16 @@ fn fillet_together(
     };
     // (Its error, where it was tried already.)
     let mut tool_error: Option<KernelError> = None;
+    // A ball that rides a rim along a whole edge ([`super::blend_ride`]): the blend tool's.
+    let riding = match (spec.size, spec.profile) {
+        (FilletSize::Radius(r), FilletProfile::Circular) => all
+            .iter()
+            .any(|e| super::blend_ride::rides(&b, e.0 as usize, r)),
+        _ => false,
+    };
     if let Some(laws) = laws.filter(|_| {
         matches!(spec.profile, FilletProfile::Circular)
+            && !riding
             && std::env::var_os("CADRS_NO_LOCAL_FILLET").is_none()
     }) {
         // The result's edges merge where the trimming split them for nothing (as every blend's

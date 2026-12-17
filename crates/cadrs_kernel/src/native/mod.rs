@@ -62,6 +62,7 @@ pub mod blend_corner;
 #[cfg(not(feature = "testkit"))]
 #[allow(dead_code, reason = "items only the test kit uses")]
 pub(crate) mod blend_corner;
+pub(crate) mod blend_ride;
 #[cfg(feature = "testkit")]
 pub mod blend_setback;
 #[cfg(not(feature = "testkit"))]

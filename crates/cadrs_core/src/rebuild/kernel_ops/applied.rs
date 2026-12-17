@@ -330,6 +330,7 @@ impl Rebuilder {
             allow_overflow: x.allow_overflow,
             profile,
             propagate: x.tangent_propagation,
+            ride_rims: false,
         };
         if x.partial {
             return self.partial_fillet(id, x, &groups, &spec, state);
