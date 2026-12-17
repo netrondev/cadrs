@@ -24,6 +24,7 @@ mod conformance_booleans;
 mod constructors;
 mod determinism;
 mod dome;
+mod down_the_crease;
 mod end_mill_program;
 mod evolved;
 mod exchange_corpus;

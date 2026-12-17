@@ -55,35 +55,6 @@ fn feet(big: f64, lo: [f64; 3], size: [f64; 3], at: &[[f64; 3]], r: f64) -> (f64
     let issues = k.get(out).unwrap().check();
     assert!(issues.is_empty(), "{issues:?}");
     let m = k.mass_properties(out).unwrap();
-    if std::env::var_os("POST_DUMP").is_some() {
-        let body = k.get(out).unwrap();
-        for (i, f) in body.faces.iter().enumerate() {
-            let kind = format!("{:?}", f.surf);
-            println!(
-                "face {i} {}",
-                &kind[..kind.find([' ', '(', '{']).unwrap_or(kind.len()).min(60)]
-            );
-            for l in &f.loops {
-                for c in l {
-                    let e = &body.edges[c.edge];
-                    let kd = format!("{:?}", e.curve);
-                    let (a, z) = (e.point(e.t[0]), e.point(e.t[1]));
-                    println!(
-                        "    e{} {} tol={:.1e} ({:.4},{:.4},{:.4})->({:.4},{:.4},{:.4})",
-                        c.edge,
-                        &kd[..kd.find([' ', '(', '{']).unwrap_or(kd.len())],
-                        e.tol,
-                        a.x,
-                        a.y,
-                        a.z,
-                        z.x,
-                        z.y,
-                        z.z
-                    );
-                }
-            }
-        }
-    }
     (m.volume, m.surface_area)
 }
 

@@ -506,6 +506,106 @@ struct EdgeFillet {
     /// Welded to another strip across a face between them ([`Weld`]): its law changes fast
     /// toward its welded end.
     welded: bool,
+    /// Its balls in closed form, where its faces are cylinders of one radius whose axes meet
+    /// ([`Pivot`]).
+    pivot: Option<Pivot>,
+}
+
+/// The balls of one radius between two cylinders of one radius whose axes meet at `o` (two
+/// earlier rounds meeting in a crease), where no section square to the edge holds one: the
+/// balls' centres lie where both cylinders,
+/// moved the ball's offset along their normals, meet, the same cylinder about each axis. Two
+/// cylinders of one radius about axes that meet meet in two ellipses in planes through `o`
+/// (Monge), so the centres run round the edge's own ellipse scaled about `o` by `s`: the ball
+/// for the edge's point `e` is centred at `o + s (e − o)`, its contact with each cylinder
+/// `(1 − s)` of the way out along `e`'s offset from that one's axis. At `s` = 0 (the ball as
+/// wide as the cylinders) every ball is centred at `o`, and they turn about it.
+#[derive(Clone, Debug)]
+struct Pivot {
+    /// The faces it was found for (a strip rolled onto another face has none).
+    faces: [usize; 2],
+    o: P3,
+    /// The axes' unit directions.
+    z: [V3; 2],
+    s: f64,
+}
+
+impl Pivot {
+    /// The pivot of edge fillet `ef` on `b`, if its faces are such cylinders and the ball
+    /// lies the same way from both (`s` ≥ 0: a ball wider than the cylinders touches neither
+    /// from within).
+    fn of(b: &Body, ef: &EdgeFillet) -> Option<Pivot> {
+        if ef.flat || ef.law.is_some() || ef.ratio_law.is_some() || ef.ratio != 1.0 {
+            return None;
+        }
+        let cyl = |f: usize| {
+            let s = &b.faces[f].surf;
+            let seen = match s {
+                Surface::Nurbs(n) => super::recognize::surface(n),
+                _ => None,
+            };
+            match seen.as_ref().unwrap_or(s) {
+                Surface::Cylinder { f, r } => Some((f.o, f.z.normalize(), *r)),
+                _ => None,
+            }
+        };
+        let [(o0, z0, r0), (o1, z1, r1)] = [cyl(ef.faces[0])?, cyl(ef.faces[1])?];
+        if (r0 - r1).abs() > tol::REL_POINT * r0 {
+            return None;
+        }
+        // Where the axes meet: the nearest points of the two lines, which must coincide.
+        let n = z0.cross(&z1);
+        let nn = n.norm_squared();
+        if nn <= tol::ANGULAR * tol::ANGULAR {
+            return None;
+        }
+        let w = o1 - o0;
+        let o = o0 + z0 * (w.cross(&z1).dot(&n) / nn);
+        let o_other = o1 + z1 * (w.cross(&z0).dot(&n) / nn);
+        if (o - o_other).norm() > tol::point() {
+            return None;
+        }
+        // The ball's centre at the middle of the edge, off each face by its offset: the scale
+        // each gives, the same for both.
+        let (e, _) = ef.spine.at(ef.tm);
+        let z = [z0, z1];
+        let square = |k: usize, v: V3| v - z[k] * v.dot(&z[k]);
+        let scale = |k: usize| -> Option<f64> {
+            let f = &b.faces[ef.faces[k]];
+            let (u, v) = f.surf.project(&e, None);
+            let c = e + geom::contact(f, P2::new(u, v)).n * ef.k[k];
+            let (we, wc) = (square(k, e - o), square(k, c - o));
+            Some(wc.dot(&we) / we.norm_squared())
+        };
+        let (s0, s1) = (scale(0)?, scale(1)?);
+        ((s0 - s1).abs() <= tol::REL_POINT && s0 >= -tol::REL_POINT).then_some(Pivot {
+            faces: ef.faces,
+            o,
+            z,
+            s: s0.max(0.0),
+        })
+    }
+
+    /// The ball for the edge's point `e`, its contacts' (u, v) near `near` (a periodic face's
+    /// in that turn).
+    fn ball(&self, b: &Body, e: &P3, near: Option<[P2; 2]>) -> Ball {
+        let c = self.o + (e - self.o) * self.s;
+        let q = |k: usize| {
+            let w = e - self.o;
+            let p = c + (w - self.z[k] * w.dot(&self.z[k])) * (1.0 - self.s);
+            let f = &b.faces[self.faces[k]];
+            let (u, v) = f.surf.project(&p, near.map(|g| (g[k].x, g[k].y)));
+            geom::Contact {
+                p,
+                ..geom::contact(f, P2::new(u, v))
+            }
+        };
+        Ball {
+            c,
+            q: [q(0), q(1)],
+            flat: false,
+        }
+    }
 }
 
 impl EdgeFillet {
@@ -610,6 +710,9 @@ impl EdgeFillet {
         }
         let f = [&b.faces[self.faces[0]], &b.faces[self.faces[1]]];
         let (p, d) = self.spine.at(t);
+        if let Some(pv) = self.pivot.as_ref().filter(|pv| pv.faces == self.faces) {
+            return Some(pv.ball(b, &p, guess.or_else(|| initial_guess(b, self, t))));
+        }
         let g = match guess {
             Some(g) => g,
             None => initial_guess(b, self, t)?,
@@ -1149,6 +1252,7 @@ fn edge_fillet(
         budget: budget.clone(),
         reach: 4.0 * rr + tol::ROUNDOFF,
         welded: false,
+        pivot: None,
     };
     // The contacts lie r / tan(θ/2) from the edge in a wedge of angle θ.
     let theta = (0..=8)
@@ -1156,7 +1260,24 @@ fn edge_fillet(
         .fold(std::f64::consts::PI, f64::min);
     // The floor keeps a nearly flat wedge's reach finite.
     ef.reach = ef.reach.max(2.0 * rr / (theta / 2.0).tan().max(1e-3) + rr);
-    ef.mid = ef.ball(b, tm, None).ok_or_else(|| too_large(NO_BALL))?;
+    // Balls in sections square to the edge where there are; where there are none (the balls
+    // between two cylinders of one radius whose axes meet barely move, as wide as the
+    // cylinders), the pivot's.
+    ef.mid = match ef.ball(b, tm, None) {
+        Some(m) => m,
+        None => {
+            ef.pivot = Pivot::of(b, &ef);
+            if let Some(pv) = &ef.pivot {
+                debug(|| {
+                    format!(
+                        "edge {e}: its balls pivot about {:?} (scale {})",
+                        pv.o, pv.s
+                    )
+                });
+            }
+            ef.ball(b, tm, None).ok_or_else(|| too_large(NO_BALL))?
+        }
+    };
     // The centre on the side the faces' normals say (inside a convex edge, outside a concave
     // one), and the contacts on the faces' sides of the edge (not a far branch of a curved
     // surface).
@@ -4448,19 +4569,24 @@ fn mitre_marching(
             };
             (t, bl) = (t + dt, nb1);
         }
-        // (Strip 1's far rail crossing the edge elsewhere, its section at the mitre's end
-        // short of that rail: the mitre ends on strip 2's rail a hair short of the edge, and
-        // strip 1 runs on to its own crossing.)
-        apart = done
-            && !on_s1
-            && 1.0 - u1 > RAIL_SHORT
-            && (bl.q[k1o].p - qp).norm() > tol::LOOP_GAP * scale;
-        if !done || (bl.q[k1o].p - qp).norm() > tol::REL_POINT * scale {
+        if !done {
             break 'edge keep;
         }
         let q = bl.q[k1o].p;
         let mut st = (t2q, bl2);
         if on2(&q, &mut st).is_none() {
+            break 'edge keep;
+        }
+        // Strip 2's far rail crossing the edge there too: the mitre's end, however far the
+        // march's end lay from it (as far as the root of its resolution where the strips meet
+        // the edge's faces tangent).
+        let on_both = (st.1.q[k2o].p - q).norm() <= tol::REL_POINT * scale;
+        let moved = (q - qp).norm();
+        // (Strip 1's far rail crossing the edge elsewhere, its section at the mitre's end
+        // short of that rail: the mitre ends on strip 2's rail a hair short of the edge, and
+        // strip 1 runs on to its own crossing.)
+        apart = !on_s1 && 1.0 - u1 > RAIL_SHORT && moved > tol::LOOP_GAP * scale && !on_both;
+        if !on_both && moved > tol::REL_POINT * scale {
             break 'edge keep;
         }
         (q, t, bl, st.0, st.1)
@@ -7164,6 +7290,7 @@ fn clone_fillet(f: &EdgeFillet) -> EdgeFillet {
         budget: f.budget.clone(),
         reach: f.reach,
         welded: f.welded,
+        pivot: f.pivot.clone(),
     }
 }
 
