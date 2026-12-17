@@ -2998,7 +2998,7 @@ impl Kernel for NativeKernel {
                 super::blend::chamfers_fit(&b, &sized)?;
             }
             // A convex polyhedron's chamfers by distances: its planes' polytope, built at once.
-            if opts.measurement == ChamferMeasure::Offset {
+            if opts.measurement.along_faces() {
                 let b = k.get(body)?.clone();
                 let real = super::blend::real_edges(&b, edges)?;
                 let flat = opts.corners == ChamferCorners::Flat;

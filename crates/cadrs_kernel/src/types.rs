@@ -1453,6 +1453,18 @@ pub enum ChamferMeasure {
     /// distance d lands at the angle `atan(d/R)` round it from the edge: the arc `R atan(d/R)`
     /// (the chord `2R sin(atan(d/R)/2)`).
     Tangent,
+    /// In a straight line from the edge to each contact, in the plane square to it, on every
+    /// face: as Offset, save round a cylinder running along a straight edge, where a distance
+    /// d lands at the chord d, the arc `2R asin(d/2R)` round it.
+    Straight,
+}
+
+impl ChamferMeasure {
+    /// Whether the distances are taken along the faces from the edge (Offset's way, Straight's
+    /// converted to it), not along their tangent planes.
+    pub fn along_faces(self) -> bool {
+        matches!(self, ChamferMeasure::Offset | ChamferMeasure::Straight)
+    }
 }
 
 /// A chamfer with its options (P3.6, PS14.7–14.9).

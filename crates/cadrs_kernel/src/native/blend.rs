@@ -4923,6 +4923,26 @@ fn check_overflow(k: &NativeKernel, body: BodyId, edges: &[EdgeId], r: &OpResult
 }
 
 /// The kernel's chamfer.
+/// Distances `d` of edge `e`'s chamfer (in [`edge_sides`] order) measured in a straight line
+/// from the edge ([`ChamferMeasure::Straight`]) as Offset measures them: the same, save on a
+/// cylinder running along a straight edge, where the chord d is the arc `2R asin(d/2R)` round it.
+fn straight_to_offset(b: &Body, e: usize, d: [f64; 2]) -> [f64; 2] {
+    let ed = &b.edges[e];
+    let (Curve::Line { d: along, .. }, Ok(sides)) = (&ed.curve, edge_sides(b, e)) else {
+        return d;
+    };
+    let mut out = d;
+    for (k, s) in sides.iter().enumerate() {
+        if let Surface::Cylinder { f, r } = &b.faces[s.0].surf
+            && f.z.cross(&along.normalize()).norm() < tol::ANGULAR
+            && d[k] <= 2.0 * r
+        {
+            out[k] = 2.0 * r * (d[k] / (2.0 * r)).asin();
+        }
+    }
+    out
+}
+
 pub fn chamfer(
     k: &mut NativeKernel,
     body: BodyId,
@@ -4974,6 +4994,16 @@ pub fn chamfer(
             (e.0 as usize, if flip { [d2, d1] } else { [d1, d2] })
         };
         sharp.iter().map(on).collect()
+    })
+    .map(|given: Vec<(usize, [f64; 2])>| {
+        if opts.measurement == ChamferMeasure::Straight {
+            given
+                .into_iter()
+                .map(|(e, d)| (e, straight_to_offset(&b, e, d)))
+                .collect()
+        } else {
+            given
+        }
     });
     if given
         .iter()
@@ -4987,7 +5017,7 @@ pub fn chamfer(
     }
     // Given distances: by local trimming, their contacts that far from the edge
     // ([`super::fillet::chamfer_edges_given`]), cut straight across.
-    if let (Some(given), ChamferMeasure::Offset) = (&given, opts.measurement)
+    if let Some(given) = given.as_ref().filter(|_| opts.measurement.along_faces())
         && given.iter().all(|(_, d)| d[0] > 0.0 && d[1] > 0.0)
         && std::env::var_os("CADRS_NO_LOCAL_FILLET").is_none()
     {
@@ -5101,7 +5131,7 @@ pub fn chamfer(
     // its two faces (tangent ones converted once the edge's rule is chosen, as below). Two
     // distances that differ only along edges whose faces run straight across them (flat ones,
     // or walls square to them); equal ones wherever the faces meet at one angle.
-    if (given.is_none() || opts.measurement != ChamferMeasure::Offset)
+    if (given.is_none() || !opts.measurement.along_faces())
         && std::env::var_os("CADRS_NO_LOCAL_FILLET").is_none()
     {
         let dists: Option<Vec<(usize, [f64; 2])>> = sharp
