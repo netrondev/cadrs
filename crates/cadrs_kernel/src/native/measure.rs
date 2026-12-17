@@ -257,6 +257,9 @@ fn unit_normal(n: &V3) -> Result<V3> {
 /// After springrep's `measure::section` (MIT, https://github.com/springcraft-ai/springrep): one
 /// boolean gives both the cut's outline, as its faces' loops in order, and its area.
 fn caps(b: &Body, o: P3, n: V3) -> Result<Option<(Body, Vec<usize>)>> {
+    if !b.solids.is_empty() && lies_in_a_face(b, &o, &n) {
+        return caps_in_a_face(b, o, n);
+    }
     if b.solids.is_empty() || !plane_crosses(b, &o, &n) {
         return Ok(None);
     }
@@ -274,6 +277,48 @@ fn caps(b: &Body, o: P3, n: V3) -> Result<Option<(Body, Vec<usize>)>> {
         .map(|(f, _)| f)
         .collect();
     Ok(Some((r.body, caps)))
+}
+
+/// Whether a flat face of `b` lies in the plane through `o` square to the unit `n`.
+fn lies_in_a_face(b: &Body, o: &P3, n: &V3) -> bool {
+    b.faces.iter().any(|f| in_plane(&f.surf, o, n))
+}
+
+fn in_plane(s: &Surface, o: &P3, n: &V3) -> bool {
+    matches!(s, Surface::Plane { f } if f.z.cross(n).norm() <= tol::ANGULAR_POINT
+        && (f.o - o).dot(n).abs() <= tol::point())
+}
+
+/// [`caps`] where the plane lies in a face: what the solid holds of the plane, its boundary
+/// counted in, is the cut just to one side of it together with the cut just to the other. Each
+/// is the top of a slice of the solid there; the far one mirrored across the plane, the plane's
+/// faces of the two slices' union are the cut. `None` where neither side holds anything.
+fn caps_in_a_face(b: &Body, o: P3, n: V3) -> Result<Option<(Body, Vec<usize>)>> {
+    let bb = b.bbox();
+    let h = 1e-2 * bb.diagonal().max(tol::point());
+    let slice = |side: V3| -> Result<Option<Body>> {
+        let slab = super::ops::slab_box(o, side, &bb, h)?;
+        match boolean_bodies(b, &slab, BoolOp::Intersect) {
+            Ok(r) => Ok(Some(r.body)),
+            Err(KernelError::EmptyResult(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    };
+    let mirror = Affine {
+        m: nalgebra::Matrix3::identity() - 2.0 * n * n.transpose(),
+        t: 2.0 * o.coords.dot(&n) * n,
+    };
+    let below = slice(-n)?;
+    let above = slice(n)?.map(|a| a.transformed(&mirror));
+    let held = match (below, above) {
+        (None, None) => return Ok(None),
+        (Some(x), None) | (None, Some(x)) => x,
+        (Some(x), Some(y)) => boolean_bodies(&x, &y, BoolOp::Union)?.body,
+    };
+    let faces = (0..held.faces.len())
+        .filter(|&f| in_plane(&held.faces[f].surf, &o, &n))
+        .collect();
+    Ok(Some((held, faces)))
 }
 
 /// A loop of a section body's edges: each edge and whether the loop runs along it.

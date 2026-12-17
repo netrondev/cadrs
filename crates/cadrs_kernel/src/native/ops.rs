@@ -209,6 +209,12 @@ fn cells_has(roots: &[usize], nf: usize, src: &[(usize, usize)], r: usize) -> bo
 /// A box on one side of a plane, covering `bb`.
 pub(crate) fn half_space_box(o: P3, n: V3, bb: &Bbox) -> Result<Body> {
     let size = bb.diagonal() * 2.0 + (bb.center() - o).norm() * 2.0 + 10.0;
+    slab_box(o, n, bb, size)
+}
+
+/// A box on one side of a plane, `h` deep along `n` from it, covering `bb` across it.
+pub(crate) fn slab_box(o: P3, n: V3, bb: &Bbox, h: f64) -> Result<Body> {
+    let size = bb.diagonal() * 2.0 + (bb.center() - o).norm() * 2.0 + 10.0;
     let f = Frame::from_z(o, n);
     let plane = Plane {
         origin: o,
@@ -233,7 +239,7 @@ pub(crate) fn half_space_box(o: P3, n: V3, bb: &Bbox) -> Result<Body> {
     let regions = super::profile::regions(&prof)?;
     let mf = super::profile::merge_regions(&regions)?;
     let kind = super::sweep::Prism { plane, dir: n };
-    Ok(super::sweep::sweep(&plane, &mf, &kind, 0.0, size, false)?.body)
+    Ok(super::sweep::sweep(&plane, &mf, &kind, 0.0, h, false)?.body)
 }
 
 pub fn split(
