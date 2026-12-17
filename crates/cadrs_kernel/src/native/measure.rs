@@ -289,13 +289,17 @@ fn in_plane(s: &Surface, o: &P3, n: &V3) -> bool {
         && (f.o - o).dot(n).abs() <= tol::point())
 }
 
+/// How thick the slices of [`caps_in_a_face`] are, of the body's size: any thickness gives the
+/// same cut, so long as the slab stays within the body's box.
+const SLICE: f64 = 0.01;
+
 /// [`caps`] where the plane lies in a face: what the solid holds of the plane, its boundary
 /// counted in, is the cut just to one side of it together with the cut just to the other. Each
 /// is the top of a slice of the solid there; the far one mirrored across the plane, the plane's
 /// faces of the two slices' union are the cut. `None` where neither side holds anything.
 fn caps_in_a_face(b: &Body, o: P3, n: V3) -> Result<Option<(Body, Vec<usize>)>> {
     let bb = b.bbox();
-    let h = 1e-2 * bb.diagonal().max(tol::point());
+    let h = SLICE * bb.diagonal().max(tol::point());
     let slice = |side: V3| -> Result<Option<Body>> {
         let slab = super::ops::slab_box(o, side, &bb, h)?;
         match boolean_bodies(b, &slab, BoolOp::Intersect) {

@@ -610,6 +610,9 @@ pub fn regions(profile: &Profile) -> Result<Vec<Region2>> {
     Ok(out)
 }
 
+/// How far either side of a meeting [`no_crossing`] looks, of the shorter piece's length.
+const SIDE_STEP: f64 = 0.001;
+
 /// Refuses a region whose loops cross themselves or each other, or run along one another: no
 /// face lies on one side of such a boundary. Loops may touch without crossing (a hole tangent
 /// to the outline): a meeting that leaves the other piece on one side is a touch, unless they
@@ -645,12 +648,20 @@ fn no_crossing(outer: &[Piece], holes: &[Loop2], snap: f64) -> Result<()> {
                 continue;
             }
             let meets = super::ssi_cci::curve_curve(&a.c, a.t0, a.t1, &b.c, b.t0, b.t1, tol);
-            // Two meetings with the stretch of `a` between them on `b`: they run along each
-            // other there.
+            // Two meetings with the stretch of `a` between them on `b`, both running the same
+            // way there: the loop covers that stretch twice over (one running back along the
+            // other, a slit, only touches).
             for (k, &(ta, _)) in meets.iter().enumerate() {
                 for &(ua, _) in &meets[k + 1..] {
-                    let mid = a.c.point((ta + ua) / 2.0);
-                    if (a.c.point(ta) - a.c.point(ua)).norm() > snap && on(b, &mid) {
+                    let tm = (ta + ua) / 2.0;
+                    let mid = a.c.point(tm);
+                    if (a.c.point(ta) - a.c.point(ua)).norm() <= snap || !on(b, &mid) {
+                        continue;
+                    }
+                    let (lo, hi) = (b.t0.min(b.t1), b.t0.max(b.t1));
+                    let tb = b.c.closest(&mid, lo, hi);
+                    let way = |p: &Piece, t: f64| p.c.tangent(t) * if p.rev { -1.0 } else { 1.0 };
+                    if way(a, tm).dot(&way(b, tb)) > 0.0 {
                         return crossing();
                     }
                 }
@@ -662,7 +673,7 @@ fn no_crossing(outer: &[Piece], holes: &[Loop2], snap: f64) -> Result<()> {
                 }
                 // Just before and just after the meeting along `b`, on either side of `a`: a
                 // crossing. (A touch leaves `b` on one side, by the square of the step.)
-                let h = 1e-3 * a.length().min(b.length());
+                let h = SIDE_STEP * a.length().min(b.length());
                 let (blo, bhi) = (b.t0.min(b.t1), b.t0.max(b.t1));
                 let dt = h / b.c.tangent(tb).norm().max(f64::MIN_POSITIVE);
                 let side = |x: P3| {
