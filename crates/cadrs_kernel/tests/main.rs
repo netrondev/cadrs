@@ -51,6 +51,7 @@ mod procedural_measures;
 mod profile_gaps;
 mod profile_slit;
 mod publish;
+mod rides_a_hole_rim;
 mod rolling_rounds;
 mod rounds_ending_at_a_cusp;
 mod rounds_on_a_short_side;

@@ -4451,7 +4451,13 @@ pub fn fillet(
     let _riding = super::blend_ride::Riding::set(spec.ride_rims);
     let r = fillet_or_apart(k, body, edges, spec);
     OVERFLOW.set(was);
-    r
+    // A rim crossing the round's contact on a face partway along: the ball rides it there.
+    match (r, spec.size) {
+        (Ok(out), FilletSize::Radius(radius)) if spec.ride_rims => {
+            Ok(super::blend_ride::rims_crossed(k, body, out, radius))
+        }
+        (r, _) => r,
+    }
 }
 
 /// [`fillet`] with whether a fill may overflow set.
