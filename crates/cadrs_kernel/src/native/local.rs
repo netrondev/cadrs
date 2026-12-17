@@ -4212,6 +4212,13 @@ pub fn tangent_closure(b: &Body, mut seed: Vec<usize>) -> Vec<usize> {
 /// Draft: the faces turned about the neutral plane by the angle, leaning in as they rise along
 /// the pull direction.
 pub fn draft(k: &mut NativeKernel, body: BodyId, spec: &DraftSpec) -> Result<OpResult> {
+    // A face turned a right angle or more lies along the pull or past it: no draft.
+    if !(spec.angle.abs() < std::f64::consts::FRAC_PI_2) {
+        return Err(KernelError::InvalidParameter(format!(
+            "a draft angle of {} rad is not less than a right angle",
+            spec.angle
+        )));
+    }
     // By moving the faces as they are joined; where that can't be (a hole's or a groove's
     // slanted wall that comes to meet faces it didn't, a groove that ran out below the top),
     // by cutting the leant wall's hollow from the part with the hollow filled.

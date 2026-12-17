@@ -1624,6 +1624,31 @@ pub(crate) fn real_edges(b: &Body, edges: &[EdgeId]) -> Result<Vec<EdgeId>> {
             "A degenerate edge or a seam can't be blended".into(),
         ));
     }
+    // Where the solid touches itself along an edge, two edges run one along the other and four
+    // faces meet there: no two of them bound a blend.
+    for e in &kept {
+        let i = e.0 as usize;
+        let Some(ed) = b.edges.get(i) else { continue };
+        let probes: Vec<P3> = [0.25, 0.5, 0.75]
+            .iter()
+            .map(|w| ed.point(ed.t[0] + (ed.t[1] - ed.t[0]) * w))
+            .collect();
+        let along = b.edges.iter().enumerate().any(|(x, xe)| {
+            x != i && !xe.degenerate && {
+                let tol = tol::point().max(ed.tol).max(xe.tol);
+                probes
+                    .iter()
+                    .all(|p| super::fillet::edge_distance(b, x, p) <= tol)
+            }
+        });
+        if along {
+            return Err(KernelError::InvalidParameter(
+                "the solid touches itself along the edge: four faces meet there, and no two of \
+                 them bound a blend"
+                    .into(),
+            ));
+        }
+    }
     Ok(kept)
 }
 
@@ -3279,6 +3304,17 @@ fn law_fits(b: &Body, law: &FilletLaw) -> Result<()> {
             }
         }
     };
+    // A closed edge's ends are one point: a law that ends at another radius than it starts
+    // steps there.
+    if b.edges.get(e).is_some_and(|ed| ed.closed()) {
+        let (r0, r1) = (radius(0.0), radius(1.0));
+        if (r0 - r1).abs() > tol::REL * (1.0 + r0.abs().max(r1.abs())) {
+            return Err(KernelError::InvalidParameter(format!(
+                "a closed edge has no end for the radius to change between: {r0} at its start, \
+                 {r1} at its end"
+            )));
+        }
+    }
     // Near each station, short of the edge's ends (where a face meeting the next at a slant
     // takes the contact off it, and the blends of the edges there meet instead); a law that
     // tapers to nothing has no ball to fit there.
