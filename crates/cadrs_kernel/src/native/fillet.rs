@@ -3527,6 +3527,8 @@ struct TriCorner {
     /// The bridge's centre where it is a circular arc on a plane (the corner is then the
     /// first section turned about the plane's normal there).
     centre: Option<P3>,
+    /// The third edge.
+    third: usize,
 }
 
 fn tri_corner(
@@ -3628,6 +3630,7 @@ fn tri_corner(
             side: [sides_at[0], sides_at[1]],
             bridge,
             centre,
+            third: e3,
         },
         e0,
         e1,
@@ -16197,6 +16200,109 @@ fn tri_face(
         });
         return Ok(());
     }
+    // Four-sided where the rounds are of one radius: the ball rolls round the third edge
+    // between their sections, touching it and the common face ([`rolled_tri`]).
+    if sv1 != sv
+        && let Some((roll, k)) = rolled_tri(b, nb, tc, &sec, sv, sv1)
+    {
+        debug(|| format!("vertex {}: the ball rolls round the third edge", tc.v));
+        let src = FaceSrc::New(Origin::FromVertex {
+            body: input,
+            vertex: VertexId(vi as u64),
+        });
+        // (The rail on the common face is v = 0, on the turn.)
+        let rail_pc = Curve::Line {
+            o: P3::origin(),
+            d: V3::x(),
+        };
+        let none = || failed("corner", "a rolled corner's edge has no p-curve");
+        let Some(fold) = roll.fold else {
+            let rr = add_edge(nb, roll.rail.clone(), 0.0, roll.end, m0, m1);
+            out.cuts.entry(tc.shared).or_default().push(rr);
+            let pcurves = vec![
+                (rr, rail_pc),
+                (sec[0], iso_pcurve(&roll.surf, nb, sec[0], 0.0)),
+                (sec[1], iso_pcurve(&roll.surf, nb, sec[1], roll.end)),
+                (k, roll_pcurve(&roll, 0.0, roll.end).ok_or_else(none)?),
+            ];
+            out.new_faces.push(NewFace {
+                surf: roll.surf,
+                edges: vec![sec[0], rr, sec[1], k],
+                src,
+                u_period: None,
+                beside: tc.shared,
+                pcurves,
+            });
+            return Ok(());
+        };
+        // Folded: two faces either side of the section at the fold, the edge between the fold
+        // and the nearer end theirs both.
+        let lost = || failed("corner", "a rolled corner's fold has no ball");
+        let (cm, foot, pm) = roll.at(fold).ok_or_else(lost)?;
+        let (fm, vm) = (nb.add_vertex(foot), nb.add_vertex(pm));
+        let r1 = add_edge(nb, roll.rail.clone(), 0.0, fold, m0, fm);
+        let r2 = add_edge(nb, roll.rail.clone(), fold, roll.end, fm, m1);
+        out.cuts.entry(tc.shared).or_default().extend([r1, r2]);
+        let a = foot - cm;
+        let xa = a.normalize();
+        let w = pm - cm;
+        let ya = (w - xa * w.dot(&xa)).normalize();
+        let mid = add_edge(
+            nb,
+            Curve::Circle {
+                c: cm,
+                x: xa,
+                y: ya,
+                r: a.norm(),
+            },
+            0.0,
+            w.dot(&ya).atan2(w.dot(&xa)),
+            fm,
+            vm,
+        );
+        let ts = [roll.t(0.0), roll.t(fold), roll.t(roll.end)];
+        let [Some(t0), Some(tf), Some(t1)] = ts else {
+            return Err(lost());
+        };
+        let near_start = (t0 - tf).abs() < (t1 - tf).abs();
+        let (tn, vn) = if near_start { (t0, sv) } else { (t1, sv1) };
+        let kc = nb.edges[k].curve.clone();
+        let piece = if tf < tn {
+            add_edge(nb, kc, tf, tn, vm, vn)
+        } else {
+            add_edge(nb, kc, tn, tf, vn, vm)
+        };
+        // Every p-curve given: the edge is touched twice, so a projection could land on the
+        // wrong side of the fold. The pieces along the edge on each face's own branch.
+        let mut faces = Vec::new();
+        for (branch_end, sec_e) in [(0.0, sec[0]), (roll.end, sec[1])] {
+            let reach = roll_turn(&roll, fold, branch_end, tn).ok_or_else(none)?;
+            let rail = if branch_end == 0.0 { r1 } else { r2 };
+            let mut pcurves = vec![
+                (rail, rail_pc.clone()),
+                (piece, roll_pcurve(&roll, fold, reach).ok_or_else(none)?),
+                (sec_e, iso_pcurve(&roll.surf, nb, sec_e, branch_end)),
+                (mid, iso_pcurve(&roll.surf, nb, mid, fold)),
+            ];
+            let mut edges = vec![sec_e, rail, mid, piece];
+            if (branch_end == 0.0) != near_start {
+                edges.push(k);
+                pcurves.push((k, roll_pcurve(&roll, reach, branch_end).ok_or_else(none)?));
+            }
+            faces.push((edges, pcurves));
+        }
+        for (edges, pcurves) in faces {
+            out.new_faces.push(NewFace {
+                surf: roll.surf.clone(),
+                edges,
+                src: src.clone(),
+                u_period: None,
+                beside: tc.shared,
+                pcurves,
+            });
+        }
+        return Ok(());
+    }
     let mut xs = pts;
     xs[0] = nb.verts[m0].p;
     xs[last] = nb.verts[m1].p;
@@ -16276,6 +16382,138 @@ fn tri_face(
         pcurves: pcs,
     });
     Ok(())
+}
+
+/// A three-sided corner where the ball rolls round the third edge
+/// ([`super::blend_ride::roll_round_line`]): the strips' sections arcs of one radius, from
+/// their points `sv` and `sv1` on the third edge (straight; edge `k` of `nb` between them) to
+/// the common face, a plane or a sphere. The roll and `k`; `None` where that isn't the corner.
+fn rolled_tri(
+    b: &Body,
+    nb: &Body,
+    tc: &TriCorner,
+    sec: &[usize],
+    sv: usize,
+    sv1: usize,
+) -> Option<(super::blend_ride::Roll, usize)> {
+    let k = (0..nb.edges.len()).find(|&x| {
+        !nb.edges[x].degenerate && (nb.edges[x].v == [sv, sv1] || nb.edges[x].v == [sv1, sv])
+    })?;
+    let circle = |e: usize| match &nb.edges[e].curve {
+        Curve::Circle { c, r, .. } => Some((*c, *r)),
+        _ => None,
+    };
+    let ((c0, r0), (c1, r1)) = (circle(sec[0])?, circle(sec[1])?);
+    if (r0 - r1).abs() > tol::point() {
+        return None;
+    }
+    let ke = &nb.edges[k];
+    let Curve::Line { o, d } = ke.curve else {
+        return None;
+    };
+    let t = if ke.v[0] == sv {
+        [ke.t[0], ke.t[1]]
+    } else {
+        [ke.t[1], ke.t[0]]
+    };
+    let [w0, w1] = super::blend::edge_sides(b, tc.third).ok()?;
+    let normal = |f: usize, p: &P3| {
+        let face = &b.faces[f];
+        let (u, v) = face.surf.project(p, None);
+        face.surf.normal(u, v) * if face.sense { 1.0 } else { -1.0 }
+    };
+    let walls = |p: &P3| Some([normal(w0.0, p), normal(w1.0, p)]);
+    let ball_side = if super::blend::edge_convex(b, tc.edges[0])? {
+        -1.0
+    } else {
+        1.0
+    };
+    let roll = super::blend_ride::roll_round_line(
+        &b.faces[tc.shared].surf,
+        o,
+        d,
+        t,
+        [c0, c1],
+        r0,
+        &walls,
+        ball_side,
+    )?;
+    Some((roll, k))
+}
+
+/// The turn on a roll's branch from `from` to `to` (along which the contact's parameter is
+/// monotonic) where the ball touches the edge at its parameter `want`.
+fn roll_turn(roll: &super::blend_ride::Roll, from: f64, to: f64, want: f64) -> Option<f64> {
+    let f = |b: f64| roll.t(b).map(|t| t - want);
+    let (mut a, mut z) = (from, to);
+    let (fa, fz) = (f(a)?, f(z)?);
+    if fa * fz > 0.0 {
+        return [(fa, a), (fz, z)]
+            .into_iter()
+            .find(|x| x.0.abs() <= tol::point())
+            .map(|x| x.1);
+    }
+    for _ in 0..100 {
+        let m = 0.5 * (a + z);
+        if (f(m)? > 0.0) == (fa > 0.0) {
+            a = m;
+        } else {
+            z = m;
+        }
+    }
+    Some(0.5 * (a + z))
+}
+
+/// Samples of a p-curve on a rolled corner.
+const ROLL_PCURVE: usize = 64;
+
+/// The p-curve on a roll's surface of the straight edge where the ball touches it at the turns
+/// from `b0` to `b1` (the contact's parameter monotonic between): v = 1, u the turn, on the
+/// edge's parameter.
+fn roll_pcurve(roll: &super::blend_ride::Roll, b0: f64, b1: f64) -> Option<Curve> {
+    let mut pts: Vec<(f64, f64)> = (0..=ROLL_PCURVE)
+        .map(|i| {
+            let b = b0 + (b1 - b0) * i as f64 / ROLL_PCURVE as f64;
+            roll.t(b).map(|t| (t, b))
+        })
+        .collect::<Option<_>>()?;
+    pts.sort_by(|x, y| x.0.total_cmp(&y.0));
+    pts.dedup_by(|x, y| (x.0 - y.0).abs() <= tol::REL_FINE * (1.0 + x.0.abs()));
+    let params: Vec<f64> = pts.iter().map(|x| x.0).collect();
+    let uv: Vec<P3> = pts.iter().map(|x| P3::new(x.1, 1.0, 0.0)).collect();
+    Some(Curve::nurbs(super::nurbs::NurbsCurve::interpolate(
+        &uv, &params, 3, None, None,
+    )))
+}
+
+/// The p-curve on `surf` of edge `e` of `nb` lying on its iso-line u = `u`: each point's v found
+/// along that line (golden sections on [0, 1]; a section's arc nears its points in turn).
+fn iso_pcurve(surf: &Surface, nb: &Body, e: usize, u: f64) -> Curve {
+    let ed = &nb.edges[e];
+    let g = (5f64.sqrt() - 1.0) / 2.0;
+    let v_of = |p: &P3| {
+        let d = |v: f64| (surf.eval(u, v) - p).norm();
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for _ in 0..60 {
+            let (a, b) = (hi - g * (hi - lo), lo + g * (hi - lo));
+            if d(a) < d(b) {
+                hi = b;
+            } else {
+                lo = a;
+            }
+        }
+        0.5 * (lo + hi)
+    };
+    let params: Vec<f64> = (0..=ROLL_PCURVE)
+        .map(|i| ed.t[0] + (ed.t[1] - ed.t[0]) * i as f64 / ROLL_PCURVE as f64)
+        .collect();
+    let uv: Vec<P3> = params
+        .iter()
+        .map(|&t| P3::new(u, v_of(&ed.point(t)), 0.0))
+        .collect();
+    Curve::nurbs(super::nurbs::NurbsCurve::interpolate(
+        &uv, &params, 3, None, None,
+    ))
 }
 
 /// A three-sided corner where its bridge is a circular arc on a plane: the first

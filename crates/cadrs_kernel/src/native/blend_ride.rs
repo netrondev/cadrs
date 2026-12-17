@@ -535,36 +535,17 @@ fn plan_ride(
         return None;
     }
     let ball_side = if convex { -1.0 } else { 1.0 };
-    // The ball's centre where it touches the rim at s, nearest the direction `prev` from it.
+    let floor_at = Floor::Plane { o: pf.o, m: up };
+    // The ball's centre where it touches the rim at s, nearest the direction `prev` from it,
+    // touching the rim alone: from the rim it leans between the two faces' normals on its side.
     let ball = |s: f64, prev: &V3| -> Option<(P3, V3)> {
         let (p, d1, _) = rc.d2(s);
-        let t = d1.try_normalize(tol::TINY)?;
-        let across = up - t * up.dot(&t);
-        let a = across.norm();
-        if a < tol::ANGULAR_POINT {
-            return None;
-        }
-        let (n1, n2) = (across / a, t.cross(&(across / a)));
-        let cos = (r - height(&p)) / (r * a);
-        if !(-1.0..=1.0).contains(&cos) {
-            return None;
-        }
-        let sin = (1.0 - cos * cos).sqrt();
-        let u = [n1 * cos + n2 * sin, n1 * cos - n2 * sin]
-            .into_iter()
-            .max_by(|a, b| a.dot(prev).total_cmp(&b.dot(prev)))?;
-        // It touches the rim alone: from the rim it leans between the two faces' normals on
-        // its side.
+        let u = floor_at.lean(&p, &d1, r, prev)?;
         let (mw, mb) = (
             outward(wall.0, &p) * ball_side,
             outward(past, &p) * ball_side,
         );
-        let k = mw.cross(&mb);
-        let slack = -tol::ANGULAR_POINT * k.norm().max(tol::TINY);
-        if mw.cross(&u).dot(&k) < slack || u.cross(&mb).dot(&k) < slack {
-            return None;
-        }
-        Some((p + u * r, u))
+        between(&mw, &mb, &u).then_some((p + u * r, u))
     };
     let (start, u0) = ball(s0, &to_ball)?;
     if (start - c0).norm() > tol::point() || u0.dot(&to_ball) < 1.0 - tol::ANGULAR_POINT {
@@ -582,7 +563,7 @@ fn plan_ride(
         Some((
             fg::Ball {
                 c,
-                q: [q(c - up * r, -up), q(rc.point(s), -u)],
+                q: [q(floor_at.foot(&c, r), -up), q(rc.point(s), -u)],
                 flat: false,
             },
             u,
@@ -614,6 +595,259 @@ fn plan_ride(
 }
 
 use super::fillet_geom as fg;
+
+/// The face a riding ball touches besides the rim, as the ball's centre keeps from it: a plane
+/// (its point `o` and unit normal `m` toward the ball) or a sphere (its centre `o` and radius
+/// `r`, the ball outside it where `out`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Floor {
+    Plane { o: P3, m: V3 },
+    Sphere { o: P3, r: f64, out: bool },
+}
+
+impl Floor {
+    /// The floor of face surface `s` for a ball whose centre is `c`: a plane's normal turned
+    /// to it, a sphere's side of it; `None` for another surface.
+    pub(crate) fn of(s: &Surface, c: &P3) -> Option<Floor> {
+        match s {
+            Surface::Plane { f } => {
+                let n = f.z.normalize();
+                let m = if (c - f.o).dot(&n) >= 0.0 { n } else { -n };
+                Some(Floor::Plane { o: f.o, m })
+            }
+            Surface::Sphere { f, r } => Some(Floor::Sphere {
+                o: f.o,
+                r: *r,
+                out: (c - f.o).norm() > *r,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The unit direction from `p` (on a curve running along `d` there) to the centre of a ball
+    /// of radius `r` touching the curve at `p` and the floor, the one nearest `prev`: in the
+    /// plane square to the curve, at the angle α where `A cos α + B sin α = h` (the centre's
+    /// height above a plane, its distance from a sphere's centre, is linear in cos α and sin α).
+    pub(crate) fn lean(&self, p: &P3, d: &V3, r: f64, prev: &V3) -> Option<V3> {
+        let t = d.try_normalize(tol::TINY)?;
+        let seed = if t.x.abs() < 0.9 { V3::x() } else { V3::y() };
+        let n1 = (seed - t * seed.dot(&t)).normalize();
+        let n2 = t.cross(&n1);
+        let (a, b, h) = match *self {
+            Floor::Plane { o, m } => (m.dot(&n1), m.dot(&n2), (r - (p - o).dot(&m)) / r),
+            Floor::Sphere { o, r: big, out } => {
+                let to = if out { big + r } else { big - r };
+                let q = p - o;
+                (
+                    q.dot(&n1),
+                    q.dot(&n2),
+                    (to * to - q.norm_squared() - r * r) / (2.0 * r),
+                )
+            }
+        };
+        let len = a.hypot(b);
+        if len < tol::ANGULAR_POINT || h.abs() > len {
+            return None;
+        }
+        let (phi, off) = (b.atan2(a), (h / len).acos());
+        [phi + off, phi - off]
+            .into_iter()
+            .map(|al| n1 * al.cos() + n2 * al.sin())
+            .max_by(|x, y| x.dot(prev).total_cmp(&y.dot(prev)))
+    }
+
+    /// Where a ball of radius `r` about `c` touches the floor.
+    pub(crate) fn foot(&self, c: &P3, r: f64) -> P3 {
+        match *self {
+            Floor::Plane { m, .. } => c - m * r,
+            Floor::Sphere { o, r: big, .. } => o + (c - o) * (big / (c - o).norm()),
+        }
+    }
+}
+
+/// Whether `u` lies between `a` and `b` (all square to one line), within a hair.
+fn between(a: &V3, b: &V3, u: &V3) -> bool {
+    let k = a.cross(b);
+    let slack = -tol::ANGULAR_POINT * k.norm().max(tol::TINY);
+    a.cross(u).dot(&k) >= slack && u.cross(b).dot(&k) >= slack
+}
+
+/// A ball of radius `r` rolling round a straight edge `o + t d` (a post's upright corner edge
+/// between two walls whose feet are rounded) while touching a floor, turning about the edge
+/// from the direction `e1` toward `e2` (both unit, square to `d`): at the turn β its centre
+/// lies `r` from the edge along `cos β e1 + sin β e2`, at the edge's parameter where it is `r`
+/// from the floor too. Where both rounds meet the edge on one side of the lowest (or highest)
+/// point the ball touches it at, `fold`, the ball touches the edge between there and the
+/// nearer end twice, from either side.
+pub(crate) struct Roll {
+    floor: Floor,
+    o: P3,
+    d: V3,
+    e: [V3; 2],
+    r: f64,
+    /// The edge's parameter at the start, to pick the root of the floor's quadratic by.
+    t0: f64,
+    /// The turn at the end, and at the fold.
+    pub end: f64,
+    pub fold: Option<f64>,
+    /// The corner's surface, u the turn and v across from the floor (0) to the edge (1), and
+    /// its rail on the floor.
+    pub surf: Surface,
+    pub rail: Curve,
+}
+
+impl Roll {
+    fn dir(&self, b: f64) -> V3 {
+        self.e[0] * b.cos() + self.e[1] * b.sin()
+    }
+
+    /// The edge's parameter where the ball turned by `b` touches it.
+    pub(crate) fn t(&self, b: f64) -> Option<f64> {
+        roll_t(&self.floor, &self.o, &self.d, &self.dir(b), self.r, self.t0)
+    }
+
+    /// The ball's centre and its contacts on the floor and on the edge, turned by `b`.
+    pub(crate) fn at(&self, b: f64) -> Option<(P3, P3, P3)> {
+        let p = self.o + self.d * self.t(b)?;
+        let c = p + self.dir(b) * self.r;
+        Some((c, self.floor.foot(&c, self.r), p))
+    }
+}
+
+/// The parameter on the line `o + t d` where a ball of radius `r` whose centre lies `r` from it
+/// along `u` (square to `d`) is `r` from the floor too; of a sphere's two, the one nearer `near`.
+fn roll_t(floor: &Floor, o: &P3, d: &V3, u: &V3, r: f64, near: f64) -> Option<f64> {
+    match *floor {
+        Floor::Plane { o: fo, m } => {
+            let dm = d.dot(&m);
+            (dm.abs() > tol::ANGULAR_POINT * d.norm()).then(|| (r - (o + u * r - fo).dot(&m)) / dm)
+        }
+        Floor::Sphere { o: so, r: big, out } => {
+            let to = if out { big + r } else { big - r };
+            let q = o + u * r - so;
+            let (a, b, c) = (d.dot(d), q.dot(d), q.norm_squared() - to * to);
+            let disc = b * b - a * c;
+            if disc < 0.0 {
+                return None;
+            }
+            [(-b + disc.sqrt()) / a, (-b - disc.sqrt()) / a]
+                .into_iter()
+                .min_by(|x, y| (x - near).abs().total_cmp(&(y - near).abs()))
+        }
+    }
+}
+
+/// Samples of a roll's turn taken to find its fold.
+const FOLD_SAMPLES: usize = 256;
+
+/// The corner where two rounds of radius `r` meet at a straight edge `o + t d` that turns the
+/// other way ([`Roll`]): the ball rolls round the edge from where the first round's section
+/// starts on it (`t[0]`, its centre `c[0]`) to where the second's does (`t[1]`, `c[1]`),
+/// touching the edge and `floor` (a plane or a sphere). `walls` gives the two faces' outward
+/// normals at a point of the edge, `ball_side` 1 where the ball is outside the solid (rounds
+/// that fill) and −1 inside. `None` where the ball doesn't touch the edge alone all the way or
+/// the ends don't meet the rounds' sections.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn roll_round_line(
+    floor: &Surface,
+    o: P3,
+    d: V3,
+    t: [f64; 2],
+    c: [P3; 2],
+    r: f64,
+    walls: &dyn Fn(&P3) -> Option<[V3; 2]>,
+    ball_side: f64,
+) -> Option<Roll> {
+    let fl = Floor::of(floor, &c[0])?;
+    let dn = d.try_normalize(tol::TINY)?;
+    let square = |v: V3| (v - dn * v.dot(&dn)).try_normalize(tol::TINY);
+    let u0 = square(c[0] - (o + d * t[0]))?;
+    let u1 = square(c[1] - (o + d * t[1]))?;
+    // Turning from the first direction to the second the short way.
+    let e2 = square(u1 - u0 * u1.dot(&u0)).or_else(|| Some(dn.cross(&u0)))?;
+    let end = u1.dot(&e2).atan2(u1.dot(&u0));
+    if !(end > tol::ANGULAR_POINT) {
+        return None;
+    }
+    let mut roll = Roll {
+        floor: fl,
+        o,
+        d,
+        e: [u0, e2],
+        r,
+        t0: t[0],
+        end,
+        fold: None,
+        surf: Surface::Plane { f: Frame::world() },
+        rail: Curve::Line {
+            o: P3::origin(),
+            d: V3::x(),
+        },
+    };
+    // The ends meet the rounds' sections.
+    let (start, _, _) = roll.at(0.0)?;
+    let (last, _, _) = roll.at(end)?;
+    if (start - c[0]).norm() > tol::point() || (last - c[1]).norm() > tol::point() {
+        return None;
+    }
+    // The fold: where the contact's parameter turns back.
+    let ts: Vec<f64> = (0..=FOLD_SAMPLES)
+        .map(|k| roll.t(end * k as f64 / FOLD_SAMPLES as f64))
+        .collect::<Option<_>>()?;
+    let rising = |k: usize| ts[k + 1] > ts[k];
+    let turns: Vec<usize> = (1..FOLD_SAMPLES)
+        .filter(|&k| rising(k - 1) != rising(k))
+        .collect();
+    roll.fold = match turns[..] {
+        [] => None,
+        [k] => {
+            // The extremum between samples k − 1 and k + 1, by golden sections.
+            let up = rising(k - 1);
+            let f = |b: f64| roll.t(b).map(|x| if up { x } else { -x });
+            let (mut lo, mut hi) = (
+                end * (k - 1) as f64 / FOLD_SAMPLES as f64,
+                end * (k + 1) as f64 / FOLD_SAMPLES as f64,
+            );
+            let g = (5f64.sqrt() - 1.0) / 2.0;
+            for _ in 0..80 {
+                let (a, b) = (hi - g * (hi - lo), lo + g * (hi - lo));
+                if f(a)? > f(b)? {
+                    hi = b;
+                } else {
+                    lo = a;
+                }
+            }
+            Some(0.5 * (lo + hi))
+        }
+        _ => return None,
+    };
+    let section = |b: f64, prev: &V3| -> Option<(fg::Ball, V3)> {
+        let (cc, foot, p) = roll.at(b)?;
+        let u = roll.dir(b);
+        let [w0, w1] = walls(&p)?;
+        if !between(&(w0 * ball_side), &(w1 * ball_side), &u) {
+            return None;
+        }
+        let q = |p: P3, n: V3| fg::Contact {
+            uv: P2::origin(),
+            p,
+            n,
+        };
+        let _ = prev;
+        Some((
+            fg::Ball {
+                c: cc,
+                q: [q(foot, (cc - foot) / r), q(p, -u)],
+                flat: false,
+            },
+            u,
+        ))
+    };
+    let (strip, _) = ride_strip(&section, 0.0, end, &u0, 1.0)?;
+    roll.surf = strip.surf;
+    roll.rail = strip.rails[0].clone();
+    Some(roll)
+}
 
 /// A ride's section at a parameter of the rim, the ball's direction from the rim nearest the
 /// one given: the ball and that direction.

@@ -14,6 +14,11 @@ fn one(r: OpResult) -> BodyId {
 /// The ball of radius `big` about the origin united with the post from `lo` up `size`, its wall
 /// x = lo.x rounded `r` at its foot through `at`; the result's volume and area.
 fn foot(big: f64, lo: [f64; 3], size: [f64; 3], at: [f64; 3], r: f64) -> (f64, f64) {
+    feet(big, lo, size, &[at], r)
+}
+
+/// [`foot`] with the feet through each of `at` rounded in one call.
+fn feet(big: f64, lo: [f64; 3], size: [f64; 3], at: &[[f64; 3]], r: f64) -> (f64, f64) {
     let mut k = NativeKernel::new();
     let ball = one(k
         .primitive(&Primitive::Sphere {
@@ -32,18 +37,53 @@ fn foot(big: f64, lo: [f64; 3], size: [f64; 3], at: [f64; 3], r: f64) -> (f64, f
         .unwrap());
     let b = one(k.boolean(BoolOp::Union, ball, &[post]).unwrap());
     let body = k.get(b).unwrap();
-    let p = Point3::from(at);
-    let e = (0..body.edges.len())
-        .find(|&e| {
-            let ed = &body.edges[e];
-            let t = ed.curve.closest(&p, ed.t[0], ed.t[1]);
-            (ed.curve.point(t) - p).norm() < 1e-7
+    let edges: Vec<EdgeId> = at
+        .iter()
+        .map(|&at| {
+            let p = Point3::from(at);
+            let e = (0..body.edges.len())
+                .find(|&e| {
+                    let ed = &body.edges[e];
+                    let t = ed.curve.closest(&p, ed.t[0], ed.t[1]);
+                    (ed.curve.point(t) - p).norm() < 1e-7
+                })
+                .expect("no edge there");
+            EdgeId(e as u64)
         })
-        .expect("no edge there");
-    let out = one(k.fillet(b, &[EdgeId(e as u64)], r).unwrap());
+        .collect();
+    let out = one(k.fillet(b, &edges, r).unwrap());
     let issues = k.get(out).unwrap().check();
     assert!(issues.is_empty(), "{issues:?}");
     let m = k.mass_properties(out).unwrap();
+    if std::env::var_os("POST_DUMP").is_some() {
+        let body = k.get(out).unwrap();
+        for (i, f) in body.faces.iter().enumerate() {
+            let kind = format!("{:?}", f.surf);
+            println!(
+                "face {i} {}",
+                &kind[..kind.find([' ', '(', '{']).unwrap_or(kind.len()).min(60)]
+            );
+            for l in &f.loops {
+                for c in l {
+                    let e = &body.edges[c.edge];
+                    let kd = format!("{:?}", e.curve);
+                    let (a, z) = (e.point(e.t[0]), e.point(e.t[1]));
+                    println!(
+                        "    e{} {} tol={:.1e} ({:.4},{:.4},{:.4})->({:.4},{:.4},{:.4})",
+                        c.edge,
+                        &kd[..kd.find([' ', '(', '{']).unwrap_or(kd.len())],
+                        e.tol,
+                        a.x,
+                        a.y,
+                        a.z,
+                        z.x,
+                        z.y,
+                        z.z
+                    );
+                }
+            }
+        }
+    }
     (m.volume, m.surface_area)
 }
 
@@ -81,4 +121,26 @@ fn foot_round_over_the_pole() {
     );
     close("volume", v, 2954.334840673, 1e-7);
     close("area", a, 1031.964674055, 1e-7);
+}
+
+/// Two walls beside each other rounded alike: the ball rolls round the post's corner edge
+/// between them.
+#[test]
+fn feet_round_a_corner() {
+    let (v, a) = feet(
+        5.030689399937631,
+        [-0.788732987802348, -0.3736646513707985, 1.5092068199812894],
+        [1.5498997988706704, 1.5498997988706704, 7.35696414510028],
+        &[
+            [-0.788732987802348, 0.40128524806453675, 4.952242548813922],
+            [
+                -0.013783088367012808,
+                -0.3736646513707985,
+                5.016773922894657,
+            ],
+        ],
+        0.18734470685483268,
+    );
+    close("volume", v, 542.665529583, 1e-7);
+    close("area", a, 342.210233054, 1e-7);
 }
