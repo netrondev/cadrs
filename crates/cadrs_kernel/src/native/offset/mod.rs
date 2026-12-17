@@ -227,7 +227,9 @@ pub fn offset(k: &mut NativeKernel, body: BodyId, spec: &OffsetSpec) -> Result<O
     let moving = spec.distance == 0.0 && spec.faces.iter().any(|(_, d)| *d != 0.0);
     let too_far =
         |why: &str| KernelError::InvalidParameter(format!("The faces can't move that far: {why}"));
-    if moving
+    // (A moved face the distance takes past its own radius drops out, the faces round it
+    // meeting again: [`without_vanishing`] below, else refused.)
+    let vanishes = moving
         && spec.faces.iter().any(|(f, d)| {
             b.faces.get(f.0 as usize).is_some_and(|face| {
                 *d != 0.0
@@ -240,10 +242,7 @@ pub fn offset(k: &mut NativeKernel, body: BodyId, spec: &OffsetSpec) -> Result<O
                     )
                     && sharp::offset_surface(&face.surf, face.sense, *d).is_none()
             })
-        })
-    {
-        return Err(too_far("a face would shrink to nothing"));
-    }
+        });
     // A body with closed cavities, every face moved alike: each shell offset alone, its cavities
     // the other way ([`by_shells`]).
     if !moving
@@ -267,6 +266,9 @@ pub fn offset(k: &mut NativeKernel, body: BodyId, spec: &OffsetSpec) -> Result<O
         return Ok(super::blend::Tracked { body: out, src }.into_result(k, body));
     }
     let first = (|| -> Result<crate::native::topo::Body> {
+        if vanishes {
+            return Err(too_far("a face would shrink to nothing"));
+        }
         Ok(if spec.sharp || dist.iter().all(|d| *d == 0.0) {
             let out = match sharp::offset_sharp(&b, &dist) {
                 Ok(out) => out,
@@ -308,7 +310,10 @@ pub fn offset(k: &mut NativeKernel, body: BodyId, spec: &OffsetSpec) -> Result<O
     let (b, dist, out, back) = match first {
         Ok(out) => (b, dist, out, None),
         Err(e) => {
-            let Some((b2, from)) = (!moving).then(|| without_vanishing(&b, &dist)).flatten() else {
+            let Some((b2, from)) = (!moving || vanishes)
+                .then(|| without_vanishing(&b, &dist))
+                .flatten()
+            else {
                 return Err(e);
             };
             let d2: Vec<f64> = from.iter().map(|s| dist[s[0]]).collect();
