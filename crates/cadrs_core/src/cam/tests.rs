@@ -1348,3 +1348,21 @@ fn a_jobs_machine_follows_the_assembly_it_is_taken_from() {
     let j = f.cam().job(job).unwrap();
     assert!(j.machine_source.is_none() && j.machine.is_some());
 }
+
+/// The machine key leaves out a sketch's empty `beziers` map (and only an empty one), so
+/// documents made before it keep their keys.
+#[test]
+fn the_key_text_leaves_out_empty_beziers() {
+    let tail =
+        "], num_elems: 0, _k: PhantomData<fn(cadrs_sketch::CurveId) -> cadrs_sketch::CurveId> }";
+    let empty = |slots: &str| format!(", beziers: SecondaryMap {{ slots: [{slots}{tail}");
+    for slots in ["Vacant", "Vacant, Vacant"] {
+        let text = format!("splines: S{}, expressions: []", empty(slots));
+        assert_eq!(
+            super::without_empty_beziers(&text),
+            "splines: S, expressions: []"
+        );
+    }
+    let full = ", beziers: SecondaryMap { slots: [Vacant, Occupied(..)], num_elems: 1, _k: P }";
+    assert_eq!(super::without_empty_beziers(full), full);
+}

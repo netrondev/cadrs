@@ -1,0 +1,15 @@
+{
+  "challenge_module": "ComparatorChallenges.Back",
+  "solution_module": "BRep.Back",
+  "theorem_names": [
+    "BRep.swept_reparam",
+    "BRep.swept_backwards",
+    "BRep.net_move_le"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "challenge_module": "ComparatorChallenges.Knots",
+  "solution_module": "BRep.Knots",
+  "theorem_names": [
+    "BRep.share_move_le",
+    "BRep.blend_move_le",
+    "BRep.boor_within",
+    "BRep.boor_move_le",
+    "BRep.proj_move_le"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

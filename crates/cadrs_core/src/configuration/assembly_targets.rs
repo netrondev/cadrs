@@ -151,7 +151,7 @@ pub fn source_configuration<'a>(doc: &'a Document, i: &Instance) -> Option<&'a C
 pub fn configurable_instance(doc: &Document, i: &Instance) -> Vec<ParamTarget> {
     let mut out = vec![ParamTarget::InstanceSuppressed { instance: i.id }];
     if let Some(c) = source_configuration(doc, i) {
-        for input in &c.inputs {
+        for input in c.inputs.iter().filter(|x| c.sets(x)) {
             out.push(ParamTarget::InstanceInput {
                 instance: i.id,
                 input: input.id,
@@ -434,6 +434,13 @@ fn set_input(
         }
         _ => return false,
     };
+    let v = match x.admit(&v, units) {
+        Ok(v) => v,
+        Err(e) => {
+            super::note_breach(format!("an assembly instance's {e}"));
+            return false;
+        }
+    };
     let studio = studio_of(i);
     let mut values = i
         .configuration
@@ -444,7 +451,25 @@ fn set_input(
     if i.configuration.as_ref().is_some_and(|c| c.values == values) {
         return false;
     }
-    i.configuration = Some(super::InstanceConfiguration { studio, values });
+    // (Closed since the parent was set up to drive it: what it has stays.)
+    if !child.sets(x) {
+        super::note_breach(format!("{} can't be set from outside", x.name));
+        return false;
+    }
+    let preset = i
+        .configuration
+        .as_ref()
+        .and_then(|c| c.preset)
+        .map(|p| super::ChosenPreset {
+            id: p.id,
+            modified: child
+                .preset(p.id)
+                .is_none_or(|p| child.complete(&p.values) != values),
+        });
+    i.configuration = Some(super::InstanceConfiguration::chosen(
+        studio,
+        super::Choice { values, preset },
+    ));
     true
 }
 

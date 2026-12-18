@@ -76,8 +76,16 @@ tab bar's **+** menu makes one with **Create CAD Studio**.
   changer, with a part number and a bill of materials for each.
 - A drawing, a bill of materials, an export and an instance of the studio elsewhere all take the
   parts it builds together with the instances it places.
-- **Insert** lists every other studio. One with a configuration shows its inputs in the dialog,
-  whether you place a part of it or all of it.
+- **Insert** lists every other studio. One with a configuration shows its presets and inputs in
+  the dialog, whether you place a part of it or all of it. They start at its author's defaults, and
+  the part under the pointer follows what you pick.
+- To change an instance later, right-click it ▸ **Configuration** ▸ **Configure…**. The model
+  follows as you change values; ✓ keeps them and ✕ puts them back. Several selected instances of
+  the same part are changed together. The same menu lists the presets.
+  With several selected it shows the first one's values, and what you set goes to all of them.
+  Enter, Tab or a click elsewhere takes what you typed; Escape drops it.
+- **⋯** beside **Preset** saves the values as a preset of your own, if the part's author allows it.
+  Your presets stay in your document, even if you leave the dialog with ✕.
 - While you sketch or a feature's dialog is open, the pointer and the keys belong to the
   feature: instances are not dragged or boxed until it is closed.
 

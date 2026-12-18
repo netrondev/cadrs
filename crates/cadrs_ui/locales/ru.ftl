@@ -1139,6 +1139,7 @@ view-drag-parts = Деталей: { $count }
 ## crates/cadrs_app/src/parts_list.rs
 view-part-show-named = Показать { $name }
 view-part-hide-named = Скрыть { $name }
+view-part-eye-alt = Alt+щелчок: показать только эту деталь или все
 view-part-fallback-name = деталь
 view-part-assign-material = Назначить материал…
 view-ctx-find-in-parts-list = Найти в списке деталей

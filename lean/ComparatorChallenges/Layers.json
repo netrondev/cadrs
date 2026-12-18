@@ -1,0 +1,15 @@
+{
+  "challenge_module": "ComparatorChallenges.Layers",
+  "solution_module": "BRep.Layers",
+  "theorem_names": [
+    "BRep.eventually_ne_of_regular",
+    "BRep.not_injective_of_layers",
+    "BRep.cross_eq_zero_of_layers"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

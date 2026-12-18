@@ -1406,6 +1406,13 @@ pub struct FilletSpec {
     /// only the edges are, stopping square where they run on smoothly into others.
     #[serde(default = "yes")]
     pub propagate: bool,
+    /// Where a face beside the edge is narrower than the round and ends at a rim that opens
+    /// away from the ball (a ledge's front edge, under a round at the foot of a wall standing on
+    /// it), the ball rides that rim, touching the other face and the rim, as a rolling ball does
+    /// (Parasolid's cliff-edge overflow). Off (the default, as Onshape does it), the round runs
+    /// on as though the narrow face did, and the face past the rim grows over it.
+    #[serde(default)]
+    pub ride_rims: bool,
 }
 
 fn yes() -> bool {
@@ -1413,13 +1420,14 @@ fn yes() -> bool {
 }
 
 impl FilletSpec {
-    /// A circular fillet of radius `r`, overflow allowed, tangent edges propagated.
+    /// A circular fillet of radius `r`, overflow allowed, tangent edges propagated, rims not ridden.
     pub fn radius(r: f64) -> Self {
         Self {
             size: FilletSize::Radius(r),
             allow_overflow: true,
             profile: FilletProfile::Circular,
             propagate: true,
+            ride_rims: false,
         }
     }
 }
@@ -1428,16 +1436,15 @@ impl FilletSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ChamferMeasure {
     /// Along each face from the edge: exact between faces straight across the edge (planes, a
-    /// cylinder's rim) and round a cylinder running along a straight edge. An equal-distance
-    /// chamfer of rims (whole circles between faces turned about their axes: a sphere's or a
-    /// torus's against a plane, a hole's mouth) puts each contact that far from the edge in a
-    /// straight line, exactly, as Parasolid does. Where a face curves
-    /// across the edge otherwise (a cone along its line, a sphere, a torus), and along a tangent
-    /// chain any edge of which is such, the local chamfer puts its contacts where the ball whose
+    /// cylinder's rim) and round a cylinder running along a straight edge. Where a face curves
+    /// across the edge otherwise (a sphere's or a torus's rim, a hole's mouth in a rod, a cone
+    /// along its line), a chamfer by one distance or two puts each contact its distance from the
+    /// edge in a straight line, in the plane square to it, as Parasolid does. Along a tangent chain
+    /// that runs onto a face of another curvature (from a flat onto its round), and where a
+    /// face doesn't reach that far, the local chamfer puts its contacts where the ball whose
     /// contacts on the faces' tangent planes lie that far touches the faces: off by more the
-    /// more a face curves within the distance (were it used on a cylinder of radius 10 meeting a
-    /// plane at 127°, 1 would land 1.07 along the plane and 1.20 round the cylinder). The
-    /// tool-and-boolean fallback measures round the faces.
+    /// more a face curves within the distance. The tool-and-boolean fallback (also where two
+    /// distances are too unequal for any ball to touch the faces there) measures round the faces.
     #[default]
     Offset,
     /// Along the faces' tangent planes at the edge, from where they meet. The same as Offset
@@ -1446,6 +1453,18 @@ pub enum ChamferMeasure {
     /// distance d lands at the angle `atan(d/R)` round it from the edge: the arc `R atan(d/R)`
     /// (the chord `2R sin(atan(d/R)/2)`).
     Tangent,
+    /// In a straight line from the edge to each contact, in the plane square to it, on every
+    /// face: as Offset, save round a cylinder running along a straight edge, where a distance
+    /// d lands at the chord d, the arc `2R asin(d/2R)` round it.
+    Straight,
+}
+
+impl ChamferMeasure {
+    /// Whether the distances are taken along the faces from the edge (Offset's way, Straight's
+    /// converted to it), not along their tangent planes.
+    pub fn along_faces(self) -> bool {
+        matches!(self, ChamferMeasure::Offset | ChamferMeasure::Straight)
+    }
 }
 
 /// A chamfer with its options (P3.6, PS14.7–14.9).
@@ -1472,6 +1491,10 @@ pub struct ChamferOpts {
     /// as too large for its faces. True by default.
     #[serde(default = "yes")]
     pub overflow: bool,
+    /// Tangent propagation: each edge's tangent chain is chamfered too (as
+    /// [`FilletSpec::propagate`]). Off by default: the edges given are the chamfer's.
+    #[serde(default)]
+    pub propagate: bool,
 }
 
 impl ChamferOpts {
@@ -1492,6 +1515,7 @@ impl ChamferOpts {
             corners: ChamferCorners::Miter,
             first_on: Vec::new(),
             overflow: true,
+            propagate: false,
         }
     }
 }
@@ -1677,6 +1701,19 @@ impl EdgeInfo {
     /// True for an edge that ends where it starts (a whole circle).
     pub fn is_closed(&self) -> bool {
         (self.end - self.start).norm() < tol::ROUNDOFF && self.length > tol::ROUNDOFF
+    }
+
+    /// The unit directions in which it leaves each of its ends that `here` takes (both, for a
+    /// closed edge).
+    pub fn leaving(&self, here: impl Fn(&Point3<f64>) -> bool) -> Vec<Vector3<f64>> {
+        let mut out = Vec::new();
+        if here(&self.start) {
+            out.push(self.start_tangent);
+        }
+        if here(&self.end) {
+            out.push(-self.end_tangent);
+        }
+        out
     }
 }
 
@@ -2041,6 +2078,11 @@ pub struct FilletLaw {
     /// `(t, r)` pairs: radius `r` (mm) at fraction `t` of the edge, interpolated between
     /// (linearly; smoothly with slopes, [`crate::Kernel::fillet_variable_smooth`]).
     pub radii: Vec<(f64, f64)>,
+    /// Whether `t` is the fraction of the edge's length, the radius then changing evenly with
+    /// length between the points; otherwise (the default) the fraction of its parameter's range.
+    /// The two agree on lines and circles.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_length: bool,
 }
 
 /// The slopes dr/ds of a smooth transition through `stations` (s, r): distance along a chain
@@ -2094,7 +2136,19 @@ pub fn smooth_slopes(stations: &[(f64, f64)], closed: bool) -> Vec<f64> {
 impl FilletLaw {
     /// The law of `radii` on `edge`, linear between them.
     pub fn linear(edge: EdgeId, radii: Vec<(f64, f64)>) -> Self {
-        Self { edge, radii }
+        Self {
+            edge,
+            radii,
+            by_length: false,
+        }
+    }
+
+    /// This law with its fractions of the edge's length ([`Self::by_length`]).
+    pub fn along_length(self) -> Self {
+        Self {
+            by_length: true,
+            ..self
+        }
     }
 
     /// The radius at fraction `t` of the edge (the end values past the ends), linear between

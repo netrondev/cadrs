@@ -1,0 +1,16 @@
+{
+  "challenge_module": "ComparatorChallenges.Cover",
+  "solution_module": "BRep.Cover",
+  "theorem_names": [
+    "BRep.bare_about",
+    "BRep.held_about",
+    "BRep.frontier_between",
+    "BRep.flat_face_near"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

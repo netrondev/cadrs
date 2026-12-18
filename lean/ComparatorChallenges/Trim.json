@@ -1,0 +1,34 @@
+{
+  "challenge_module": "ComparatorChallenges.Trim",
+  "solution_module": "BRep.Trim",
+  "theorem_names": [
+    "BRep.pos_off_of_not_crease",
+    "BRep.eventually_pos_off",
+    "BRep.eventually_unburied",
+    "BRep.piece_buried_or_unburied",
+    "BRep.collar_subset",
+    "BRep.piece_subset_frontier_of_collar",
+    "BRep.piece_subset_buried_of_collar",
+    "BRep.trim_correct",
+    "BRep.frontier_swept_iff_witness",
+    "BRep.mem_frontier_swept_of_outward",
+    "BRep.piece_frontier_or_interior",
+    "BRep.piece_trim_probe",
+    "BRep.trim_regular",
+    "BRep.eventually_mem_swept_iff_sweptOn",
+    "BRep.mem_frontier_swept_iff_lobes",
+    "BRep.piece_trim",
+    "BRep.closure_interior_swept",
+    "BRep.sweptOn_eq_swept_restrict",
+    "BRep.sweptOn_subset_swept",
+    "BRep.isClosed_sweptOn",
+    "BRep.eventually_frontier_swept_iff_of_between",
+    "BRep.eventually_frontier_swept_iff_two_lobes"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

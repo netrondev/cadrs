@@ -1,0 +1,15 @@
+{
+  "challenge_module": "ComparatorChallenges.Ray",
+  "solution_module": "BRep.Ray",
+  "theorem_names": [
+    "BRep.Ray.no_zero_of_side",
+    "BRep.Ray.turns_of_poles",
+    "BRep.Ray.zero_unique"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

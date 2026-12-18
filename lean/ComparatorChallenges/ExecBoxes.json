@@ -1,0 +1,17 @@
+{
+  "challenge_module": "ComparatorChallenges.ExecBoxes",
+  "solution_module": "BRep.Exec.Boxes",
+  "theorem_names": [
+    "BRep.Exec.Box.holds_iff",
+    "BRep.Exec.Box.holds_halves",
+    "BRep.Exec.Box.holds_of_halves",
+    "BRep.Exec.find_complete",
+    "BRep.Exec.find_subset"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

@@ -1,7 +1,7 @@
 // T3 / S4.2: "3-point circle: three clicks on the circumference." (`circle_arc.md`) Circle ▾
 // lists Center point circle, 3 point circle and Ellipse. Between the first two clicks the
 // preview is the chord with its length; then the circle through the three points follows the
-// cursor with its live diameter. Placing it opens the diameter box: 50 typed. A circle through
+// cursor with its live diameter, in a box: 50 typed and Enter place it. A circle through
 // a line's end keeps it on the circle (coincident).
 Scenario(
     start: Some("document"),
@@ -29,14 +29,12 @@ Scenario(
         MoveWorld(20, 20),
         MoveWorld(30, 22),
         Wait(3),
-        Screenshot("03-circle-through-three"),
-        ClickWorld(30, 22),
-        Screenshot("04-diameter-box"),
+        Screenshot("03-circle-through-three-diameter-box"),
         Type("50"),
         Key("Enter"),
         Key("Escape"),
         Hover(world(110.5, -81.8)),
         Wait(3),
-        Screenshot("05-diameter-50"),
+        Screenshot("04-diameter-50"),
     ],
 )

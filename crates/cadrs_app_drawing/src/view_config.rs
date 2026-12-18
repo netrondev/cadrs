@@ -1,23 +1,28 @@
 //! Configurations in drawings: the view menu's **Configuration ▸** for a view of a configured
-//! Part Studio (each List's rows, ✓ on the view's, and each Checkbox). Picking one shows the
+//! Part Studio: **Configure…** (a dialog, `view-config-dialog`, with the configuration form
+//! [`ConfigForm`]; OK applies it), its presets, each List's rows (✓ on the view's) and each
+//! Checkbox. Picking one shows the
 //! view, and the views projected from it, in that configuration: they reference the studio's
 //! copy in it ([`cadrs_core::configuration`]), the drawing records its state the first time,
 //! and the drawing keeps the configuration ([`WithConfiguration`]), in one undoable step. The
 //! Insert view dialog picks the configuration of new views ([`super::view_tools`]).
 
 use bevy::prelude::*;
+use bevy::text::FontWeight;
 use cadrs_core::ElementId;
 use cadrs_core::configuration::{
-    self as cfg, ConfigValues, InputKind, InputValue, InstanceConfiguration, WithConfiguration,
+    self as cfg, ConfigValues, InstanceConfiguration, WithConfiguration,
 };
 use cadrs_core::document::Element;
 use cadrs_drawing::{DrawingOp, View, ViewId};
-use cadrs_ui::MenuEntry;
-use cadrs_ui::i18n::tr;
+use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::prelude::*;
+use cadrs_ui::{Button, Dialog, DialogClose, MenuEntry};
 
 use super::active_drawing;
-use cadrs_app::ActiveDocument;
+use cadrs_app::config_form::{ConfigForm, ConfigFormChange};
+use cadrs_app::configuration_ui::{config_entries, config_entry_change};
+use cadrs_app::{ActiveDocument, AppState};
 
 /// The configured Part Studio view `v` shows and the configuration it shows it in (its copy's,
 /// else the studio's active one).
@@ -35,36 +40,39 @@ fn shown(doc: &cadrs_core::Document, v: &View) -> Option<(Element, ConfigValues)
     Some((el.clone(), values))
 }
 
-/// **Configuration ▸** for view `v` (`None` unless its studio is configured): each List's rows
+/// The presets offered for `el`: the author's, then one's own.
+fn presets(doc: &cadrs_core::Document, el: &Element) -> Vec<cfg::Preset> {
+    let c = &el.configuration;
+    let mut all = c.offered_presets().to_vec();
+    if c.takes_own_presets() {
+        all.extend(cfg::own_presets(doc, el.id));
+    }
+    all
+}
+
+/// **Configuration ▸** for view `v` (`None` unless its studio is configured): **Configure…**
+/// (`view-config-open`), its presets (`view-config-preset-<k>`, from 1), each List's rows
 /// (`view-config-<k>-<r>`), each Checkbox (`view-config-<k>-toggle`).
 pub fn menu_item(doc: &cadrs_core::Document, v: &View) -> Option<MenuItem> {
     let (el, values) = shown(doc, v)?;
     let c = &el.configuration;
-    let mut entries: Vec<MenuEntry> = Vec::new();
-    for (k, (input, r)) in c.inputs.iter().zip(c.resolve(&values)).enumerate() {
-        match (&input.kind, r) {
-            (InputKind::List { rows, .. }, cfg::Resolved::Row(cur)) => entries.push(
-                MenuItem::new(format!("view-config-{k}"), input.name.clone())
-                    .submenu(
-                        rows.iter()
-                            .enumerate()
-                            .map(|(j, row)| {
-                                MenuItem::new(format!("view-config-{k}-{j}"), row.name.clone())
-                                    .checked(j == cur)
-                                    .into()
-                            })
-                            .collect(),
-                    )
-                    .into(),
-            ),
-            (InputKind::Checkbox { .. }, cfg::Resolved::Checked(on)) => entries.push(
-                MenuItem::new(format!("view-config-{k}-toggle"), input.name.clone())
-                    .checked(on)
-                    .into(),
-            ),
-            _ => {}
+    let mut entries: Vec<MenuEntry> = vec![
+        MenuItem::new("view-config-open", tr("config-configure-open"))
+            .icon("configurations")
+            .into(),
+    ];
+    let now = c.complete(&values);
+    for (k, p) in presets(doc, &el).iter().enumerate() {
+        if k == 0 {
+            entries.push(MenuEntry::Separator);
         }
+        entries.push(
+            MenuItem::new(format!("view-config-preset-{}", k + 1), p.name.clone())
+                .checked(c.complete(&p.values) == now)
+                .into(),
+        );
     }
+    entries.extend(config_entries(c, &values, "view-config"));
     Some(
         MenuItem::new("view-config", tr("config-instance-configuration"))
             .icon("configurations")
@@ -77,42 +85,130 @@ pub fn menu_action(world: &mut World, id: ViewId, item: &str) -> bool {
     let Some(rest) = item.strip_prefix("view-config-") else {
         return false;
     };
-    let Some((el, mut values, v)) = world.get_resource::<ActiveDocument>().and_then(|doc| {
-        let (_, d) = active_drawing(doc)?;
-        let (_, v) = d.view(id)?;
-        let (el, values) = shown(&doc.doc, v)?;
-        Some((el, values, v.clone()))
-    }) else {
+    let Some((el, values, _)) = view_shown(world, id) else {
         return true;
     };
-    let mut parts = rest.splitn(2, '-');
-    let Some(input) = parts
-        .next()
-        .and_then(|s| s.parse::<usize>().ok())
-        .and_then(|k| el.configuration.inputs.get(k))
-    else {
+    if rest == "open" {
+        open(world, id, &el, values);
         return true;
+    }
+    let doc = &world.resource::<ActiveDocument>().doc;
+    let c = &el.configuration;
+    let change = match rest.strip_prefix("preset-") {
+        Some(k) => k.parse::<usize>().ok().and_then(|k| {
+            presets(doc, &el)
+                .get(k.wrapping_sub(1))
+                .map(|p| cfg::ConfigChange::Preset(p.id))
+        }),
+        None => config_entry_change(c, &values, rest),
     };
-    let value = match (parts.next(), &input.kind) {
-        (Some("toggle"), InputKind::Checkbox { .. }) => InputValue::Checked(!matches!(
-            input.resolve_value(values.get(input.id)),
-            cfg::Resolved::Checked(true)
-        )),
-        (Some(r), InputKind::List { rows, .. }) => {
-            match r.parse::<usize>().ok().and_then(|j| rows.get(j)) {
-                Some(row) => InputValue::Row(row.id),
-                None => return true,
-            }
+    let Some(change) = change else { return true };
+    let own = cfg::own_presets(doc, el.id);
+    match c.change(&own, &values.into(), &change, &doc.units) {
+        Ok(choice) => apply(world, id, choice.values),
+        Err(e) => {
+            let t = world.resource::<Theme>().clone();
+            cadrs_ui::show_toast(&mut world.commands(), &t, e);
+            world.flush();
         }
-        _ => return true,
-    };
-    values.set(input.id, value);
-    let c = InstanceConfiguration {
-        studio: el.id,
-        values: el.configuration.complete(&values),
-    };
-    set_configuration(world, &v, c);
+    }
     true
+}
+
+/// View `id`'s configured studio, the values it is shown in, and the view.
+fn view_shown(world: &World, id: ViewId) -> Option<(Element, ConfigValues, View)> {
+    let doc = world.get_resource::<ActiveDocument>()?;
+    let (_, d) = active_drawing(doc)?;
+    let (_, v) = d.view(id)?;
+    let (el, values) = shown(&doc.doc, v)?;
+    Some((el, values, v.clone()))
+}
+
+fn apply(world: &mut World, id: ViewId, values: ConfigValues) {
+    if let Some((el, _, v)) = view_shown(world, id) {
+        let values = el.configuration.complete(&values);
+        set_configuration(world, &v, InstanceConfiguration::new(el.id, values));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Configure…
+
+const FORM: &str = "view-config-form";
+
+/// The open dialog, for this view.
+#[derive(Component, Debug, Clone, Copy)]
+struct ViewConfigDialog(ViewId);
+
+pub(super) fn plugin(app: &mut App) {
+    app.add_observer(on_change).add_observer(on_button);
+}
+
+fn open(world: &mut World, id: ViewId, el: &Element, values: ConfigValues) {
+    let t = world.resource::<Theme>().clone();
+    let tf = t.clone();
+    let form = ConfigForm::new(FORM, el, values.into()).by_values();
+    world.spawn((
+        ViewConfigDialog(id),
+        DespawnOnExit(AppState::Document),
+        Dialog::new("view-config-dialog")
+            .width(380.0)
+            .title(tr_with("config-configure-title", &[("name", &el.name)]))
+            .title_font(t.font_lg, FontWeight::NORMAL)
+            .body(move |b| {
+                b.spawn(form.bundle());
+            })
+            .footer(move |f| {
+                f.spawn(
+                    Button::new("view-config-ok")
+                        .label(tr("common-ok"))
+                        .primary()
+                        .build(&tf),
+                );
+                f.spawn(
+                    Button::new("view-config-cancel")
+                        .label(tr("common-cancel"))
+                        .build(&tf),
+                );
+            })
+            .build(&t),
+    ));
+}
+
+/// What is chosen stays in the form until OK.
+fn on_change(ev: On<ConfigFormChange>, mut q: Query<&mut ConfigForm>) {
+    if ev.form == FORM
+        && let Ok(mut f) = q.get_mut(ev.entity)
+    {
+        f.choice = ev.choice.clone();
+    }
+}
+
+fn on_button(a: On<Activate>, q: Query<&Name>, mut commands: Commands) {
+    let ok = match q.get(a.entity).map(|n| n.as_str()) {
+        Ok("view-config-ok") => true,
+        Ok("view-config-cancel") => false,
+        _ => return,
+    };
+    commands.queue(move |world: &mut World| {
+        if ok && !cadrs_app::config_form::settle(world, FORM) {
+            return;
+        }
+        let mut q = world.query::<(Entity, &ViewConfigDialog)>();
+        let Some((e, id)) = q.iter(world).map(|(e, d)| (e, d.0)).next() else {
+            return;
+        };
+        let mut q = world.query::<&ConfigForm>();
+        let values = q
+            .iter(world)
+            .find(|f| f.name == FORM)
+            .map(|f| f.choice.values.clone());
+        world.trigger(DialogClose { entity: e });
+        world.flush();
+        if let Some(values) = values.filter(|_| ok) {
+            apply(world, id, values);
+        }
+    });
 }
 
 /// Shows view `v` and the views projected from it (with the same reference) in configuration

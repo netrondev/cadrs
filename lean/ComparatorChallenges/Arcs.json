@@ -1,0 +1,16 @@
+{
+  "challenge_module": "ComparatorChallenges.Arcs",
+  "solution_module": "BRep.Arcs",
+  "theorem_names": [
+    "BRep.IsBRep.tight",
+    "BRep.exists_finite_crossing_arcs",
+    "BRep.exists_finite_fold_arcs",
+    "BRep.cutsOf_subset_arcs"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

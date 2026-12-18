@@ -232,7 +232,6 @@ fn value_input(id: ConfigInputId, name: &str, default: f64) -> ConfigInput {
 fn list_input(id: ConfigInputId, name: &str, rows: Vec<(ConfigRowId, &str)>) -> ConfigInput {
     ConfigInput {
         id,
-        name: name.into(),
         kind: InputKind::List {
             rows: rows
                 .into_iter()
@@ -243,8 +242,7 @@ fn list_input(id: ConfigInputId, name: &str, rows: Vec<(ConfigRowId, &str)>) -> 
                 .collect(),
             default: 0,
         },
-        params: Vec::new(),
-        no_variable: false,
+        ..ConfigInput::list(name, &[])
     }
 }
 

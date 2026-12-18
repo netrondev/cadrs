@@ -1,0 +1,27 @@
+{
+  "challenge_module": "ComparatorChallenges.Extrude",
+  "solution_module": "BRep.Extrude",
+  "theorem_names": [
+    "BRep.mem_extrude",
+    "BRep.extrude_eq_add_segment",
+    "BRep.continuous_extrude_motion",
+    "BRep.isClosed_extrude",
+    "BRep.frontier_extrude_subset",
+    "BRep.hasDerivAt_extrude_motion",
+    "BRep.extrude_side",
+    "BRep.extrude_start",
+    "BRep.extrude_end",
+    "BRep.prism_eq_extrude",
+    "BRep.frontier_prism",
+    "BRep.frontier_slab",
+    "BRep.shear_image_eq_extrude",
+    "BRep.frontier_oblique_prism",
+    "BRep.volume_prism"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

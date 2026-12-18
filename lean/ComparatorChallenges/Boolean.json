@@ -1,0 +1,35 @@
+{
+  "challenge_module": "ComparatorChallenges.Boolean",
+  "solution_module": "BRep.Boolean",
+  "theorem_names": [
+    "BRep.frontier_union_subset_of_closed",
+    "BRep.frontier_diff_subset_frontier_union",
+    "BRep.frontier_union_diff_common",
+    "BRep.frontier_inter_subset_of_closed",
+    "BRep.frontier_inter_interior_subset_frontier_inter",
+    "BRep.frontier_closure_diff_subset",
+    "BRep.frontier_diff_subset_frontier_closure_diff",
+    "BRep.frontier_inter_interior_subset_frontier_closure_diff",
+    "BRep.piece_subset_interior_or_disjoint_closure",
+    "BRep.union_kept_pieces",
+    "BRep.inter_kept_pieces",
+    "BRep.diff_kept_pieces",
+    "BRep.diff_kept_pieces_of_second",
+    "BRep.closure_interior_union",
+    "BRep.closure_interior_closure_diff",
+    "BRep.frontier_regularized_inter",
+    "BRep.regularized_inter_kept_pieces",
+    "BRep.mem_frontier_union_iff_of_same",
+    "BRep.mem_frontier_inter_iff_of_same",
+    "BRep.notMem_closure_diff_of_same",
+    "BRep.notMem_frontier_union_of_cover",
+    "BRep.notMem_closure_regularized_inter_of_opposite",
+    "BRep.mem_frontier_closure_diff_iff_of_opposite"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

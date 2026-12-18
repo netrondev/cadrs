@@ -1139,6 +1139,7 @@ view-drag-parts = 파트 { $count }개
 ## crates/cadrs_app/src/parts_list.rs
 view-part-show-named = { $name } 표시
 view-part-hide-named = { $name } 숨기기
+view-part-eye-alt = Alt+클릭: 이 파트만 표시 / 모두 표시
 view-part-fallback-name = 파트
 view-part-assign-material = 재질 지정…
 view-ctx-find-in-parts-list = 파트 목록에서 찾기

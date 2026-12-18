@@ -107,7 +107,7 @@ fn add_pcb_studio_is_undoable() {
     h.undo(&mut d);
     h.undo(&mut d);
     assert!(d.element(id).is_none());
-    assert_eq!(d.elements.len(), 2);
+    assert_eq!(d.elements.len(), 1);
     h.redo(&mut d);
     assert_eq!(d.element(id).unwrap().name, "PCB Studio 1");
     // Deleting the tab and undoing it brings the boards back.
@@ -216,7 +216,7 @@ fn delete_board_keeps_generated_tabs() {
     )
     .unwrap();
     assert_eq!(d.elements.iter().map(|e| e.id).collect::<Vec<_>>(), tabs);
-    assert_eq!(d.elements.len(), 3);
+    assert_eq!(d.elements.len(), 2);
 }
 
 #[test]

@@ -522,7 +522,7 @@ fn every_command_undoes_and_redoes_exactly() {
     let n = history.undo_len();
     while history.undo(&mut doc).is_some() {}
     assert_eq!(doc.name, "Doc");
-    assert_eq!(doc.elements.len(), 2);
+    assert_eq!(doc.elements.len(), 1);
     assert!(doc.elements[0].features().is_empty());
     for _ in 0..n {
         history.redo(&mut doc).unwrap();

@@ -1139,6 +1139,7 @@ view-drag-parts = { $count } pièces
 ## crates/cadrs_app/src/parts_list.rs
 view-part-show-named = Afficher { $name }
 view-part-hide-named = Masquer { $name }
+view-part-eye-alt = Alt+clic : afficher seulement cette pièce, ou toutes
 view-part-fallback-name = pièce
 view-part-assign-material = Affecter un matériau…
 view-ctx-find-in-parts-list = Trouver dans la liste des pièces

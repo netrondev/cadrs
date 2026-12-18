@@ -1,10 +1,10 @@
 // T3 / S7: polygons (`reference/onshape/entity_tools/polygon-inscribed-circumscribed.png`,
 // `polygon-inscribed-sides.png`). Polygon ▾ lists Inscribed and Circumscribed polygon
 // (Onshape's names: an inscribed polygon has the circle inscribed in it).
-// - Inscribed: click the center, click the size (a side's middle); moving up or right adds
+// - Inscribed: click the center; the size (a side's middle) follows the cursor with the diameter
+//   in a box: 40 typed and Enter set it (S7.3); then moving up or right adds
 //   sides (8), down or left removes them (5); the last click places it on its dash-dot
-//   construction circle, with hollow points where the circle touches the sides, and the
-//   diameter box: 40 (S7.3).
+//   construction circle, with hollow points where the circle touches the sides.
 // - Circumscribed: center, size (a corner), and a click without moving: 6 sides, the corners
 //   on the circle. Its "6x" value, double-clicked, takes 8 (S7.4): the polygon is rebuilt.
 Scenario(
@@ -24,7 +24,8 @@ Scenario(
         MoveWorld(-15, 0),
         Wait(3),
         Screenshot("02-size"),
-        ClickWorld(-15, 0),
+        Type("40"),
+        Key("Enter"),
         MoveWorld(-13, 2),
         MoveWorld(-11, 4),
         Wait(3),
@@ -34,9 +35,6 @@ Scenario(
         Wait(3),
         Screenshot("04-down-left-fewer-sides"),
         ClickWorld(-17, -2),
-        Screenshot("05-placed-diameter-box"),
-        Type("40"),
-        Key("Enter"),
         Hover(ui("sketch-polygon-caret")),
         WaitFor("sketch-variant-circumscribed-polygon"),
         Click(ui("sketch-variant-circumscribed-polygon")),
