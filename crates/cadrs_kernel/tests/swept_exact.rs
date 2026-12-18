@@ -1379,3 +1379,77 @@ fn a_disc_twisted_along_a_straight_path_keeps_its_volume() {
         assert!((v - want).abs() < 1e-7, "{turns} turns: {v} against {want}");
     }
 }
+
+/// A disc of radius 0.5 centred 1.5 off a straight path of 10 along `z` from `o`, its profile's
+/// x along `x`, twisted `turns` whole turns along the path (a screw's sheet).
+fn twisted_disc(
+    k: &mut cadrs_kernel::DefaultKernel,
+    o: nalgebra::Point3<f64>,
+    x: nalgebra::Vector3<f64>,
+    z: nalgebra::Vector3<f64>,
+    turns: f64,
+) -> cadrs_kernel::BodyId {
+    use cadrs_kernel::*;
+    use nalgebra::{Point2, Unit};
+    let plane = Plane {
+        origin: o,
+        x_dir: Unit::new_normalize(x),
+        normal: Unit::new_normalize(z),
+    };
+    let p = Profile::of(
+        plane,
+        vec![Loop::new(vec![Curve2::Circle {
+            center: Point2::new(1.5, 0.0),
+            radius: 0.5,
+            source: None,
+        }])],
+    );
+    let z = z.normalize();
+    let path = PathCurve::Bspline(Bspline3 {
+        degree: 3,
+        knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        poles: (0..4).map(|i| o + z * (10.0 * i as f64 / 3.0)).collect(),
+        weights: vec![],
+    });
+    let spec = SweepSpec {
+        body: BodyKind::Solid,
+        path: vec![path],
+        control: SweepControl::None,
+        faces: vec![],
+        corners: SweepCorners::Mitre,
+    };
+    let law = SweepLaw {
+        twist: std::f64::consts::TAU * turns,
+        ..SweepLaw::default()
+    };
+    k.sweep_with_law(&p, &spec, &law).unwrap().bodies[0]
+}
+
+#[test]
+fn a_disc_twisted_128_turns_has_its_sides_area() {
+    // The side's |N| turns sharply where the profile's tangent runs along the turn: the area's
+    // rule halves its pieces where their Gauss sums' last Legendre terms aren't small, where one
+    // 16-point sum a span left the area 7.4e-3 short.
+    use nalgebra::{Point3, Vector3};
+    let mut k = cadrs_kernel::DefaultKernel::new();
+    let turns = 128.0;
+    let b = twisted_disc(&mut k, Point3::origin(), Vector3::x(), Vector3::z(), turns);
+    let a = k.mass_properties(b).unwrap().surface_area;
+    // 10·∮√(r² + (ω·off·r·sin s)²) ds, by the midpoint rule (exact to the rounding on a smooth
+    // periodic integrand), and the two ends.
+    let (om, n) = (std::f64::consts::TAU * turns / 10.0, 100_000);
+    let side: f64 = (0..n)
+        .map(|i| {
+            let s = (i as f64 + 0.5) / n as f64 * std::f64::consts::TAU;
+            (0.25f64 + (om * 0.75 * s.sin()).powi(2)).sqrt()
+        })
+        .sum::<f64>()
+        * std::f64::consts::TAU
+        / n as f64;
+    let want = 10.0 * side + 2.0 * std::f64::consts::PI * 0.25;
+    assert!(
+        (a - want).abs() <= 1e-7 * want,
+        "area {a} against {want}, {:e} off",
+        a - want
+    );
+}

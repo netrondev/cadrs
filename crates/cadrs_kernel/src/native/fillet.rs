@@ -1165,6 +1165,7 @@ pub(crate) fn edge_convexity(b: &Body, e: usize) -> Option<bool> {
 }
 
 /// Sets up the fillet of radius r along edge e.
+#[allow(clippy::too_many_arguments)]
 fn edge_fillet(
     b: &Body,
     e: usize,
