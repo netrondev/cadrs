@@ -50,7 +50,7 @@ Scenario(
         Hover(world(123.1, -81.8)),
         Wait(2),
         Screenshot("01-the-paste-is-equal-too"),
-        DoubleClick(world(-50, 55)),
+        DoubleClick(ui("dim-label-20")),
         Key("Ctrl+A"),
         Type("50"),
         Key("Enter"),
