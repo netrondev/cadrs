@@ -1657,8 +1657,28 @@ fn ray_parametric(s: &Surface, g: &RayGrid, o: &P3, d: &V3) -> Vec<(f64, f64, f6
                         break;
                     }
                 }
-                if ok && !out.iter().any(|(x, ..)| (x - tt).abs() < tol::ROUNDOFF) {
-                    out.push((tt, u, v));
+                // (From the cell's middle, a crossing in the cell's gap or by its sides: one
+                // farther off is another cell's, or the surface's continuation past its range.)
+                let (du, dv) = (ub - ua, vb - va);
+                if guess && !(u >= ua - du && u <= ub + du && v >= va - dv && v <= vb + dv) {
+                    ok = false;
+                }
+                if !ok {
+                    continue;
+                }
+                // A crossing found twice is kept where its (u, v) lie in the range (a surface
+                // carried on past it can pass the same point again).
+                let inside = |u: f64, v: f64| u >= g.u.0 && u <= g.u.1 && v >= g.v.0 && v <= g.v.1;
+                match out
+                    .iter_mut()
+                    .find(|(x, ..)| (*x - tt).abs() < tol::ROUNDOFF)
+                {
+                    Some(h) => {
+                        if !inside(h.1, h.2) && inside(u, v) {
+                            *h = (tt, u, v);
+                        }
+                    }
+                    None => out.push((tt, u, v)),
                 }
             }
         }

@@ -211,3 +211,85 @@ fn two_balls_meet_in_a_latitude_of_each() {
     let v = k.mass_properties(lens).unwrap().volume;
     assert!((v - want).abs() < 1e-9 * want, "{v} for {want}");
 }
+
+/// A cylinder's top cut aslant and its rim rounded: a ray's search from a cell's middle (where
+/// neither of its triangles holds the ray) ran on past the round's range onto its continuation,
+/// which passes the ray at the round's own crossing, and the crossing kept was the one off the
+/// face: nine points under the round came out outside.
+#[test]
+fn under_a_round_on_a_slant_cut_rim() {
+    use cadrs_kernel::*;
+    use nalgebra::{Matrix3, Point3, Vector3};
+    let mut k = DefaultKernel::new();
+    let cyl = k
+        .primitive(&Primitive::Cylinder {
+            base: Point3::origin(),
+            axis: Vector3::z_axis(),
+            radius: 4.084242604102311,
+            height: 13.183014172584503,
+        })
+        .unwrap()
+        .bodies[0];
+    let s = 32.67394083281849;
+    let block = k
+        .primitive(&Primitive::Box {
+            min: Point3::origin(),
+            max: Point3::new(s, s, s / 2.0),
+        })
+        .unwrap()
+        .bodies[0];
+    let (x, z) = (
+        Vector3::new(0.9605181823122723, 0.0, -0.27821721989756215),
+        Vector3::new(0.27821721989756215, 0.0, 0.9605181823122723),
+    );
+    let r = Matrix3::from_columns(&[x, Vector3::y(), z]);
+    let o = Vector3::new(-15.691957128858773, -16.336970416409244, 14.545226490802097);
+    let block = k.transform_affine(block, r, o).unwrap().bodies[0];
+    let cut = k.boolean(BoolOp::Subtract, cyl, &[block]).unwrap().bodies[0];
+    let at = Point3::new(2.7765620604651904, -2.9952864259615843, 9.1957597559725);
+    let rim = k
+        .edges(cut)
+        .unwrap()
+        .into_iter()
+        .map(|e| {
+            let d = k
+                .min_distance(&DistanceTarget::Point(at), &DistanceTarget::Edge(cut, e.id))
+                .unwrap()
+                .distance;
+            (d, e.id)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .unwrap()
+        .1;
+    let spec = FilletSpec {
+        ride_rims: true,
+        ..FilletSpec::radius(0.31453225356895753)
+    };
+    let b = k.fillet_with(cut, &[rim], &spec).unwrap().bodies[0];
+    let inside = [
+        [-2.7666122842903746, -2.6365739861004274, 10.767671371233416],
+        [-3.322634653088672, -2.162941963549372, 10.761894252154383],
+        [-1.708075155042999, -3.6382238307266497, 10.313946094736178],
+        [-1.329364809474861, -3.612107143265705, 10.32257605969253],
+        [-3.3051265100677436, -2.1399309161917897, 10.77638789839884],
+        [-2.3703526861880335, -3.1071838861800836, 10.546400359432461],
+        [-3.3000583634037906, -2.0969769611243017, 10.833396240293705],
+        [-2.77905228064735, -2.7662028862148094, 10.665249604439248],
+        [-2.361598614677569, -3.0872409784701786, 10.598577485912507],
+    ];
+    let outside = [[-2.3800282389101253, -3.674885600364445, 10.119280656633988]];
+    let pts: Vec<Point3<f64>> = inside
+        .iter()
+        .chain(&outside)
+        .map(|&p| Point3::from(p))
+        .collect();
+    let got = k.classify_many(b, &pts, 1e-7).unwrap();
+    for (i, (p, c)) in pts.iter().zip(&got).enumerate() {
+        let want = if i < inside.len() {
+            PointClass::Inside
+        } else {
+            PointClass::Outside
+        };
+        assert_eq!(*c, want, "at {p:?}");
+    }
+}
