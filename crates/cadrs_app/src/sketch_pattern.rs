@@ -2020,11 +2020,11 @@ mod tests {
         m.count = 6;
         m.angle = 90.0;
         m.centered = true;
+        // (Beyond it along the turn, by the same 2.8 mm as the linear arrows above.)
         let at = arrows(&s, &m, px)[0].base;
-        assert!(
-            (at.angle().to_degrees() - seed - 54.0).abs() < 6.0,
-            "{at:?}"
-        );
+        let round = Vec2::from_angle((seed + 54.0).to_radians());
+        let last = round * Vec2::new(10.0, 20.0).length();
+        assert!(at.distance(last + round.perp() * 2.8) < 1e-9, "{at:?}");
         let mut turn = ArrowDrag::new(&m, PatternField::Angle, on(seed + 54.0)).unwrap();
         let mut now = m.clone();
         for k in 1..=18 {
