@@ -1425,6 +1425,17 @@ fn twisted_disc(
     k.sweep_with_law(&p, &spec, &law).unwrap().bodies[0]
 }
 
+/// The signed distance, near enough, of a point given in the disc's frame (its height along
+/// the path) from the disc twisted `turns` along 10 (negative inside).
+fn twisted_disc_side(q: [f64; 3], turns: f64) -> f64 {
+    let a = -std::f64::consts::TAU * turns / 10.0 * q[2];
+    let (x, y) = (
+        q[0] * a.cos() - q[1] * a.sin(),
+        q[0] * a.sin() + q[1] * a.cos(),
+    );
+    ((x - 1.5).hypot(y) - 0.5).max(-q[2]).max(q[2] - 10.0)
+}
+
 #[test]
 fn a_disc_twisted_128_turns_has_its_sides_area() {
     // The side's |N| turns sharply where the profile's tangent runs along the turn: the area's
@@ -1485,17 +1496,6 @@ fn a_disc_twisted_64_turns_projects_onto_its_own_turn() {
     );
 }
 
-/// The signed distance, near enough, of a point given in the disc's frame (its height along
-/// the path) from the disc twisted `turns` along 10 (negative inside).
-fn twisted_disc_side(q: [f64; 3], turns: f64) -> f64 {
-    let a = -std::f64::consts::TAU * turns / 10.0 * q[2];
-    let (x, y) = (
-        q[0] * a.cos() - q[1] * a.sin(),
-        q[0] * a.sin() + q[1] * a.cos(),
-    );
-    ((x - 1.5).hypot(y) - 0.5).max(-q[2]).max(q[2] - 10.0)
-}
-
 #[test]
 fn points_about_a_disc_twisted_64_turns_are_classified() {
     // Rays through the sheet cross it thousands of times: its cells kept refining while a cell
@@ -1535,5 +1535,93 @@ fn points_about_a_disc_twisted_64_turns_are_classified() {
         "{} wrong: {:?}",
         wrong.len(),
         &wrong[..wrong.len().min(5)]
+    );
+}
+
+#[test]
+fn an_oblique_plane_cuts_a_disc_twisted_64_turns_in_closed_loops() {
+    // A plane across the screw's sheet, by the sheet's own form: the marched curves strayed
+    // 0.03 off it, and its curves across the sheet's seam met there as two, whose fits ran onto
+    // each other near the meeting, leaving slivers 4e-4 long and the section open.
+    use nalgebra::{Point3, Vector3};
+    let o = Point3::new(
+        0.12035460903154416,
+        -0.17203969027208466,
+        -4.494906648194489,
+    );
+    let x = Vector3::new(
+        -0.14354815732362636,
+        -0.31533056545527194,
+        -0.938062130681465,
+    );
+    let z = Vector3::new(
+        -0.8356833119502171,
+        0.546371475320488,
+        -0.055781834713729106,
+    );
+    let (so, sn) = (
+        Point3::new(-4.058061950719541, 2.559817686330356, -4.773815821763134),
+        Vector3::new(0.6223256095795682, 0.0905684040587652, 0.7775012539203182),
+    );
+    let turns = 64.0;
+    let mut k = cadrs_kernel::DefaultKernel::new();
+    let b = twisted_disc(&mut k, o, x, z, turns);
+    let got = k.section_area(b, so, sn).unwrap();
+    // The section by rows across it, each row's inside found by sign changes of the disc's
+    // side and bisection.
+    let (z, sn) = (z.normalize(), sn.normalize());
+    let x = (x - z * x.dot(&z)).normalize();
+    let y = z.cross(&x);
+    let local = |q: Point3<f64>| {
+        let d = q - o;
+        [d.dot(&x), d.dot(&y), d.dot(&z)]
+    };
+    let e1 = sn.cross(&z).normalize();
+    let e2 = sn.cross(&e1);
+    let h = 2e-4;
+    let mut area = 0.0;
+    let mut t2 = -20.0 + h / 2.0;
+    while t2 < 20.0 {
+        // The row's stretch within 2.05 of the path's line and between its ends.
+        let w = so + e2 * t2 - o;
+        let (wp, ep) = (w - z * w.dot(&z), e1 - z * e1.dot(&z));
+        let (qa, qb, qc) = (ep.dot(&ep), 2.0 * wp.dot(&ep), wp.dot(&wp) - 2.05 * 2.05);
+        let disc = qb * qb - 4.0 * qa * qc;
+        if disc > 0.0 && qa > 0.0 {
+            let (a, b) = (
+                (-qb - disc.sqrt()) / (2.0 * qa),
+                (-qb + disc.sqrt()) / (2.0 * qa),
+            );
+            let side = |t: f64| twisted_disc_side(local(so + e2 * t2 + e1 * t), turns);
+            let m = ((b - a) / 1e-3).ceil() as usize;
+            let mut inside_from: Option<f64> = None;
+            let mut prev = (a, side(a));
+            for i in 1..=m {
+                let t = a + (b - a) * i as f64 / m as f64;
+                let s = side(t);
+                if (prev.1 < 0.0) != (s < 0.0) {
+                    let (mut lo, mut hi) = (prev.0, t);
+                    for _ in 0..50 {
+                        let mid = 0.5 * (lo + hi);
+                        if (side(mid) < 0.0) == (prev.1 < 0.0) {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    let r = 0.5 * (lo + hi);
+                    match inside_from.take() {
+                        Some(f) => area += (r - f) * h,
+                        None => inside_from = Some(r),
+                    }
+                }
+                prev = (t, s);
+            }
+        }
+        t2 += h;
+    }
+    assert!(
+        (got - area).abs() <= 1e-4 * area,
+        "section {got} against {area} by rows"
     );
 }

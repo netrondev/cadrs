@@ -300,6 +300,9 @@ fn closed_forms(
     if let Some(r) = screw_screw(a, b, bb) {
         return Some(closed(r));
     }
+    if let Some(r) = plane_screw(a, ua, b).or_else(|| plane_screw(b, ub, a).map(swapped)) {
+        return Some(closed(r));
+    }
     if let Some(r) = screw_cylinder(a, b, bb) {
         return Some(closed(r));
     }
@@ -315,6 +318,42 @@ fn closed_forms(
         return Some(closed(swapped));
     }
     None
+}
+
+/// A plane and a screw's sheet ([`super::ssi_plane_screw`]), `a` the sheet: the polylines
+/// found there fitted on both, `a`'s p-curve first.
+fn plane_screw(a: &Surface, ua: ((f64, f64), (f64, f64)), b: &Surface) -> Option<Vec<IntCurve>> {
+    if crate::native::env_flag!("CADRS_NO_PLANE_SCREW") {
+        return None;
+    }
+    let lines = super::ssi_plane_screw::plane_screw(a, ua, b)?;
+    let ((u0, u1), _) = a.param_box();
+    Some(
+        lines
+            .into_iter()
+            .map(|(pts, closed)| {
+                // (Across the sheet's seam its parameter runs past the range: no p-curve there.)
+                let past = pts.iter().any(|q| q.a.0 < u0 || q.a.0 > u1);
+                let mut c = fit_curve(a, b, pts, closed, &[]);
+                if past {
+                    c.pcs = c
+                        .pcs
+                        .and_then(|p| p[1].clone().map(|pb| Arc::new([None, Some(pb)])));
+                }
+                c
+            })
+            .collect(),
+    )
+}
+
+/// Curves found for the pair the other way round: their p-curves swapped.
+fn swapped(r: Vec<IntCurve>) -> Vec<IntCurve> {
+    r.into_iter()
+        .map(|mut c| {
+            c.pcs = c.pcs.map(|p| Arc::new([p[1].clone(), p[0].clone()]));
+            c
+        })
+        .collect()
 }
 
 /// A B-spline surface a steady screw swept ([`super::nurbs::ScrewSheet`]: v its turn) and a

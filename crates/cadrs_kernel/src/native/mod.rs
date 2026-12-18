@@ -370,6 +370,8 @@ pub mod ssi_numeric;
 #[cfg(not(feature = "testkit"))]
 #[allow(dead_code, reason = "items only the test kit uses")]
 pub(crate) mod ssi_numeric;
+/// A plane and a screw's sheet, by the screw's own form.
+mod ssi_plane_screw;
 #[cfg(feature = "testkit")]
 pub mod step;
 #[cfg(not(feature = "testkit"))]
