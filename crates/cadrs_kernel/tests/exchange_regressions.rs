@@ -673,3 +673,73 @@ fn a_spheroid_with_a_slab_across_its_pole_reads_back_whole() {
         );
     }
 }
+
+/// A lemon and an apple (a circle's arc turned about a chord of it, or about a line through it
+/// past its centre) written to STEP and read back: the same solid, by the volume, its faces
+/// pointing out. The circle has no middle to set the surface's frame by, and its end farthest
+/// from the axis lies across the axis from a lemon's face. The lemon's volume is the closed form
+/// π(2R²h − 2h³/3 − 2dR² asin(h/R)), h = √(R² − d²), for a circle of radius R centred d across
+/// the axis. Regression: a frame towards that end turned the face inside out.
+#[test]
+fn a_lemon_and_an_apple_read_back_the_right_way_out() {
+    use nalgebra::{Point3, Rotation3, Unit, Vector3};
+    use std::f64::consts::PI;
+    let rot = Rotation3::from_euler_angles(0.5, -0.8, 2.2);
+    let (fx, fy, fz) = (rot * Vector3::x(), rot * Vector3::y(), rot * Vector3::z());
+    let at = Point3::new(1.5, -2.0, 0.7);
+    let (big, d) = (5.0f64, 3.0f64);
+    let h = (big * big - d * d).sqrt();
+    // (centre across the axis, or on its side)
+    for side in [-1.0f64, 1.0] {
+        let mut k = NativeKernel::new();
+        let half = (-side * d / big).acos();
+        let edges = vec![
+            Curve2::Arc {
+                center: Point2::new(side * d, 0.0),
+                radius: big,
+                start_angle: -half,
+                sweep: 2.0 * half,
+                source: None,
+            },
+            Curve2::Line {
+                a: Point2::new(0.0, h),
+                b: Point2::new(0.0, -h),
+                source: None,
+            },
+        ];
+        let plane = Plane {
+            origin: at,
+            x_dir: Unit::new_normalize(fx),
+            normal: Unit::new_normalize(-fy),
+        };
+        let axis = Axis {
+            origin: at,
+            dir: Unit::new_normalize(fz),
+        };
+        let b = k
+            .revolve_with(
+                &Profile::of(plane, vec![Loop::new(edges)]),
+                &RevolveSpec::solid(axis, None),
+            )
+            .unwrap()
+            .bodies[0];
+        let made = k.mass_properties(b).unwrap().volume;
+        if side < 0.0 {
+            let want = PI
+                * (2.0 * big * big * h
+                    - 2.0 * h.powi(3) / 3.0
+                    - 2.0 * d * big * big * (h / big).asin());
+            assert!(
+                (made - want).abs() < 1e-9 * want,
+                "the lemon: {made}, not {want}"
+            );
+        }
+        let back = k.import_step(&k.export_step(&[b]).unwrap()).unwrap();
+        assert_eq!(back.len(), 1);
+        let read = k.mass_properties(back[0]).unwrap().volume;
+        assert!(
+            (read - made).abs() < 1e-9 * made,
+            "side {side}: read back {read}, not {made}"
+        );
+    }
+}

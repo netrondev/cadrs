@@ -1059,22 +1059,11 @@ impl<'a> Geo<'a> {
                     Some(arc) => arc,
                     None => self.curve(cid)?,
                 };
-                // x towards the meridian (its middle, off the axis). A whole circle or ellipse
-                // has no middle: x is towards whichever end of its axes lies farthest from the
-                // axis turned about, so that the conic lies in the plane of x and z (its point at
-                // 0 may lie on that axis, a spheroid's pole, leaving x anywhere).
-                let off_axis = |p: &P3| {
-                    let w = p - o;
-                    (w - z * w.dot(&z)).norm()
-                };
+                // x towards the meridian (its middle, off the axis); a whole circle or ellipse
+                // has no middle: x is towards the side of the axis the face lies on.
                 let mid = match m.nurbs_range() {
                     Some((a, b)) => m.point((a + b) / 2.0),
-                    None => [0.0, 0.5, 1.0, 1.5]
-                        .map(|q| q * std::f64::consts::PI)
-                        .map(|t| m.point(t))
-                        .into_iter()
-                        .max_by(|p, q| off_axis(p).total_cmp(&off_axis(q)))
-                        .unwrap_or_else(|| m.point(0.0)),
+                    None => meridian_side(&m, &o, &z, near).unwrap_or_else(|| m.point(0.0)),
                 };
                 let w = mid - o;
                 let xh = w - z * w.dot(&z);
@@ -4338,6 +4327,43 @@ pub fn write_colored(
     s.push_str(&w.out);
     s.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
     s.into_bytes()
+}
+
+/// A point off the axis (through `o` along `z`) on the side a face turned from the whole circle
+/// or ellipse `m` lies on, for the surface's frame: the side on which the face's boundary points
+/// `near`, turned into the conic's plane, lie on the conic. A conic symmetric about the axis fits
+/// both: then its point at 0, unless that is on the axis (a spheroid's pole), and then either
+/// side. None for any other curve, a conic square to the axis, or no points.
+fn meridian_side(m: &Curve, o: &P3, z: &V3, near: &[P3]) -> Option<P3> {
+    let (x, y) = match *m {
+        Curve::Circle { x, y, .. } | Curve::Ellipse { x, y, .. } => (x, y),
+        _ => return None,
+    };
+    let out = z.cross(&x.cross(&y));
+    if near.is_empty() || out.norm() < tol::ANGULAR {
+        return None;
+    }
+    let out = out.normalize();
+    let off = |s: f64| {
+        near.iter()
+            .map(|p| {
+                let h = (p - o).dot(z);
+                let q = o + z * h + out * (s * (p - o - z * h).norm());
+                (m.point(m.closest(&q, -PI, PI)) - q).norm()
+            })
+            .fold(0.0, f64::max)
+    };
+    let (one, other) = (off(1.0), off(-1.0));
+    if (one - other).abs() > tol::point() {
+        return Some(o + out * if one < other { 1.0 } else { -1.0 });
+    }
+    let p0 = m.point(0.0);
+    let w = p0 - o;
+    Some(if (w - z * w.dot(z)).norm() > tol::point() {
+        p0
+    } else {
+        o + out
+    })
 }
 
 #[cfg(test)]

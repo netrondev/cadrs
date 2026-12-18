@@ -175,3 +175,89 @@ fn equal_circles_along_an_s_make_a_tube() {
     let want = PI * r * r * (PI * 20.0);
     assert!((v - want).abs() < 0.01 * want, "volume {v}, want {want}");
 }
+
+/// A smooth loft through five circles spaced unevenly along the axis (gaps 2.28, 4.7, 2.77 and
+/// 2.24), their radii swinging between 1 and 4, each a little off the axis: at even parameters
+/// the surface through them overshoots, below the first circle and through the axis inside the
+/// second, without its iso curves ever turning on themselves. The loft must be a sound solid:
+/// its axis inside it at every height (the side never crosses it), and a block cutting it across
+/// splits its volume as |a ∪ b| + |a ∩ b| = |a| + |b| and |a ∖ b| + |a ∩ b| = |a|.
+#[test]
+fn a_loft_through_unevenly_spaced_circles_does_not_fold() {
+    let heights = [0.0, 2.28, 6.98, 9.75, 11.99];
+    let radii = [2.756, 1.010, 3.967, 1.355, 2.129];
+    let offsets = [
+        (-0.44, -0.03),
+        (0.31, 0.12),
+        (-0.18, 0.41),
+        (0.22, -0.35),
+        (0.05, 0.27),
+    ];
+    let mut k = NativeKernel::new();
+    let sections = (0..5)
+        .map(|i| {
+            let curves = vec![Curve2::Circle {
+                center: Point2::new(offsets[i].0, offsets[i].1),
+                radius: radii[i],
+                source: None,
+            }];
+            LoftSection::Profile(Profile::new(
+                Plane::xy(heights[i]),
+                vec![Region {
+                    outer: Loop::new(curves),
+                    holes: vec![],
+                    source: None,
+                }],
+            ))
+        })
+        .collect();
+    let spec = LoftSpec {
+        body: BodyKind::Solid,
+        sections,
+        start: LoftEnd::default(),
+        end: LoftEnd::default(),
+        source: 0,
+    };
+    let a = k.loft_with(&spec).unwrap().bodies[0];
+    assert!(k.get(a).unwrap().check_with(CheckLevel::Full).is_empty());
+    // The axis of each gap's circles, a point every tenth of the gap.
+    for i in 0..4 {
+        for s in 1..10 {
+            let f = s as f64 / 10.0;
+            let (x, y) = (
+                offsets[i].0 + f * (offsets[i + 1].0 - offsets[i].0),
+                offsets[i].1 + f * (offsets[i + 1].1 - offsets[i].1),
+            );
+            let z = heights[i] + f * (heights[i + 1] - heights[i]);
+            let p = Point3::new(x, y, z);
+            assert_eq!(
+                k.classify(a, p, 1e-7).unwrap(),
+                PointClass::Inside,
+                "{p:?} is not inside the loft"
+            );
+        }
+    }
+    let va = k.mass_properties(a).unwrap().volume;
+    let block = k
+        .primitive(&Primitive::Box {
+            min: Point3::new(-1.0, -6.0, 1.0),
+            max: Point3::new(6.0, 6.0, 8.0),
+        })
+        .unwrap()
+        .bodies[0];
+    let vb = k.mass_properties(block).unwrap().volume;
+    let vol = |k: &mut NativeKernel, op| {
+        let r = k.boolean(op, a, &[block]).unwrap().bodies[0];
+        k.mass_properties(r).unwrap().volume
+    };
+    let (vu, vi, vd) = (
+        vol(&mut k, BoolOp::Union),
+        vol(&mut k, BoolOp::Intersect),
+        vol(&mut k, BoolOp::Subtract),
+    );
+    assert!(
+        (vu + vi - va - vb).abs() < 1e-7 * (va + vb),
+        "∪ {vu} ∩ {vi}: {va} + {vb}"
+    );
+    assert!((vd + vi - va).abs() < 1e-7 * va, "∖ {vd} ∩ {vi}: {va}");
+}

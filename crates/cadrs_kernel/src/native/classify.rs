@@ -762,15 +762,9 @@ fn ray_surface_with(
                 return hits;
             }
             if let Surface::Revolution { f, m } = s
-                && let Some(ts) = ray_revolved_conic(f, m, o, d, tmin, tmax)
+                && let Some(hits) = ray_revolved_conic(f, m, o, d, tmin, tmax)
             {
-                return ts
-                    .into_iter()
-                    .map(|t| {
-                        let (u, v) = s.project(&(o + d * t), None);
-                        (t, u, v)
-                    })
-                    .collect();
+                return hits;
             }
             return match grid {
                 Some(g) => ray_parametric(s, g.get_or_init(|| RayGrid::new(s)), o, d),
@@ -1387,7 +1381,7 @@ fn ray_revolved_line(f: &Frame, lo: &P3, ld: &V3, o: &P3, d: &V3) -> Option<Vec<
     Some(out)
 }
 
-/// Ray parameters in [tmin, tmax] where `o + t·d` meets the surface a circle or an ellipse
+/// Ray hits (t, u, v), t in [tmin, tmax], where `o + t·d` meets the surface a circle or an ellipse
 /// sweeps turning about the z axis of `f` (a spheroid, a torus, a lemon or an apple: none of them
 /// with a parameter range a grid could cover, the meridian being periodic). None for any other
 /// meridian, and for a conic off the plane of the frame's x and z.
@@ -1398,7 +1392,10 @@ fn ray_revolved_line(f: &Frame, lo: &P3, ld: &V3, o: &P3, d: &V3) -> Option<Vec<
 /// the surface when (ρ, h) or (−ρ, h) is on the conic (the turn carries both there), so where
 /// (α ρ² + Q)² = P² ρ², and ρ² and h are quadratic and linear in t: a quartic in t. Its roots,
 /// good to the square root of the rounding where the ray grazes, are polished by Newton steps on
-/// G itself, on the side of the axis whose sign of r solves it.
+/// G itself, on the side of the axis whose sign of r solves it. A hit is the surface's point
+/// from the conic's point on the side it lies on: on the far side (r = −ρ, a lemon's circle past
+/// the axis, the part of a spindle torus that is not the face) u is turned by π and v is that
+/// point's, so the face's own bounds tell whether it is the face's.
 fn ray_revolved_conic(
     f: &Frame,
     m: &super::curve::Curve,
@@ -1406,7 +1403,7 @@ fn ray_revolved_conic(
     d: &V3,
     tmin: f64,
     tmax: f64,
-) -> Option<Vec<f64>> {
+) -> Option<Vec<(f64, f64, f64)>> {
     use super::curve::Curve;
     let (c, x, y, a, b) = match *m {
         Curve::Circle { c, x, y, r } => (c, x, y, r, r),
@@ -1455,15 +1452,12 @@ fn ray_revolved_conic(
         }
     }
     let poly = |c: &[f64], t: f64| c.iter().rev().fold(0.0, |acc, &k| acc * t + k);
-    // On the surface: the point turned into the meridian plane, on either side of the axis, within
-    // the tolerance of the conic.
-    let on_meridian = |pt: &P3| {
-        let l = f.local(pt);
-        let rho = (l.x * l.x + l.y * l.y).sqrt();
-        [rho, -rho].into_iter().any(|r| {
-            let q = f.world_point(&V3::new(r, 0.0, l.z));
-            (m.point(m.closest(&q, -PI, PI)) - q).norm() < tol::point()
-        })
+    // The conic's parameter at a point of its plane, and whether the point is on it.
+    let (cx, cy) = (x / a, y / b);
+    let on_conic = |pt: &P3| {
+        let w = pt - c;
+        let v = (w.dot(&cy)).atan2(w.dot(&cx));
+        (v, (m.point(v) - pt).norm() < tol::point())
     };
     // G on the side of the axis whose r solves it best, and its slope along the ray.
     let g = |t: f64| {
@@ -1487,7 +1481,8 @@ fn ray_revolved_conic(
     let slope: [f64; 4] = std::array::from_fn(|i| (i + 1) as f64 * quartic[i + 1]);
     let mut roots = poly_roots(&quartic, tmin - t0, tmax - t0);
     roots.extend(poly_roots(&slope, tmin - t0, tmax - t0));
-    let mut ts: Vec<f64> = Vec::with_capacity(4);
+    let mut hits: Vec<(f64, f64, f64)> = Vec::with_capacity(4);
+    let mut seen: Vec<(f64, bool)> = Vec::with_capacity(4);
     for root in roots {
         let mut t = root;
         let (mut gv, mut slope) = g(t);
@@ -1503,14 +1498,30 @@ fn ray_revolved_conic(
             (t, gv, slope) = (nt, ng, ns);
         }
         let t = t + t0;
-        if (tmin..=tmax).contains(&t)
-            && !ts.iter().any(|u| (u - t).abs() < tol::ROUNDOFF)
-            && on_meridian(&(o + d * t))
-        {
-            ts.push(t);
+        if !(tmin..=tmax).contains(&t) {
+            continue;
+        }
+        let l = f.local(&(o + d * t));
+        let rho = (l.x * l.x + l.y * l.y).sqrt();
+        let turn = l.y.atan2(l.x);
+        // Either side of the axis whose point is on the conic (both, for one symmetric about it).
+        for far in [false, true] {
+            if seen
+                .iter()
+                .any(|&(u, s)| s == far && (u - t).abs() < tol::ROUNDOFF)
+            {
+                continue;
+            }
+            let r = if far { -rho } else { rho };
+            let (v, on) = on_conic(&f.world_point(&V3::new(r, 0.0, l.z)));
+            if on {
+                seen.push((t, far));
+                let u = (turn - if far { PI } else { 0.0 }).rem_euclid(TAU);
+                hits.push((t, if u < TAU { u } else { 0.0 }, v));
+            }
         }
     }
-    Some(ts)
+    Some(hits)
 }
 
 /// A parametric surface's points over a grid of its parameter box, for rays against it

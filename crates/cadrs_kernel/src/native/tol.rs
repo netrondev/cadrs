@@ -159,6 +159,15 @@ pub const TANGENT: f64 = 1e-3;
 /// from 1e-8 back to the rounding, and a step that does not help stops the polish sooner.
 pub const ROOT_POLISH_STEPS: usize = 3;
 
+/// Samples along v of each iso-u curve a skinned loft's surface is checked at for folding back
+/// (`loft_build::folds_along_v`): a fold between sections spans a good part of their spacing, so
+/// a sixteenth of the spacing of the most sections a single span takes (nine) finds it.
+pub const FOLD_SAMPLES_ALONG: usize = 128;
+
+/// The iso-u curves a skinned loft's surface is checked along for folding: a fold of the whole
+/// side (an overshoot of every section alike) shows on each, and eight cover a section's turn.
+pub const FOLD_SAMPLES_ACROSS: usize = 8;
+
 /// What a length that is absolute for a part of a millimetre or more is scaled by for a
 /// smaller part: 1 from a millimetre up, the part's size in mm below. A nudge of 1e-5 mm, a
 /// shortest edge of 1e-3 mm, a floor of 1e-7 are fixed for ordinary parts and shrink with a

@@ -1566,20 +1566,38 @@ fn polar_match(secs: &mut [Sec]) -> Result<()> {
     Ok(())
 }
 
-/// Whether a skinned surface doubles back along v anywhere: the step between neighbouring
-/// samples of an iso-u curve turning more than a right angle.
-fn folds_along_v(s: &NurbsSurface) -> bool {
+/// Whether a skinned surface folds along v anywhere: an iso-u curve's step turning more than a
+/// right angle (doubling back), or stepping backwards along the line from one section's centre
+/// to the next's (`v` and `cents`: the sections' parameters and centres). A curve through
+/// sections spaced unevenly at even parameters overshoots: it can run back past a section, or
+/// through the axis of a loft of circles, without ever turning on itself.
+fn folds_along_v(s: &NurbsSurface, v: &[f64], cents: &[P3]) -> bool {
     let (u0, u1) = (s.ku[s.du], s.ku[s.ku.len() - 1 - s.du]);
     let (v0, v1) = (s.kv[s.dv], s.kv[s.kv.len() - 1 - s.dv]);
-    let n = 128;
-    (1..8).any(|i| {
-        let u = u0 + (u1 - u0) * i as f64 / 8.0;
-        let pts: Vec<P3> = (0..=n)
-            .map(|k| s.point(u, v0 + (v1 - v0) * k as f64 / n as f64))
+    let n = tol::FOLD_SAMPLES_ALONG;
+    let across = tol::FOLD_SAMPLES_ACROSS;
+    // The way from the centre of the section before parameter t to the next one's.
+    let ahead = |t: f64| {
+        let j = v
+            .windows(2)
+            .position(|w| t <= w[1])
+            .unwrap_or(v.len().saturating_sub(2));
+        cents.get(j + 1).zip(cents.get(j)).map(|(b, a)| b - a)
+    };
+    (1..across).any(|i| {
+        let u = u0 + (u1 - u0) * i as f64 / across as f64;
+        let ts: Vec<f64> = (0..=n)
+            .map(|k| v0 + (v1 - v0) * k as f64 / n as f64)
             .collect();
+        let pts: Vec<P3> = ts.iter().map(|&t| s.point(u, t)).collect();
         let steps: Vec<V3> = pts.windows(2).map(|w| w[1] - w[0]).collect();
         let size = steps.iter().map(|d| d.norm()).fold(0.0, f64::max);
-        steps.windows(2).any(|w| {
+        let back = steps.iter().zip(ts.windows(2)).any(|(d, w)| {
+            d.norm() > tol::REL * size
+                && ahead(0.5 * (w[0] + w[1]))
+                    .is_some_and(|a| d.dot(&a) < -tol::REL * size * a.norm())
+        });
+        back || steps.windows(2).any(|w| {
             w[0].norm() > tol::REL * size && w[1].norm() > tol::REL * size && w[0].dot(&w[1]) < 0.0
         })
     })
@@ -1945,7 +1963,7 @@ fn loft_exact_with(
     if !smooth.is_empty() {
         let skinned = |v: &[f64]| smooth.iter().map(|c| skin(c, v)).collect::<Vec<_>>();
         let even = skinned(&v);
-        let folded = even.iter().any(folds_along_v);
+        let folded = even.iter().any(|s| folds_along_v(s, &v, &cents));
         surfs.extend(if folded { skinned(&chord) } else { even });
     }
     let caps = if closed_v {
