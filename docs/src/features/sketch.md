@@ -118,12 +118,6 @@ sketch. Pick a file from the **Current folder** or **Other folders** tabs, or **
 relative to its own origin (untick it to centre it on the sketch origin). Lines, arcs, circles,
 polylines and splines come in joined at their ends, so they close regions.
 
-**Intersection** (beside **Use**) takes a plane: one of the default planes or a Plane feature
-made before the sketch, clicked in the feature list, or in the view where it is seen at an
-angle. It adds the line where that plane cuts the sketch plane. The line stays on the plane and
-follows it when it moves; its two ends are free to slide along it, so it can be dimensioned or
-trimmed to length. A plane parallel to the sketch has no such line.
-
 **Spline** and **Insert image** (**Image**) are in the **Draw** menu but not available yet.
 
 | Tool | Status |
@@ -323,6 +317,14 @@ normal. Used curves are fixed in place and drawn black, with a link glyph you ca
 remove the link.
 
 Used curves follow their source: when the part or sketch they came from changes, they update.
+
+## Intersection
+
+**Intersection** (beside **Use**) takes a plane: one of the default planes or a Plane feature
+made before the sketch, clicked in the feature list, or in the view where it is seen at an
+angle. It adds the line where that plane cuts the sketch plane. The line stays on the plane and
+follows it when it moves; its two ends are free to slide along it, so it can be dimensioned or
+trimmed to length. A plane parallel to the sketch has no such line.
 
 ## Insert DXF, DWG, SVG, EPS or PDF
 
