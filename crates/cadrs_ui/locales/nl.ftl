@@ -2048,6 +2048,12 @@ model-appearance-feature = Uiterlijk van feature
 model-appearance-sketch = Uiterlijk van schets
 model-appearance-curve = Uiterlijk van curve
 model-appearance-update-color = Kleur bijwerken
+model-appearance-from-face = Ingesteld op dit vlak
+model-appearance-from-feature = Van feature { $name }
+model-appearance-from-part = Van het uiterlijk van het onderdeel
+model-appearance-from-imported = Van het geïmporteerde model
+model-appearance-from-material = Van materiaal { $name }
+model-appearance-from-default = Standaard onderdeelkleur
 
 ## crates/cadrs_app/src/analysis.rs
 model-analysis-exit-draft = Lossingsanalyse verlaten
@@ -3175,6 +3181,8 @@ render-material-create-library = Een materiaalbibliotheek maken
 render-material-search = Materialen zoeken
 render-material-add-to = Toevoegen aan { $library }
 render-material-remove = Materiaal verwijderen
+render-material-color = Kleur
+render-material-color-hex = Kleur (hex)
 
 ## crates/cadrs_app_render/src/lib.rs
 render-error-no-source = Kies een Part Studio of samenstelling om te renderen.

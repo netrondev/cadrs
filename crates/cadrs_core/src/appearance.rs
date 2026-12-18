@@ -6,6 +6,10 @@
 //! - A part's own appearance (Edit appearance, PS9.2–9.3) replaces its palette colour; a
 //!   feature's appearance colours the faces that feature made; a face's appearance colours that
 //!   face (PS9.4). The most specific wins: face, then feature, then part.
+//! - Below the part's own (#852): the colours the part came with (an imported file's, a copied
+//!   context part's), then its material's default look
+//!   ([`crate::material::Material::appearance`]), then its palette colour. [`Source`] names the
+//!   step that decides, and the Edit appearance dialog shows it ("From material Steel").
 //! - A sketch's appearance colours its curves (PS9.5).
 //!
 //! Appearances are stored in the Part Studio ([`crate::PartProps`], and the element's
@@ -161,28 +165,54 @@ pub fn palette(n: u32) -> Appearance {
     PALETTE[(n % PALETTE.len() as u32) as usize]
 }
 
-/// A part's appearance: its own, else (a pattern's or mirror's copy, P3.8, PS9.6) its seed
-/// part's, else its palette colour (a copy has its seed's palette entry).
+/// A part's appearance: its own (or its pattern seed's or Derived source's), else the colours
+/// it came with, else its material's look, else its palette colour (a copy has its seed's
+/// palette entry); [`part_appearance_source`] gives the order and the deciding step.
 pub fn part_appearance(part: &Part, props: &[PartProps]) -> Appearance {
+    part_appearance_source(part, props).0
+}
+
+/// A part's appearance and the step that decides it, the most specific first:
+///
+/// 1. [`Source::Part`]: its own appearance, else its pattern or mirror seed's (P3.8, PS9.6),
+///    else its Derived source part's.
+/// 2. [`Source::Imported`]: the colour the part came with, when every face has one (an imported
+///    file's, P3H.6's copied context part). Partly coloured parts skip this step, so their
+///    uncoloured faces don't take one face's colour.
+/// 3. [`Source::Material`]: its material's default look (#852), the material its seed or Derived
+///    source has included ([`crate::parts::part_material`]).
+/// 4. [`Source::Default`]: grey for a keep-out or keep-in part, else its palette colour
+///    ([`default_appearance`]). A keep-out given a material shows the material's look: the
+///    material was chosen for it, the grey only marks its role while nothing else is set.
+///
+/// Assigning a material never hides an appearance a part already has, and taking a part's
+/// appearance off (Edit appearance's **Default**) shows its material's look again.
+pub fn part_appearance_source(part: &Part, props: &[PartProps]) -> (Appearance, Source) {
     let own = |id: crate::ids::PartId| {
         props
             .iter()
             .find(|p| p.part == id)
             .and_then(|p| p.appearance)
     };
-    own(part.id)
+    if let Some(a) = own(part.id)
         .or_else(|| own(part.source?))
         .or_else(|| part.derived.as_ref()?.appearance)
-        .or_else(|| {
-            // Partial face styles must leave unstyled faces at the palette color, including
-            // after a transform or pattern changes the imported faces' names.
-            if part.solid.names().looks.len() < part.solid.names().faces.len() {
-                None
-            } else {
-                part.solid.names().looks.first().map(|(_, a)| *a)
-            }
-        })
-        .unwrap_or_else(|| default_appearance(part, props))
+    {
+        return (a, Source::Part);
+    }
+    // Partial face styles must leave unstyled faces at the part's colour (its material's or its
+    // palette colour), not one face's, including after a transform or pattern changes the
+    // imported faces' names.
+    let names = part.solid.names();
+    if names.looks.len() >= names.faces.len()
+        && let Some((_, a)) = names.looks.first()
+    {
+        return (*a, Source::Imported);
+    }
+    if let Some(a) = crate::parts::part_material(part, props).and_then(|m| m.appearance) {
+        return (a, Source::Material);
+    }
+    (default_appearance(part, props), Source::Default)
 }
 
 /// A keep-out or keep-in part's default colour (PCB9.4; `ex3-step9-triad-move.png` shows the
@@ -200,16 +230,26 @@ pub fn default_appearance(part: &Part, props: &[PartProps]) -> Appearance {
     }
 }
 
-/// Where a face's appearance comes from.
+/// Which step of the order decides a face's or part's appearance (#852), most specific first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
-    Part,
-    Feature(FeatureId),
+    /// The face's own (Add appearance to face).
     Face,
+    /// The feature that made the face (Add appearance to feature).
+    Feature(FeatureId),
+    /// The part's own, its pattern seed's or its Derived source's.
+    Part,
+    /// The colour the part or face came with: an imported file's, a copied context part's.
+    Imported,
+    /// The part's material's default look.
+    Material,
+    /// Nothing sets one: the palette colour (grey for a keep-out or keep-in part).
+    Default,
 }
 
 /// A face's appearance and where it comes from: the face's own, else the feature's that made
-/// the face, else the part's (PS9.4).
+/// the face, else the colour the face came with (unless the part has an appearance of its own),
+/// else the part's ([`part_appearance_source`]: its own, its material's or its palette colour).
 pub fn face_appearance(
     part: &Part,
     face: &FaceName,
@@ -237,9 +277,9 @@ pub fn face_appearance(
     if prop.and_then(|p| p.appearance).is_none()
         && let Some((_, a)) = part.solid.names().looks.iter().find(|(f, _)| f == face)
     {
-        return (*a, Source::Part);
+        return (*a, Source::Imported);
     }
-    (part_appearance(part, props), Source::Part)
+    part_appearance_source(part, props)
 }
 
 /// True if any face of the part has its own or a feature's appearance (it is drawn per face).

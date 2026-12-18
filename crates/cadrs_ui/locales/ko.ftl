@@ -2048,6 +2048,12 @@ model-appearance-feature = 피처 외관
 model-appearance-sketch = 스케치 외관
 model-appearance-curve = 곡선 외관
 model-appearance-update-color = 색상 업데이트
+model-appearance-from-face = 이 면에 설정됨
+model-appearance-from-feature = 피처 { $name }에서
+model-appearance-from-part = 파트 모양에서
+model-appearance-from-imported = 가져온 모델에서
+model-appearance-from-material = 재료 { $name }에서
+model-appearance-from-default = 기본 파트 색상
 
 ## crates/cadrs_app/src/analysis.rs
 model-analysis-exit-draft = 구배 분석 종료
@@ -3175,6 +3181,8 @@ render-material-create-library = 재질 라이브러리 만들기
 render-material-search = 재질 검색
 render-material-add-to = { $library }에 추가
 render-material-remove = 재질 제거
+render-material-color = 색상
+render-material-color-hex = 색상 (16진수)
 
 ## crates/cadrs_app_render/src/lib.rs
 render-error-no-source = 렌더링할 파트 스튜디오나 어셈블리를 선택하세요.

@@ -4,6 +4,14 @@
 //! [`LIBRARY`] entry or a custom one (the Assign material dialog's Custom tab, PS10.3). Values
 //! are SI: density in kg/m³, moduli and strengths in Pa.
 //!
+//! A material can carry a **default look** ([`Material::appearance`], #852): the colour a part
+//! of that material shows while nothing more specific sets one, so a part assigned
+//! **Aluminum - 6061** turns aluminium-coloured without a second step. Every [`LIBRARY`] entry
+//! has one ([`LibraryMaterial::rgb`]); a part's own, its feature's or its face's appearance
+//! still wins ([`crate::appearance::part_appearance_source`]). The look is copied with the
+//! material, so a part keeps the colour it was assigned when the library changes, and a part
+//! whose stored material predates looks (none) keeps its palette colour.
+//!
 //! The library's names follow the common trade names; its values are typical published values,
 //! each entry citing where they come from:
 //! - **ASM**: ASM Aerospace Specification Metals / ASM Handbook data sheets as reproduced on
@@ -83,6 +91,11 @@ pub struct Material {
     /// The library it came from ([`LIBRARY_NAME`]), `None` for a custom material.
     #[serde(default)]
     pub library: Option<String>,
+    /// Its default look (#852): the colour of a part with this material and no appearance of
+    /// its own. `None` (older files, a custom material without a colour): the part keeps its
+    /// palette colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<crate::appearance::Appearance>,
 }
 
 impl Material {
@@ -103,6 +116,7 @@ impl Material {
             compressive_yield: None,
             ultimate_compressive: None,
             library: None,
+            appearance: None,
         }
     }
 }
@@ -126,6 +140,10 @@ pub struct LibraryMaterial {
     pub ultimate_compressive_mpa: f64,
     /// Where the values come from.
     pub source: &'static str,
+    /// Its default look's colour (sRGB, opaque; [`Material::appearance`]). The metals' are the
+    /// Render Studio's metal colours ([`crate::render`]), so the modelling view and a render
+    /// agree; the plastics' are their natural, unpigmented shades.
+    pub rgb: [u8; 3],
 }
 
 impl LibraryMaterial {
@@ -141,6 +159,11 @@ impl LibraryMaterial {
             compressive_yield: mpa(self.compressive_yield_mpa),
             ultimate_compressive: Some(self.ultimate_compressive_mpa * 1e6),
             library: Some(LIBRARY_NAME.to_string()),
+            appearance: Some(crate::appearance::Appearance::rgb(
+                self.rgb[0],
+                self.rgb[1],
+                self.rgb[2],
+            )),
         }
     }
 }
@@ -157,6 +180,7 @@ const fn m(
         ultimate_compressive_mpa,
     ]: [f64; 4],
     source: &'static str,
+    rgb: [u8; 3],
 ) -> LibraryMaterial {
     LibraryMaterial {
         name,
@@ -168,6 +192,7 @@ const fn m(
         compressive_yield_mpa,
         ultimate_compressive_mpa,
         source,
+        rgb,
     }
 }
 
@@ -184,6 +209,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         2.3,
         [43.0, 44.0, 0.0, 0.0],
         "MatWeb: ABS, molded (averages)",
+        [226, 220, 204],
     ),
     m(
         "Acetal",
@@ -192,6 +218,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         2.9,
         [69.0, 69.0, 0.0, 0.0],
         "MatWeb: acetal copolymer (POM), unfilled",
+        [240, 238, 230],
     ),
     m(
         "Acrylic",
@@ -200,6 +227,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         3.2,
         [0.0, 72.0, 0.0, 124.0],
         "MatWeb: PMMA (acrylic), cast",
+        [222, 236, 240],
     ),
     m(
         "Aluminum - 1060",
@@ -208,6 +236,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         69.0,
         [27.6, 69.0, 0.0, 0.0],
         "ASM: aluminum 1060-O",
+        [214, 218, 222],
     ),
     m(
         "Aluminum - 380",
@@ -216,6 +245,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         71.0,
         [159.0, 324.0, 0.0, 0.0],
         "ASM: aluminum 380.0-F die casting",
+        [214, 218, 222],
     ),
     m(
         "Aluminum - 6061",
@@ -224,6 +254,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         68.9,
         [276.0, 310.0, 0.0, 0.0],
         "ASM: aluminum 6061-T6",
+        [214, 218, 222],
     ),
     m(
         "Aluminum - 7075",
@@ -232,6 +263,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         71.7,
         [503.0, 572.0, 0.0, 0.0],
         "ASM: aluminum 7075-T6",
+        [214, 218, 222],
     ),
     m(
         "Brass",
@@ -240,6 +272,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         97.0,
         [124.0, 338.0, 0.0, 0.0],
         "MatWeb: free-cutting brass C36000, annealed",
+        [225, 190, 110],
     ),
     m(
         "Bronze",
@@ -248,6 +281,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         100.0,
         [125.0, 240.0, 0.0, 0.0],
         "MatWeb: bearing bronze C93200 (SAE 660), as cast",
+        [196, 142, 90],
     ),
     // P3I.8: the sheet metal exercises' (E1, E2) "Carbon steel".
     m(
@@ -257,6 +291,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         205.0,
         [350.0, 420.0, 0.0, 0.0],
         "MatWeb: AISI 1020 steel, cold drawn",
+        [170, 172, 176],
     ),
     m(
         "Cast Iron",
@@ -265,6 +300,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         110.0,
         [0.0, 293.0, 0.0, 965.0],
         "MatWeb: gray cast iron ASTM A48 class 40",
+        [120, 120, 122],
     ),
     m(
         "Copper",
@@ -273,6 +309,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         115.0,
         [69.0, 220.0, 0.0, 0.0],
         "MatWeb: copper C11000, annealed",
+        [230, 150, 120],
     ),
     m(
         "Nylon 6/6",
@@ -281,6 +318,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         2.9,
         [0.0, 82.7, 0.0, 0.0],
         "MatWeb: nylon 66, unfilled, dry as molded",
+        [236, 232, 216],
     ),
     m(
         "PETG",
@@ -289,6 +327,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         2.1,
         [50.0, 50.0, 0.0, 0.0],
         "Eastman: Eastar 6763 copolyester (PETG) data sheet; Poisson's ratio typical",
+        [220, 232, 236],
     ),
     m(
         "PLA",
@@ -297,6 +336,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         3.5,
         [60.0, 65.0, 0.0, 0.0],
         "MatWeb: polylactic acid (PLA), injection molded",
+        [238, 234, 220],
     ),
     m(
         "Polycarbonate",
@@ -305,6 +345,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         2.38,
         [62.0, 65.0, 0.0, 0.0],
         "MatWeb: polycarbonate, unfilled",
+        [222, 236, 240],
     ),
     m(
         "Polypropylene",
@@ -313,6 +354,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         1.47,
         [32.6, 74.6, 10.0, 0.0],
         "Onshape's library as the course's ex4-step17.png lists it (0.033 lb/in³; moduli and strengths in round MPa), confirmed by ex4-step18.png's funnel mass and inertia",
+        [234, 234, 226],
     ),
     m(
         "Stainless Steel - 304",
@@ -321,6 +363,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         193.0,
         [215.0, 505.0, 0.0, 0.0],
         "ASM: AISI type 304, annealed",
+        [196, 198, 200],
     ),
     m(
         "Steel",
@@ -329,6 +372,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         210.0,
         [235.0, 360.0, 0.0, 0.0],
         "EN 1993-1-1 §3.2.6 and Table 3.1 (S235)",
+        [170, 172, 176],
     ),
     // P3F.5: the course's simulation beam is steel with E = 200 GPa.
     m(
@@ -338,6 +382,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         200.0,
         [250.0, 400.0, 0.0, 0.0],
         "ASM: ASTM A36 steel, bar (E 200 GPa, ν 0.26, yield 250 MPa, ultimate 400–550 MPa)",
+        [170, 172, 176],
     ),
     m(
         "Titanium - Ti-6Al-4V",
@@ -346,6 +391,7 @@ pub const LIBRARY: &[LibraryMaterial] = &[
         113.8,
         [880.0, 950.0, 970.0, 0.0],
         "ASM: Ti-6Al-4V (grade 5), annealed",
+        [180, 176, 170],
     ),
 ];
 
@@ -424,5 +470,28 @@ mod tests {
             ]
         );
         assert_eq!(search("").len(), LIBRARY.len());
+    }
+
+    /// #852: every library material brings an opaque default look; a material as files stored
+    /// it before looks loads without one (its parts keep their palette colour) and saves as it
+    /// was, with no `appearance` key.
+    #[test]
+    fn materials_bring_a_look_and_old_ones_load_without() {
+        assert!(LIBRARY.iter().all(|m| {
+            let a = m.material().appearance;
+            a.is_some_and(|a| a.is_opaque() && a.rgb == m.rgb)
+        }));
+        let old = r#"{"name":"Steel","density":7850.0,"library":"Standard materials"}"#;
+        let m: Material = serde_json::from_str(old).unwrap();
+        assert_eq!(m.appearance, None);
+        assert!(!serde_json::to_string(&m).unwrap().contains("appearance"));
+        let steel = library("Steel").unwrap();
+        let text = serde_json::to_string(&steel).unwrap();
+        assert!(
+            text.contains(r#""appearance":{"rgb":[170,172,176],"alpha":255}"#),
+            "{text}"
+        );
+        assert_eq!(serde_json::from_str::<Material>(&text).unwrap(), steel);
+        assert_eq!(Material::custom("Resin", 1100.0).appearance, None);
     }
 }

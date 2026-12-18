@@ -44,9 +44,10 @@ starts from: type another and press <kbd>Enter</kbd> for a different pattern of 
 it to get the same image again. **Denoise** smooths away the noise that is left.
 
 **Materials.** The list shows each part of the model with its colour and the finish the render
-gives it. The colour is the part's appearance. A part whose material is a metal (an aluminium,
-steel, iron, brass, bronze, copper or titanium) is rendered as metal, and takes the metal's own
-colour if it has no appearance. Other parts are rendered as non-metals (the list calls them
+gives it. The colour is the part's appearance, else its material's colour (see [Appearances and
+materials](../concepts/window.md#appearances-and-materials)). A part whose material is a metal
+(an aluminium, steel, iron, brass, bronze, copper or titanium) is rendered as metal, and takes the
+metal's own colour if it has neither. Other parts are rendered as non-metals (the list calls them
 dielectric), glossier for some plastics. Hidden parts are left out. To change a part's look, go
 to its Part Studio, right-click the part and choose **Assign material…** or **Edit appearance…**.
 

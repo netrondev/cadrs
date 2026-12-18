@@ -3190,8 +3190,8 @@ impl Default for FaceBase {
     }
 }
 
-/// Every face's base colour: its own appearance, else its feature's, else the part's (its own
-/// or its palette colour; PS9.1–9.4).
+/// Every face's base colour: its own appearance, else its feature's, else the part's (its own,
+/// its material's look or its palette colour; PS9.1–9.4, #852).
 pub fn face_bases(
     part: &Part,
     props: &[cadrs_core::PartProps],

@@ -2048,6 +2048,12 @@ model-appearance-feature = Aspetto della feature
 model-appearance-sketch = Aspetto dello schizzo
 model-appearance-curve = Aspetto della curva
 model-appearance-update-color = Aggiorna colore
+model-appearance-from-face = Impostato su questa faccia
+model-appearance-from-feature = Dalla funzione { $name }
+model-appearance-from-part = Dall'aspetto della parte
+model-appearance-from-imported = Dal modello importato
+model-appearance-from-material = Dal materiale { $name }
+model-appearance-from-default = Colore predefinito della parte
 
 ## crates/cadrs_app/src/analysis.rs
 model-analysis-exit-draft = Esci dall'analisi di sformo
@@ -3175,6 +3181,8 @@ render-material-create-library = Crea una libreria di materiali
 render-material-search = Cerca materiali
 render-material-add-to = Aggiungi a { $library }
 render-material-remove = Rimuovi materiale
+render-material-color = Colore
+render-material-color-hex = Colore (esadecimale)
 
 ## crates/cadrs_app_render/src/lib.rs
 render-error-no-source = Scegliere un Part Studio o un assieme di cui eseguire il rendering.

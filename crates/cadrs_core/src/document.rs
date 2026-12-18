@@ -2607,7 +2607,8 @@ pub struct PartProps {
     pub name: Option<String>,
     #[serde(default)]
     pub hidden: bool,
-    /// Its own appearance (else its palette colour).
+    /// Its own appearance (else its material's look or its palette colour,
+    /// [`crate::appearance::part_appearance_source`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appearance: Option<crate::appearance::Appearance>,
     /// Appearances of single faces (Add appearance to face).

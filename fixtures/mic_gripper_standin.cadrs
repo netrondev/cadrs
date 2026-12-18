@@ -65,7 +65,7 @@
                         (
                             id: ("4c000000-0000-0000-0000-000000001016"),
                             source: Part(
-                                element: ("b5e14c48-24dc-cb37-1020-1f91709b3f4f"),
+                                element: ("38f40ab8-6d19-829e-5c5c-f0ded87932ea"),
                                 part: (
                                     feature: ("4c000000-0000-0000-0000-000000000031"),
                                     index: 0,
@@ -314,6 +314,10 @@
                                 compressive_yield: None,
                                 ultimate_compressive: Some(0.0),
                                 library: Some("Standard materials"),
+                                appearance: Some((
+                                    rgb: (214, 218, 222),
+                                    alpha: 255,
+                                )),
                             )),
                         ),
                     ],
@@ -335,9 +339,9 @@
                 ),
                 document_name: "Gripper finger (stand-in)",
                 version_name: "V1",
-                hash: 16084538693280954278,
+                hash: 15646344548340664882,
                 element: (
-                    id: ("b5e14c48-24dc-cb37-1020-1f91709b3f4f"),
+                    id: ("38f40ab8-6d19-829e-5c5c-f0ded87932ea"),
                     name: "Finger",
                     kind: PartStudio(
                         features: [
@@ -551,6 +555,10 @@
                                     compressive_yield: None,
                                     ultimate_compressive: Some(0.0),
                                     library: Some("Standard materials"),
+                                    appearance: Some((
+                                        rgb: (214, 218, 222),
+                                        alpha: 255,
+                                    )),
                                 )),
                             ),
                         ],

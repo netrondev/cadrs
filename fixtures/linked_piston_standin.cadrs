@@ -666,6 +666,10 @@
                                 compressive_yield: None,
                                 ultimate_compressive: Some(0.0),
                                 library: Some("Standard materials"),
+                                appearance: Some((
+                                    rgb: (214, 218, 222),
+                                    alpha: 255,
+                                )),
                             )),
                         ),
                         (
@@ -685,6 +689,10 @@
                                 compressive_yield: None,
                                 ultimate_compressive: Some(0.0),
                                 library: Some("Standard materials"),
+                                appearance: Some((
+                                    rgb: (214, 218, 222),
+                                    alpha: 255,
+                                )),
                             )),
                         ),
                         (
@@ -704,6 +712,10 @@
                                 compressive_yield: None,
                                 ultimate_compressive: Some(0.0),
                                 library: Some("Standard materials"),
+                                appearance: Some((
+                                    rgb: (214, 218, 222),
+                                    alpha: 255,
+                                )),
                             )),
                         ),
                         (
@@ -723,6 +735,10 @@
                                 compressive_yield: None,
                                 ultimate_compressive: Some(0.0),
                                 library: Some("Standard materials"),
+                                appearance: Some((
+                                    rgb: (214, 218, 222),
+                                    alpha: 255,
+                                )),
                             )),
                         ),
                     ],

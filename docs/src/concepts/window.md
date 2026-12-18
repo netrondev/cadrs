@@ -234,6 +234,38 @@ Draft analysis, Curvature and Zebra stripes all colour the faces, so turning one
 others off. The draft angle is 3° unless you change it, and the pull direction is the Top
 plane's normal until you pick a plane, a flat face, a straight edge or a cylinder.
 
+## Appearances and materials
+
+Right-click a part (in the view or the Parts list) and choose **Assign material…** to say what
+it is made of, or **Edit appearance…** to change its colour. A face's menu has **Add appearance
+to face…**, and a feature's has **Add appearance to feature…**.
+
+- **Assign material**: the **Library** tab lists the bundled **Standard materials** and the
+  document's own libraries; pick a material by name (type to search) and its properties show
+  under it, with its **Color**. The **Custom** tab takes a name, the values and a **Color
+  (hex)** such as `#D6DADE`, or nothing for no colour. ✓ assigns it; **Remove material** takes it
+  off.
+- A material's colour is its parts' default look: a part assigned **Aluminum - 6061** turns
+  aluminium-coloured, and a brass part brass-coloured, with no second step. The colour is saved
+  with the part, so it doesn't change when a library does, and parts that had their material
+  before materials had colours keep their palette colour. A custom material without a colour
+  leaves its parts' colours alone.
+- The most specific colour wins: a face's own appearance, then the appearance of the feature
+  that made the face, then the part's own, then the colours an imported part came with, then the
+  material's colour, and last the part's palette colour (grey for a part named as a keep-out or
+  keep-in, which shows its material's colour once it has one). Assigning a material never
+  replaces an appearance a part already has, and changing a part's appearance never changes its
+  material or mass.
+- The colour a part shows, its material's included, is also what the Properties dialog and the
+  bill of materials' **Appearance** column give.
+- **Edit appearance** names, under its title, where the colour shown comes from: **Set on this
+  face**, **From feature Extrude 2**, **From the part's appearance**, **From the imported
+  model**, **From material Steel** or **Default part color**. It follows what you do in the
+  dialog: pick a colour and it names the part or face itself; press **Default** to take the
+  appearance off and it names the colour the part or face goes back to, such as its material's.
+  ✓ with no colour picked leaves the appearance as it is, so a part keeps following its
+  material.
+
 ## Mass properties
 
 Mass properties opens the **Mass and section properties** panel at the top left of the view. It

@@ -3144,6 +3144,18 @@ model-appearance-sketch = Sketch appearance
 model-appearance-curve = Curve appearance
 # A custom colour swatch's menu item: sets it to the colour now chosen.
 model-appearance-update-color = Update color
+# Under the Edit appearance dialog's title: where the colour shown comes from. The face's own.
+model-appearance-from-face = Set on this face
+# { $name } is a feature's name (e.g. Extrude 2): the feature that made the face has the colour.
+model-appearance-from-feature = From feature { $name }
+# The part's own appearance (or that of the part it is a pattern, mirror or Derived copy of).
+model-appearance-from-part = From the part's appearance
+# The colours the part came with: an imported file's, or those of a part copied from another tab.
+model-appearance-from-imported = From the imported model
+# { $name } is a material's name (e.g. Aluminum - 6061): the material's default colour shows.
+model-appearance-from-material = From material { $name }
+# Nothing sets a colour: the part's colour from the part palette.
+model-appearance-from-default = Default part color
 
 ## crates/cadrs_app/src/analysis.rs
 model-analysis-exit-draft = Exit draft analysis
@@ -4831,6 +4843,11 @@ render-material-search = Search materials
 # { $library } is a material library's name.
 render-material-add-to = Add to { $library }
 render-material-remove = Remove material
+# A material property row: its default look, the colour its parts show while they have no
+# appearance of their own.
+render-material-color = Color
+# The Custom tab's colour field: a hex code such as #D6DADE; left empty, the material has none.
+render-material-color-hex = Color (hex)
 
 ## crates/cadrs_app_render/src/lib.rs
 render-error-no-source = Choose a Part Studio or an Assembly to render.

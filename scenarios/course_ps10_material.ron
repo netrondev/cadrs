@@ -7,12 +7,15 @@
 //    material dropdown opened: "poly" typed in its search box filters the list to Polycarbonate
 //    and Polypropylene.
 // 04 Polypropylene chosen: the dropdown closes on it; its properties (Name, Density 913.437 kg/m³ (P3.7: 0.033 lb/in³ exactly),
-//    Poisson's ratio 0.43, Young's modulus 1470 MPa, the yield and ultimate strengths).
-// 05 PS10.4 ✓, then Mass properties: the name is black; Mass 0.337 kg (V × ρ = 368 749.705 mm³ ×
+//    Poisson's ratio 0.43, Young's modulus 1470 MPa, the yield and ultimate strengths, and
+//    (#852) its Color, #EAEAE2).
+// 05 PS10.4 ✓, then Mass properties: the part takes Polypropylene's off-white (#852, it has no
+//    appearance of its own); the name is black; Mass 0.337 kg (V × ρ = 368 749.705 mm³ ×
 //    913.437 kg/m³ = 0.336 830 kg, asserted in `cadrs_core/tests/material.rs`), the centre of mass
 //    (y = 0 on the arm's axis) and the inertia tensor about it (kg mm²).
 // 06 PS10.3 Assign material… again, Custom tab: Name "Oak", Density 750 kg/m³.
-// 07 ✓: Mass 0.277 kg (368 749.705 × 750e-9 = 0.276 562 kg).
+// 07 ✓: Mass 0.277 kg (368 749.705 × 750e-9 = 0.276 562 kg); Oak has no colour, so the part is
+//    back in its palette colour.
 // 08 Undo: Polypropylene again, 0.337 kg.
 // 09 X8 Workspace units: Inch and Pound (the dialog's new Mass units row).
 // 10 The panel in inches and pounds: Volume 22.502 in³ (368 749.705 / 16 387.064), Mass 0.743 lb, the inertia heading
