@@ -1862,8 +1862,14 @@ fn sync_cap_meshes(
         if !cache.shown().any(|s| s.id == cap.part) {
             continue;
         }
-        let base =
-            crate::parts::FaceBase::of(cadrs_core::appearance::part_appearance(p, &cache.props));
+        // (In its part's colour of its own while Colour parts differently is on.)
+        let distinct = cache.distinct.then(|| cache.distinct_number(cap.part));
+        let base = match distinct.flatten() {
+            Some(n) => cache.distinct_base(n, p, &cache.props),
+            None => {
+                crate::parts::FaceBase::of(cadrs_core::appearance::part_appearance(p, &cache.props))
+            }
+        };
         let tint = cache.tints.get(&cap.part).copied().unwrap_or(base);
         // A hair toward the eye, so a plane drawn on the cut (the picked Front plane) doesn't
         // fight the cap for depth.

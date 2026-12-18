@@ -2181,6 +2181,8 @@ view-menu-snap-to-grid = Snap sketches to grid
 view-menu-walk-mode = Walk mode (W A S D, Q E, Esc)
 view-menu-orient-normal = Orient normal to sketch on edit
 view-menu-tangent-edges = Tangent edges visible
+# A toggle: while checked, every part (or assembly instance) is drawn in a temporary colour of its own, whatever appearances are assigned; nothing in the document changes.
+view-menu-colour-parts = Colour parts differently
 view-menu-high-quality = View in high quality
 view-menu-boundary-edges = Highlight boundary edges
 view-menu-exit-section = Exit section view

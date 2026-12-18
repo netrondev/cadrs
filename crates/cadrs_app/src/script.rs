@@ -368,6 +368,31 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         let e = world.resource::<crate::assembly::mates_list::MateErrors>();
         return Ok((e.unsatisfied.len() + e.lost.len()) as f64);
     }
+    // `part-colours`: how many colours the shown parts are drawn in, their faces' base
+    // colours counted once each (the parts of the list: a big assembly's groups are not
+    // counted); `colour-parts-differently`: 1 while the parts shown are coloured apart, else 0
+    // (issue #788).
+    if what == "colour-parts-differently" {
+        return Ok(world.resource::<crate::parts::PartCache>().distinct as u8 as f64);
+    }
+    if what == "part-colours" {
+        let cache = world.resource::<crate::parts::PartCache>();
+        let mut colours: Vec<[u32; 4]> = cache
+            .shown()
+            .flat_map(|p| cache.bases(p))
+            .map(|b| [b.rgb[0], b.rgb[1], b.rgb[2], b.alpha].map(f32::to_bits))
+            .collect();
+        colours.sort_unstable();
+        colours.dedup();
+        return Ok(colours.len() as f64);
+    }
+    // `document-unsaved`: 1 while the document has changes not yet saved, else 0.
+    if what == "document-unsaved" {
+        return world
+            .get_resource::<ActiveDocument>()
+            .map(|d| d.is_dirty() as u8 as f64)
+            .ok_or_else(|| "no document is open".into());
+    }
     if what == "undo-steps" {
         return world
             .get_resource::<ActiveDocument>()

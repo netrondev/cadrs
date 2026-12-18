@@ -7,6 +7,14 @@
 //!   drawing), Hidden edges visible (the same with the hidden edges dashed) and Translucent
 //!   (see-through parts with every edge). The parts' material and edges read the mode
 //!   (`crate::parts`).
+//! - **Colour parts differently** (per tab, [`DistinctColours`]; issue #788): a toggle in a
+//!   Part Studio or an Assembly that draws every part, or every instance, in a colour of its
+//!   own ([`cadrs_core::appearance::distinct`]: well-apart hues, no cycle of eight), whatever
+//!   the part, feature and face appearances say; turned off, the parts show their appearances
+//!   again. Nothing in the document changes and nothing is undone. A face colouring analysis
+//!   (draft, curvature, zebra stripes; [`crate::analysis`]) still takes over the faces while it
+//!   is on; a tint (Check interference's, an in-context ghost's) stays, and a see-through part
+//!   stays as see-through.
 //! - **Perspective view**: a toggle (orthographic stays the default). The eye sits in front of
 //!   the focus so the focus plane keeps the view's scale ([`crate::camera`]); the camera gets an
 //!   off-centre perspective projection ([`ViewportPerspective`]) that puts the focus at the
@@ -40,6 +48,7 @@ use cadrs_ui::prelude::*;
 use cadrs_ui::{FloatingPanel, FloatingPanelBody, FloatingPanelClose, TextInputField, TextSubmit};
 
 use crate::camera::{RenderMode, ViewState};
+use crate::parts::PartCache;
 use crate::viewport::{
     ActiveKind, Pick, Selection, ViewportArea, ViewportDrag, ViewportRect, ViewportView,
 };
@@ -51,6 +60,7 @@ impl Plugin for ViewOptionsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PreviousViews>()
             .init_resource::<RenderGroups>()
+            .init_resource::<DistinctColours>()
             .add_systems(
                 Update,
                 (
@@ -63,11 +73,22 @@ impl Plugin for ViewOptionsPlugin {
                     .after(crate::viewport::apply_view_to_camera)
                     .run_if(in_state(AppState::Document)),
             )
+            .add_systems(
+                Update,
+                // (After the tab's kind is known, so a tab switch is coloured in its frame.)
+                sync_distinct_colours
+                    .after(crate::viewport::apply_view_to_camera)
+                    .before(crate::parts::PartsSet)
+                    .run_if(in_state(AppState::Document)),
+            )
             .add_systems(PostUpdate, perspective_gizmo_bias)
             .add_systems(
                 OnExit(AppState::Document),
-                |mut commands: Commands, mut groups: ResMut<RenderGroups>| {
+                |mut commands: Commands,
+                 mut groups: ResMut<RenderGroups>,
+                 mut distinct: ResMut<DistinctColours>| {
                     groups.0.clear();
+                    distinct.0.clear();
                     commands.remove_resource::<ZoomWindow>();
                     commands.remove_resource::<NamedViewsPanel>();
                 },
@@ -124,6 +145,63 @@ pub fn set_render_mode(world: &mut World, mode: RenderMode) {
     if let Some(a) = view.animation.as_mut() {
         a.from.render = mode;
         a.to.render = mode;
+    }
+}
+
+/// Colour parts differently (issue #788): the tabs whose parts are drawn each in a colour of its
+/// own. A view state, as the render mode: not saved in the document and not undone; forgotten
+/// when the document closes (a deleted tab's id stays till then, never shown again).
+#[derive(Resource, Debug, Default)]
+pub struct DistinctColours(pub std::collections::HashSet<ElementId>);
+
+impl DistinctColours {
+    /// True if the parts are drawn apart with the tab `active` shown, of `kind`: only a Part
+    /// Studio or an Assembly that has it on.
+    pub fn on(&self, active: Option<ElementId>, kind: ActiveKind) -> bool {
+        matches!(kind, ActiveKind::PartStudio | ActiveKind::Assembly)
+            && active.is_some_and(|el| self.0.contains(&el))
+    }
+}
+
+/// True if Colour parts differently is on in the active tab.
+pub fn distinct_colours(world: &World) -> bool {
+    world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| d.active)
+        .is_some_and(|el| {
+            world
+                .get_resource::<DistinctColours>()
+                .is_some_and(|t| t.0.contains(&el))
+        })
+}
+
+/// Turns Colour parts differently on or off in the active tab.
+pub fn set_distinct_colours(world: &mut World, on: bool) {
+    let Some(el) = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| d.active)
+    else {
+        return;
+    };
+    let mut tabs = world.resource_mut::<DistinctColours>();
+    if on {
+        tabs.0.insert(el);
+    } else {
+        tabs.0.remove(&el);
+    }
+}
+
+/// Hands the active tab's Colour parts differently to the part cache, whose meshes take it
+/// up: on only in a Part Studio or an Assembly that has it on.
+fn sync_distinct_colours(
+    tabs: Res<DistinctColours>,
+    doc: Option<Res<ActiveDocument>>,
+    kind: Res<ActiveKind>,
+    mut cache: ResMut<PartCache>,
+) {
+    let on = tabs.on(doc.and_then(|d| d.active), *kind);
+    if cache.distinct != on {
+        cache.set_distinct(on);
     }
 }
 
@@ -1107,6 +1185,64 @@ pub fn render_items(current: RenderMode, line_drawing: bool) -> Vec<cadrs_ui::Me
 mod tests {
     use super::*;
     use crate::camera::RenderMode;
+
+    /// Issue #788: Colour parts differently is kept per tab, and only a Part Studio or an
+    /// Assembly draws its parts apart.
+    #[test]
+    fn colour_parts_differently_is_per_tab() {
+        let mut world = World::new();
+        world.init_resource::<DistinctColours>();
+        let doc = ActiveDocument::new(cadrs_core::Document::new("Colours"));
+        let (a, b) = (doc.doc.elements[0].id, ElementId::new());
+        world.insert_resource(doc);
+        assert!(!distinct_colours(&world));
+        set_distinct_colours(&mut world, true);
+        assert!(distinct_colours(&world));
+        // Another tab: off there, on again back in the first.
+        world.resource_mut::<ActiveDocument>().active = Some(b);
+        assert!(!distinct_colours(&world));
+        world.resource_mut::<ActiveDocument>().active = Some(a);
+        assert!(distinct_colours(&world));
+        let tabs = world.resource::<DistinctColours>();
+        assert!(tabs.on(Some(a), ActiveKind::PartStudio));
+        assert!(tabs.on(Some(a), ActiveKind::Assembly));
+        assert!(!tabs.on(Some(a), ActiveKind::Drawing));
+        assert!(!tabs.on(Some(b), ActiveKind::Assembly));
+        assert!(!tabs.on(None, ActiveKind::PartStudio));
+        set_distinct_colours(&mut world, false);
+        assert!(!distinct_colours(&world));
+    }
+
+    /// Issue #788: the part cache follows the tab shown: coloured apart in the tab that has it
+    /// on, not in another tab or a Drawing.
+    #[test]
+    fn the_part_cache_follows_the_tabs_colour_parts_differently() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.init_resource::<DistinctColours>();
+        world.init_resource::<PartCache>();
+        world.insert_resource(ActiveKind::Assembly);
+        let doc = ActiveDocument::new(cadrs_core::Document::new("Colours"));
+        let a = doc.doc.elements[0].id;
+        world.insert_resource(doc);
+        let sync = |world: &mut World| {
+            world.run_system_once(sync_distinct_colours).unwrap();
+            world.resource::<PartCache>().distinct
+        };
+        assert!(!sync(&mut world));
+        set_distinct_colours(&mut world, true);
+        let generation = world.resource::<PartCache>().generation;
+        assert!(sync(&mut world));
+        assert!(world.resource::<PartCache>().generation > generation);
+        world.insert_resource(ActiveKind::Drawing);
+        assert!(!sync(&mut world));
+        world.insert_resource(ActiveKind::PartStudio);
+        assert!(sync(&mut world));
+        world.resource_mut::<ActiveDocument>().active = Some(ElementId::new());
+        assert!(!sync(&mut world));
+        world.resource_mut::<ActiveDocument>().active = Some(a);
+        assert!(sync(&mut world));
+    }
 
     /// Issue #97: Zoom to selection makes the selection the orbit pivot: a drag turns about
     /// it (it stays put on screen), a zoom keeps it, and a turn to another view lets go of it.
