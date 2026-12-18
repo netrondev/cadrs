@@ -1035,6 +1035,9 @@ shell-props-bom-behavior = Subassembly BOM behavior
 shell-props-standard-content = Standard content: Part number and Description are the configuration's.
 shell-props-custom = Custom properties
 shell-props-add-property = Add property
+shell-props-rename-property = Rename property
+shell-props-remove-property = Remove property
+shell-props-remove-property-question = Remove property "{ $name }"? Its values in every part and assembly of this document are removed too.
 # Kinds of a custom property's value.
 shell-props-kind-number = Number
 shell-props-kind-boolean = Boolean

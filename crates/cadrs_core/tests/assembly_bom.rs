@@ -531,8 +531,45 @@ fn custom_properties_and_mass_override() {
         "{} vs {total_before}",
         m.mass.unwrap().mass
     );
-    // Removing a definition takes its values and columns.
+    // Renaming keeps the values and column, and `{Cost}` in a value follows the new name.
     let id = fx.doc.properties.definitions[0].id;
+    fx.run(&SetProperties {
+        owners: vec![barrel],
+        values: vec![(
+            PropertyKey::Description,
+            PropertyValue::Text("Barrel {cost}".into()),
+        )],
+        label: "x".into(),
+    });
+    assert!(
+        fx.h.execute(
+            &mut fx.doc,
+            &properties::RenamePropertyDefinition {
+                id,
+                name: "finish".into()
+            }
+        )
+        .is_err(),
+        "another property's name"
+    );
+    fx.run(&properties::RenamePropertyDefinition {
+        id,
+        name: "Unit price".into(),
+    });
+    assert_eq!(fx.doc.properties.definitions[0].name, "Unit price");
+    assert_eq!(properties::text(&fx.doc, barrel, cost, None), "12.5");
+    assert_eq!(
+        properties::properties(&fx.doc, barrel)
+            .description
+            .as_deref(),
+        Some("Barrel {Unit price}")
+    );
+    assert_eq!(
+        properties::text(&fx.doc, barrel, PropertyKey::Description, None),
+        "Barrel 12.5"
+    );
+    assert_eq!(fx.bom(&BomOptions::default()).labels[6], "Unit price");
+    // Removing a definition takes its values and columns.
     fx.run(&properties::RemovePropertyDefinition { id });
     assert!(!fx.settings().columns.contains(&BomColumn::Property(cost)));
     assert_eq!(properties::text(&fx.doc, barrel, cost, None), "");

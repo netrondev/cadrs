@@ -8,7 +8,9 @@
 //! Revision, Vendor, Unit of measure, Category, Material (the library's), the Appearance
 //! swatch, the Mass with its **Override**, an assembly's **Subassembly BOM behavior** (A20.5)
 //! and the document's custom properties, with **Add property** (a name and a kind: Text,
-//! Number, Boolean) under them. **Save** writes every changed value as one undo step
+//! Number, Boolean) under them; each custom property's pencil renames it (its values stay) and
+//! its bin removes it with its values, after asking. A rename also rewrites `{old name}` in
+//! Preferences › Exports' file name. **Save** writes every changed value as one undo step
 //! ([`SetProperties`]); the BOM shows them at once (two-way, A20.10).
 //!
 //! Description, Revision, Vendor and the text and number custom properties offer the values
@@ -19,7 +21,10 @@
 //! `props-description`, `props-revision`, `props-vendor`, `props-unit`, `props-category`,
 //! `props-material`, `props-mass-override`, `props-mass`, `props-bom-behavior`,
 //! `props-custom-<id>`, `props-new-name`, `props-new-kind`, `props-new-add`,
-//! `props-generate-part-number`; buttons `props-save`, `props-cancel`.
+//! `props-generate-part-number`, `props-rename-<id>`, `props-remove-<id>`; buttons `props-save`,
+//! `props-cancel`. The rename dialog `rename-property-dialog` (field `rename-property-name`,
+//! buttons `rename-property-ok`, `rename-property-cancel`); the remove question
+//! `remove-property-dialog` (`remove-property-ok`, `remove-property-cancel`).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -29,8 +34,9 @@ use bevy::text::{EditableText, FontWeight};
 use bevy::ui_widgets::{Activate, observe};
 use cadrs_core::material;
 use cadrs_core::properties::{
-    self, AddPropertyDefinition, CATEGORIES, PropertyKey, PropertyKind, PropertyOwner,
-    PropertyValue, SetProperties, SubassemblyBom, UNITS_OF_MEASURE,
+    self, AddPropertyDefinition, CATEGORIES, PropertyDefId, PropertyKey, PropertyKind,
+    PropertyOwner, PropertyValue, RemovePropertyDefinition, RenamePropertyDefinition,
+    SetProperties, SubassemblyBom, UNITS_OF_MEASURE,
 };
 use cadrs_core::property_values::{PropertyValues, history_key};
 use cadrs_ui::i18n::{Translated, tr, tr_with};
@@ -360,7 +366,7 @@ fn spawn(world: &mut World) {
     commands.spawn((
         Dialog::new("properties-dialog")
             .title(title)
-            .width(540.0)
+            .width(600.0)
             .body(move |b| {
                 let t = &tb;
                 let text_row = |b: &mut ChildSpawner,
@@ -604,7 +610,10 @@ fn spawn(world: &mut World) {
                                 .position(|c| *c == value)
                                 .map_or(0, |i| i + 1);
                             b.spawn(form_row(t, format!("{name}-row"), label, LABEL_W))
-                                .with_children(|r| fixed(r.spawn(s.selected(sel).build(t))));
+                                .with_children(|r| {
+                                    fixed(r.spawn(s.selected(sel).build(t)));
+                                    definition_buttons(r, t, d.id);
+                                });
                         }
                         _ => {
                             b.spawn(form_row(t, format!("{name}-row"), label, LABEL_W))
@@ -616,6 +625,7 @@ fn spawn(world: &mut World) {
                                             .height(26.0)
                                             .build(t),
                                     );
+                                    definition_buttons(r, t, d.id);
                                 });
                         }
                     }
@@ -692,8 +702,235 @@ fn on_button(a: On<Activate>, q: Query<&Name>, mut commands: Commands) {
         "props-cancel" => commands.queue(close),
         "props-new-add" => commands.queue(add_property),
         "props-generate-part-number" => commands.queue(generate_part_number),
-        _ => {}
+        n => {
+            let id = |p: &str| n.strip_prefix(p)?.parse().ok().map(PropertyDefId);
+            if let Some(id) = id("props-rename-") {
+                commands.queue(move |w: &mut World| ask_rename(w, id));
+            } else if let Some(id) = id("props-remove-") {
+                commands.queue(move |w: &mut World| ask_remove(w, id));
+            }
+        }
     }
+}
+
+/// A custom property row's Rename and Remove buttons.
+fn definition_buttons(r: &mut ChildSpawner, t: &Theme, id: PropertyDefId) {
+    r.spawn(
+        IconButton::new(format!("props-rename-{}", id.0), "edit")
+            .tooltip(tr("shell-props-rename-property"))
+            .build(t),
+    );
+    r.spawn(
+        IconButton::new(format!("props-remove-{}", id.0), "delete")
+            .tooltip(tr("shell-props-remove-property"))
+            .build(t),
+    );
+}
+
+#[derive(Component)]
+struct RenameDialog(PropertyDefId);
+
+#[derive(Component)]
+struct RenameError;
+
+#[derive(Component)]
+struct RemoveDialog(PropertyDefId);
+
+fn close_with<C: Component>(world: &mut World) {
+    let mut q = world.query_filtered::<Entity, With<C>>();
+    for e in q.iter(world).collect::<Vec<_>>() {
+        world.trigger(DialogClose { entity: e });
+    }
+}
+
+/// Rename: asks for the new name, the current one given.
+fn ask_rename(world: &mut World, id: PropertyDefId) {
+    let Some(current) = world
+        .resource::<ActiveDocument>()
+        .doc
+        .properties
+        .definition(id)
+        .map(|d| d.name.clone())
+    else {
+        return;
+    };
+    close_with::<RenameDialog>(world);
+    let theme = world.resource::<Theme>().clone();
+    let (tb, tf) = (theme.clone(), theme.clone());
+    world.spawn((
+        Dialog::new("rename-property-dialog")
+            .title(tr("shell-props-rename-property"))
+            .width(380.0)
+            .body(move |b| {
+                let t = &tb;
+                b.spawn(
+                    TextInput::new("rename-property-name")
+                        .value(current)
+                        .width(Val::Percent(100.0))
+                        .height(26.0)
+                        .select_all_on_focus()
+                        .autofocus()
+                        .build(t),
+                );
+                b.spawn((
+                    Text::new(""),
+                    t.font(t.font_sm, FontWeight::NORMAL),
+                    TextColor(t.danger),
+                    RenameError,
+                ));
+            })
+            .footer(move |f| {
+                let t = &tf;
+                f.spawn((
+                    Button::new("rename-property-ok")
+                        .label(tr("common-rename"))
+                        .primary()
+                        .build(t),
+                    observe(|_: On<Activate>, mut commands: Commands| {
+                        commands.queue(rename_property);
+                    }),
+                ));
+                f.spawn((
+                    Button::new("rename-property-cancel")
+                        .label(tr("common-cancel"))
+                        .build(t),
+                    observe(|_: On<Activate>, mut commands: Commands| {
+                        commands.queue(close_with::<RenameDialog>);
+                    }),
+                ));
+            })
+            .build(&theme),
+        RenameDialog(id),
+        DespawnOnExit(AppState::Document),
+    ));
+}
+
+/// The rename dialog's OK: the definition gets the typed name (its own undo step) and the
+/// Properties dialog is rebuilt with it, keeping what was typed there.
+fn rename_property(world: &mut World) {
+    let mut q = world.query::<&RenameDialog>();
+    let Some(id) = q.iter(world).next().map(|d| d.0) else {
+        return;
+    };
+    let mut q = world.query::<(&Name, &EditableText)>();
+    let name = q
+        .iter(world)
+        .find(|(n, _)| n.as_str() == "rename-property-name-field")
+        .map(|(_, t)| t.value().to_string())
+        .unwrap_or_default();
+    let draft = read_draft(world);
+    let old = world
+        .resource::<ActiveDocument>()
+        .doc
+        .properties
+        .definition(id)
+        .map(|d| d.name.clone())
+        .unwrap_or_default();
+    let result = world
+        .resource_mut::<ActiveDocument>()
+        .execute(&RenamePropertyDefinition {
+            id,
+            name: name.clone(),
+        });
+    if let Err(e) = result {
+        let mut q = world.query_filtered::<&mut Text, With<RenameError>>();
+        for mut t in q.iter_mut(world) {
+            t.0 = e.to_string();
+        }
+        return;
+    }
+    close_with::<RenameDialog>(world);
+    // The export file name is the person's, so it follows outside the document's undo.
+    if let Some(mut exports) = world
+        .get_resource::<crate::auto_export::AutoExports>()
+        .map(|e| e.0.clone())
+        && let Some(n) = properties::rename_reference(&exports.name, &old, name.trim())
+    {
+        exports.name = n;
+        crate::auto_export::set(world, exports);
+    }
+    rebuild(world, draft);
+}
+
+/// Remove: asks first, since the values go with it.
+fn ask_remove(world: &mut World, id: PropertyDefId) {
+    let Some(name) = world
+        .resource::<ActiveDocument>()
+        .doc
+        .properties
+        .definition(id)
+        .map(|d| d.name.clone())
+    else {
+        return;
+    };
+    close_with::<RemoveDialog>(world);
+    let theme = world.resource::<Theme>().clone();
+    let (tb, tf) = (theme.clone(), theme.clone());
+    let question = tr_with("shell-props-remove-property-question", &[("name", &name)]);
+    world.spawn((
+        Dialog::new("remove-property-dialog")
+            .title(tr("shell-props-remove-property"))
+            .width(420.0)
+            .body(move |b| {
+                b.spawn((
+                    Text::new(question),
+                    tb.font(tb.font_base, FontWeight::NORMAL),
+                    TextColor(tb.foreground),
+                ));
+            })
+            .footer(move |f| {
+                let t = &tf;
+                f.spawn((
+                    Button::new("remove-property-ok")
+                        .label(tr("common-remove"))
+                        .danger()
+                        .build(t),
+                    observe(|_: On<Activate>, mut commands: Commands| {
+                        commands.queue(remove_property);
+                    }),
+                ));
+                f.spawn((
+                    Button::new("remove-property-cancel")
+                        .label(tr("common-cancel"))
+                        .build(t),
+                    observe(|_: On<Activate>, mut commands: Commands| {
+                        commands.queue(close_with::<RemoveDialog>);
+                    }),
+                ));
+            })
+            .build(&theme),
+        RemoveDialog(id),
+        DespawnOnExit(AppState::Document),
+    ));
+}
+
+/// The remove question's Remove: the definition and its values go (one undo step).
+fn remove_property(world: &mut World) {
+    let mut q = world.query::<&RemoveDialog>();
+    let Some(id) = q.iter(world).next().map(|d| d.0) else {
+        return;
+    };
+    close_with::<RemoveDialog>(world);
+    let mut draft = read_draft(world);
+    draft.remove(&format!("props-custom-{}", id.0));
+    if let Err(e) = world
+        .resource_mut::<ActiveDocument>()
+        .execute(&RemovePropertyDefinition { id })
+    {
+        warn!("property: {e}");
+        return;
+    }
+    rebuild(world, draft);
+}
+
+/// Rebuilds the Properties dialog, if still open, with `draft` typed in it.
+fn rebuild(world: &mut World, mut draft: HashMap<String, String>) {
+    draft.remove("props-new-name");
+    let Some(mut s) = world.get_resource_mut::<PropertiesSession>() else {
+        return;
+    };
+    s.draft = draft;
+    spawn(world);
 }
 
 /// What the dialog's fields hold now, as a draft (kept when it is rebuilt).

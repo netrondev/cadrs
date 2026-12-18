@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use crate::appearance::Appearance;
 use crate::assembly::InstanceSource;
 use crate::command::{Command, CommandError, Scope};
-use crate::document::{Document, PartProps};
+use crate::document::{Document, ElementKind, PartProps};
 use crate::ids::{ElementId, PartId};
 use crate::material::Material;
 use crate::part_numbering::{NumberKind, NumberingScheme};
@@ -1226,21 +1226,7 @@ impl Command for AddPropertyDefinition {
         Scope::Document
     }
     fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
-        let name = opt(&self.name)
-            .ok_or_else(|| CommandError::Invalid("the name can't be empty".into()))?;
-        let taken = PropertyKey::BUILT_IN
-            .iter()
-            .any(|k| k.label(&doc.properties).eq_ignore_ascii_case(&name))
-            || doc
-                .properties
-                .definitions
-                .iter()
-                .any(|d| d.name.eq_ignore_ascii_case(&name));
-        if taken {
-            return Err(CommandError::Invalid(format!(
-                "a property \"{name}\" exists"
-            )));
-        }
+        let name = free_name(doc, &self.name, None)?;
         if let PropertyKind::List(c) = &self.kind
             && c.is_empty()
         {
@@ -1256,7 +1242,224 @@ impl Command for AddPropertyDefinition {
     }
 }
 
-/// Removes a custom property definition, its values and its BOM columns. One undo step.
+/// `name` trimmed, if no other property has it (any case); `except` is the definition being
+/// renamed.
+fn free_name(
+    doc: &Document,
+    name: &str,
+    except: Option<PropertyDefId>,
+) -> Result<String, CommandError> {
+    let name = opt(name).ok_or_else(|| CommandError::Invalid("the name can't be empty".into()))?;
+    let taken = PropertyKey::BUILT_IN
+        .iter()
+        .any(|k| k.label(&doc.properties).eq_ignore_ascii_case(&name))
+        || doc
+            .properties
+            .definitions
+            .iter()
+            .any(|d| Some(d.id) != except && d.name.eq_ignore_ascii_case(&name));
+    if taken {
+        return Err(CommandError::Invalid(format!(
+            "a property \"{name}\" exists"
+        )));
+    }
+    Ok(name)
+}
+
+/// `text` with each `{old}` (any case, spaces inside allowed) written `{new}`; `None` when it
+/// names none. `{{` and `}}` are literal braces, as in [`text`].
+pub fn rename_reference(text: &str, old: &str, new: &str) -> Option<String> {
+    let old = old.trim();
+    let mut out = String::new();
+    let mut rest = text;
+    let mut any = false;
+    while let Some(i) = rest.find(['{', '}']) {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        if tail.starts_with("{{") || tail.starts_with("}}") {
+            out.push_str(&tail[..2]);
+            rest = &tail[2..];
+            continue;
+        }
+        let Some(end) = tail.strip_prefix('{').and_then(|t| t.find('}')) else {
+            out.push_str(&tail[..1]);
+            rest = &tail[1..];
+            continue;
+        };
+        let name = &tail[1..1 + end];
+        if name.trim().eq_ignore_ascii_case(old) {
+            out.push('{');
+            out.push_str(new);
+            out.push('}');
+            any = true;
+        } else {
+            out.push_str(&tail[..end + 2]);
+        }
+        rest = &tail[end + 2..];
+    }
+    out.push_str(rest);
+    any.then_some(out)
+}
+
+fn rename_in(text: &mut String, old: &str, new: &str) {
+    if let Some(t) = rename_reference(text, old, new) {
+        *text = t;
+    }
+}
+
+/// Calls `f` with every property value set of `doc`: parts (and their per-configuration
+/// values), assemblies, their items, and standard content.
+fn for_each_properties(doc: &mut Document, mut f: impl FnMut(&mut Properties)) {
+    let elements = doc
+        .elements
+        .iter_mut()
+        .chain(doc.standard_content.iter_mut().map(|s| &mut s.element));
+    for e in elements {
+        if let Some(props) = e.part_props_mut() {
+            for p in props.iter_mut() {
+                f(&mut p.properties);
+            }
+        }
+        if let Some(a) = e.assembly_model_mut() {
+            f(&mut a.properties);
+            for i in &mut a.items {
+                f(&mut i.properties);
+            }
+        }
+        for c in &mut e.configuration.part_properties {
+            f(&mut c.properties);
+        }
+    }
+}
+
+/// Calls `f` with every configuration table column of `doc`.
+fn for_each_config_input(
+    doc: &mut Document,
+    mut f: impl FnMut(&mut crate::configuration::ConfigInput),
+) {
+    let elements = doc
+        .elements
+        .iter_mut()
+        .chain(doc.standard_content.iter_mut().map(|s| &mut s.element));
+    for e in elements {
+        for i in &mut e.configuration.inputs {
+            f(i);
+        }
+    }
+}
+
+/// The property a configuration table column sets, if any.
+fn column_property(target: &crate::configuration::ParamTarget) -> Option<PropertyKey> {
+    use crate::configuration::ParamTarget;
+    match target {
+        ParamTarget::Property { key, .. } | ParamTarget::AssemblyProperty { key } => Some(*key),
+        _ => None,
+    }
+}
+
+fn rename_in_props(p: &mut Properties, old: &str, new: &str) {
+    for t in [
+        &mut p.part_number,
+        &mut p.description,
+        &mut p.revision,
+        &mut p.vendor,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        rename_in(t, old, new);
+    }
+    for (_, t) in &mut p.custom {
+        rename_in(t, old, new);
+    }
+}
+
+fn rename_in_title(t: &mut cadrs_drawing::title_block::TitleProps, old: &str, new: &str) {
+    for x in [
+        &mut t.title,
+        &mut t.description,
+        &mut t.material,
+        &mut t.number,
+        &mut t.revision,
+        &mut t.note,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        rename_in(x, old, new);
+    }
+    for x in t.captions.values_mut() {
+        rename_in(x, old, new);
+    }
+    for item in t.layout.iter_mut().flatten() {
+        if let cadrs_drawing::title_layout::BlockKind::Text(b) = &mut item.kind {
+            rename_in(&mut b.text, old, new);
+        }
+    }
+}
+
+/// Renames a custom property definition. Its values stay (they are kept by id), and `{old name}`
+/// in the document's property values, configuration table cells and drawing title blocks
+/// becomes `{new name}`. One undo step.
+#[derive(Debug, Clone)]
+pub struct RenamePropertyDefinition {
+    pub id: PropertyDefId,
+    pub name: String,
+}
+
+impl Command for RenamePropertyDefinition {
+    fn label(&self) -> String {
+        format!("Rename property {}", self.name.trim())
+    }
+    fn scope(&self) -> Scope {
+        Scope::Whole
+    }
+    fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
+        let old = doc
+            .properties
+            .definition(self.id)
+            .ok_or_else(|| CommandError::Invalid("no such property".into()))?
+            .name
+            .clone();
+        let new = free_name(doc, &self.name, Some(self.id))?;
+        if let Some(d) = doc
+            .properties
+            .definitions
+            .iter_mut()
+            .find(|d| d.id == self.id)
+        {
+            d.name = new.clone();
+        }
+        for_each_properties(doc, |p| rename_in_props(p, &old, &new));
+        for_each_config_input(doc, |i| {
+            for p in &mut i.params {
+                if column_property(&p.target).is_some_and(|k| k.is_text()) {
+                    for v in &mut p.values {
+                        if let crate::configuration::CellValue::Expr(t) = v {
+                            rename_in(t, &old, &new);
+                        }
+                    }
+                }
+            }
+        });
+        // A drawing's own property of the old name wins over the part's, so it isn't renamed.
+        for e in &mut doc.elements {
+            if let ElementKind::Drawing(d) = &mut e.kind
+                && !d
+                    .title
+                    .custom
+                    .iter()
+                    .any(|c| c.name.trim().eq_ignore_ascii_case(&old))
+            {
+                rename_in_title(&mut d.title, &old, &new);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Removes a custom property definition, its values, its BOM columns and its configuration
+/// table columns. One undo step.
 #[derive(Debug, Clone)]
 pub struct RemovePropertyDefinition {
     pub id: PropertyDefId,
@@ -1279,24 +1482,19 @@ impl Command for RemovePropertyDefinition {
         for t in &mut doc.properties.bom_templates {
             t.columns.retain(|c| *c != col);
         }
+        // Every value goes: a property added later may get the same id.
+        for_each_properties(doc, |p| p.custom.retain(|(d, _)| *d != id));
+        for_each_config_input(doc, |i| {
+            i.params
+                .retain(|p| column_property(&p.target) != Some(PropertyKey::Custom(id)))
+        });
         let mut studios: Vec<ElementId> = Vec::new();
         for e in &mut doc.elements {
-            if let Some(props) = e.part_props_mut() {
-                for p in props.iter_mut() {
-                    p.properties.custom.retain(|(d, _)| *d != id);
-                }
+            if e.part_props_mut().is_some() {
                 studios.push(e.id);
             }
             if let Some(a) = e.assembly_model_mut() {
-                a.properties.custom.retain(|(d, _)| *d != id);
                 a.bom.columns.retain(|c| *c != col);
-            }
-        }
-        for s in &mut doc.standard_content {
-            if let Some(props) = s.element.part_props_mut() {
-                for p in props.iter_mut() {
-                    p.properties.custom.retain(|(d, _)| *d != id);
-                }
             }
         }
         for s in studios {
@@ -1531,5 +1729,19 @@ mod numbering_tests {
         let old: PropertySettings =
             ron::from_str("(numbering: (prefix: \"X-\", digits: 3, next: 7))").unwrap();
         assert!(old.is_default());
+    }
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::rename_reference;
+
+    #[test]
+    fn a_rename_rewrites_only_that_name() {
+        assert_eq!(
+            rename_reference("M{ size }x{Length}-{{size}}", "Size", "Diameter").as_deref(),
+            Some("M{Diameter}x{Length}-{{size}}")
+        );
+        assert_eq!(rename_reference("{Sizes} {", "Size", "D"), None);
     }
 }
