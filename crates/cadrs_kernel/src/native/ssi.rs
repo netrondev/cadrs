@@ -223,6 +223,8 @@ pub(crate) fn surface_surface_closed(
         || extrusion_along(b, ub, a, ua, bb).is_some()
         || plane_nurbs_extrusion(a, b, ub, bb).is_some()
         || plane_nurbs_extrusion(b, a, ua, bb).is_some()
+        || plane_revolution(a, b, ub).is_some()
+        || plane_revolution(b, a, ua).is_some()
         || ball_in_tube(a, b, super::boolean::vtol()).is_some()
         || ball_in_tube(b, a, super::boolean::vtol()).is_some()
         || analytic(a, b, bb, super::boolean::vtol()).is_some()
@@ -294,6 +296,9 @@ fn closed_forms(
     if let Some(r) = analytic(b, a, bb, tol) {
         return Some(closed(r));
     }
+    if let Some(r) = plane_revolution(a, b, ub).or_else(|| plane_revolution(b, a, ua)) {
+        return Some(closed(r));
+    }
     if let Some(r) = shared_circle(a, ua, b, bb).or_else(|| shared_circle(b, ub, a, bb)) {
         return Some(closed(r));
     }
@@ -318,6 +323,68 @@ fn closed_forms(
         return Some(closed(swapped));
     }
     None
+}
+
+/// A plane square to the axis of a surface turned from a curve (`b`, its patch's parameters
+/// `ub`, v along the curve): each point where the curve crosses the plane turns about the axis
+/// in a circle of the plane, so they are the circles through the curve's crossings within the
+/// patch, centred on the axis. None where the plane leans off the axis, or the curve runs along
+/// the plane between crossings (a flat ring of the surface lies in it: a coincidence).
+fn plane_revolution(
+    a: &Surface,
+    b: &Surface,
+    ub: ((f64, f64), (f64, f64)),
+) -> Option<Vec<IntCurve>> {
+    let (Surface::Plane { f: fp }, Surface::Revolution { f, m }) = (a, b) else {
+        return None;
+    };
+    let n = plane_n(fp);
+    if 1.0 - n.dot(&f.z).abs() > tol::ANGULAR_FINE {
+        return None;
+    }
+    let (v0, v1) = ub.1;
+    let ts = curve_surface(m, v0, v1, a);
+    let off = |t: f64| (m.point(t) - fp.o).dot(&n);
+    let size = 1.0 + (m.point(v0) - f.o).norm().max((m.point(v1) - f.o).norm());
+    if ts
+        .windows(2)
+        .any(|w| off(0.5 * (w[0] + w[1])).abs() <= tol::REL * size)
+    {
+        return None;
+    }
+    let mut out: Vec<IntCurve> = Vec::new();
+    for t in ts {
+        let d = m.point(t) - f.o;
+        let h = d.dot(&f.z);
+        let r = (d - f.z * h).norm();
+        // (Where the curve meets the axis the circle is a point: no curve.)
+        if r <= tol::REL * size {
+            continue;
+        }
+        let c = f.o + f.z * h;
+        // (A crossing the curve makes twice, at a seam of a closed one, is one circle.)
+        if out.iter().any(|ic| match &ic.c {
+            Curve::Circle { c: c2, r: r2, .. } => {
+                (c2 - c).norm() <= tol::REL * size && (r2 - r).abs() <= tol::REL * size
+            }
+            _ => false,
+        }) {
+            continue;
+        }
+        out.push(IntCurve {
+            c: Curve::Circle {
+                c,
+                x: f.x,
+                y: f.y,
+                r,
+            },
+            t0: 0.0,
+            t1: TAU,
+            closed: true,
+            pcs: None,
+        });
+    }
+    Some(out)
 }
 
 /// A plane and a screw's sheet ([`super::ssi_plane_screw`]), `a` the sheet: the polylines

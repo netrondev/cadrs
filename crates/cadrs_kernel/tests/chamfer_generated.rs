@@ -1384,3 +1384,110 @@ fn a_spheroid_cap_rim_chamfered_by_straight_distances_is_pappus() {
         }
     }
 }
+
+/// A ring turned from a quadratic Bézier (x = 2 + 6s − 6s², z = 6s) and its axis's line x = 2,
+/// cut by the plane z = h, its outer rim chamfered by the straight distance d. A plane square to
+/// the axis meets the turned face in the circle through the curve's crossing (s = h/6), and the
+/// chamfer's cone runs from the flat d in from it to the curve's point d from it; the volumes
+/// are Pappus's, π∮x² dz round the meridian (the curve's part a polynomial, integrated exactly by
+/// three-point Gauss–Legendre). Regression: the plane's cut was a traced spline, so the rim was no
+/// circle and the chamfer's tool held the faces only to 8e-6 and was refused.
+#[test]
+fn a_ring_turned_from_a_bezier_cut_square_to_its_axis_has_a_circular_rim() {
+    use nalgebra::{Point2, Unit};
+    use std::f64::consts::PI;
+    let x = |s: f64| 2.0 + 6.0 * s - 6.0 * s * s;
+    // ∫ x(s)² · 6 ds from a to b: x² is of degree four, which three Gauss points take exactly.
+    let curve = |a: f64, b: f64| {
+        let (m, w) = (0.5 * (a + b), 0.5 * (b - a));
+        let g = (0.6f64).sqrt();
+        let f = |s: f64| x(s) * x(s) * 6.0;
+        w * (5.0 * f(m - w * g) + 8.0 * f(m) + 5.0 * f(m + w * g)) / 9.0
+    };
+    let seg = |x0: f64, z0: f64, x1: f64, z1: f64| (z1 - z0) * (x0 * x0 + x0 * x1 + x1 * x1) / 3.0;
+    for (h, d) in [(2.0, 0.4), (1.3, 0.25)] {
+        let mut k = NativeKernel::new();
+        let plane = Plane {
+            origin: Point3::origin(),
+            x_dir: Vector3::x_axis(),
+            normal: Unit::new_normalize(-Vector3::y()),
+        };
+        let edges = vec![
+            Curve2::Spline {
+                degree: 2,
+                knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                poles: vec![
+                    Point2::new(2.0, 0.0),
+                    Point2::new(5.0, 3.0),
+                    Point2::new(2.0, 6.0),
+                ],
+                weights: vec![],
+                source: None,
+            },
+            Curve2::Line {
+                a: Point2::new(2.0, 6.0),
+                b: Point2::new(2.0, 0.0),
+                source: None,
+            },
+        ];
+        let axis = Axis {
+            origin: Point3::origin(),
+            dir: Vector3::z_axis(),
+        };
+        let ring = k
+            .revolve_with(
+                &Profile::of(plane, vec![Loop::new(edges)]),
+                &RevolveSpec::solid(axis, None),
+            )
+            .unwrap()
+            .bodies[0];
+        let below = Profile::of(Plane::xy(-1.0), vec![Loop::rectangle(-9.0, -9.0, 9.0, 9.0)]);
+        let below = k
+            .extrude_with(&below, &ExtrudeSpec::normal_to(&below, h + 1.0))
+            .unwrap()
+            .bodies[0];
+        let cut = k.boolean(BoolOp::Intersect, ring, &[below]).unwrap().bodies[0];
+        let sh = h / 6.0;
+        let rho = x(sh);
+        let v = k.mass_properties(cut).unwrap().volume;
+        let want = PI * (curve(0.0, sh) + seg(2.0, h, 2.0, 0.0));
+        assert!(
+            (v - want).abs() < 1e-9 * want,
+            "cut at {h}: {v}, not {want}"
+        );
+        let rim: Vec<EdgeId> = k
+            .edges(cut)
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                matches!(e.curve, CurveKind::Circle)
+                    && (e.mid.z - h).abs() < 1e-9
+                    && (e.mid.x.hypot(e.mid.y) - rho).abs() < 1e-9
+            })
+            .map(|e| e.id)
+            .collect();
+        assert!(!rim.is_empty(), "no circle of radius {rho} at {h}");
+        let opts = ChamferOpts {
+            measurement: ChamferMeasure::Straight,
+            ..ChamferOpts::new(ChamferSpec::EqualDistance(d))
+        };
+        let out = k.chamfer_with(cut, &rim, &opts).unwrap().bodies[0];
+        // The contact on the curve, d from the rim (below it: s falls from the crossing).
+        let (mut lo, mut hi) = (0.0, sh);
+        for _ in 0..200 {
+            let m = 0.5 * (lo + hi);
+            if (x(m) - rho).hypot(6.0 * m - h) > d {
+                lo = m
+            } else {
+                hi = m
+            }
+        }
+        let sc = 0.5 * (lo + hi);
+        let v = k.mass_properties(out).unwrap().volume;
+        let want = PI * (curve(0.0, sc) + seg(x(sc), 6.0 * sc, rho - d, h) + seg(2.0, h, 2.0, 0.0));
+        assert!(
+            (v - want).abs() < 1e-9 * want,
+            "chamfered at {h} by {d}: {v}, not {want}"
+        );
+    }
+}
