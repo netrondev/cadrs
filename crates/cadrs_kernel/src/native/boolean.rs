@@ -5176,7 +5176,12 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         }
         for ic in curves {
             let mut ps: Vec<(f64, usize)> = Vec::new();
-            let on = (run_tol * 2.0).max(ft);
+            // (Within a tolerance and a half of an exact curve (a line, circle, ellipse), as
+            // exact edges are one only within that: a seam vertex of a cylinder's rim 2 µm out
+            // from the circle a coaxial cylinder's plane cuts is not on it. Twice the tolerance
+            // of a traced one, placed within the tolerance itself.)
+            let exact = !matches!(ic.c, Curve::Nurbs(_));
+            let on = (run_tol * if exact { 1.5 } else { 2.0 }).max(ft);
             // (A vertex outside the curve's own box by more than `on` isn't on it: no
             // nearest point of the curve is looked for. A raster's pass meets the stock's
             // top along a short curve, the top's hundreds of vertices in the faces' box.)

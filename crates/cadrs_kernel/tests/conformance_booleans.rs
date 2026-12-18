@@ -324,6 +324,51 @@ fn a_key_moved_two_microns_across_its_pocket_shares_a_sliver() {
     }
 }
 
+/// Coaxial cylinders whose radii differ by 1.99 µm (just under twice the point tolerance), the
+/// wider one lower and shorter: every boolean of the two is the closed form's. The seam vertex of
+/// the wider one's top rim lies 2 µm out from the circle its top plane cuts the narrower one's
+/// side in, and is not on it (it was, and the circle cut neither face).
+#[test]
+fn coaxial_cylinders_two_microns_apart_in_radius() {
+    use cadrs_kernel::*;
+    use nalgebra::{Point3, Unit, Vector3};
+    let (za, ha, ra) = (1.094515280344444, 7.770873191170258, 1.985751962378047);
+    let (zb, hb, rb) = (0.18257992047726834, 5.4906672938192385, 1.9857539481300095);
+    let mut k = DefaultKernel::new();
+    let mut c = |z: f64, h: f64, r: f64| {
+        k.primitive(&Primitive::Cylinder {
+            base: Point3::new(0.0, 0.0, z),
+            axis: Unit::new_normalize(Vector3::z()),
+            radius: r,
+            height: h,
+        })
+        .unwrap()
+        .bodies[0]
+    };
+    let (a, b) = (c(za, ha, ra), c(zb, hb, rb));
+    let pi = std::f64::consts::PI;
+    let (va, vb) = (pi * ra * ra * ha, pi * rb * rb * hb);
+    let both = pi * ra * ra * (zb + hb - za);
+    for (op, x, y, want) in [
+        (BoolOp::Intersect, a, b, both),
+        (BoolOp::Intersect, b, a, both),
+        (BoolOp::Union, a, b, va + vb - both),
+        (BoolOp::Subtract, a, b, va - both),
+        (BoolOp::Subtract, b, a, vb - both),
+    ] {
+        let r = k.boolean(op, x, &[y]).unwrap();
+        let v: f64 = r
+            .bodies
+            .iter()
+            .map(|b| k.mass_properties(*b).unwrap().volume)
+            .sum();
+        assert!(
+            (v - want).abs() < 1e-9 * want.max(1.0),
+            "{op:?}: {v} against {want}"
+        );
+    }
+}
+
 #[test]
 fn cylinder_crossing_through_a_node_is_fitted_between_corners() {
     // The suite's calibration: a cylinder of radius 1.5 across one of radius 2 whose side it
