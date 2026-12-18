@@ -548,23 +548,40 @@ coded_choice!(IconStyle {
     Mono => "mono",
 });
 
-/// How the toolbar's tabs show their tools (Preferences › Interface › Toolbar style).
+/// How the toolbar shows its tools (Preferences › Interface › Toolbar style).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ToolbarStyle {
-    /// Icons alone.
+    /// Tabs of tools, as icons alone.
     Buttons,
-    /// Icons with the tools' names under them.
+    /// Tabs of tools, as icons with the tools' names under them.
     #[default]
     Labels,
     /// No toolbar buttons: the tools are on the pop-up toolbar (Tab).
     Hidden,
+    /// Every tool at once, as icons in [`Preferences::toolbar_rows`] rows, with no tabs or
+    /// groups' menus: the toolbar cadrs had before its tabs (issue #873).
+    Rows,
 }
 
 coded_choice!(ToolbarStyle {
     Buttons => "buttons",
     Labels => "labels",
     Hidden => "hidden",
+    Rows => "rows",
 });
+
+impl ToolbarStyle {
+    /// Whether the toolbar is laid out in tabs, each with its tools in groups (Hide buttons
+    /// too, whose tabs are hidden); else every tool shows at once ([`ToolbarStyle::Rows`]).
+    pub fn has_tabs(self) -> bool {
+        self != ToolbarStyle::Rows
+    }
+
+    /// Whether the tools have their names under their icons.
+    pub fn names_tools(self) -> bool {
+        self == ToolbarStyle::Labels
+    }
+}
 
 /// What the frame-stats panel at the 3D view's bottom left shows (Preferences › Interface).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -638,9 +655,14 @@ pub struct Preferences {
     /// How large the interface is drawn, in percent of the display's own scale (issue #12).
     #[serde(default = "default_ui_scale")]
     pub ui_scale: u16,
-    /// Whether the toolbar's tools have their names under them ([`ToolbarStyle`]).
+    /// Whether the toolbar has tabs, and its tools their names under them ([`ToolbarStyle`]).
     #[serde(default)]
     pub toolbar_style: ToolbarStyle,
+    /// How many rows of tools a [`ToolbarStyle::Rows`] toolbar has ([`TOOLBAR_ROWS`]). Saved
+    /// as `flat_toolbar_rows`: a `toolbar_rows` is from before the toolbar had tabs, when
+    /// Buttons only was the rows of icons ([`Preferences::from_text`] reads it so, #873).
+    #[serde(rename = "flat_toolbar_rows", default = "default_toolbar_rows")]
+    pub toolbar_rows: u8,
     /// Whether tools, tooltips and menus say their keyboard shortcuts (issue #545). On unless
     /// the user turns it off; off in a browser, which a phone has no keyboard for.
     #[serde(default = "default_show_shortcuts")]
@@ -1050,6 +1072,7 @@ impl Default for Preferences {
             rotation_snap_tolerance_degrees: default_rotation_snap_tolerance_degrees(),
             ui_scale: 100,
             toolbar_style: ToolbarStyle::default(),
+            toolbar_rows: default_toolbar_rows(),
             show_shortcuts: default_show_shortcuts(),
             color_scheme: ColorScheme::default(),
             whats_new_seen: 0,
@@ -1095,6 +1118,14 @@ fn default_ui_scale() -> u16 {
     100
 }
 
+/// The numbers of rows a [`ToolbarStyle::Rows`] toolbar can have (`cadrs_ui::ToolbarRows`
+/// keeps to them too).
+pub const TOOLBAR_ROWS: std::ops::RangeInclusive<u8> = 1..=5;
+
+fn default_toolbar_rows() -> u8 {
+    2
+}
+
 impl Preferences {
     /// The wheel's zoom steps from `lines` rolled (> 0 away from the user): > 0 zooms in.
     /// Rolling away zooms in, unless [`Preferences::invert_wheel_zoom`] is on.
@@ -1112,6 +1143,12 @@ impl Preferences {
             SPACE_MOUSE_SPEEDS[0],
             SPACE_MOUSE_SPEEDS[SPACE_MOUSE_SPEEDS.len() - 1],
         )) / 100.0
+    }
+
+    /// The rows of a [`ToolbarStyle::Rows`] toolbar, kept within the numbers offered.
+    pub fn toolbar_row_count(&self) -> u8 {
+        self.toolbar_rows
+            .clamp(*TOOLBAR_ROWS.start(), *TOOLBAR_ROWS.end())
     }
 
     /// The interface's scale as a factor (1 is the display's own), kept within the sizes offered.
@@ -1152,8 +1189,36 @@ impl Preferences {
     pub fn load(root: &Path) -> Self {
         cadrs_fs::read_to_string(Self::path(root))
             .ok()
-            .and_then(|s| ron::from_str(&s).ok())
+            .and_then(|s| Self::from_text(&s))
             .unwrap_or_default()
+    }
+
+    /// The preferences a file's text says, if it is one. A file from before the toolbar had
+    /// tabs (2f32305) with Buttons only had every tool at once in its `toolbar_rows` rows: it
+    /// reads as [`ToolbarStyle::Rows`] with those rows, the toolbar its user had (#873).
+    pub fn from_text(text: &str) -> Option<Self> {
+        /// The key only a file from before the tabs has: the rows are saved as
+        /// `flat_toolbar_rows` since, and `toolbar_rows` is never written again.
+        #[derive(Deserialize)]
+        struct BeforeTabs {
+            #[serde(default, deserialize_with = "some_rows")]
+            toolbar_rows: Option<u8>,
+        }
+        /// A bare number, as it was saved (RON reads an `Option` as `Some(n)`).
+        fn some_rows<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
+            u8::deserialize(d).map(Some)
+        }
+        let mut p: Self = ron::from_str(text).ok()?;
+        if let Ok(BeforeTabs {
+            toolbar_rows: Some(rows),
+        }) = ron::from_str(text)
+        {
+            p.toolbar_rows = rows;
+            if p.toolbar_style == ToolbarStyle::Buttons {
+                p.toolbar_style = ToolbarStyle::Rows;
+            }
+        }
+        Some(p)
     }
 
     /// Writes the preferences into a store root.
@@ -1413,7 +1478,8 @@ mod tests {
             rotation_snap_degrees: 22.5,
             rotation_snap_tolerance_degrees: 15.0,
             ui_scale: 125,
-            toolbar_style: ToolbarStyle::Buttons,
+            toolbar_style: ToolbarStyle::Rows,
+            toolbar_rows: 3,
             show_shortcuts: false,
             color_scheme: ColorScheme::Dark,
             whats_new_seen: 1,
@@ -1501,6 +1567,73 @@ mod tests {
             .ui_scale_factor(),
             2.0
         );
+    }
+
+    /// The toolbar of icons in rows, with no tabs, is a style again (#873), saved with its
+    /// number of rows (two unless chosen). A file from before the tabs gets its rows back.
+    #[test]
+    fn the_toolbar_in_rows_is_a_style_with_its_number_of_rows() {
+        let p = Preferences::from_text(r#"(toolbar_style: "rows", flat_toolbar_rows: 3)"#).unwrap();
+        assert_eq!(p.toolbar_style, ToolbarStyle::Rows);
+        assert!(!p.toolbar_style.has_tabs());
+        assert!(!p.toolbar_style.names_tools());
+        assert_eq!(p.toolbar_row_count(), 3);
+        let text = ron::to_string(&p).unwrap();
+        assert!(text.contains(r#"toolbar_style:"rows""#), "{text}");
+        assert!(text.contains("flat_toolbar_rows:3"), "{text}");
+        assert_eq!(Preferences::from_text(&text), Some(p));
+        let p = Preferences::from_text("()").unwrap();
+        assert_eq!(p.toolbar_style, ToolbarStyle::Labels);
+        assert_eq!(p.toolbar_rows, 2);
+        // Out of range: the nearest number offered.
+        let p = Preferences {
+            toolbar_rows: 9,
+            ..p
+        };
+        assert_eq!(p.toolbar_row_count(), 5);
+        assert_eq!(
+            Preferences {
+                toolbar_rows: 0,
+                ..p
+            }
+            .toolbar_row_count(),
+            1
+        );
+        // From before the tabs: Buttons only was the rows of icons, and is again; with labels
+        // it had tabs, and keeps them.
+        let p = Preferences::from_text(r#"(toolbar_style: "buttons", toolbar_rows: 3)"#).unwrap();
+        assert_eq!((p.toolbar_style, p.toolbar_rows), (ToolbarStyle::Rows, 3));
+        let p = Preferences::from_text(r#"(toolbar_style: "labels", toolbar_rows: 4)"#).unwrap();
+        assert_eq!((p.toolbar_style, p.toolbar_rows), (ToolbarStyle::Labels, 4));
+        // Saved since, Buttons only stays the toolbar with tabs.
+        let p = Preferences::from_text(r#"(toolbar_style: "buttons")"#).unwrap();
+        assert_eq!(
+            (p.toolbar_style, p.toolbar_rows),
+            (ToolbarStyle::Buttons, 2)
+        );
+        assert_eq!(Preferences::from_text("not ron"), None);
+        // A whole file as one from before the tabs was, every other preference kept.
+        let mut before = Preferences {
+            mouse: MousePreset::Creo,
+            toolbar_style: ToolbarStyle::Buttons,
+            last_slicer: Some(1),
+            ..Preferences::default()
+        };
+        let text = ron::ser::to_string_pretty(&before, ron::ser::PrettyConfig::default())
+            .unwrap()
+            .replace("flat_toolbar_rows: 2", "toolbar_rows: 4");
+        assert!(
+            text.contains("toolbar_rows: 4") && text.contains("Some(1)"),
+            "{text}"
+        );
+        before.toolbar_style = ToolbarStyle::Rows;
+        before.toolbar_rows = 4;
+        assert_eq!(Preferences::from_text(&text), Some(before));
+        // Every other style has the tabs; only Labels names the tools.
+        for s in ToolbarStyle::ALL {
+            assert_eq!(s.has_tabs(), *s != ToolbarStyle::Rows, "{s:?}");
+            assert_eq!(s.names_tools(), *s == ToolbarStyle::Labels, "{s:?}");
+        }
     }
 
     /// The grid and the frame panel are saved by code; one this cadrs doesn't know (a newer

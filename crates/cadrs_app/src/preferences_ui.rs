@@ -151,22 +151,35 @@ fn save_color_scheme(world: &mut World) {
     save(world);
 }
 
-/// The toolbar's tools have their names or not, as preferred.
+/// A run whose toolbar shows every tool at once, as with Toolbar style › All buttons in rows,
+/// whatever the style its preferences say: a scenario's, whose steps click tools that the tabs
+/// and groups' menus keep away. The preferences, and what the dialog shows and saves, are left
+/// as they are.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct RunToolbarFlat;
+
+/// The toolbar has the preferred style: tabs whose tools have their names or not, hidden, or
+/// every tool at once in the preferred number of rows (#873; a [`RunToolbarFlat`] run's too).
 fn apply_toolbar_style(
     prefs: Res<LocalPreferences>,
+    run_flat: Option<Res<RunToolbarFlat>>,
     mut labels: ResMut<cadrs_ui::ToolbarLabels>,
+    mut flat: ResMut<cadrs_ui::ToolbarFlat>,
+    mut rows: ResMut<cadrs_ui::ToolbarRows>,
     mut hidden: ResMut<cadrs_ui::ToolbarHidden>,
     mut theme: ResMut<cadrs_ui::Theme>,
 ) {
     if theme.show_shortcuts != prefs.0.show_shortcuts {
         theme.show_shortcuts = prefs.0.show_shortcuts;
     }
-    use cadrs_core::preferences::ToolbarStyle;
-    labels.set_if_neq(cadrs_ui::ToolbarLabels(
-        prefs.0.toolbar_style == ToolbarStyle::Labels,
+    let style = prefs.0.toolbar_style;
+    labels.set_if_neq(cadrs_ui::ToolbarLabels(style.names_tools()));
+    flat.set_if_neq(cadrs_ui::ToolbarFlat(
+        !style.has_tabs() || run_flat.is_some(),
     ));
+    rows.set_if_neq(cadrs_ui::ToolbarRows(prefs.0.toolbar_row_count()));
     hidden.set_if_neq(cadrs_ui::ToolbarHidden(
-        prefs.0.toolbar_style == ToolbarStyle::Hidden,
+        style == cadrs_core::preferences::ToolbarStyle::Hidden,
     ));
 }
 
@@ -527,5 +540,90 @@ mod tests {
             .map(|(_, t)| t.0.clone())
             .collect();
         assert_eq!(shown, ["UI scale 125%"]);
+    }
+
+    /// A world with the preferences and the toolbar's resources they set.
+    fn toolbar_world() -> World {
+        let mut world = World::new();
+        world.init_resource::<LocalPreferences>();
+        world.init_resource::<Theme>();
+        world.init_resource::<cadrs_ui::ToolbarLabels>();
+        world.init_resource::<cadrs_ui::ToolbarFlat>();
+        world.init_resource::<cadrs_ui::ToolbarRows>();
+        world.init_resource::<cadrs_ui::ToolbarHidden>();
+        world
+    }
+
+    /// The toolbar follows its style: All buttons in rows shows every tool at once, in the
+    /// preferred number of rows, with no tabs (#873, which the tabs had taken away); the others
+    /// have tabs.
+    #[test]
+    fn the_toolbar_follows_its_style() {
+        use bevy::ecs::system::RunSystemOnce;
+        use cadrs_core::preferences::ToolbarStyle;
+        let mut world = toolbar_world();
+        let toolbar = |world: &mut World, style: ToolbarStyle, rows: u8| {
+            let p = &mut world.resource_mut::<LocalPreferences>().0;
+            p.toolbar_style = style;
+            p.toolbar_rows = rows;
+            world.run_system_once(apply_toolbar_style).unwrap();
+            (
+                world.resource::<cadrs_ui::ToolbarFlat>().0,
+                world.resource::<cadrs_ui::ToolbarRows>().0,
+                world.resource::<cadrs_ui::ToolbarLabels>().0,
+                world.resource::<cadrs_ui::ToolbarHidden>().0,
+            )
+        };
+        assert_eq!(
+            toolbar(&mut world, ToolbarStyle::Rows, 3),
+            (true, 3, false, false)
+        );
+        // Out of range: the nearest number offered.
+        assert_eq!(
+            toolbar(&mut world, ToolbarStyle::Rows, 9),
+            (true, 5, false, false)
+        );
+        assert_eq!(
+            toolbar(&mut world, ToolbarStyle::Labels, 2),
+            (false, 2, true, false)
+        );
+        assert_eq!(
+            toolbar(&mut world, ToolbarStyle::Buttons, 2),
+            (false, 2, false, false)
+        );
+        assert_eq!(
+            toolbar(&mut world, ToolbarStyle::Hidden, 2),
+            (false, 2, false, true)
+        );
+        // The toolbar keeps to the numbers of rows the preference offers.
+        for n in [0, 1, 3, 5, 6, u8::MAX] {
+            let offered = Preferences {
+                toolbar_rows: n,
+                ..Preferences::default()
+            }
+            .toolbar_row_count();
+            assert_eq!(
+                cadrs_ui::ToolbarRows(n).height(),
+                cadrs_ui::ToolbarRows(offered).height(),
+                "{n}"
+            );
+        }
+    }
+
+    /// A scenario's run shows every tool at once whatever its style, and leaves the style as
+    /// preferred (so what it saves, and the dialog's screenshots, are the user's).
+    #[test]
+    fn a_run_shows_every_tool_and_keeps_the_preferred_style() {
+        use bevy::ecs::system::RunSystemOnce;
+        use cadrs_core::preferences::ToolbarStyle;
+        let mut world = toolbar_world();
+        world.insert_resource(RunToolbarFlat);
+        world.run_system_once(apply_toolbar_style).unwrap();
+        assert!(world.resource::<cadrs_ui::ToolbarFlat>().0);
+        assert_eq!(world.resource::<cadrs_ui::ToolbarRows>().0, 2);
+        assert_eq!(
+            world.resource::<LocalPreferences>().0.toolbar_style,
+            ToolbarStyle::Labels
+        );
     }
 }

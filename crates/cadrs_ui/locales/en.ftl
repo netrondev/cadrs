@@ -113,6 +113,10 @@ preferences-toolbar-style = Toolbar style
 preferences-toolbar-style-buttons = Buttons only
 preferences-toolbar-style-labels = Buttons with labels
 preferences-toolbar-style-hidden = Hide buttons
+# Every tool at once as icons, with no tabs or groups' menus: the toolbar before it had tabs.
+preferences-toolbar-style-rows = All buttons in rows
+# How many rows of icons that toolbar has (a number from 1 to 5); shown only with that style.
+preferences-toolbar-rows = Toolbar rows
 popup-toolbar-customize = Customize this pop-up toolbar
 popup-toolbar-reset = Reset
 popup-toolbar-done = Done

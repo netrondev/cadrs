@@ -78,8 +78,9 @@ pub struct Scenario {
     /// would turn them on (`cadrs_core::preferences::FeatureFlags`).
     #[serde(default)]
     pub feature_flags: Vec<String>,
-    /// The toolbar as people have it, with tabs and groups' menus, not every tool at once as
-    /// icons (which the steps of most scenarios click).
+    /// The toolbar as the preferences have it (with tabs and groups' menus, at first), not
+    /// every tool at once as icons, as with Toolbar style › All buttons in rows (which the
+    /// steps of most scenarios click; the preferences themselves are left as they are).
     #[serde(default)]
     pub toolbar_tabs: bool,
     pub steps: Vec<Step>,
