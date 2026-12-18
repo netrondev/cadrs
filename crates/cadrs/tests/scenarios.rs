@@ -1126,13 +1126,13 @@ fn scenario_sketch_pattern_arrows() {
 }
 
 #[test]
-#[ignore = "runs the app headless"]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_copy_selection() {
     run_scenario("sketch_copy_selection");
 }
 
 #[test]
-#[ignore = "runs the app headless"]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_copy_keeps_equal() {
     run_scenario("sketch_copy_keeps_equal");
 }
