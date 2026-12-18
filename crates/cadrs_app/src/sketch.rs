@@ -370,8 +370,9 @@ pub struct SketchViewSettings {
     pub show_names: bool,
     pub show_errors: bool,
     /// The point markers (#797). Off, a point still shows while it is hovered, selected or
-    /// picked by a tool, so it can still be found and picked; so do the points of a selected
-    /// curve, constraint or pattern, and a Bézier curve's control points (with its handles).
+    /// picked by a tool, so it can still be found and picked; so do the points of what is
+    /// selected (a curve, text, dimension, constraint or pattern), and a Bézier curve's control
+    /// points (with its handles).
     pub show_points: bool,
     /// The grey shading of the closed regions (#797). Off, a dimension value knocks out the
     /// plane under it instead of the shading.
@@ -388,6 +389,15 @@ impl Default for SketchViewSettings {
             show_points: true,
             show_regions: true,
         }
+    }
+}
+
+impl SketchViewSettings {
+    /// After a drawing is inserted into the edited sketch: the constraint glyphs and the point
+    /// markers off, since every shared corner of an imported drawing has one of each.
+    pub fn declutter_for_drawing(&mut self) {
+        self.show_constraints = false;
+        self.show_points = false;
     }
 }
 
@@ -3374,6 +3384,22 @@ mod tests {
             .set(AppState::Document);
         app.update();
         app
+    }
+
+    /// #797: an inserted drawing turns off the constraint glyphs and the point markers, and
+    /// nothing else.
+    #[test]
+    fn an_inserted_drawing_turns_off_glyphs_and_points() {
+        let mut s = SketchViewSettings::default();
+        s.declutter_for_drawing();
+        assert_eq!(
+            s,
+            SketchViewSettings {
+                show_constraints: false,
+                show_points: false,
+                ..SketchViewSettings::default()
+            }
+        );
     }
 
     /// #797: the Show points and Show regions rows set their switches, on by default, and

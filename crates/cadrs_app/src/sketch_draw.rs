@@ -1353,26 +1353,11 @@ fn draw_sketches(
         // Points coincident with something are solid squares (they have no glyph).
         let squares = crate::sketch_glyphs::coincident_points(sketch);
         let reference_points = sketch.reference_points();
-        // With Show points off (#797), a selected curve's own points still show, to drag an
-        // end, and Bézier control points are left to their control polygon.
-        let (curve_ends, controls): (
-            std::collections::HashSet<cadrs_sketch::PointId>,
-            std::collections::HashSet<cadrs_sketch::PointId>,
-        ) = if settings.show_points {
+        // With Show points off (#797), what keeps its points.
+        let kept = if settings.show_points {
             Default::default()
         } else {
-            (
-                selection
-                    .0
-                    .iter()
-                    .filter_map(|e| match e {
-                        SketchEntity::Curve(k) => Some(sketch.curve_points(*k)),
-                        _ => None,
-                    })
-                    .flatten()
-                    .collect(),
-                bezier_control_points(sketch),
-            )
+            points_kept_shown(sketch, &selection.0)
         };
         for (id, p) in &sketch.points {
             if any_ellipse && sketch.hidden_point(id) || hidden_touch.contains(&id) {
@@ -1384,9 +1369,8 @@ fn draw_sketches(
             let in_selection = sel_points.contains(&id) || pattern_sel_points.contains(&id);
             let marker = PointMarker {
                 reference: reference_points.contains(&id),
-                control: controls.contains(&id),
+                kept: in_selection || kept.contains(&id),
                 highlighted: hovered || selection.contains(e) || picked(e),
-                in_selection: in_selection || curve_ends.contains(&id),
             };
             if !point_marker_shown(&settings, marker) {
                 continue;
@@ -3413,25 +3397,60 @@ fn draw_accepted(
 struct PointMarker {
     /// Outside geometry's point (brought in with Use or by a constraint).
     reference: bool,
-    /// A Bézier curve's control point: part of its control polygon, not hidden by Show points.
-    control: bool,
     /// Hovered (itself, or through a hovered constraint or pattern), selected itself, or picked
     /// by a tool.
     highlighted: bool,
-    /// Used by a selected constraint or pattern, or (with Show points off) one of a selected
-    /// curve's own points.
-    in_selection: bool,
+    /// Not hidden by Show points: used by a selected constraint or pattern, or one of
+    /// [`points_kept_shown`].
+    kept: bool,
 }
 
 /// Whether a point of the edited sketch is drawn. A highlighted point always is, so a hidden
 /// point can still be found and picked. Outside geometry's points are drawn only then. The
-/// sketch's own points are drawn while Show points is on; with it off (#797), only Bézier
-/// control points and the points of what is selected.
+/// sketch's own points are drawn while Show points is on; with it off (#797), only those kept.
 fn point_marker_shown(settings: &SketchViewSettings, m: PointMarker) -> bool {
     if m.highlighted {
         return true;
     }
-    !m.reference && (settings.show_points || m.control || m.in_selection)
+    !m.reference && (settings.show_points || m.kept)
+}
+
+/// The points that stay drawn with Show points off (#797): Bézier curves' control points, which
+/// belong to their control polygons, and the points of what is selected, to see and drag them: a
+/// curve's own points, the corners of a text's box, the points a dimension measures between and
+/// those a constraint holds.
+fn points_kept_shown(
+    s: &Sketch,
+    selection: &[SketchEntity],
+) -> std::collections::HashSet<cadrs_sketch::PointId> {
+    let mut out = bezier_control_points(s);
+    for e in selection {
+        match *e {
+            SketchEntity::Curve(k) if s.curves.contains_key(k) => out.extend(s.curve_points(k)),
+            SketchEntity::Text(t) => {
+                if let Some(t) = s.texts.get(t) {
+                    out.extend(t.lines.iter().flat_map(|k| s.curve_points(*k)));
+                }
+            }
+            SketchEntity::Dimension(d) => {
+                if let Some(d) = s.dimensions.get(d) {
+                    out.extend(d.kind.points());
+                }
+            }
+            SketchEntity::Constraint(c) => {
+                if let Some(c) = s.constraints.get(c) {
+                    out.extend(c.points().into_iter().filter_map(|p| match p {
+                        PointRef::Point(p) => Some(p),
+                        PointRef::Origin => None,
+                    }));
+                }
+            }
+            // (A selected pattern's copies are worked out where it is drawn; a point is
+            // selected itself.)
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The Bézier curves' control points: every point of one but its ends.
@@ -4159,8 +4178,8 @@ mod tests {
     use super::*;
 
     /// #797: with Show points off a point is drawn only while highlighted (hovered, selected
-    /// or picked), used by what is selected, or a Bézier control point; outside geometry's
-    /// points show only while highlighted, whatever the switch.
+    /// or picked) or kept by what it belongs to; outside geometry's points show only while
+    /// highlighted, whatever the switch.
     #[test]
     fn show_points_hides_markers_but_not_highlights() {
         let on = SketchViewSettings::default();
@@ -4173,14 +4192,7 @@ mod tests {
             highlighted: true,
             ..own
         };
-        let in_selection = PointMarker {
-            in_selection: true,
-            ..own
-        };
-        let control = PointMarker {
-            control: true,
-            ..own
-        };
+        let kept = PointMarker { kept: true, ..own };
         let reference = PointMarker {
             reference: true,
             ..own
@@ -4189,17 +4201,15 @@ mod tests {
         assert!(point_marker_shown(&on, own));
         assert!(!point_marker_shown(&off, own));
         assert!(point_marker_shown(&off, highlighted));
-        // A selected constraint's or pattern's point, or a selected curve's end.
-        assert!(point_marker_shown(&off, in_selection));
-        // A Bézier control point belongs to its control polygon.
-        assert!(point_marker_shown(&off, control));
+        // What is selected keeps its points, and a Bézier curve its control points.
+        assert!(point_marker_shown(&off, kept));
         // Outside geometry's: only while highlighted, never through what is selected.
         for s in [on, off] {
             assert!(!point_marker_shown(&s, reference));
             assert!(!point_marker_shown(
                 &s,
                 PointMarker {
-                    in_selection: true,
+                    kept: true,
                     ..reference
                 }
             ));
@@ -4211,6 +4221,97 @@ mod tests {
                 }
             ));
         }
+    }
+
+    /// #797: with Show points off, what is selected keeps its points, whatever it is, and a
+    /// Bézier curve its control points.
+    #[test]
+    fn what_is_selected_keeps_its_points() {
+        use cadrs_sketch::{ConstraintOf, Dimension, DimensionKind, SketchOp};
+        let v = SVec2::new;
+        let mut s = Sketch::new();
+        for op in [
+            SketchOp::AddPolyline {
+                points: vec![v(0.0, 0.0), v(20.0, 5.0)],
+                closed: false,
+                construction: false,
+                label: "Add line",
+            },
+            SketchOp::AddCircle {
+                center: v(50.0, 0.0),
+                radius: 5.0,
+                construction: false,
+            },
+            SketchOp::AddText {
+                origin: v(0.0, -30.0),
+                dir: v(1.0, 0.0),
+                height: 10.0,
+                style: cadrs_sketch::text::TextStyle::new("A"),
+            },
+        ] {
+            op.apply(&mut s).unwrap();
+        }
+        let at = |s: &Sketch, x: f64, y: f64| s.point_at(v(x, y), 1e-9).unwrap();
+        let (a, b, center) = (at(&s, 0.0, 0.0), at(&s, 20.0, 5.0), at(&s, 50.0, 0.0));
+        let curve = |s: &Sketch, p: cadrs_sketch::PointId| s.curves_at(p).next().unwrap();
+        let (line, circle) = (curve(&s, a), curve(&s, center));
+        let dimension = s.dimensions.insert(Dimension::new(
+            DimensionKind::Aligned { a, b: center },
+            50.0,
+            8.0,
+        ));
+        let constraint = s.constraints.insert(ConstraintOf::PointOnCurve(
+            PointRef::Point(b),
+            CurveRef::Curve(circle),
+        ));
+        let on_origin = s.constraints.insert(ConstraintOf::Coincident(
+            PointRef::Point(a),
+            PointRef::Origin,
+        ));
+        let (text, corners) = {
+            let (k, t) = s.texts.iter().next().unwrap();
+            let corners: std::collections::HashSet<_> =
+                t.lines.iter().flat_map(|c| s.curve_points(*c)).collect();
+            (k, corners)
+        };
+        assert_eq!(corners.len(), 4);
+        use SketchEntity as E;
+        for (selected, kept) in [
+            (vec![], vec![]),
+            (vec![E::Curve(line)], vec![a, b]),
+            (vec![E::Curve(circle)], vec![center]),
+            (vec![E::Dimension(dimension)], vec![a, center]),
+            (vec![E::Constraint(constraint)], vec![b]),
+            (vec![E::Constraint(on_origin)], vec![a]),
+            (vec![E::Text(text)], corners.into_iter().collect()),
+            (vec![E::Curve(line), E::Curve(circle)], vec![a, b, center]),
+        ] {
+            assert_eq!(
+                points_kept_shown(&s, &selected),
+                kept.into_iter().collect(),
+                "{selected:?}"
+            );
+        }
+        // A Bézier curve: its control points always, its ends only while it is selected.
+        let poles = [v(0.0, 60.0), v(5.0, 70.0), v(15.0, 70.0), v(20.0, 60.0)];
+        let [p0, c1, c2, p3] = poles.map(|p| s.add_point(p));
+        let bezier = s.curves.insert(cadrs_sketch::Curve {
+            kind: cadrs_sketch::CurveKind::Bezier {
+                a: p0,
+                c1,
+                c2,
+                b: p3,
+            },
+            construction: false,
+        });
+        assert_eq!(points_kept_shown(&s, &[]), [c1, c2].into());
+        assert_eq!(
+            points_kept_shown(&s, &[E::Curve(bezier)]),
+            [p0, c1, c2, p3].into()
+        );
+        // What is gone keeps nothing.
+        s.curves.remove(line);
+        assert_eq!(points_kept_shown(&s, &[E::Curve(line)]), [c1, c2].into());
     }
 
     /// #797: `sync_fills` keeps the edited sketch's fill and its copy over the parts hidden
@@ -4300,6 +4401,18 @@ mod tests {
         app.world_mut()
             .resource_mut::<SketchViewSettings>()
             .show_regions = false;
+        app.update();
+        assert_eq!(fills(&app), (Inherited, Hidden, Some(Hidden)));
+        // The other sketch edited instead, the switch still off: its fill and the new copy
+        // over the parts are hidden, and the one left shows.
+        let session = app.world().resource::<SketchSession>().clone();
+        app.world_mut().insert_resource(SketchSession {
+            feature: other,
+            ..session.clone()
+        });
+        app.update();
+        assert_eq!(fills(&app), (Hidden, Inherited, Some(Hidden)));
+        app.world_mut().insert_resource(session);
         app.update();
         assert_eq!(fills(&app), (Inherited, Hidden, Some(Hidden)));
         // The sketch left: its fill shows (the copy over the parts is gone), the switch still off.

@@ -48,8 +48,9 @@ Besides the plane, the dialog has six options:
 - **Show points:** shows the point markers. Turn it off to read a sketch with many points, such
   as an inserted drawing. A point still shows while the pointer is over it or it is selected, so
   you can still pick and drag it. Selecting a line or curve shows its points (its ends, a
-  circle's centre, a spline's through points), and selecting a constraint shows the points it
-  holds. A Bézier curve's control points stay, with their handles.
+  circle's centre, a spline's through points), selecting a text shows its box's corners, and
+  selecting a dimension or constraint shows the points it measures or holds. A Bézier curve's
+  control points stay, with their handles.
 - **Show regions:** shades the closed regions grey. Turn it off to see the model clearly
   through the sketch. The regions are still there: you can still extrude them.
 
@@ -336,8 +337,8 @@ regions.
 
 **Units** starts at **Millimeter**, or at **Inch** in a document that works in inches. Set it
 and **Use file origin position** before you choose the file: inserting closes the panel. The
-insert is one undo step. It also turns **Show constraints** off, so the drawing isn't covered in
-constraint glyphs.
+insert is one undo step. It also turns **Show constraints** and **Show points** off, so the
+drawing isn't covered in constraint glyphs and point markers.
 
 SVG files are read directly. Curves that are circular arcs become arcs and circles, other curves
 become Bézier curves, and text is left out. EPS, PDF and Illustrator files need Ghostscript and
