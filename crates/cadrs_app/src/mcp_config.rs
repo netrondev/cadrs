@@ -230,6 +230,11 @@ fn configurable(world: &World, el: &Element) -> Vec<(ParamTarget, String)> {
                 .flat_map(cfg::assembly_targets::configurable_mate),
         )
         .chain(cfg::assembly_targets::configurable_own(el, &settings))
+        // A folder's suppression, as "<folder> · Suppressed".
+        .chain(el.folders().iter().map(|f| ParamTarget::FolderSuppressed {
+            folder: f.id,
+            features: cfg::folder_members(el.folders(), f.id),
+        }))
         .map(|t| {
             let label = label(world, el, &t);
             (t, label)
@@ -587,6 +592,7 @@ fn build(
                 .iter()
                 .map(|v| match target {
                     ParamTarget::Suppressed { .. }
+                    | ParamTarget::FolderSuppressed { .. }
                     | ParamTarget::InstanceSuppressed { .. }
                     | ParamTarget::MateSuppressed { .. }
                     | ParamTarget::InstanceInput {

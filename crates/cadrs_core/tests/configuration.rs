@@ -1589,3 +1589,69 @@ fn rules_keep_inputs_to_values_while_their_condition_holds() {
             .all(|r| !d.cfg().rule_text(r).contains("Material"))
     );
 }
+
+/// #850: one column suppresses a whole feature folder per row; unpacking the folder removes the
+/// column and leaves the features as they are.
+#[test]
+fn a_column_suppresses_a_whole_folder() {
+    use cadrs_core::commands::{CreateFolder, UnpackFolder};
+    use cadrs_core::ids::FeatureId;
+    let mut d = Doc::new();
+    let folder = FeatureId::from_u128(0x850_f01d);
+    d.run(&CreateFolder {
+        element: d.el,
+        folder,
+        name: Some("Hole".into()),
+        features: vec![wh::HOLE_SKETCH, HOLE],
+    });
+    d.edit(|c| {
+        c.inputs
+            .push(ConfigInput::list("Holes", &["With", "Without"]))
+    });
+    let holes = d.input("Holes").id;
+    d.run(&ConfigureParameter {
+        element: d.el,
+        input: holes,
+        target: ParamTarget::FolderSuppressed {
+            folder,
+            features: Vec::new(),
+        },
+        name: None,
+    });
+    let p = &d.input("Holes").params[0];
+    assert_eq!(
+        p.target,
+        ParamTarget::FolderSuppressed {
+            folder,
+            features: vec![wh::HOLE_SKETCH, HOLE]
+        }
+    );
+    assert_eq!(p.values, vec![CellValue::Bool(false); 2]);
+    d.edit(|c| c.input_mut(holes).unwrap().params[0].values[1] = CellValue::Bool(true));
+    rel(d.volume(), AREA * 10.0 - HOLE_VOLUME);
+    d.pick("Holes", d.row("Holes", "Without"));
+    rel(d.volume(), AREA * 10.0);
+    d.pick("Holes", d.row("Holes", "With"));
+    rel(d.volume(), AREA * 10.0 - HOLE_VOLUME);
+    // Configured once only.
+    let again = d.h.execute(
+        &mut d.d,
+        &ConfigureParameter {
+            element: d.el,
+            input: holes,
+            target: ParamTarget::FolderSuppressed {
+                folder,
+                features: Vec::new(),
+            },
+            name: None,
+        },
+    );
+    assert!(again.is_err());
+
+    d.run(&UnpackFolder {
+        element: d.el,
+        folder,
+    });
+    assert!(d.input("Holes").params.is_empty());
+    rel(d.volume(), AREA * 10.0 - HOLE_VOLUME);
+}

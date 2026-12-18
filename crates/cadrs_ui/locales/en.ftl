@@ -1791,6 +1791,7 @@ view-derived-summary-connectors-many = { $count } connectors
 # A folder's context menu (feature list and parts list).
 view-folder-toggle = Open / close folder
 view-folder-unpack = Unpack folder
+view-folder-configure-suppression = Configure suppression
 view-folder-delete-with-features = Delete folder and its features
 # The label dragged with the pointer when several features are moved; { $count } is how many.
 view-drag-features = { $count } features

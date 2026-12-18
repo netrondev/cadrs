@@ -927,6 +927,7 @@ impl ConfiguredParam {
         match &self.target {
             ParamTarget::Free { kind } => Some(*kind),
             ParamTarget::Suppressed { .. }
+            | ParamTarget::FolderSuppressed { .. }
             | ParamTarget::InstanceSuppressed { .. }
             | ParamTarget::MateSuppressed { .. } => Some(ColumnKind::Boolean),
             ParamTarget::Property { .. } | ParamTarget::AssemblyProperty { .. } => {
@@ -1006,6 +1007,13 @@ pub enum ParamTarget {
     Variable { feature: FeatureId },
     /// Whether a feature is suppressed.
     Suppressed { feature: FeatureId },
+    /// Whether every feature of a feature-list folder is suppressed (#850): `features` are its
+    /// members, kept up to date from the folder ([`folder_members`]).
+    FolderSuppressed {
+        folder: FeatureId,
+        #[serde(default)]
+        features: Vec<FeatureId>,
+    },
     /// A part's property ([`PropertyKey::is_configurable`]): its text, empty for not set.
     Property { part: PartId, key: PropertyKey },
     /// No parameter: a variable of its own, read wherever an expression names it (a column
@@ -1057,6 +1065,9 @@ impl ParamTarget {
         }
         if let ParamTarget::Free { kind } = self {
             return format!("{kind:?}");
+        }
+        if let ParamTarget::FolderSuppressed { .. } = self {
+            return "Folder · Suppressed".into();
         }
         // (An instance's or a mate's is named with its studio: [`label_in`].)
         if let ParamTarget::AssemblyProperty { key } = self {
@@ -1259,6 +1270,10 @@ pub fn current(
             parts, *part, *key,
         )));
     }
+    if let ParamTarget::FolderSuppressed { features: of, .. } = target {
+        return (!of.is_empty())
+            .then(|| CellValue::Bool(of.iter().all(|f| suppressed.contains(f))));
+    }
     let f = features.iter().find(|f| Some(f.id) == target.feature())?;
     Some(match target {
         ParamTarget::Field {
@@ -1313,8 +1328,40 @@ pub fn label_in(
     el: &Element,
     part_name: &dyn Fn(PartId) -> String,
 ) -> String {
+    if let ParamTarget::FolderSuppressed { folder, .. } = target {
+        let name = el
+            .folders()
+            .iter()
+            .find(|f| f.id == *folder)
+            .map_or("(deleted)", |f| f.name.as_str());
+        return format!("{name} · Suppressed");
+    }
     assembly_targets::label(target, doc, el)
         .unwrap_or_else(|| target.label(el.features(), &doc.properties, part_name))
+}
+
+/// The features of the feature-list folder `folder`, those of folders inside it included.
+pub fn folder_members(
+    folders: &[crate::document::FeatureFolder],
+    folder: FeatureId,
+) -> Vec<FeatureId> {
+    let mut out = Vec::new();
+    let mut todo = vec![folder];
+    while let Some(id) = todo.pop() {
+        let Some(f) = folders.iter().find(|f| f.id == id) else {
+            continue;
+        };
+        for m in &f.features {
+            if folders.iter().any(|g| g.id == *m) {
+                if !todo.contains(m) && *m != folder {
+                    todo.push(*m);
+                }
+            } else if !out.contains(m) {
+                out.push(*m);
+            }
+        }
+    }
+    out
 }
 
 /// A value as a cell's text, as it would be typed: "16 mm", "4.618802153517006 mm", "30 deg",
@@ -1346,6 +1393,15 @@ fn suppression(name: &str) -> crate::variables::SuppressByVariable {
 
 /// Whether the parameter `target` reads `#name` (as [`bind`] makes it).
 fn is_bound(target: &ParamTarget, name: &str, features: &[Feature]) -> bool {
+    if let ParamTarget::FolderSuppressed { features: of, .. } = target {
+        let rule = suppression(name);
+        return !of.is_empty()
+            && of.iter().all(|id| {
+                features
+                    .iter()
+                    .any(|f| f.id == *id && f.suppress_by.as_ref() == Some(&rule))
+            });
+    }
     let Some(f) = features.iter().find(|f| Some(f.id) == target.feature()) else {
         return false;
     };
@@ -1380,6 +1436,13 @@ fn bind(
     features: &mut [Feature],
     suppressed: &mut Vec<FeatureId>,
 ) {
+    if let ParamTarget::FolderSuppressed { features: of, .. } = target {
+        for f in features.iter_mut().filter(|f| of.contains(&f.id)) {
+            f.suppress_by = Some(suppression(name));
+        }
+        suppressed.retain(|x| !of.contains(x));
+        return;
+    }
     let Some(f) = features.iter_mut().find(|f| Some(f.id) == target.feature()) else {
         return;
     };
@@ -1419,6 +1482,20 @@ fn unbind(
     suppressed: &mut Vec<FeatureId>,
     units: &Units,
 ) {
+    if let (ParamTarget::FolderSuppressed { features: of, .. }, CellValue::Bool(_)) =
+        (target, value)
+    {
+        for id in of {
+            unbind(
+                &ParamTarget::Suppressed { feature: *id },
+                value,
+                features,
+                suppressed,
+                units,
+            );
+        }
+        return;
+    }
     let Some(f) = features.iter_mut().find(|f| Some(f.id) == target.feature()) else {
         return;
     };
@@ -2061,19 +2138,72 @@ pub fn after_command(doc: &mut Document) -> bool {
             features,
             suppressed,
             parts,
+            folders,
             ..
         } = &mut el.kind
         {
             for input in &mut cfg.inputs {
                 let row = input.row_of(active.get(input.id));
                 let before = input.params.len();
-                input.params.retain(|p| match p.target.feature() {
-                    Some(id) => features.iter().any(|f| f.id == id),
-                    None => true,
+                // A folder gone (unpacked, deleted): its features keep the row's suppression.
+                for p in &input.params {
+                    if let ParamTarget::FolderSuppressed {
+                        folder,
+                        features: of,
+                    } = &p.target
+                        && folder_members(folders, *folder).is_empty()
+                    {
+                        let rule = suppression(&p.name);
+                        let on = p.values.get(row) == Some(&CellValue::Bool(true));
+                        for f in features
+                            .iter_mut()
+                            .filter(|f| of.contains(&f.id) && f.suppress_by.as_ref() == Some(&rule))
+                        {
+                            f.suppress_by = None;
+                            if on && !suppressed.contains(&f.id) {
+                                suppressed.push(f.id);
+                            }
+                        }
+                    }
+                }
+                input.params.retain(|p| match &p.target {
+                    ParamTarget::FolderSuppressed { folder, .. } => {
+                        !folder_members(folders, *folder).is_empty()
+                    }
+                    t => match t.feature() {
+                        Some(id) => features.iter().any(|f| f.id == id),
+                        None => true,
+                    },
                 });
                 changed |= input.params.len() != before;
                 for p in &mut input.params {
                     if p.target.of_assembly() {
+                        continue;
+                    }
+                    // A folder's members follow the folder: one taken out reads the column no
+                    // more, one put in reads it.
+                    if let ParamTarget::FolderSuppressed {
+                        folder,
+                        features: of,
+                    } = &mut p.target
+                    {
+                        let now = folder_members(folders, *folder);
+                        if now != *of {
+                            let rule = suppression(&p.name);
+                            for f in features.iter_mut().filter(|f| {
+                                of.contains(&f.id)
+                                    && !now.contains(&f.id)
+                                    && f.suppress_by.as_ref() == Some(&rule)
+                            }) {
+                                f.suppress_by = None;
+                            }
+                            *of = now;
+                            changed = true;
+                        }
+                        if p.binds() && !is_bound(&p.target, &p.name, features) {
+                            bind(&p.target, &p.name, features, suppressed);
+                            changed = true;
+                        }
                         continue;
                     }
                     if let ParamTarget::Property { key, .. } = p.target {
@@ -3413,9 +3543,46 @@ impl Command for ConfigureParameter {
         if !el.is_studio() {
             return Err(CommandError::Invalid("configurations need a studio".into()));
         }
+        let target = match &self.target {
+            ParamTarget::FolderSuppressed { folder, .. } => {
+                let features = folder_members(el.folders(), *folder);
+                if features.is_empty() {
+                    return Err(CommandError::Invalid("the folder has no features".into()));
+                }
+                ParamTarget::FolderSuppressed {
+                    folder: *folder,
+                    features,
+                }
+            }
+            t => t.clone(),
+        };
+        let this = ConfigureParameter {
+            target,
+            ..self.clone()
+        };
+        this.apply_normalized(doc)
+    }
+}
+
+impl ConfigureParameter {
+    fn apply_normalized(&self, doc: &mut Document) -> Result<(), CommandError> {
+        let el = doc
+            .element(self.element)
+            .ok_or(CommandError::ElementNotFound(self.element))?;
+        let folder = |t: &ParamTarget| match t {
+            ParamTarget::FolderSuppressed { folder, .. } => Some(*folder),
+            _ => None,
+        };
         // (A plain output is a variable of its own: there are as many as are added.)
         if !matches!(self.target, ParamTarget::Free { .. })
-            && el.configuration.param(&self.target).is_some()
+            && (el.configuration.param(&self.target).is_some()
+                || folder(&self.target).is_some_and(|id| {
+                    el.configuration
+                        .inputs
+                        .iter()
+                        .flat_map(|i| &i.params)
+                        .any(|p| folder(&p.target) == Some(id))
+                }))
         {
             return Err(CommandError::Invalid(
                 "the parameter is already configured".into(),

@@ -354,6 +354,13 @@ pub(crate) fn target_label(world: &World, el: &Element, target: &ParamTarget) ->
             .or_else(|| el.part_prop(part).and_then(|p| p.name.clone()))
             .unwrap_or_else(|| tr("view-part-fallback-name"))
     };
+    if let ParamTarget::FolderSuppressed { folder, .. } = target {
+        let folder = el.folders().iter().find(|f| f.id == *folder);
+        return format!(
+            "{} · Suppressed",
+            folder.map_or("(deleted)", |f| f.name.as_str())
+        );
+    }
     target.label(el.features(), &settings, &name)
 }
 
@@ -1251,6 +1258,20 @@ pub fn configure_action(world: &mut World, feature: FeatureId, item: &str) {
         return;
     };
     configure_target(world, element, &el, target, input);
+}
+
+/// A feature folder's **Configure suppression**: one column suppressing all its features, or
+/// removed when there is one (#850).
+pub fn configure_folder(world: &mut World, folder: FeatureId) {
+    let Some((element, el)) = studio(world) else {
+        return;
+    };
+    let features = cfg::folder_members(el.folders(), folder);
+    if features.is_empty() {
+        return;
+    }
+    let target = ParamTarget::FolderSuppressed { folder, features };
+    configure_target(world, element, &el, target, None);
 }
 
 /// Configures `target` by the `input`th table input (any when `None`; a new List when there is
