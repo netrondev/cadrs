@@ -44,7 +44,8 @@ Scenario(
         ExpectValue("sketch-curves", 3),
         ExpectValue("sketch-constraints", 5),
         ExpectValue("sketch-dimensions", 1),
-        ExpectNear("sketch-max-x", 60, 1e-6),
+        // (A paste is centred on the pointer, which is on a whole pixel.)
+        ExpectNear("sketch-max-x", 60, 0.2),
         Key("Space"),
         Hover(world(123.1, -81.8)),
         Wait(2),
@@ -53,7 +54,7 @@ Scenario(
         Key("Ctrl+A"),
         Type("50"),
         Key("Enter"),
-        ExpectNear("sketch-max-x", 75, 1e-3),
+        ExpectNear("sketch-max-x", 75, 0.2),
         Hover(world(123.1, -81.8)),
         Wait(2),
         Screenshot("02-all-three-follow-the-dimension"),
