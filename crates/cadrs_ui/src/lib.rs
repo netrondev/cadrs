@@ -310,6 +310,7 @@ impl Plugin for CadrsUiPlugin {
             .add_systems(
                 PostUpdate,
                 (
+                    toolbar::show_faces,
                     toolbar::layout_toolbars,
                     toolbar::show_tab_bars,
                     toolbar::show_shortcut_hints,

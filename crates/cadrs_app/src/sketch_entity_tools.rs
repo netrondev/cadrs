@@ -5,11 +5,11 @@
 //!   spine of a slot, with a Ø width on an end arc. More picks in the same use make more slots
 //!   of the same width (Equal to the first). Curves selected before choosing the tool are
 //!   slotted at once. The width is edited by double-clicking its value (S6.2).
-//! - **Sketch fillet (Shift+F):** click a corner where two lines meet (or the two lines) and
+//! - **Fillet (Shift+F):** click a corner where two lines meet (or the two lines) and
 //!   it is filleted; the radius box opens to type the radius. Further clicks in the same use
 //!   make fillets equal to the first, so the one "R" drives them all. Pressing on a corner and
 //!   dragging sizes the fillet live; releasing places it at that size (S9.1).
-//! - **Sketch chamfer** (Fillet ▾): the same picks; two equal distances (45°) by default, then
+//! - **Chamfer** (Fillet ▾): the same picks; two equal distances (45°) by default, then
 //!   the first distance's box, Enter, the second's (S9.2). Dragging sizes it live.
 //!
 //! - **Curvature-continuous fillet** (Fillet ▾, #578): the same picks; the corner leaves both

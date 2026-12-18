@@ -96,7 +96,7 @@ In cadrs, **Shift+/** (or the app menu's **Keyboard shortcuts**) opens this list
 | <kbd>O</kbd> | Offset |
 | <kbd>M</kbd> | Trim |
 | <kbd>X</kbd> | Extend |
-| <kbd>Shift</kbd>+<kbd>F</kbd> | Sketch fillet |
+| <kbd>Shift</kbd>+<kbd>F</kbd> | Fillet |
 | <kbd>I</kbd> | Coincident |
 | <kbd>Shift</kbd>+<kbd>O</kbd> | Concentric |
 | <kbd>B</kbd> | Parallel |

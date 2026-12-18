@@ -15,14 +15,14 @@
 //!   ends, joined by tangent sides (lines along a line, concentric arcs along an arc), with a
 //!   Ø width on an end arc. Slots made together share one width (Equal).
 //! - **Ellipse**: [`crate::CurveKind::Ellipse`].
-//! - **Sketch fillet** ([`fillet`]): trims two lines meeting at a corner and joins them with a
+//! - **Fillet** ([`fillet`]): trims two lines meeting at a corner and joins them with a
 //!   tangent arc. The corner stays as a *virtual sharp* (a hollow point on both lines), so
 //!   dimensions and constraints to it hold. The first fillet gets the radius dimension, the
 //!   others made in the same use are Equal to it (one "R" drives them all,
 //!   `entity_tools/sketchfilletvertexexample.png`).
 //! - **Curvature-continuous corner** ([`fillet_curvature`], issue #578): the fillet with no
 //!   break in curvature where it meets the lines: a spline, sized by its distance along each.
-//! - **Sketch chamfer** ([`chamfer`]): trims two lines and joins them with a line, with two
+//! - **Chamfer** ([`chamfer`]): trims two lines and joins them with a line, with two
 //!   distances measured along the lines from the corner, which stays as a point with dash-dot
 //!   construction extensions to the chamfer's ends (`entity_tools/chamfer-creation-01.png`).
 //! - **Point**: [`crate::SketchOp::AddPoint`].

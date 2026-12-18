@@ -133,8 +133,6 @@ toolbar-tab-sheet-metal = Sheet metal
 toolbar-tab-weldments = Weldments
 toolbar-tab-assembly = Assembly
 toolbar-tab-sketch-draw = Draw
-toolbar-tab-sketch-modify = Modify
-toolbar-tab-sketch-constrain = Constrain
 toolbar-tab-sketch3d-curves = Curves
 toolbar-tab-sketch3d-edit = Edit
 sketch3d-line = Line
@@ -2065,8 +2063,8 @@ sketch-tool-circumscribed-polygon = Circumscribed polygon
 sketch-tool-spline = Spline
 sketch-tool-bezier = Bézier curve
 sketch-tool-point = Point
-sketch-tool-fillet = Sketch fillet
-sketch-tool-chamfer = Sketch chamfer
+sketch-tool-fillet = Fillet
+sketch-tool-chamfer = Chamfer
 sketch-tool-curvature-fillet = Curvature-continuous fillet
 sketch-tool-trim = Trim
 sketch-tool-extend = Extend
@@ -2134,17 +2132,25 @@ sketch-toolbar-intersection = Intersection
 sketch-toolbar-line = Line (L)
 sketch-toolbar-rectangle = Corner rectangle (G)
 sketch-toolbar-circle = Center point circle (C)
-sketch-toolbar-arc = 3 point arc (A)
 sketch-toolbar-point = Point (Shift+S)
 sketch-toolbar-construction = Construction (Q)
 sketch-toolbar-insert-image = Insert image
-sketch-toolbar-fillet = Sketch fillet (Shift+F)
+sketch-toolbar-fillet = Fillet (Shift+F)
 sketch-toolbar-trim = Trim (M)
 sketch-toolbar-offset = Offset (O): pick curves, then click empty space or press Enter
 sketch-toolbar-linear-pattern = Linear pattern
 sketch-toolbar-insert-dxf = Insert DXF, DWG, SVG, EPS or PDF
 sketch-toolbar-dimension = Dimension (D)
 sketch-toolbar-constraints = Coincident (I)
+# The sketch toolbar's names under its icons: one short word each (the tooltips above say more).
+sketch-label-rectangle = Rectangle
+sketch-label-circle = Circle
+sketch-label-arc = Arc
+sketch-label-polygon = Polygon
+sketch-label-bezier = Bézier
+sketch-label-image = Image
+sketch-label-dxf = DXF
+sketch-label-constraints = Constraints
 
 ## crates/cadrs_app/src/view_cube.rs
 # The caption beside the view ball: the view a click on its knob turns to.

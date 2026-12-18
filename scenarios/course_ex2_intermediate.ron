@@ -5,7 +5,7 @@
 //    and a vertical side line (inference: H, V).
 // 3. A 3-point arc up from the side line, its top end not above its bottom.
 // 4. Mirror (toolbar) about the center line: the base, side and arc.
-// 5. A tangent arc (Arc ▾) between the two arcs' top ends: the head.
+// 5. A tangent arc (Line ▾) between the two arcs' top ends: the head.
 // 6. The head's center made coincident with the center line's top (I).
 // 7. R75 (the first dimension: it scales the sketch), R125, 200, 50, 125.
 // 8. Offset (O) the head arc inward, 40 typed after placing it.
@@ -74,8 +74,8 @@ Scenario(
         Wait(2),
         Screenshot("04-step4-mirror"),
         Key("Escape"),
-        // Step 5: a tangent arc (Arc ▾) between the arcs' top ends.
-        Hover(ui("sketch-arc-caret")),
+        // Step 5: a tangent arc (Line ▾) between the arcs' top ends.
+        Hover(ui("sketch-line-caret")),
         WaitFor("sketch-variant-tangent-arc"),
         Click(ui("sketch-variant-tangent-arc")),
         ClickWorld(-63, 160),
@@ -155,7 +155,7 @@ Scenario(
         Wait(2),
         Screenshot("09-step9-vertical-line"),
         // Step 10: a tangent arc from its top to the offset arc's end.
-        Hover(ui("sketch-arc-caret")),
+        Hover(ui("sketch-line-caret")),
         WaitFor("sketch-variant-tangent-arc"),
         Click(ui("sketch-variant-tangent-arc")),
         ClickWorld(-15, 145),
@@ -179,7 +179,7 @@ Scenario(
         Screenshot("11-step11-mirror-coincident-tangent"),
         Key("Escape"),
         // Step 12: a tangent arc joining the bottom ends.
-        Hover(ui("sketch-arc-caret")),
+        Hover(ui("sketch-line-caret")),
         WaitFor("sketch-variant-tangent-arc"),
         Click(ui("sketch-variant-tangent-arc")),
         ClickWorld(-15.8, 100),

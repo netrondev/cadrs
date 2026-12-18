@@ -1,7 +1,7 @@
 // T3 / S9.2: "Chamfer: select connected entities or vertices. By default it's two equal
 // distances (45°), with a drag arrow for live sizing. Then type the first distance, press
 // Enter, type the second, press Enter." (`reference/onshape/entity_tools/chamfer-creation-01.png`)
-// Fillet ▾ → Sketch chamfer. A rectangle; clicking its top-right corner chamfers it with two
+// Fillet ▾ → Chamfer. A rectangle; clicking its top-right corner chamfers it with two
 // equal distances along the edges (measured from the corner, which stays with dash-dot
 // extensions), then 12, Enter, 6, Enter, with its grey resize arrow. Picking the bottom and
 // left lines chamfers the corner they share with the same distances, linked to the first. Pressing on the bottom-right corner and dragging sizes a chamfer live.
