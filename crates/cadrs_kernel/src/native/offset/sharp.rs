@@ -94,8 +94,11 @@ pub fn offset_surface(s: &Surface, sense: bool, d: f64) -> Option<Surface> {
         // A B-spline: a surface through a grid of offset points (exact offsets aren't
         // B-splines).
         Surface::Nurbs(n) => {
-            // The grid doubled until the surface holds the offset at the cells' middles too.
-            // It spans a fifth more of the surface past each side where the surface is open
+            // A blend a ball rolled out: the ball's surface at another radius.
+            if let Some(off) = super::canal::offset(n, d) {
+                return off.map(|off| Surface::Nurbs(std::sync::Arc::new(off)));
+            }
+            // The grid spans a fifth more of the surface past each side where the surface is open
             // there (its polynomial continuation): a face moved in must reach its neighbours'
             // offsets past its old edges. Not past a side the surface closes up across, nor
             // past a pole (a side collapsed to a point).
@@ -207,70 +210,156 @@ pub fn offset_surface(s: &Surface, sense: bool, d: f64) -> Option<Surface> {
             // 1e-3 at the joint, and a tapered block's rounded corner didn't shell).
             let ucuts = c0_cuts(&n.ku, n.du, (a0, a1), (u0, u1));
             let vcuts = c0_cuts(&n.kv, n.dv, (b0, b1), (v0, v1));
-            let mut k = 32;
+            // The grid, finer where the cubics through it miss the offset between its lines: an
+            // interval that is off on some line across it is split, and no other, at the
+            // surface's own knot nearest its middle while it has one inside. (A blend's speed
+            // along its spine can change within a few short spans, where a grid even in the
+            // parameter is far too coarse; with the surface's knots the grid bends where it
+            // does.) Until the surface holds the offset everywhere, or, no knot left to split
+            // at, a round gains too little ([`tol::REFINE_GAIN`]): the offset has no limit to reach
+            // there (an apex the normals turn round).
+            let mut ups = piece_params(&ucuts, tol::OFFSET_GRID_STEPS);
+            let mut vps = piece_params(&vcuts, tol::OFFSET_GRID_STEPS);
+            let mut last = f64::INFINITY;
             loop {
-                let ups = piece_params(&ucuts, k);
-                let vps = piece_params(&vcuts, k);
-                // Each row (a u) along v, piece by piece, joined at the v joints.
-                let row = |u: f64| -> NurbsCurve {
-                    let mut c: Option<NurbsCurve> = None;
-                    for vs in &vps {
-                        let pts: Vec<P3> = vs.iter().map(|&v| at(u, v)).collect();
-                        let piece = NurbsCurve::interpolate(&pts, vs, 3, None, None);
-                        c = Some(match c {
-                            None => piece,
-                            Some(c) => c.joined(&piece),
-                        });
+                let off = through_grid(&ups, &vps, &at);
+                let miss = |u: f64, v: f64| (off.eval(u, v) - at(u, v)).norm();
+                // (Past the surface's own sides is its continuation, only there to be met.)
+                let within = |x: f64, (a, b): (f64, f64)| x >= a && x <= b;
+                let (us, vs) = (ups.concat(), vps.concat());
+                let off_u = misses(&ups, |u| {
+                    if !within(u, (a0, a1)) {
+                        return 0.0;
                     }
-                    c.expect("a piece")
-                };
-                // Through the rows along u, piece by piece, joined at the u joints.
-                let mut surf: Option<NurbsSurface> = None;
-                for us in &ups {
-                    let rows: Vec<NurbsCurve> = us.iter().map(|&u| row(u)).collect();
-                    let piece = NurbsSurface::through_curves(&rows, us, 3, None, None);
-                    surf = Some(match surf {
-                        None => piece,
-                        Some(sf) => joined_along_v(sf, &piece),
-                    });
-                }
-                let surf = surf.expect("a piece");
-                // through_curves runs its rows along v and interpolates them along u: transpose
-                // to keep the parameters' roles.
-                let cps: Vec<Vec<crate::native::nurbs::H>> = (0..surf.cps[0].len())
-                    .map(|j| surf.cps.iter().map(|r| r[j]).collect())
-                    .collect();
-                let off = Surface::Nurbs(std::sync::Arc::new(NurbsSurface {
-                    screw: None,
-                    du: surf.dv,
-                    dv: surf.du,
-                    ku: surf.kv.clone(),
-                    kv: surf.ku.clone(),
-                    cps,
-                }));
-                let mids = |ps: &[Vec<f64>]| -> Vec<f64> {
-                    ps.iter()
-                        .flat_map(|p| p.windows(2).map(|w| 0.5 * (w[0] + w[1])))
-                        .collect()
-                };
-                let (mu, mv) = (mids(&ups), mids(&vps));
-                let err = mu
+                    let on = vs.iter().filter(|&&v| within(v, (b0, b1)));
+                    on.map(|&v| miss(u, v)).fold(0.0, f64::max)
+                });
+                let off_v = misses(&vps, |v| {
+                    if !within(v, (b0, b1)) {
+                        return 0.0;
+                    }
+                    let on = us.iter().filter(|&&u| within(u, (a0, a1)));
+                    on.map(|&u| miss(u, v)).fold(0.0, f64::max)
+                });
+                let worst = off_u
                     .iter()
-                    .flat_map(|&u| mv.iter().map(move |&v| (u, v)))
-                    .map(|(u, v)| (off.eval(u, v) - at(u, v)).norm())
+                    .chain(&off_v)
+                    .flatten()
+                    .copied()
                     .fold(0.0, f64::max);
-                if err < OFFSET_FIT * (1.0 + d.abs()) * 1e3 || k >= 32 {
+                if crate::native::env_flag!("CADRS_OFFSET_DEBUG") {
+                    eprintln!(
+                        "offset: B-spline {}x{} deg {} {} on {}x{} misses by {worst:.1e}",
+                        n.cps.len(),
+                        n.cps[0].len(),
+                        n.du,
+                        n.dv,
+                        us.len(),
+                        vs.len()
+                    );
+                }
+                let (nu, at_u) = split_where(&ups, &off_u, &n.ku);
+                let (nv, at_v) = split_where(&vps, &off_v, &n.kv);
+                if worst <= tol::OFFSET_SURFACE_FIT
+                    || (worst > tol::REFINE_GAIN * last && !at_u && !at_v)
+                {
                     break off;
                 }
-                k *= 2;
+                last = worst;
+                (ups, vps) = (nu, nv);
             }
         }
     })
 }
 
+/// The bicubic B-spline through `at`'s points on the grid of the parameters `ups` × `vps`, each
+/// in pieces that end where the next starts: a C0 joint there.
+fn through_grid(ups: &[Vec<f64>], vps: &[Vec<f64>], at: &dyn Fn(f64, f64) -> P3) -> Surface {
+    // Each row (a u) along v, piece by piece, joined at the v joints.
+    let row = |u: f64| -> NurbsCurve {
+        vps.iter()
+            .map(|vs| {
+                let pts: Vec<P3> = vs.iter().map(|&v| at(u, v)).collect();
+                NurbsCurve::interpolate(&pts, vs, 3, None, None)
+            })
+            .reduce(|c, piece| c.joined(&piece))
+            .expect("a piece")
+    };
+    // Through the rows along u, piece by piece, joined at the u joints.
+    let surf = ups
+        .iter()
+        .map(|us| {
+            let rows: Vec<NurbsCurve> = us.iter().map(|&u| row(u)).collect();
+            NurbsSurface::through_curves(&rows, us, 3, None, None)
+        })
+        .reduce(|sf, piece| joined_along_v(sf, &piece))
+        .expect("a piece");
+    // through_curves runs its rows along v and interpolates them along u: transpose
+    // to keep the parameters' roles.
+    let cps: Vec<Vec<crate::native::nurbs::H>> = (0..surf.cps[0].len())
+        .map(|j| surf.cps.iter().map(|r| r[j]).collect())
+        .collect();
+    Surface::Nurbs(std::sync::Arc::new(NurbsSurface {
+        screw: None,
+        du: surf.dv,
+        dv: surf.du,
+        ku: surf.kv,
+        kv: surf.ku,
+        cps,
+    }))
+}
+
+/// The parameters between `a` and `b` a fit through both is looked at ([`tol::FIT_LOOKS`]).
+pub(crate) fn looks((a, b): (f64, f64)) -> impl Iterator<Item = f64> {
+    let n = tol::FIT_LOOKS;
+    (1..n).map(move |i| a + (b - a) * i as f64 / n as f64)
+}
+
+/// The worst `miss` says within each interval of the pieces' parameters ([`looks`]).
+fn misses(pieces: &[Vec<f64>], miss: impl Fn(f64) -> f64) -> Vec<Vec<f64>> {
+    let within = |w: &[f64]| looks((w[0], w[1])).map(&miss).fold(0.0, f64::max);
+    let each = |p: &Vec<f64>| p.windows(2).map(within).collect();
+    pieces.iter().map(each).collect()
+}
+
+/// The pieces' parameters with each interval that misses by more than the fit split
+/// ([`split_at`]), and whether any was at a knot.
+fn split_where(pieces: &[Vec<f64>], misses: &[Vec<f64>], knots: &[f64]) -> (Vec<Vec<f64>>, bool) {
+    let mut at_knot = false;
+    let split = |(p, m): (&Vec<f64>, &Vec<f64>)| {
+        let mut out = vec![p[0]];
+        for (w, &off) in p.windows(2).zip(m) {
+            if off > tol::OFFSET_SURFACE_FIT {
+                let (t, knot) = split_at((w[0], w[1]), knots);
+                at_knot |= knot;
+                out.push(t);
+            }
+            out.push(w[1]);
+        }
+        out
+    };
+    let out = pieces.iter().zip(misses).map(split).collect();
+    (out, at_knot)
+}
+
+/// Where the interval is split: at the one of the (rising) `knots` inside it nearest its middle
+/// (true), else at its middle.
+pub(crate) fn split_at((a, b): (f64, f64), knots: &[f64]) -> (f64, bool) {
+    let mid = 0.5 * (a + b);
+    let room = tol::REL_CONFUSION * (b - a);
+    let from = knots.partition_point(|&k| k <= a + room);
+    let to = knots.partition_point(|&k| k < b - room);
+    let knot = knots[from..to.max(from)]
+        .iter()
+        .copied()
+        .min_by(|x, y| (x - mid).abs().total_cmp(&(y - mid).abs()));
+    (knot.unwrap_or(mid), knot.is_some())
+}
+
 /// A curve moved by `d` along the unit field `n(t)`: exact for a line moved by a constant
 /// vector and a circle moved square to itself in its plane (concentric), else a cubic through
-/// 65 offset points on its parameters. None when a circle would shrink to nothing.
+/// offset points on its parameters, as many as it takes ([`tol::OFFSET_CURVE_FIT`]). None when a
+/// circle would shrink to nothing.
 fn offset_curve_along(c: &Curve, n: &dyn Fn(f64) -> V3, d: f64) -> Option<Curve> {
     let (t0, t1) = c.nurbs_range().unwrap_or(match c {
         Curve::Circle { .. } | Curve::Ellipse { .. } => (0.0, TAU),
@@ -317,7 +406,7 @@ fn offset_curve_along(c: &Curve, n: &dyn Fn(f64) -> V3, d: f64) -> Option<Curve>
     // A cubic through offset points, their number doubled until it holds the offset between
     // them too (the curve's knots kink the offset).
     let at = |t: f64| c.point(t) + n(t) * d;
-    let mut k = 64;
+    let mut k = tol::OFFSET_CURVE_STEPS;
     loop {
         let ts: Vec<f64> = (0..=k)
             .map(|i| t0 + (t1 - t0) * i as f64 / k as f64)
@@ -330,16 +419,12 @@ fn offset_curve_along(c: &Curve, n: &dyn Fn(f64) -> V3, d: f64) -> Option<Curve>
             .windows(2)
             .map(|w| (fit.point(0.5 * (w[0] + w[1])) - at(0.5 * (w[0] + w[1]))).norm())
             .fold(0.0, f64::max);
-        if err < OFFSET_FIT * (1.0 + d.abs()) || k >= 1024 {
+        if err < tol::OFFSET_CURVE_FIT * (1.0 + d.abs()) || k >= tol::OFFSET_CURVE_STEPS_MAX {
             return Some(fit);
         }
         k *= 2;
     }
 }
-
-/// How closely an approximated offset (curve or surface) follows the true one (mm, relative to
-/// the distance).
-const OFFSET_FIT: f64 = 1e-9;
 
 /// How [`offset_sharp`]'s refusal of moved faces that cross one another starts.
 pub(super) const MOVED_CROSS: &str = "the moved faces cross";
@@ -502,20 +587,29 @@ fn drilled_again(b: &Body, dist: &[f64]) -> Option<Body> {
     None
 }
 
+/// Each face's surface moved by its distance (one at zero as it is); None for a face with no
+/// offset, or whose distance is NaN (not offset).
+pub(super) fn moved_surfaces(b: &Body, dist: &[f64]) -> Vec<Option<Surface>> {
+    let faces: Vec<usize> = (0..b.faces.len()).collect();
+    let fitted = |f: &crate::native::topo::Face| matches!(f.surf, Surface::Nurbs(_));
+    crate::native::par::map_heavy(&faces, b.faces.iter().any(fitted), |&i| {
+        let (f, d) = (&b.faces[i], dist[i]);
+        if d == 0.0 {
+            Some(f.surf.clone())
+        } else if d.is_nan() {
+            None
+        } else {
+            offset_surface(&f.surf, f.sense, d)
+        }
+    })
+}
+
 /// [`offset_sharp`] where the moved faces meet as they did, or as the events it knows change
 /// them.
 fn offset_kept(b: &Body, dist: &[f64]) -> Result<Body> {
-    let surfs: Vec<Surface> = b
-        .faces
-        .iter()
-        .zip(dist)
-        .map(|(f, d)| {
-            if *d == 0.0 {
-                Some(f.surf.clone())
-            } else {
-                offset_surface(&f.surf, f.sense, *d)
-            }
-        })
+    let b = &*super::reach::reaching(b, dist);
+    let surfs: Vec<Surface> = moved_surfaces(b, dist)
+        .into_iter()
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| {
             if crate::native::env_flag!("CADRS_OFFSET_DEBUG") {
@@ -1197,4 +1291,44 @@ fn joined_along_v(mut a: NurbsSurface, next: &NurbsSurface) -> NurbsSurface {
         col.extend_from_slice(&more[1..]);
     }
     a
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ridge whose parameter runs slow at one end and fast at the other, as a blend's does
+    /// along its spine: its offset holds its distance between the first grid's lines too.
+    #[test]
+    fn an_offset_holds_its_distance_where_the_parameter_s_speed_changes() {
+        // The parameter's place along x: most of its range in the first millimetre of ten.
+        let along = |t: f64| 10.0 * t.powi(8) + t;
+        let ts: Vec<f64> = (0..=200).map(|i| i as f64 / 200.0).collect();
+        let rows: Vec<NurbsCurve> = [0.0, 0.3, 0.7, 1.0]
+            .iter()
+            .map(|&y| {
+                let at = |&t: &f64| P3::new(along(t), y, 0.5 * (2.0 * along(t)).sin() * (1.0 + y));
+                let pts: Vec<P3> = ts.iter().map(at).collect();
+                NurbsCurve::interpolate(&pts, &ts, 3, None, None)
+            })
+            .collect();
+        let s = NurbsSurface::through_curves(&rows, &[0.0, 0.3, 0.7, 1.0], 3, None, None);
+        let s = Surface::Nurbs(std::sync::Arc::new(s));
+        for d in [0.05, -0.05] {
+            let off = offset_surface(&s, true, d).expect("no curvature as tight as that");
+            let (Surface::Nurbs(n), Surface::Nurbs(m)) = (&s, &off) else {
+                panic!("a B-spline's offset is one");
+            };
+            assert_eq!(m.du.max(m.dv), 3);
+            let ((u0, u1), (v0, v1)) = n.range();
+            for i in 0..=997 {
+                let (a, b) = (i as f64 / 997.0, (i * 7 % 998) as f64 / 997.0);
+                let (u, v) = (u0 + (u1 - u0) * a, v0 + (v1 - v0) * b);
+                let p = off.eval(u, v);
+                // (The fit is held along the grid's lines; between them, what merges.)
+                let miss = (p - (s.eval(u, v) + s.normal(u, v) * d)).norm();
+                assert!(miss < tol::point(), "{u} {v}: {miss:e}");
+            }
+        }
+    }
 }
