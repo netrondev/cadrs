@@ -2658,12 +2658,7 @@ fn within_plane(b: &Body, o: P3, n: V3) -> bool {
     if !some.is_some_and(|p| inside(&p)) {
         return false;
     }
-    let bb = b.bbox();
-    let sheet = super::ops::plane_sheet(
-        o,
-        n.normalize(),
-        bb.diagonal() * 2.0 + (bb.center() - o).norm() * 2.0 + 10.0,
-    );
+    let sheet = super::ops::plane_sheet_across(b, o, n.normalize());
     match super::boolean::section(b, &sheet) {
         Ok(s) => s.edges.iter().all(|e| e.degenerate),
         Err(KernelError::EmptyResult(_)) => true,

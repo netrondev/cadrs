@@ -336,11 +336,7 @@ type PieceAt = (usize, Option<(f64, f64)>);
 /// their shared vertices: what a cut is made of where the boolean that makes its faces fails.
 fn section_loops(b: &Body, o: P3, n: V3) -> Result<(Body, Vec<EdgeLoop>)> {
     let bb = b.bbox();
-    let sheet = super::ops::plane_sheet(
-        o,
-        n,
-        bb.diagonal() * 2.0 + (bb.center() - o).norm() * 2.0 + 10.0,
-    );
+    let sheet = super::ops::plane_sheet_across(b, o, n);
     let mut sec = match super::boolean::section(b, &sheet) {
         Ok(s) => s,
         Err(KernelError::EmptyResult(_)) => return Ok((Body::default(), Vec::new())),
@@ -434,6 +430,7 @@ fn section_loops(b: &Body, o: P3, n: V3) -> Result<(Body, Vec<EdgeLoop>)> {
                     };
                     at = end(e, usize::from(fwd));
                     lp.push((e, fwd));
+                    // (Each edge at most once each way.)
                     if lp.len() > 2 * edges.len() {
                         return Err(KernelError::OpenResult(
                             "the plane's section doesn't close".into(),

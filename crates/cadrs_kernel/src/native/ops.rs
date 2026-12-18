@@ -10,7 +10,21 @@ use super::tol;
 use super::topo::{Body, Coedge, Face, Shell, Solid};
 use crate::*;
 
-/// A plane as a large square sheet body (one face) through `o` with normal `n`, `size` across.
+/// The plane through `o` with normal `n` as a square sheet ([`plane_sheet`]) reaching past `b`
+/// all round: every point of `b`'s box lies within `|c − o| + d/2` of `o` (its centre `c`, its
+/// diagonal `d`), so a square of that half side holds the plane's part over the box, and the
+/// sheet goes the tolerance beyond it, clear of `b`.
+pub fn plane_sheet_across(b: &Body, o: P3, n: V3) -> Body {
+    let bb = b.bbox();
+    plane_sheet(
+        o,
+        n,
+        (bb.center() - o).norm() + 0.5 * bb.diagonal() + tol::point(),
+    )
+}
+
+/// A plane as a square sheet body (one face) through `o` with normal `n`, its corners `size`
+/// along each of the plane's axes from `o`.
 pub fn plane_sheet(o: P3, n: V3, size: f64) -> Body {
     let f = Frame::from_z(o, n);
     let mut b = Body::default();
@@ -357,12 +371,7 @@ pub fn split_faces(
         imprint(&a, &sheet, Some(list.clone()))?
     } else {
         let (o, n) = tool_plane(k, tool)?;
-        let bb = a.bbox();
-        let sheet = plane_sheet(
-            o,
-            n,
-            bb.diagonal() * 2.0 + (bb.center() - o).norm() * 2.0 + 10.0,
-        );
+        let sheet = plane_sheet_across(&a, o, n);
         imprint(&a, &sheet, Some(list.clone()))?
     };
     if r.body.faces.len() == a.faces.len() {
