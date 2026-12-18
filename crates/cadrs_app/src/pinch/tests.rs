@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
 use bevy::camera::RenderTarget;
-use bevy::picking::pointer::{Location, PointerId, PointerLocation};
+use bevy::picking::pointer::{Location, PointerId, PointerLocation, PointerMap};
 use cadrs_ui::gesture::{GesturePlugin, ViewGesture};
 use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -203,6 +203,8 @@ fn app(pointer: bool, at: Vec2) -> (App, Compositor, [WlSurface; 2]) {
 
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, GesturePlugin, PinchPlugin))
+        // (A pointer enters itself there.)
+        .init_resource::<PointerMap>()
         .insert_resource(listener);
     let window = app
         .world_mut()

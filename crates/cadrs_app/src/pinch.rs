@@ -122,7 +122,12 @@ const FINGERS: u32 = 2;
 
 /// The listener: the pinches over `surface` (the window's `wl_surface`), until the connection
 /// fails or a byte comes on `wake`.
-fn run(connection: &Connection, surface: usize, wake: &UnixStream, tell: impl Fn(Pinched) + 'static) {
+fn run(
+    connection: &Connection,
+    surface: usize,
+    wake: &UnixStream,
+    tell: impl Fn(Pinched) + 'static,
+) {
     let mut queue = connection.new_event_queue();
     let handle = queue.handle();
     // A registry of our own: the compositor announces every global to each registry, so this

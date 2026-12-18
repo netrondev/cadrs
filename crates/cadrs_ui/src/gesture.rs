@@ -1609,6 +1609,8 @@ mod tests {
         for swipe in [Swipe::Rotate, Swipe::Pan, Swipe::Zoom] {
             let mut app = App::new();
             app.add_plugins((MinimalPlugins, GesturePlugin))
+                // (A pointer enters itself there.)
+                .init_resource::<bevy::picking::pointer::PointerMap>()
                 .insert_resource(settings(swipe, ScrollDevice::Wheel));
             let window = app
                 .world_mut()
