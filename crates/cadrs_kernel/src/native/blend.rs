@@ -2242,7 +2242,8 @@ fn blend_once(
             );
         }
     }
-    check_overlaps(&b, edges)?;
+    // (The tool builds no full round: strips that meet, to within the exact tolerance, overlap.)
+    check_overlaps(&b, edges, |_| tol::CONFUSION, false)?;
     // Picked edges at each vertex.
     let mut at_vertex: std::collections::HashMap<usize, Vec<usize>> = Default::default();
     for &e in &picked {
@@ -3575,7 +3576,19 @@ fn fits(
 /// they take of it (from each edge into the face, as wide as its contact offset) may not meet.
 /// (Edges nearer than the two offsets can blend away from each other: the corners either side
 /// of a narrow hole.) Chamfers may: their wedges cut away together, meeting in a ridge.
-fn check_overlaps(b: &Body, edges: &[EdgeBlend]) -> Result<()> {
+///
+/// Strips closer than their two offsets by `margin` or less are taken to meet edge to edge (a
+/// full round, when the face is as wide as two radii within the tolerance [`full_round_band`]
+/// gives); past it they overlap. With `opposite`, only strips of parallel straight edges
+/// alongside each other, between walls that are parallel planes facing apart, are checked: their
+/// contact lines cross along the stretch they share, and no ball fits there however the blend
+/// is built (others may blend away from each other, or roll over the face onto the walls).
+fn check_overlaps(
+    b: &Body,
+    edges: &[EdgeBlend],
+    margin: impl Fn(f64) -> f64,
+    opposite: bool,
+) -> Result<()> {
     // Whether a point of the face lies inside the strip edge `e` takes of face `fi` (coedge
     // direction `fwd`), `w` wide: beside the edge, within the strip's width, short of its far
     // side by a hair (strips that only touch don't overlap).
@@ -3661,11 +3674,29 @@ fn check_overlaps(b: &Body, edges: &[EdgeBlend]) -> Result<()> {
             if a.v.iter().any(|v| c.v.contains(v)) {
                 continue;
             }
+            if opposite && !alongside(a, c, tol::point()) {
+                continue;
+            }
             for &(fi, ai, fwd_i) in &si {
                 for &(fj, aj, fwd_j) in &sj {
                     if fi != fj
                         || !matches!(b.faces[fi].surf, Surface::Plane { .. })
                         || !(ai + aj).is_finite()
+                    {
+                        continue;
+                    }
+                    // (A ball may roll clear over the face, onto the walls beyond its edges,
+                    // unless they are parallel planes facing apart: only one of half their
+                    // distance touches both.)
+                    let wall = |s: &[Side; 2]| {
+                        s.iter()
+                            .find(|x| x.0 != fi)
+                            .and_then(|x| face_plane(b, x.0))
+                    };
+                    if opposite
+                        && !wall(&si)
+                            .zip(wall(&sj))
+                            .is_some_and(|((_, m), (_, m2))| m.dot(&m2) <= -1.0 + tol::ANGULAR)
                     {
                         continue;
                     }
@@ -3675,7 +3706,7 @@ fn check_overlaps(b: &Body, edges: &[EdgeBlend]) -> Result<()> {
                         let t = c.curve.closest(&p, c.t[0], c.t[1]);
                         d = d.min((c.point(t) - p).norm());
                     }
-                    if d < ai + aj - tol::CONFUSION
+                    if d < ai + aj - margin(0.5 * (ai + aj))
                         && (strip_points(ei, fi, fwd_i, ai)
                             .iter()
                             .any(|p| in_strip(ej, fj, fwd_j, aj, p))
@@ -3852,10 +3883,34 @@ fn consumed_face(b: &Body, edges: &[EdgeId], r: f64) -> Option<f64> {
     None
 }
 
+/// Whether edges `a` and `c` are parallel straight lines running alongside each other over more
+/// than `least` of their length.
+fn alongside(a: &super::topo::Edge, c: &super::topo::Edge, least: f64) -> bool {
+    let (Curve::Line { d, .. }, Curve::Line { d: d2, .. }) = (&a.curve, &c.curve) else {
+        return false;
+    };
+    let dir = d.normalize();
+    if dir.cross(&d2.normalize()).norm() > tol::ANGULAR_POINT {
+        return false;
+    }
+    let (p, q) = (a.point(a.t[0]), a.point(a.t[1]));
+    let along = |x: P3| (x - p).dot(&dir);
+    let (lo, hi) = (along(p).min(along(q)), along(p).max(along(q)));
+    let (s, t) = (along(c.point(c.t[0])), along(c.point(c.t[1])));
+    hi.min(s.max(t)) - lo.max(s.min(t)) > least
+}
+
+/// How near a face's width must come to two radii `r` for the rounds on its opposite edges to
+/// consume it whole (a full round): the merge distance, or its share of the radius for a large
+/// one.
+fn full_round_band(r: f64) -> f64 {
+    tol::point().max(tol::REL_POINT * r)
+}
+
 /// The width of face `f` when it is flat and two of `edges` bound it on opposite sides exactly
 /// two radii `r` apart.
 fn consumed_width(b: &Body, f: usize, edges: &[EdgeId], r: f64) -> Option<f64> {
-    let close = tol::point().max(tol::REL_POINT * r);
+    let close = full_round_band(r);
     let line = |e: usize| -> Option<(P3, V3)> {
         let ed = &b.edges[e];
         let Curve::Line { .. } = ed.curve else {
@@ -3905,7 +3960,10 @@ struct RoundFace {
     n: V3,
     /// The unit direction of the round's axis.
     d: V3,
-    /// A point on the axis: halfway between the walls, a radius under the face.
+    /// Half its width between the walls: the radius of the round that touches both (within
+    /// the band of a full round of the fillet's radius, which is either answer).
+    half: f64,
+    /// A point on the axis: halfway between the walls, `half` under the face.
     c: P3,
     /// Where its two ends lie along `d` from `c`, the lower first.
     span: [f64; 2],
@@ -3929,7 +3987,7 @@ pub(super) fn on_face(b: &Body, f: usize, p: &P3) -> bool {
 /// Face `f` as a [`RoundFace`] of the `picked` edges' fillets of radius `r`, when it is one
 /// (and its walls reach a radius under it all along, so the round cuts nothing beyond them).
 fn round_face(b: &Body, f: usize, picked: &[usize], r: f64) -> Option<RoundFace> {
-    let close = tol::point().max(tol::REL_POINT * r);
+    let close = full_round_band(r);
     let (_, n) = face_plane(b, f)?;
     let [lp] = &b.faces[f].loops[..] else {
         return None;
@@ -3948,7 +4006,7 @@ fn round_face(b: &Body, f: usize, picked: &[usize], r: f64) -> Option<RoundFace>
     };
     // The picked pair of opposite edges two radii apart (one pair only: a square face of
     // side 2r with all four edges picked has no direction).
-    let pairs: Vec<(usize, usize, P3, V3, P3)> = [(0, 2), (1, 3)]
+    let pairs: Vec<(usize, usize, P3, V3, P3, f64)> = [(0, 2), (1, 3)]
         .into_iter()
         .filter_map(|(i, j)| {
             let (a, c) = (lp[i].edge, lp[j].edge);
@@ -3959,10 +4017,10 @@ fn round_face(b: &Body, f: usize, picked: &[usize], r: f64) -> Option<RoundFace>
             let w = q - p;
             let across = w - d * w.dot(&d);
             (d.cross(&d2).norm() <= tol::ANGULAR_POINT && (across.norm() - 2.0 * r).abs() <= close)
-                .then_some((i, j, p, d, p + across * 0.5))
+                .then_some((i, j, p, d, p + across * 0.5, 0.5 * across.norm()))
         })
         .collect();
-    let [(i, j, _, d, mid)] = pairs[..] else {
+    let [(i, j, _, d, mid, half)] = pairs[..] else {
         return None;
     };
     let sides = [lp[i].edge, lp[j].edge];
@@ -3975,7 +4033,7 @@ fn round_face(b: &Body, f: usize, picked: &[usize], r: f64) -> Option<RoundFace>
         (m.dot(&n).abs() < tol::ANGULAR && m.dot(&d).abs() < tol::ANGULAR).then_some((g, m))
     };
     let ((w0, m0), (w1, m1)) = (wall(sides[0])?, wall(sides[1])?);
-    let c = mid - n * r;
+    let c = mid - n * half;
     let (p0, p1) = (
         b.edges[sides[0]].point(b.edges[sides[0]].t[0]),
         b.edges[sides[1]].point(b.edges[sides[1]].t[0]),
@@ -4013,8 +4071,8 @@ fn round_face(b: &Body, f: usize, picked: &[usize], r: f64) -> Option<RoundFace>
     for (w, m) in [(w0, m0), (w1, m1)] {
         for k in 0..=4 {
             let s = span[0] + (span[1] - span[0]) * (0.01 + 0.98 * k as f64 / 4.0);
-            for h in [0.0, 0.5 * r] {
-                if !on_face(b, w, &(c + d * s + m * r + n * h)) {
+            for h in [0.0, 0.5 * half] {
+                if !on_face(b, w, &(c + d * s + m * half + n * h)) {
                     return None;
                 }
             }
@@ -4026,6 +4084,7 @@ fn round_face(b: &Body, f: usize, picked: &[usize], r: f64) -> Option<RoundFace>
         walls: [w0, w1],
         n,
         d,
+        half,
         c,
         span,
         ends,
@@ -4195,7 +4254,15 @@ fn full_round_corners(
     let rounds: Vec<RoundFace> = (0..b.faces.len())
         .filter_map(|f| round_face(&b, f, &picked, r))
         .collect();
-    let close = tol::point().max(tol::REL_POINT * r);
+    let close = full_round_band(r);
+    // The rounds touch both walls: their radius is half the faces' width, which the rounds
+    // meeting at corners (between the same walls) share.
+    let Some(r) = rounds.first().map(|rf| rf.half) else {
+        return Ok(None);
+    };
+    if rounds.iter().any(|rf| (rf.half - r).abs() > close) {
+        return Ok(None);
+    }
     // Each round's tool's range along its axis, and the corners: (round, its end, the edge
     // there, the ball centre).
     let mut ranges: Vec<[f64; 2]> = Vec::new();
@@ -4726,6 +4793,20 @@ fn fillet_together(
     // A width: the radius whose contacts lie that far apart, on each edge whose faces meet at
     // one angle (normals φ apart: r = w / (2 sin(φ/2))).
     let b = std::sync::Arc::clone(k.get(body)?);
+    // Strips of a round that overlap on a face between their edges: no ball fits there, by any
+    // of the ways below (the local trimming builds them across each other).
+    if let (FilletSize::Radius(_), FilletProfile::Circular) = (spec.size, spec.profile) {
+        let at = *spec;
+        let list: Vec<EdgeBlend> = all
+            .iter()
+            .map(|&e| {
+                let f: Box<dyn Fn(f64) -> SectionKind> =
+                    Box::new(move |phi| fillet_section(&at, phi));
+                (e, f, false)
+            })
+            .collect();
+        check_overlaps(&b, &list, full_round_band, true)?;
+    }
     // Full rounds meeting at corners: by their own exact tools, the other edges after.
     if let (FilletSize::Radius(r), FilletProfile::Circular) = (spec.size, spec.profile)
         && consumed_face(&b, &all, r).is_some()

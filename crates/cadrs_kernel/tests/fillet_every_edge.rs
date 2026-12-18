@@ -99,3 +99,59 @@ fn a_cube_rounds_a_hair_under_half_its_side() {
     let v = k.mass_properties(out).unwrap().volume;
     assert!((v - 36.0 * PI).abs() < 1e-5, "{v}");
 }
+
+/// The volume of a w × d plate 6 thick with every edge rounded at `r` ≤ 3, by Steiner's formula:
+/// its outline inset by r, from r to 6 − r, swelled by a ball of radius r.
+fn rounded_plate_volume(w: f64, d: f64, r: f64) -> f64 {
+    let (a, c, t) = (w - 2.0 * r, d - 2.0 * r, 6.0 - 2.0 * r);
+    a * c * t
+        + r * 2.0 * (a * c + (a + c) * t)
+        + r * r * PI * (a + c + t)
+        + 4.0 / 3.0 * PI * r.powi(3)
+}
+
+/// Plates 6 thick with every edge rounded a hair under half the thickness, within the band in
+/// which the side faces' rounds meet across them (a full round): the round at half, each side
+/// one cylinder of radius 3 touching both the top and the bottom, Steiner's volume at 3.
+/// Regression: the full rounds were built at the radius as sent about the middle of the sides,
+/// touching neither the top nor the bottom.
+#[test]
+fn a_plate_rounded_a_hair_under_half_its_thickness_is_the_round_at_half() {
+    for (w, d, r) in [
+        (34.13534993885784, 21.167415748018946, 3.0 - 2e-7),
+        (27.759929383536402, 15.848099939408534, 3.0 - 1e-6),
+    ] {
+        let mut k = NativeKernel::new();
+        let outline = Profile::with_holes(Plane::xy(0.0), Loop::rectangle(0.0, 0.0, w, d), vec![]);
+        let plate = k.extrude(&outline, Extent::Blind(6.0)).unwrap().bodies[0];
+        let edges: Vec<EdgeId> = k.edges(plate).unwrap().iter().map(|e| e.id).collect();
+        let out = k.fillet(plate, &edges, r).unwrap().bodies[0];
+        let v = k.mass_properties(out).unwrap().volume;
+        let want = rounded_plate_volume(w, d, 3.0);
+        assert!(
+            (v - want).abs() < 1e-9 * want,
+            "{w} × {d} at {r}: {v}, not {want}"
+        );
+    }
+}
+
+/// Every edge of the cube of side 6, and of a plate 6 thick, rounded past half the thickness by
+/// more than the band of a full round: the rounds on a side's opposite edges overlap, no ball of
+/// the radius fits, and the fillet is refused. Regression: the cube's local fillet built the
+/// strips across each other into a near ball.
+#[test]
+fn rounds_past_half_the_thickness_are_refused() {
+    for (w, d) in [(6.0, 6.0), (21.113273608532076, 16.54373053291686)] {
+        for over in [2e-5, 1e-4] {
+            let mut k = NativeKernel::new();
+            let outline =
+                Profile::with_holes(Plane::xy(0.0), Loop::rectangle(0.0, 0.0, w, d), vec![]);
+            let plate = k.extrude(&outline, Extent::Blind(6.0)).unwrap().bodies[0];
+            let edges: Vec<EdgeId> = k.edges(plate).unwrap().iter().map(|e| e.id).collect();
+            assert!(
+                k.fillet(plate, &edges, 3.0 + over).is_err(),
+                "{w} × {d}: rounded at 3 + {over}"
+            );
+        }
+    }
+}
