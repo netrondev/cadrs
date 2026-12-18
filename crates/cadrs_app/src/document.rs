@@ -6678,6 +6678,8 @@ fn on_feature_context_menu(
             "feature-dependencies",
             "feature-copy",
             "feature-paste",
+            // (The constraint's own Configure ▸ comes with its items below.)
+            "feature-configure",
         ]);
     }
     // A constraint's own: its limits, Reset and Animate.
