@@ -79,9 +79,9 @@ pub enum PointSpec {
     /// The point held where a link puts it (a used part vertex; see
     /// [`Sketch::add_projected_point`](crate::Sketch::add_projected_point)).
     Linked(crate::Link),
-    /// The point at a line's or arc's midpoint. [`crate::SketchOp::AddConstraints`] adds one
-    /// there (held by a Midpoint constraint) when there is none, so a point can be aligned with
-    /// a midpoint (#34).
+    /// The point at a line's or arc's midpoint: the one a Midpoint constraint holds there.
+    /// When there is none, [`crate::SketchOp::AddConstraints`] holds the point lying there, or
+    /// adds one, so a point can be aligned with a midpoint (#34).
     Midpoint(CurveId),
 }
 
@@ -343,7 +343,9 @@ fn resolve_point(s: &Sketch, p: PointSpec) -> Option<PointRef> {
         PointSpec::Origin => Some(PointRef::Origin),
         PointSpec::Point(id) => s.points.contains_key(id).then_some(PointRef::Point(id)),
         PointSpec::Linked(link) => s.linked_point(link).map(PointRef::Point),
-        PointSpec::Midpoint(c) => s.point_at(s.curve_mid(c)?, MERGE_EPS).map(PointRef::Point),
+        PointSpec::Midpoint(c) => s
+            .held_midpoint(c)
+            .or_else(|| s.point_at(s.curve_mid(c)?, MERGE_EPS).map(PointRef::Point)),
     }
 }
 
@@ -503,9 +505,9 @@ impl ConstraintKind {
 
 /// Whether a selection fits a constraint tool.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Fit {
+pub enum Fit<C = Constraint> {
     /// The constraints to add.
-    Complete(Vec<Constraint>),
+    Complete(Vec<C>),
     /// Not enough yet (the tool waits for more picks).
     Partial,
     /// The selection fits, but every constraint it would add is there already: the picks are
@@ -597,6 +599,13 @@ pub fn fit_op(
         label: kind.undo_label(),
     };
     if items.is_empty() {
+        match fit_midpoints(kind, s, sel) {
+            Fit::Complete(specs) => {
+                return FitOp::Complete(Box::new(crate::SketchOp::AddConstraints(specs)));
+            }
+            Fit::Satisfied => return FitOp::Satisfied,
+            Fit::Partial | Fit::Invalid => {}
+        }
         return match fit(kind, s, sel) {
             Fit::Complete(cs) => FitOp::Complete(Box::new(add(cs))),
             Fit::Partial => FitOp::Partial,
@@ -629,42 +638,183 @@ pub(crate) fn fit_using(
     let Some(sel) = sel(&trial) else {
         return FitOp::Invalid;
     };
-    match fit(kind, &trial, &sel) {
-        Fit::Complete(cs) => {
-            // The used geometry by its links; everything else by id.
-            let point = |p: PointRef| {
+    let at_midpoints = match fit_midpoints(kind, &trial, &sel) {
+        Fit::Complete(specs) => Some(specs),
+        Fit::Satisfied => return FitOp::Satisfied,
+        Fit::Partial | Fit::Invalid => None,
+    };
+    let specs = match at_midpoints {
+        Some(specs) => specs,
+        None => match fit(kind, &trial, &sel) {
+            Fit::Complete(cs) => cs.into_iter().map(ConstraintSpec::from).collect(),
+            Fit::Partial => return FitOp::Partial,
+            Fit::Satisfied => return FitOp::Satisfied,
+            Fit::Invalid => return FitOp::Invalid,
+        },
+    };
+    // The used geometry by its links; everything else by id.
+    let curve = |c: CurveSpec| match c {
+        CurveSpec::Id(id) if !s.curves.contains_key(id) => {
+            trial.curve_link(id).map(CurveSpec::Linked)
+        }
+        c => Some(c),
+    };
+    // The middle of a used edge by where it is: the point there, or a new one, held to it.
+    let mut ops = vec![using];
+    let mut held = Vec::new();
+    for spec in &specs {
+        for p in spec.points() {
+            if let PointSpec::Midpoint(id) = p
+                && !s.curves.contains_key(id)
+            {
+                let (Some(mid), Some(c)) = (trial.curve_mid(id), curve(CurveSpec::Id(id))) else {
+                    return FitOp::Invalid;
+                };
+                if trial.point_at(mid, MERGE_EPS).is_none() {
+                    ops.push(crate::SketchOp::AddPoint { pos: mid });
+                }
+                held.push(ConstraintOf::Midpoint(PointSpec::At(mid), c));
+            }
+        }
+    }
+    let point = |p: PointSpec| {
+        Some(match p {
+            PointSpec::Point(id) if !s.points.contains_key(id) => match trial.point_link(id) {
+                Some(l) => PointSpec::Linked(l),
+                None => PointSpec::At(trial.pos(id)),
+            },
+            PointSpec::Midpoint(id) if !s.curves.contains_key(id) => {
+                PointSpec::At(trial.curve_mid(id)?)
+            }
+            p => p,
+        })
+    };
+    for c in &specs {
+        let Some(c) = c.map(point, curve) else {
+            return FitOp::Invalid;
+        };
+        held.push(c);
+    }
+    ops.push(crate::SketchOp::AddConstraints(held));
+    FitOp::Complete(Box::new(crate::SketchOp::Batch(ops)))
+}
+
+impl From<Constraint> for ConstraintSpec {
+    /// The same constraint, its references by id.
+    fn from(c: Constraint) -> Self {
+        c.map(
+            |p| {
                 Some(match p {
-                    PointRef::Point(id) if s.points.contains_key(id) => PointSpec::Point(id),
-                    PointRef::Point(id) => match trial.point_link(id) {
-                        Some(l) => PointSpec::Linked(l),
-                        None => PointSpec::At(trial.pos(id)),
-                    },
+                    PointRef::Point(id) => PointSpec::Point(id),
                     PointRef::Origin => PointSpec::Origin,
                 })
-            };
-            let curve = |c: CurveRef| {
+            },
+            |c| {
                 Some(match c {
-                    CurveRef::Curve(id) if s.curves.contains_key(id) => CurveSpec::Id(id),
-                    CurveRef::Curve(id) => CurveSpec::Linked(trial.curve_link(id)?),
+                    CurveRef::Curve(id) => CurveSpec::Id(id),
                     CurveRef::XAxis => CurveSpec::XAxis,
                     CurveRef::YAxis => CurveSpec::YAxis,
                 })
+            },
+        )
+        .expect("every reference has a spec")
+    }
+}
+
+/// The selections that use the middle of a line, which needs a point there
+/// ([`PointSpec::Midpoint`], #798):
+/// - Horizontal and Vertical of points and lines together: each line counts as its midpoint,
+///   aligned with the first pick. (Lines alone are each made horizontal or vertical: [`fit`].)
+/// - Midpoint of two lines: they cross at their middles. The first stays where it is, the
+///   second moves.
+///
+/// `Invalid` for every other selection: [`fit`] has those.
+fn fit_midpoints(
+    kind: ConstraintKind,
+    s: &Sketch,
+    sel: &[crate::SketchEntity],
+) -> Fit<ConstraintSpec> {
+    use ConstraintOf as C;
+    let Some(picks) = sel
+        .iter()
+        .map(|e| classify(s, *e))
+        .collect::<Option<Vec<Pick>>>()
+    else {
+        return Fit::Invalid;
+    };
+    let specs: Option<Vec<ConstraintSpec>> = match (kind, picks.as_slice()) {
+        (ConstraintKind::Horizontal | ConstraintKind::Vertical, [first, rest @ ..])
+            if picks.iter().any(|p| matches!(p, Pick::Point(_)))
+                && picks.iter().any(|p| matches!(p, Pick::Line(_))) =>
+        {
+            let spot = |p: &Pick| match *p {
+                Pick::Point(PointRef::Point(p)) => Some(PointSpec::Point(p)),
+                Pick::Point(PointRef::Origin) => Some(PointSpec::Origin),
+                // (An axis has no middle.)
+                Pick::Line(CurveRef::Curve(c)) => Some(PointSpec::Midpoint(c)),
+                _ => None,
             };
-            let Some(specs) = cs
-                .iter()
-                .map(|c| c.map(&point, &curve))
-                .collect::<Option<Vec<ConstraintSpec>>>()
-            else {
-                return FitOp::Invalid;
+            // A line's own end level with its middle is the line itself made level: not this.
+            let on_own_line = |a: &Pick, b: &Pick| match (a, b) {
+                (Pick::Point(PointRef::Point(p)), Pick::Line(CurveRef::Curve(c)))
+                | (Pick::Line(CurveRef::Curve(c)), Pick::Point(PointRef::Point(p))) => {
+                    s.curve_points(*c).contains(p)
+                }
+                _ => false,
             };
-            FitOp::Complete(Box::new(crate::SketchOp::Batch(vec![
-                using,
-                crate::SketchOp::AddConstraints(specs),
-            ])))
+            rest.iter()
+                .map(|p| {
+                    if on_own_line(first, p) {
+                        return None;
+                    }
+                    let o = Orient::Points(spot(first)?, spot(p)?);
+                    Some(match kind {
+                        ConstraintKind::Horizontal => C::Horizontal(o),
+                        _ => C::Vertical(o),
+                    })
+                })
+                .collect()
         }
-        Fit::Partial => FitOp::Partial,
-        Fit::Satisfied => FitOp::Satisfied,
-        Fit::Invalid => FitOp::Invalid,
+        (
+            ConstraintKind::Midpoint,
+            [
+                Pick::Line(a @ CurveRef::Curve(first)),
+                Pick::Line(b @ CurveRef::Curve(second)),
+            ],
+            // (Lines sharing an end would have to lie on one another.)
+        ) if first != second && !share_end(s, *a, *b) => Some(vec![C::Midpoint(
+            PointSpec::Midpoint(*first),
+            CurveSpec::Id(*second),
+        )]),
+        _ => None,
+    };
+    let Some(specs) = specs else {
+        return Fit::Invalid;
+    };
+    // As in [`fit`], without what says nothing or is there already. A midpoint no constraint
+    // holds yet is something to add.
+    let now = |c: &ConstraintSpec| -> Option<Constraint> {
+        let held = c
+            .points()
+            .iter()
+            .all(|p| !matches!(p, PointSpec::Midpoint(k) if s.held_midpoint(*k).is_none()));
+        held.then(|| c.resolve(s)).flatten()
+    };
+    let specs: Vec<ConstraintSpec> = specs
+        .into_iter()
+        .filter(|c| !c.resolve(s).is_some_and(|c| c.is_trivial()))
+        .collect();
+    if specs.is_empty() {
+        return Fit::Invalid;
+    }
+    let new: Vec<ConstraintSpec> = specs
+        .into_iter()
+        .filter(|c| !now(c).is_some_and(|c| s.constraints.values().any(|x| x.same_as(&c))))
+        .collect();
+    if new.is_empty() {
+        Fit::Satisfied
+    } else {
+        Fit::Complete(new)
     }
 }
 
@@ -675,7 +825,8 @@ pub(crate) fn fit_using(
 /// point and a line or arc; Concentric two circles or arcs (or a point and one: the point goes
 /// to the center); Symmetric takes an axis line and two points or two curves of the same type,
 /// in any order ([`symmetric_axis`]); Normal a line and a circle, arc or ellipse; Fix takes
-/// anything.
+/// anything. The selections that use a line's middle (Horizontal and Vertical of a point and a
+/// line, Midpoint of two lines) need a point there, which [`fit_op`] adds.
 pub fn fit(kind: ConstraintKind, s: &Sketch, sel: &[crate::SketchEntity]) -> Fit {
     use ConstraintOf as C;
     let picks: Option<Vec<Pick>> = sel.iter().map(|e| classify(s, *e)).collect();
@@ -980,6 +1131,37 @@ pub fn symmetric_axis(s: &Sketch, sel: &[crate::SketchEntity]) -> Option<usize> 
 }
 
 impl Sketch {
+    /// What a Midpoint constraint holds at the middle of a curve: a point, or the origin.
+    pub fn held_midpoint(&self, c: CurveId) -> Option<PointRef> {
+        self.constraints.values().find_map(|x| match *x {
+            ConstraintOf::Midpoint(p, CurveRef::Curve(k)) if k == c => Some(p),
+            _ => None,
+        })
+    }
+
+    /// Sees to it that a point is held at the middle of a line or arc, for a constraint to refer
+    /// to ([`PointSpec::Midpoint`]): the one held there already, the one lying there (held there
+    /// from now on, unless other constraints do that: a rectangle's center on its diagonal), or
+    /// a new one.
+    pub(crate) fn hold_midpoint(&mut self, c: CurveId) {
+        if self.held_midpoint(c).is_some() {
+            return;
+        }
+        let Some(mid) = self.curve_mid(c) else { return };
+        let held = |p| ConstraintOf::Midpoint(PointRef::Point(p), CurveRef::Curve(c));
+        let Some(p) = self.point_at(mid, MERGE_EPS) else {
+            let p = self.add_point(mid);
+            self.add_constraint(held(p));
+            return;
+        };
+        let mut trial = self.clone();
+        let k = trial.constraints.insert(held(p));
+        let a = crate::solve::analyze(&trial);
+        if !a.redundant.contains(&k) && !a.conflicting.contains(&k) {
+            self.add_constraint(held(p));
+        }
+    }
+
     /// Adds a constraint unless it is trivial or already there. Returns true if added.
     pub fn add_constraint(&mut self, c: Constraint) -> bool {
         if c.is_trivial() || self.constraints.values().any(|x| x.same_as(&c)) {

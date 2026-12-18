@@ -2289,6 +2289,193 @@ fn midpoint_of_an_arc_is_one_sided() {
     }
 }
 
+/// Applies what a constraint tool does with `sel` ([`crate::constraint::fit_op`]).
+fn apply_tool(s: &mut Sketch, kind: ConstraintKind, sel: &[SketchEntity]) -> crate::SketchOp {
+    let crate::constraint::FitOp::Complete(op) = crate::constraint::fit_op(kind, s, sel, |_| None)
+    else {
+        panic!("{kind:?} takes {sel:?}");
+    };
+    op.apply(s).unwrap();
+    *op
+}
+
+/// Horizontal and Vertical of a point and a line align the point with the line's middle: a
+/// point held there by an ordinary Midpoint, added or used again, in the one edit.
+#[test]
+fn a_point_aligns_with_a_lines_middle() {
+    use crate::constraint::{FitOp, fit_op};
+    for (kind, line_first) in [
+        (ConstraintKind::Horizontal, false),
+        (ConstraintKind::Vertical, false),
+        (ConstraintKind::Horizontal, true),
+    ] {
+        let mut s = Sketch::new();
+        let (l, a, b) = line(&mut s, v(0.0, 0.0), v(20.0, 12.0));
+        let p = s.add_point(v(40.0, 3.0));
+        let mut sel = vec![SketchEntity::Point(p), SketchEntity::Curve(l)];
+        if line_first {
+            sel.reverse();
+        }
+        apply_tool(&mut s, kind, &sel);
+        assert_eq!(s.points.len(), 4, "one point added, at the middle");
+        assert_eq!(s.constraints.len(), 2, "its Midpoint, and the alignment");
+        let Some(PointRef::Point(m)) = s.held_midpoint(l) else {
+            panic!("a point is held at the middle");
+        };
+        let off = |s: &Sketch, p: PointId| {
+            let d = s.pos(p) - s.pos(a).midpoint(s.pos(b));
+            if kind == ConstraintKind::Horizontal {
+                d.y
+            } else {
+                d.x
+            }
+        };
+        assert!(off(&s, p).abs() < 1e-9);
+        assert!(s.pos(m).distance(s.pos(a).midpoint(s.pos(b))) < 1e-9);
+        assert!(conflicts(&s).is_empty());
+        // It stays level with the middle when the line changes.
+        let moved = s.pos(b) + v(6.0, 30.0);
+        crate::SketchOp::SetGeometry {
+            points: vec![(b, moved)],
+            radii: vec![],
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert!(off(&s, p).abs() < 1e-9);
+        // The same picks again have nothing to add; another point uses the same middle.
+        assert_eq!(fit_op(kind, &s, &sel, |_| None), FitOp::Satisfied);
+        let q = s.add_point(v(-30.0, -8.0));
+        apply_tool(
+            &mut s,
+            kind,
+            &[SketchEntity::Point(q), SketchEntity::Curve(l)],
+        );
+        assert_eq!(s.points.len(), 5, "no second middle");
+        assert_eq!(s.constraints.len(), 3);
+        assert!(off(&s, q).abs() < 1e-9);
+        // The two constraints are separate: without the alignment, the point stays in the middle.
+        let k = s
+            .constraints
+            .iter()
+            .find(|(_, c)| c.uses_point(q))
+            .map(|(k, _)| k)
+            .unwrap();
+        s.constraints.remove(k);
+        assert_eq!(s.held_midpoint(l), Some(pref(m)));
+    }
+}
+
+/// What has no middle to align with, and what reads as before.
+#[test]
+fn middles_are_only_for_a_point_and_a_line() {
+    use crate::constraint::{FitOp, fit_op};
+    let mut s = Sketch::new();
+    let (l, a, _) = line(&mut s, v(0.0, 0.0), v(20.0, 12.0));
+    let (m, ..) = line(&mut s, v(0.0, 30.0), v(20.0, 36.0));
+    let c = circle(&mut s, v(60.0, 0.0), 5.0);
+    let p = s.add_point(v(40.0, 3.0));
+    let at =
+        |s: &Sketch, sel: &[SketchEntity]| fit_op(ConstraintKind::Horizontal, s, sel, |_| None);
+    use SketchEntity as E;
+    // Lines alone are made horizontal, each of them.
+    let FitOp::Complete(op) = at(&s, &[E::Curve(l), E::Curve(m)]) else {
+        panic!()
+    };
+    assert!(matches!(
+        *op,
+        crate::SketchOp::AddConstraint { ref constraints, .. }
+            if *constraints == [l, m].map(|c| ConstraintOf::Horizontal(Orient::Line(cref(c))))
+    ));
+    // A line's own end, an axis and a circle have no middle to take.
+    for sel in [
+        [E::Point(a), E::Curve(l)],
+        [E::Point(p), E::XAxis],
+        [E::Point(p), E::Curve(c)],
+    ] {
+        assert_eq!(at(&s, &sel), FitOp::Invalid, "{sel:?}");
+    }
+    // The origin is a point.
+    apply_tool(&mut s, ConstraintKind::Vertical, &[E::Origin, E::Curve(l)]);
+    assert!(s.curve_mid(l).unwrap().x.abs() < 1e-9);
+}
+
+/// A point lying at a line's middle by chance is held there by the alignment; one another
+/// constraint already puts there (a center-point rectangle's center, on its diagonal) is used as
+/// it is, so nothing is over-defined.
+#[test]
+fn a_point_already_at_the_middle_is_used() {
+    use SketchEntity as E;
+    let mut s = Sketch::new();
+    let (l, ..) = line(&mut s, v(0.0, 0.0), v(20.0, 12.0));
+    let m = s.add_point(v(10.0, 6.0));
+    let p = s.add_point(v(40.0, 3.0));
+    apply_tool(
+        &mut s,
+        ConstraintKind::Horizontal,
+        &[E::Point(p), E::Curve(l)],
+    );
+    assert_eq!(s.held_midpoint(l), Some(pref(m)));
+    assert_eq!(s.points.len(), 4);
+
+    let mut s = Sketch::new();
+    let (l, a, b) = line(&mut s, v(0.0, 0.0), v(20.0, 12.0));
+    let m = s.add_point(v(10.0, 6.0));
+    s.add_constraint(ConstraintOf::Center(pref(m), pref(a), pref(b)));
+    let p = s.add_point(v(40.0, 3.0));
+    apply_tool(
+        &mut s,
+        ConstraintKind::Horizontal,
+        &[E::Point(p), E::Curve(l)],
+    );
+    assert_eq!((s.points.len(), s.constraints.len()), (4, 2));
+    assert!((s.pos(m).y - s.pos(p).y).abs() < 1e-9);
+    assert!(analyze(&s).redundant.is_empty());
+}
+
+/// Midpoint of two lines: they cross at their middles. The first stays, the second moves without
+/// turning or changing its length.
+#[test]
+fn midpoint_of_two_lines() {
+    use crate::constraint::{FitOp, fit_op};
+    let mut s = Sketch::new();
+    let (l, a, b) = line(&mut s, v(0.0, 0.0), v(20.0, 12.0));
+    let (m, c, d) = line(&mut s, v(50.0, 0.0), v(44.0, 30.0));
+    let (first, along) = ((s.pos(a), s.pos(b)), s.pos(d) - s.pos(c));
+    let sel = [SketchEntity::Curve(l), SketchEntity::Curve(m)];
+    assert_eq!(
+        fit_op(ConstraintKind::Midpoint, &s, &sel[..1], |_| None),
+        FitOp::Partial
+    );
+    let before = analyze(&s).dof;
+    apply_tool(&mut s, ConstraintKind::Midpoint, &sel);
+    assert!(conflicts(&s).is_empty());
+    assert!(s.curve_mid(l).unwrap().distance(s.curve_mid(m).unwrap()) < 1e-9);
+    assert!(s.pos(a).distance(first.0) < 1e-9 && s.pos(b).distance(first.1) < 1e-9);
+    assert!((s.pos(d) - s.pos(c)).distance(along) < 1e-6);
+    // The crossing is fixed in both, so the pair loses two degrees of freedom.
+    assert_eq!(analyze(&s).dof, before - 2);
+    assert_eq!(
+        fit_op(ConstraintKind::Midpoint, &s, &sel, |_| None),
+        FitOp::Satisfied
+    );
+    // Two sides of a corner can't cross at their middles; a line and an axis have only one.
+    let (e, _, f) = line(&mut s, v(0.0, 60.0), v(20.0, 60.0));
+    let g = s.add_point(v(20.0, 90.0));
+    let h = s.curves.insert(Curve {
+        kind: CurveKind::Line { a: f, b: g },
+        construction: false,
+    });
+    for sel in [
+        [SketchEntity::Curve(e), SketchEntity::Curve(h)],
+        [SketchEntity::Curve(e), SketchEntity::XAxis],
+    ] {
+        assert_eq!(
+            fit_op(ConstraintKind::Midpoint, &s, &sel, |_| None),
+            FitOp::Invalid
+        );
+    }
+}
+
 /// Equal takes two or more ellipses: each is made alike the first in both half-axes. A list
 /// must be all of one kind.
 #[test]
