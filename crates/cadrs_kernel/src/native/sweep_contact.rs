@@ -1661,13 +1661,6 @@ impl Env<'_> {
     }
 }
 
-/// What [`Env::contact_made`] gives: the contact set as a body with each face's own
-/// surface, or the body's faces that have a contact no surface fits.
-pub(crate) enum Contact {
-    Made(Body, Vec<Own>),
-    Unfit(Vec<usize>),
-}
-
 /// How [`Env::contact_march`] sets out along a contact: into the face from a point of its
 /// boundary, each way that is strictly within the face in so many steps, or along a way given
 /// (in the measure of the face's box) from a point within it.
@@ -2777,67 +2770,6 @@ pub(super) type Fitted = Result<
     String,
 >;
 
-/// The faces' sheets an envelope has fitted, by what each was fitted to: the face, and its
-/// contact's boundaries point by point. With each the numbers its curves had, and whether
-/// no surface fitted it.
-#[derive(Default)]
-pub(super) struct Fits(
-    std::sync::Mutex<std::collections::HashMap<Vec<u64>, (Vec<usize>, Fitted, bool)>>,
-);
-
-impl Fits {
-    fn key(face: usize, run: &[FaceRun], holes: &[Vec<FaceRun>]) -> Vec<u64> {
-        let mut key = vec![face as u64, holes.len() as u64];
-        let mut ring = |ring: &[FaceRun]| {
-            key.push(ring.len() as u64);
-            for r in ring {
-                key.extend([u64::from(r.1), r.2.len() as u64]);
-                for (q, t) in &r.2 {
-                    key.extend([q.x.to_bits(), q.y.to_bits(), t.to_bits()]);
-                }
-                match &r.3 {
-                    Some((edge, pts)) => {
-                        key.extend([1, *edge as u64, pts.len() as u64]);
-                        key.extend(pts.iter().flat_map(|q| [q.x.to_bits(), q.y.to_bits()]));
-                    }
-                    None => key.push(0),
-                }
-            }
-        };
-        ring(run);
-        holes.iter().for_each(|h| ring(h));
-        key
-    }
-
-    /// The sheet fitted to `key` before, its curves numbered as `ids` now are; None where
-    /// there is none, or the curves then do not go over to those now one for one.
-    fn get(&self, key: &[u64], ids: &[usize]) -> Option<(Fitted, bool)> {
-        let kept = self.0.lock().ok()?;
-        let (were, made, lacking) = kept.get(key)?;
-        if were.len() != ids.len() {
-            return None;
-        }
-        let now: std::collections::HashMap<usize, usize> =
-            were.iter().copied().zip(ids.iter().copied()).collect();
-        if were.iter().zip(ids).any(|(w, i)| now[w] != *i) {
-            return None;
-        }
-        let mut made = made.clone();
-        if let Ok(Some(sheet)) = &mut made {
-            for u in sheet.2.iter_mut().flatten().filter(|u| u.curve != TIP) {
-                u.curve = *now.get(&u.curve)?;
-            }
-        }
-        Some((made, *lacking))
-    }
-
-    fn set(&self, key: Vec<u64>, ids: Vec<usize>, made: &Fitted, lacking: bool) {
-        if let Ok(mut kept) = self.0.lock() {
-            kept.insert(key, (ids, made.clone(), lacking));
-        }
-    }
-}
-
 /// A cell's use of a shared curve: which, the way round, and the curve's points in the cell's
 /// own parameters, in the curve's order.
 #[derive(Clone)]
@@ -3720,65 +3652,25 @@ impl Env<'_> {
     /// face's, and the faces where the motion starts and ends that trail or lead), joined
     /// along the curves they share. It crosses itself wherever the sweep does: the envelope
     /// is the part of it no place of the body covers.
+    ///
+    /// Made in one pass, every face's contact cut where its boundary turns back in t, at the
+    /// motion's slices, at the instants its boundary comes to a vertex and beside those its
+    /// contact crosses itself ([`Env::time_cuts`]): each cut follows from the body and the
+    /// motion alone, so none waits on a sheet's fit failing first. (Two passes, the second
+    /// cutting only once a first had found faces no surface fitted, made the chimney's sheets
+    /// twice for the same solid, to within 4e-8 of its volume.)
     pub(crate) fn contact_body(&self) -> Result<(Body, Vec<Own>), String> {
-        let first = self.contact_first()?;
-        self.contact_after(first)
-    }
-
-    /// The contact set with no contact cut smaller, or the faces that have a contact no
-    /// surface fits then. Do not cut those of a body whose contacts all fit: the cuts'
-    /// cells cost the trim two of the shapes it closed (`side` and `side_sharp` through the
-    /// whole tumble).
-    pub(crate) fn contact_first(&self) -> Result<Contact, String> {
-        self.contact_made(None, &[], false)
-    }
-
-    /// The contact set after [`Env::contact_first`]: what that made, or the set taken again
-    /// cut smaller ([`Env::contact_cut`]).
-    pub(crate) fn contact_after(&self, first: Contact) -> Result<(Body, Vec<Own>), String> {
-        match first {
-            Contact::Made(body, owns) => Ok((body, owns)),
-            Contact::Unfit(faces) => self.contact_cut(faces),
-        }
-    }
-
-    /// The contact set with every face's contacts cut smaller, for a body with a contact no
-    /// surface fits (on the faces `unfit`). Not only those faces': that left the boat
-    /// 2631 mm² bare in 27 holes, where cutting them all leaves 764 in 11. Theirs are cut
-    /// as well where a side comes to a vertex of the face: the side turns a corner there (a
-    /// torus's end on the roof, from the edge at one u to the edge at one v), and the place
-    /// along the chord has a crease across that instant which no spline over it fits. Once
-    /// more with the faces whose contact fitted whole and cut smaller does not (the boat's
-    /// face 148, a side of two edges).
-    pub(crate) fn contact_cut(&self, unfit: Vec<usize>) -> Result<(Body, Vec<Own>), String> {
-        let mut cornered = unfit;
-        for last in [false, true] {
-            if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
-                eprintln!(
-                    "  contact set: {} faces have a contact no surface fits, the contacts taken again cut smaller: {cornered:?}",
-                    cornered.len()
-                );
-            }
-            let sliced: Vec<usize> = (0..self.b.faces.len()).collect();
-            match self.contact_made(Some(&sliced), &cornered, last)? {
-                Contact::Made(body, owns) => return Ok((body, owns)),
-                Contact::Unfit(more) => cornered.extend(more),
-            }
-        }
-        Err("a contact has no surface".into())
+        let all: Vec<usize> = (0..self.b.faces.len()).collect();
+        self.contact_made(&all, &all)
     }
 
     /// [`Env::contact_body`] with the contacts of the faces `sliced` cut smaller
-    /// ([`Env::time_cuts`]), those of `cornered` where a side comes to a vertex too; or,
-    /// unless it is the `last` time, the faces not `cornered` that have a contact no surface
-    /// fits, where there are any.
-    #[allow(clippy::type_complexity)]
+    /// ([`Env::time_cuts`]), those of `cornered` where a side comes to a vertex too.
     pub(crate) fn contact_made(
         &self,
-        sliced: Option<&[usize]>,
+        sliced: &[usize],
         cornered: &[usize],
-        last: bool,
-    ) -> Result<Contact, String> {
+    ) -> Result<(Body, Vec<Own>), String> {
         use super::super::curve::Curve;
         use super::super::nurbs::NurbsCurve;
         use super::super::surface::Surface;
@@ -3810,7 +3702,7 @@ impl Env<'_> {
                 (loops, arcs, links)
             })
             .clone();
-        let (arcs, links, cuts) = self.time_cuts(arcs, links, sliced.unwrap_or(&[]), cornered);
+        let (arcs, links, cuts) = self.time_cuts(arcs, links, sliced, cornered);
         stage("the contacts where a boundary turns back");
         let fit = tol::REL_CONFUSION * self.size;
         let near = tol::REL_POINT * self.size;
@@ -4247,7 +4139,6 @@ impl Env<'_> {
         }
         // (`CADRS_SWEEP_DEBUG`: what each try at a sheet cost.)
         let tries: std::sync::Mutex<Vec<(String, bool, f64)>> = Default::default();
-        let unfit: std::sync::Mutex<Vec<usize>> = Default::default();
         // (`CADRS_SWEEP_DEBUG`: the seconds the faces' sheets took, and the edges'.)
         let spent: std::sync::Mutex<[f64; 2]> = Default::default();
         // The motion's steps, one copy for all the sheets of them.
@@ -4371,19 +4262,6 @@ impl Env<'_> {
                         )))
                     }
                     Plan::Face(face, run, holes) => {
-                        // (A contact fitted before, as when the contacts are taken
-                        // again with one face's cut smaller: the same sheet, its curves
-                        // by their numbers now.)
-                        let key = Fits::key(face, &run, &holes);
-                        let ids: Vec<usize> =
-                            run.iter().chain(holes.iter().flatten()).map(|r| r.0).collect();
-                        if let Some((made, lacking)) = self.fits.get(&key, &ids) {
-                            if lacking && let Ok(mut unfit) = unfit.lock() {
-                                unfit.push(face);
-                            }
-                            return made;
-                        }
-                        let lacks = std::cell::Cell::new(false);
                         let fit_face = || -> Fitted {
                         let makers: Vec<Maker> = run
                             .iter()
@@ -5018,15 +4896,9 @@ impl Env<'_> {
                                     .collect::<Vec<_>>()
                             );
                         }
-                        lacks.set(true);
                         Err(format!("a contact of face {face} won't fit"))
                         };
-                        let made = fit_face();
-                        if lacks.get() && let Ok(mut unfit) = unfit.lock() {
-                            unfit.push(face);
-                        }
-                        self.fits.set(key, ids, &made, lacks.get());
-                        made
+                        fit_face()
                     }
                     })();
                     if told && let Ok(mut spent) = spent.lock() {
@@ -5094,13 +4966,6 @@ impl Env<'_> {
             );
         }
         stage("the sheets fitted");
-        let mut unfit = unfit.into_inner().unwrap_or_default();
-        unfit.sort_unstable();
-        unfit.dedup();
-        unfit.retain(|f| !cornered.contains(f));
-        if !last && !unfit.is_empty() {
-            return Ok(Contact::Unfit(unfit));
-        }
         if told {
             let sharp: Vec<usize> = (0..self.b.edges.len()).filter(|&e| self.sharp(e)).collect();
             if std::env::var_os("CADRS_SWEEP_NAMES").is_some() {
@@ -5783,7 +5648,7 @@ impl Env<'_> {
                 e.tol = e.tol.max(gap);
             }
         }
-        Ok(Contact::Made(out, owns))
+        Ok((out, owns))
     }
 }
 

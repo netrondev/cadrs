@@ -34,18 +34,6 @@ pub(in super::super) struct Found {
     ends: Vec<(usize, P2)>,
 }
 
-/// A face's cuts at the motion's slices, by the face and the instants of its corners.
-type Slices =
-    std::sync::Mutex<std::collections::HashMap<(usize, Vec<u64>), (Vec<Found>, [usize; 2])>>;
-
-/// The cuts an envelope has found: where the boundaries of the faces cut smaller turn
-/// back (with those faces), and each face's at the motion's slices.
-#[derive(Default)]
-pub(in super::super) struct CutsMade {
-    turns: std::sync::OnceLock<(Vec<usize>, Vec<(Vec<Found>, [usize; 5])>)>,
-    slices: Slices,
-}
-
 /// How many steps along a contact a cut has to come strictly within its face.
 const ENTER: usize = 8;
 
@@ -267,28 +255,10 @@ impl Env<'_> {
         if sliced.is_empty() {
             return (arcs, links, Vec::new());
         }
-        // (The same faces of the same curves cut again, as when one more face is cut at
-        // its corners: what was found the first time.)
-        let again = self.cuts_made.turns.get().filter(|kept| kept.0 == sliced);
-        let by_face: Vec<(Vec<Found>, [usize; 5])> = match again {
-            Some(kept) => kept.1.clone(),
-            None => {
-                let made: Vec<(Vec<Found>, [usize; 5])> = sliced
-                    .par_iter()
-                    .map(|&face| self.face_cuts(face, &arcs, &links))
-                    .collect();
-                self.cuts_made
-                    .turns
-                    .get_or_init(|| (sliced.to_vec(), made.clone()));
-                made
-            }
-        };
-        // (And so a face's cuts at the slices, where its corners are the same.)
-        let again = self
-            .cuts_made
-            .turns
-            .get()
-            .is_some_and(|kept| kept.0 == sliced);
+        let by_face: Vec<(Vec<Found>, [usize; 5])> = sliced
+            .par_iter()
+            .map(|&face| self.face_cuts(face, &arcs, &links))
+            .collect();
         let mut found: Vec<Found> = Vec::new();
         let mut n = [0usize; 5];
         for (cuts, counted) in by_face {
@@ -339,19 +309,7 @@ impl Env<'_> {
                 // apart, by the measure the faces' cycles join such ends by: cut at both,
                 // the boat's face 1444 had a sliver a millionth of the motion thick.)
                 corners.dedup_by(|a, z| (*a - *z).abs() <= 100.0 * tol::DIFF_STEP);
-                let key = (
-                    face,
-                    corners.iter().map(|t| t.to_bits()).collect::<Vec<u64>>(),
-                );
-                let kept = |slices: &Slices| slices.lock().ok()?.get(&key).cloned();
-                if again && let Some(made) = kept(&self.cuts_made.slices) {
-                    return made;
-                }
-                let made = self.slice_cuts(face, &arcs, &links, &cuts, &corners);
-                if again && let Ok(mut slices) = self.cuts_made.slices.lock() {
-                    slices.insert(key, made.clone());
-                }
-                made
+                self.slice_cuts(face, &arcs, &links, &cuts, &corners)
             })
             .collect();
         let mut found: Vec<Found> = Vec::new();
@@ -1238,9 +1196,32 @@ impl Env<'_> {
                 continue;
             };
             let q = uv(&z);
+            // Where the face collapses (a sphere's pole, a cone's apex) every u is one point,
+            // so the lead's slope along u is zero there whatever the contact does, and one
+            // along v at some u: the slopes over the parameters say nothing of the contact
+            // crossing itself, only where the surface is regular over all the points the
+            // slopes are taken from. Across a collapse a derivative turns back (past a pole
+            // the meridians go on mirrored), so a stencil reaching over one is found by its
+            // derivatives there pointing against those at the point.
+            let collapsed = {
+                let surf = &self.b.faces[face].surf;
+                let (_, su0, sv0) = surf.d1(q.x, q.y);
+                let (a, b) = (su0.norm(), sv0.norm());
+                let reach = V2::new(h * size.x, h * size.y);
+                a <= tol::REL_CONFUSION * b
+                    || b <= tol::REL_CONFUSION * a
+                    || (-1..=1)
+                        .flat_map(|i| (-1..=1).map(move |j| (i, j)))
+                        .any(|(i, j)| {
+                            let p = q + V2::new(i as f64 * reach.x, j as f64 * reach.y);
+                            let (_, su, sv) = surf.d1(p.x, p.y);
+                            su.dot(&su0) <= 0.0 || sv.dot(&sv0) <= 0.0
+                        })
+            };
             let (xx, xy, yy) = (d2[(0, 0)], d2[(0, 1)], d2[(1, 1)]);
             let saddle = xy * xy - xx * yy;
-            if z.z <= span[0] + slack
+            if collapsed
+                || z.z <= span[0] + slack
                 || z.z >= span[1] - slack
                 || saddle <= tol::DIFF_STEP * (xx * xx + yy * yy + 2.0 * xy * xy)
                 || !self.face_holds(face, q.x, q.y, true)

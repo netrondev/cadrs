@@ -154,14 +154,11 @@ pub(crate) struct Env<'a> {
     )>,
     /// Each edge's [`Env::shut`], once asked for.
     shut_made: std::sync::OnceLock<Vec<bool>>,
-    /// The cuts of the faces' contacts found so far.
-    cuts_made: contact::cut::CutsMade,
     /// How many cells the last contact set is without for another reason than being within
     /// the sweep: refused, of no extent, or a hole shut. Where there are none, an edge of the
     /// set with one cell is beside a contact the sweep covers.
     pub(super) unburied: std::sync::atomic::AtomicUsize,
     /// The faces' sheets fitted so far ([`contact::Fits`]).
-    fits: contact::Fits,
     /// The box of each face's loops in its (u, v); None of a face with none.
     uv_boxes: Vec<Option<(P2, P2)>>,
     /// Each face's domain by those loops, made once.
@@ -211,8 +208,6 @@ impl<'a> Env<'a> {
             edge_faces: b.edge_faces(),
             edges_made: Default::default(),
             shut_made: Default::default(),
-            fits: Default::default(),
-            cuts_made: Default::default(),
             unburied: Default::default(),
             uv_boxes: polys
                 .iter()
@@ -3119,17 +3114,15 @@ fn conditioned(b: &Body) -> (Body, Vec<(usize, usize)>) {
 }
 
 impl Env<'_> {
-    /// The body with each of `faces` (those with a contact no surface fits) cut along the
-    /// lines of u and of v beside the points its contact crosses itself at
-    /// ([`Env::beside_crossings`]); with each face's face of the first body as `from` gives
-    /// them, and `faces` with the pieces they are cut into. None where no contact of them
-    /// crosses itself, or no cut divides its face.
-    #[allow(clippy::type_complexity)]
+    /// The body with each of `faces` cut along the lines of u and of v beside the points its
+    /// contact crosses itself at ([`Env::beside_crossings`]), with each face's face of the
+    /// first body as `from` gives them. None where no contact of them crosses itself, or no
+    /// cut divides its face.
     fn cut_beside_crossings(
         &self,
         faces: &[usize],
         from: &[(usize, usize)],
-    ) -> Option<(Body, Vec<(usize, usize)>, Vec<usize>)> {
+    ) -> Option<(Body, Vec<(usize, usize)>)> {
         use super::heal_split::{Dir, split_face_iso};
         use rayon::prelude::*;
         let lines: Vec<(usize, (Vec<f64>, Vec<f64>))> = faces
@@ -3139,7 +3132,6 @@ impl Env<'_> {
             .collect();
         let mut cut = self.b.clone();
         let mut from = from.to_vec();
-        let mut unfit = faces.to_vec();
         for (face, (us, vs)) in &lines {
             let strips = split_face_iso(&mut cut, *face, Dir::U, us).ok()?;
             let mut pieces = Vec::new();
@@ -3152,13 +3144,12 @@ impl Env<'_> {
                     "  contact set: face {face} cut beside the points its contact crosses itself, at u {us:.5?} and v {vs:.5?}, into {pieces:?}"
                 );
             }
-            unfit.extend(pieces.into_iter().filter(|p| p != face));
         }
         if cut.faces.len() == self.b.faces.len() {
             return None;
         }
         super::heal_split::unit_speed(&mut cut);
-        Some((cut, from, unfit))
+        Some((cut, from))
     }
 
     /// Prints how `solid`, the faces kept of the contact set `shell`, lies about the sweep's
@@ -3427,20 +3418,19 @@ fn swept_exact_(
     }
     let (cut, from) = conditioned(b);
     let env = Env::new(&cut, &motion).ok_or("the body's mesh doesn't close")?;
-    let first = env.contact_first()?;
-    let again = match &first {
-        contact::Contact::Unfit(faces) => env.cut_beside_crossings(faces, &from),
-        contact::Contact::Made(..) => None,
-    };
-    let env_again;
-    let (env, from, (shell, own)) = match &again {
-        Some((cut, from, unfit)) => {
-            env_again = Env::new(cut, &motion).ok_or("the body's mesh doesn't close")?;
-            let made = env_again.contact_cut(unfit.clone())?;
-            (&env_again, from, made)
+    // Each face cut beside the points its contact crosses itself at, before any sheet: where
+    // none does, the body as it is.
+    let all: Vec<usize> = (0..env.b.faces.len()).collect();
+    let crossed = env.cut_beside_crossings(&all, &from);
+    let env_cut;
+    let (env, from) = match &crossed {
+        Some((cut, from)) => {
+            env_cut = Env::new(cut, &motion).ok_or("the body's mesh doesn't close")?;
+            (&env_cut, from)
         }
-        None => (&env, &from, env.contact_after(first)?),
+        None => (&env, &from),
     };
+    let (shell, own) = env.contact_body()?;
     if let Some(file) = &kept {
         let before = replay::Before {
             cut: env.b.clone(),
