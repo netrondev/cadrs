@@ -1127,6 +1127,12 @@ fn scenario_sketch_pattern_arrows() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_show_points_regions() {
+    run_scenario("sketch_show_points_regions");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_s19_offset() {
     run_scenario("course_s19_offset");
 }
