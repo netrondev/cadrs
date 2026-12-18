@@ -1,0 +1,62 @@
+// #798: constraints that use the middle of a line. A fixed slanted line from (-40, -10) to
+// (0, 20), so its middle is at (-20, 5), a loose point below it and a second line.
+// 01 Horizontal (H), the point, then the line: the point is level with the line's middle, where
+//    a point now stands with the midpoint glyph.
+// 02 Midpoint (Shift+M), the fixed line, then the second: the second moves so that the two
+//    cross at their middles, at that same point.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Click(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Click(ui("feature-top")),
+        Key("N"),
+        Key("L"),
+        ClickWorld(-40, -10),
+        ClickWorld(0, 20),
+        Key("Escape"),
+        Key("Escape"),
+        Key("Shift+J"),
+        Click(world(-28, -1)),
+        Key("Escape"),
+        ExpectValue("sketch-constraints", 1),
+        Key("Shift+S"),
+        ClickWorld(50, -30),
+        Key("Escape"),
+        ExpectNear("sketch-min-y", -30, 1e-6),
+        // Level with the middle of the line, picked away from its middle.
+        Key("H"),
+        Click(world(50, -30)),
+        Click(world(-28, -1)),
+        Key("Escape"),
+        ExpectValue("sketch-constraints", 3),
+        // (The line's lower end is the lowest point left.)
+        ExpectNear("sketch-min-y", -10, 1e-6),
+        Hover(world(123.1, -81.8)),
+        Wait(2),
+        Screenshot("01-point-level-with-the-middle"),
+        Key("L"),
+        ClickWorld(30, 40),
+        ClickWorld(64, 49),
+        Key("Escape"),
+        Key("Escape"),
+        ExpectValue("sketch-constraints", 3),
+        ExpectNear("sketch-max-y", 49, 1e-6),
+        Key("Shift+M"),
+        Click(world(-28, -1)),
+        Click(world(47, 44.5)),
+        Key("Escape"),
+        // The point in the middle serves both.
+        ExpectValue("sketch-constraints", 4),
+        // (The fixed line's upper end is the highest point again.)
+        ExpectNear("sketch-max-y", 20, 1e-6),
+        Hover(world(123.1, -81.8)),
+        Wait(2),
+        Screenshot("02-two-lines-cross-at-their-middles"),
+        // One step back: the second line is where it was drawn.
+        Key("Ctrl+Z"),
+        ExpectValue("sketch-constraints", 3),
+        ExpectNear("sketch-max-y", 49, 1e-6),
+    ],
+)

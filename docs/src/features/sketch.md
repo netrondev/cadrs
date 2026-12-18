@@ -207,11 +207,11 @@ fits gets the constraint, until <kbd>Esc</kbd> or another tool.
 | **Concentric** | <kbd>Shift</kbd>+<kbd>O</kbd> | Two circles or arcs, or a point and a circle (the point goes to the centre). |
 | **Parallel** | <kbd>B</kbd> | Two or more lines. |
 | **Tangent** | <kbd>T</kbd> | A line and a circle or arc, two circles or arcs, a line and an ellipse, or a Bézier curve and the curve it meets. |
-| **Horizontal** | <kbd>H</kbd> | A line, or two points. |
-| **Vertical** | <kbd>V</kbd> | A line, or two points. |
+| **Horizontal** | <kbd>H</kbd> | A line, or two points. Or a point and then a line: the point is held level with the line's middle, where a point is added (with a Midpoint) if there is none. |
+| **Vertical** | <kbd>V</kbd> | A line, or two points. Or a point and then a line: the point is held straight above or below the line's middle, as for Horizontal. |
 | **Perpendicular** | <kbd>Shift</kbd>+<kbd>L</kbd> | Two lines. |
 | **Equal** | <kbd>E</kbd> | Two or more lines (equal lengths), circles and arcs (equal radii), or ellipses (equal major and minor sizes). All must be of one kind; each is made equal to the first. |
-| **Midpoint** | <kbd>Shift</kbd>+<kbd>M</kbd> | A point and a line (the point goes to its middle), or a point and an arc (the point goes halfway along the arc, not to the middle of its chord). |
+| **Midpoint** | <kbd>Shift</kbd>+<kbd>M</kbd> | A point and a line (the point goes to its middle), or a point and an arc (the point goes halfway along the arc, not to the middle of its chord). Or two lines: the second moves so that they cross at their middles. |
 | **Normal** | <kbd>Shift</kbd>+<kbd>K</kbd> | A line and a circle, arc or ellipse. Or a line, then a default plane or Plane feature: the line is held normal to that plane. |
 | **Pierce** | <kbd>Shift</kbd>+<kbd>G</kbd> | A point and a part edge (or another sketch's curve, or a curve) that crosses the sketch plane: the point stays where it crosses. |
 | **Symmetric** | <kbd>Shift</kbd>+<kbd>Q</kbd> | An axis line and two points or two curves of the same kind, picked in any order. Among three lines the first is the axis, unless it is an ordinary line and exactly one of the other two is a construction line: then that one is. The axis stays picked for the next pair. |
