@@ -191,9 +191,12 @@ fn placed_tree(
     let own: Vec<(cadrs_core::assembly::InstanceId, PartId)> = asm
         .instances
         .iter()
-        .filter(|i| i.own)
         .filter_map(|i| match i.source {
-            cadrs_core::assembly::InstanceSource::Part { part, .. } => Some((i.id, part)),
+            cadrs_core::assembly::InstanceSource::Part { part, .. } if i.own => Some((i.id, part)),
+            // (One its features work on is listed with the parts they make.)
+            cadrs_core::assembly::InstanceSource::Part { .. } if i.worked => {
+                Some((i.id, i.id.part_id()))
+            }
             _ => None,
         })
         .collect();
@@ -215,7 +218,7 @@ fn placed_tree(
         .unwrap_or_default();
     let mut out: Vec<PlacedKey> = asm
         .placed()
-        .filter(|i| !held.contains(&i.id) && !i.suppressed)
+        .filter(|i| !held.contains(&i.id) && !i.suppressed && !i.worked)
         .map(|i| {
             (
                 i.id,
@@ -1079,7 +1082,7 @@ fn toggle_only_shown(world: &mut World, row: TreeNode) {
         .studio_assembly()
         .into_iter()
         .flat_map(|a| &a.instances)
-        .filter(|i| !i.own)
+        .filter(|i| !i.own && !i.worked)
         .map(|i| (i.id, i.hidden))
         .partition(|(id, _)| row == TreeNode::Instance(*id));
     let only_shown = parts.iter().all(|p| !cache.row_hidden(*p))
