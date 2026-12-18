@@ -118,6 +118,30 @@ pub struct InstanceDofs {
     seen: Option<(u32, u32)>,
 }
 
+impl InstanceDofs {
+    /// The counts, when they are every instance's (not a big assembly's built rows only) and
+    /// for `model` of `element` as it is: what the Free instances report (#857) reads instead of
+    /// counting them again.
+    pub(crate) fn complete_for(
+        &self,
+        element: ElementId,
+        model: &Assembly,
+    ) -> Option<&HashMap<InstanceId, u32>> {
+        (self.of.is_empty()
+            && self
+                .key
+                .as_ref()
+                .is_some_and(|(e, m)| *e == element && m == model))
+        .then_some(&self.dofs)
+    }
+}
+
+/// Up to this many instances [`InstanceDofs`] has every instance's count (see
+/// [`DOFS_OF_ALL_UP_TO`]).
+pub(crate) fn counts_every_instance(model: &Assembly) -> bool {
+    model.instances.len() <= DOFS_OF_ALL_UP_TO
+}
+
 /// The cadrs_icons icon of a mate type.
 pub fn type_icon(t: Option<MateType>) -> &'static str {
     match t {
@@ -137,7 +161,7 @@ pub fn type_icon(t: Option<MateType>) -> &'static str {
 
 /// True once the part cache shows Assembly tab `element` with its source studios built: the
 /// checks that need their solids wait for the rebuild instead of blocking a frame on it.
-fn parts_built(world: &World, element: ElementId) -> bool {
+pub(crate) fn parts_built(world: &World, element: ElementId) -> bool {
     let cache = world.resource::<PartCache>();
     cache.shows_instances_of(element) && !cache.rebuilding && !cache.instances_rebuilding
 }
@@ -148,7 +172,7 @@ fn parts_built(world: &World, element: ElementId) -> bool {
 /// instances on each change was seconds.
 const DOFS_OF_ALL_UP_TO: usize = 5_000;
 
-fn update_dofs(world: &mut World) {
+pub(crate) fn update_dofs(world: &mut World) {
     // (Issue 400: the copy of the assembly below, made to compare, was a copy of every
     // instance on every frame.)
     let seen = world

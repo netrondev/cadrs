@@ -3646,6 +3646,39 @@ asm-insert-no-other-assemblies = No other assemblies
 asm-insert-no-boards = No PCB Studio boards in this document
 asm-insert-no-part-studios-match = No Part Studios match
 
+## crates/cadrs_app/src/assembly/free_instances.rs
+# (The panel also shows asm-interference-instances and asm-interference-all-instances, from the
+# Check interference panel below, for the instances it looks at.)
+# A menu item and panel title (#857): the instances that are not fixed and can still move.
+asm-free-title = Free instances
+# The free instances are being counted.
+asm-free-counting = Counting…
+# The summary when every instance is fixed or fully held by its mates.
+asm-free-none = No free instances
+# The summary's first half, for one instance that can still move.
+asm-free-one = 1 free instance
+# { $count } is how many instances can still move (2 or more).
+asm-free-many = { $count } free instances
+# A standard fastener (screw, nut, washer) that no constraint seats on another part.
+asm-free-unseated-one = 1 unseated fastener
+# { $count } is how many such fasteners there are (2 or more).
+asm-free-unseated-many = { $count } unseated fasteners
+# A row's degrees of freedom left: "6 DOF".
+asm-free-dof = { $count } DOF
+# No constraint (mate) holds the instance.
+asm-free-mates-none = no constraints
+# One constraint holds the instance.
+asm-free-mates-one = 1 constraint
+# { $count } is 2 or more.
+asm-free-mates-many = { $count } constraints
+# A row's tooltip: clicking it selects the instance and zooms the view to it.
+asm-free-select-instance = Select and zoom to this instance
+# The summary line: { $free } is "7 free instances", { $unseated } is "2 unseated fasteners";
+# order them as the language needs.
+asm-free-summary = { $free }, { $unseated }
+# The tooltip of the red warning on an unseated fastener's row.
+asm-free-unseated-tip = Unseated fastener: no constraint seats it on another part
+
 ## crates/cadrs_app/src/assembly/interference.rs
 # An error: the geometry kernel's worker stopped before it answered.
 asm-kernel-thread-stopped = The kernel thread stopped

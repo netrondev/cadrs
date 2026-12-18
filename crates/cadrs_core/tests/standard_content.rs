@@ -753,3 +753,47 @@ fn iso_4762_heads_have_the_hex_socket() {
         .count();
     assert!(floor >= 1, "no socket floor");
 }
+
+/// #857: the Free instances report on the Ex2 cylinder. Six screws inserted on the Retaining
+/// Plate with their Fastened mates are seated and held (none of them free); one more screw of
+/// the same configuration inserted without a mate is free with its six degrees of freedom, no
+/// mate, and flagged as an unseated fastener.
+#[test]
+fn a_screw_inserted_without_a_mate_is_a_free_unseated_fastener() {
+    use cadrs_core::assembly::free::free_instances;
+    let mut a = Asm::new();
+    let sites = a.sites(ex2::RETAINING_PLATE, 0.266, 6.625);
+    let mated = a.insert(&screw(), &sites, false, Stacking::Plain);
+    let report = |a: &mut Asm| {
+        let solids = a.solids();
+        let dofs = assembly::instance_dofs(&solver_model(&a.doc, a.model()), &solids);
+        free_instances(&a.doc, a.model(), &dofs, None)
+    };
+    let before = report(&mut a);
+    assert!(
+        before.free.iter().all(|f| !mated.contains(&f.instance)),
+        "{before:?}"
+    );
+    assert_eq!(before.unseated, 0);
+    // Dropped in: the same screw, no mate.
+    let source = a.model().instance(mated[0]).unwrap().source;
+    let mut loose = assembly::Instance::new(InstanceId::new(), source, assembly::Pose::IDENTITY);
+    loose.index = 7;
+    let loose_id = loose.id;
+    a.h.execute(
+        &mut a.doc,
+        &assembly::commands::InsertInstance {
+            element: ex2::ASSEMBLY,
+            instance: loose,
+        },
+    )
+    .unwrap();
+    let after = report(&mut a);
+    assert_eq!(after.free.len(), before.free.len() + 1);
+    let row = after.free.iter().find(|f| f.instance == loose_id).unwrap();
+    assert_eq!(
+        (row.dof, row.mates, row.fastener, row.unseated),
+        (6, 0, true, true)
+    );
+    assert_eq!(after.unseated, 1);
+}

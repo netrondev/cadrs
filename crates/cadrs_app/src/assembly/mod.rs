@@ -48,6 +48,7 @@ pub mod connectors;
 pub mod drag;
 pub mod explode;
 pub mod folders;
+pub mod free_instances;
 pub mod group_dialog;
 pub mod groups;
 pub mod in_context;
@@ -183,6 +184,7 @@ impl Plugin for AssemblyPlugin {
                 in_context::InContextPlugin,
                 managed_context::ManagedContextPlugin,
                 interference::InterferencePlugin,
+                free_instances::FreeInstancesPlugin,
                 replace_dialog::ReplaceDialogPlugin,
                 instance_config::InstanceConfigPlugin,
                 where_used::WhereUsedPlugin,
