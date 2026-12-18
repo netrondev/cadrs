@@ -433,6 +433,42 @@ fn scenario_studio_sketch_drag() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_configuration_interface() {
+    run_scenario("configuration_interface");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_configuration_placed_first() {
+    run_scenario("configuration_placed_first");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_configuration_replace() {
+    run_scenario("configuration_replace");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_configuration_several() {
+    run_scenario("configuration_several");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_configuration_typing() {
+    run_scenario("configuration_typing");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_configuration_uses() {
+    run_scenario("configuration_uses");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_studio_insert_configured() {
     run_scenario("studio_insert_configured");
 }
@@ -728,6 +764,40 @@ fn scenario_course_ps_kernel_extrude() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_ps_edge_hover() {
     run_scenario("course_ps_edge_hover");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_hover_clears_previous_pick() {
+    let Some(out) = run_scenario_images("hover_clears_previous_pick") else {
+        return;
+    };
+
+    // Count hover orange in each arm separately. A thin stale edge can fall below the
+    // full-frame golden image threshold.
+    let orange_pixels = |name: &str, columns: std::ops::Range<u32>| {
+        image::open(out.join(name))
+            .unwrap()
+            .to_rgb8()
+            .enumerate_pixels()
+            .filter(|&(x, y, pixel)| {
+                let [r, g, b] = pixel.0;
+                columns.contains(&x)
+                    && (200..750).contains(&y)
+                    && r >= 245
+                    && (140..=216).contains(&g)
+                    && r.saturating_sub(g) >= 32
+                    && g.saturating_sub(b) >= 45
+            })
+            .count()
+    };
+    assert!(orange_pixels("01-right-edge.png", 1050..1360) > 0);
+    assert!(orange_pixels("02-left-face.png", 450..850) > 0);
+    assert_eq!(
+        orange_pixels("02-left-face.png", 1050..1360),
+        0,
+        "moving to the left face should clear the previous right edge"
+    );
 }
 
 #[test]
@@ -1668,6 +1738,13 @@ fn scenario_course_insp_suppress_by_variable() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_all_planes_and_sketches_visibility() {
     run_scenario("all_planes_and_sketches_visibility");
+}
+
+// #926: P hides and shows the Plane features with the default planes.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_planes_key_plane_features() {
+    run_scenario("planes_key_plane_features");
 }
 
 #[test]

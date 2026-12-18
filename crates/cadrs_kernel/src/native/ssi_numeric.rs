@@ -2297,11 +2297,75 @@ pub fn intersect_stats(
             singular.push(q);
         }
     }
+    // A curve run onto another where the two branches meet at a shallow angle stops a merge's
+    // reach short of the other (the branch point found by no touching seed: the surfaces a
+    // hair off tangent there, a plane a rounding error off the line a patch has in it). The
+    // branch point by that end, as by a touching point.
+    // (Only where the curve crosses cleanly: surfaces touching along a stretch, a cylinder a
+    // hair inside a bore of its radius, have tangent points all along it.)
+    // (The point found from an end, by curve and side: on a patch whose edge lies on the other
+    // surface, the branch comes in almost along the edge, its end short of the point by more
+    // than the reach below.)
+    let mut found: Vec<((usize, usize), usize)> = Vec::new();
+    for (i, (c, _)) in traced.iter().enumerate() {
+        let n = c.pts.len();
+        for (side, end, p) in [(0, c.ends[0], c.pts[0]), (1, c.ends[1], c.pts[n - 1])] {
+            if end != End::Merged
+                || !transversal(&ctx, &p)
+                || singular.iter().any(|q| (q.p - p.p).norm() < 4.0 * ctx.tiny)
+            {
+                continue;
+            }
+            if let Some(q) = singular_point(&ctx, p) {
+                found.push(((i, side), singular.len()));
+                singular.push(q);
+            }
+        }
+    }
     if dbg {
         eprintln!(
             "  singular points {:?}",
             singular.iter().map(|q| (q.p, q.a, q.b)).collect::<Vec<_>>()
         );
+    }
+    // A curve run onto another by a branch point ends there: its merged end, short of the point
+    // by the merge's reach, moved onto it.
+    // (In place of the end where it is nearer than half the last step, else after it.)
+    for (i, (c, _)) in traced.iter_mut().enumerate() {
+        for side in [0, 1] {
+            let n = c.pts.len();
+            let k = if side == 0 { 0 } else { n - 1 };
+            if c.ends[side] != End::Merged {
+                continue;
+            }
+            let p = c.pts[k].p;
+            let own = found
+                .iter()
+                .find(|(e, _)| *e == (i, side))
+                .map(|(_, j)| &singular[*j]);
+            let Some(q) = own.or_else(|| {
+                singular
+                    .iter()
+                    .filter(|q| (q.p - p).norm() < 4.0 * ctx.tiny)
+                    .min_by(|x, y| (x.p - p).norm().total_cmp(&(y.p - p).norm()))
+            }) else {
+                continue;
+            };
+            let before = if side == 0 {
+                1.min(n - 1)
+            } else {
+                n.saturating_sub(2)
+            };
+            let step = (c.pts[before].p - p).norm();
+            if n < 2 || (q.p - p).norm() < 0.5 * step {
+                c.pts[k] = *q;
+            } else if side == 0 {
+                c.pts.insert(0, *q);
+            } else {
+                c.pts.push(*q);
+            }
+            c.ends[side] = End::Singular;
+        }
     }
     // Every curve passing a singular point is put through it, whether the curves cross there
     // (a branch point) or only touch (two loops kissing): the faces a boolean splits along
@@ -2448,9 +2512,23 @@ fn singular_point(ctx: &Ctx, mut p: Pt) -> Option<Pt> {
         if !dx.iter().all(|v| v.is_finite()) {
             return None;
         }
-        for k in 0..4 {
-            x[k] += dx[k];
+        // Halved while it leaves the residual larger (from a point where the surfaces' normals
+        // turn fast, a full step flies off the patch).
+        let size = |r: &[f64; 6]| r.iter().map(|v| v * v).sum::<f64>();
+        let r0 = size(&r);
+        let mut f = 1.0;
+        let mut y = x;
+        for _ in 0..30 {
+            for k in 0..4 {
+                y[k] = x[k] + f * dx[k];
+            }
+            if size(&res(&y)) <= r0 {
+                break;
+            }
+            f *= 0.5;
         }
+        let dx = dx * f;
+        x = y;
         // The step is at a double's resolution of the unknowns.
         if dx.norm() < tol::EXACT * (1.0 + x.iter().fold(0.0f64, |a, v| a.max(v.abs()))) {
             break;
@@ -2623,7 +2701,31 @@ fn snap_through(ctx: &Ctx, c: &mut Traced, q: &Pt) {
             None
         }
     };
+    // How far the curve bows off a chord by sample m: as far as m lies off its neighbours'
+    // chord (twice the step's, which bows four times as far).
+    let bow = |m: usize| match (prev(m), next(m)) {
+        (Some(a), Some(b)) => seg_dist3(&ps[m], &ps[a], &ps[b]),
+        _ => 0.0,
+    };
     for (m, _) in hits {
+        // A curve running on past q passes it, not just near it: its chords by m reach q
+        // within their bow (a branch leaving a tangent line at a shallow angle passes the
+        // line's other singular points within half a step). (A curve ending by q stops short
+        // of it, and ends there.)
+        let through = prev(m).is_some() && next(m).is_some();
+        let off = [prev(m), next(m)]
+            .into_iter()
+            .flatten()
+            .map(|o| seg_dist3(&q.p, &ps[m], &ps[o]))
+            .fold(f64::INFINITY, f64::min);
+        let slack = [Some(m), prev(m), next(m)]
+            .into_iter()
+            .flatten()
+            .map(bow)
+            .fold(0.0, f64::max);
+        if through && off > slack + 4.0 * ctx.tol {
+            continue;
+        }
         let dm = (ps[m] - q.p).norm();
         let step = |o: Option<usize>| o.map_or(0.0, |o| (ps[o] - ps[m]).norm());
         let (lp, ln) = (step(prev(m)), step(next(m)));

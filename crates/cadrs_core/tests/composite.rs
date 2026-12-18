@@ -210,6 +210,8 @@ fn transform_copies_context_parts_into_a_closed_composite() {
     // (Transform, Copy part) and makes them one closed composite part (12000), which goes into
     // the assembly as one instance.
     let mut doc = Document::new("In context");
+    doc.elements
+        .push(cadrs_core::Element::assembly("Assembly 1"));
     let mut h = History::default();
     let studio = doc.elements[0].id;
     let asm = doc.elements[1].id;
@@ -358,6 +360,8 @@ fn context_copies_follow_update_context() {
     // Transform (matched by context id) in the same undo step, so the copy moves too; Undo puts
     // both back.
     let mut doc = Document::new("Follow context");
+    doc.elements
+        .push(cadrs_core::Element::assembly("Assembly 1"));
     let mut h = History::default();
     let studio = doc.elements[0].id;
     let asm = doc.elements[1].id;

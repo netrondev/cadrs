@@ -1,6 +1,6 @@
 // M9: the reference walkthrough from sketch to part (compare reference/onshape/screens/09–24,
-// 24a and NOTES.md "Extrude"). A 50 × 30 rectangle on Top from the origin, dimensioned with the
-// quick-dimension boxes (fully defined, black); ✓ accepts it (grey region, screens/20); Shift+7
+// 24a and NOTES.md "Extrude"). A 50 × 30 rectangle on Top from the origin, its width and height
+// typed while it is drawn (fully defined, black); ✓ accepts it (grey region, screens/20); Shift+7
 // turns to the isometric view (21). Extrude opens "Extrude 1" (22): Solid and New, the region
 // field waiting (blue), Blind, Depth 25 mm. Hovering the rectangle's region highlights it;
 // clicking selects it (orange, "Face of Sketch 1"), a translucent preview with the depth arrow
@@ -19,7 +19,6 @@ Scenario(
         ClickWorld(0.45, 0.3),
         MoveWorld(49.12, 33.17),
         Wait(2),
-        ClickWorld(49.12, 33.17),
         Type("50"),
         Key("Enter"),
         Type("30"),

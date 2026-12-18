@@ -338,6 +338,14 @@ mod tests {
     use cadrs_core::Document;
     use cadrs_mcp::Call;
 
+    /// A new document with an Assembly tab, "Assembly 1", added.
+    fn doc_with_assembly() -> Document {
+        let mut doc = Document::new("Doc");
+        doc.elements
+            .push(cadrs_core::Element::assembly("Assembly 1"));
+        doc
+    }
+
     fn p<T: serde::de::DeserializeOwned>(v: Value) -> T {
         serde_json::from_value(v).unwrap()
     }
@@ -353,7 +361,7 @@ mod tests {
     /// Two boxes in a Part Studio, the second renamed, each an instance of "Assembly 1".
     fn two_parts() -> World {
         let mut w = World::new();
-        w.insert_resource(ActiveDocument::new(Document::new("Doc")));
+        w.insert_resource(ActiveDocument::new(doc_with_assembly()));
         let sketch = call(
             &mut w,
             Call::AddSketch(p(json!({ "plane": "Top", "entities": [
@@ -376,7 +384,7 @@ mod tests {
             call(
                 &mut w,
                 Call::InsertInstance(p(json!({
-                    "assembly": "Assembly 1", "part_studio": "Part Studio 1",
+                    "assembly": "Assembly 1", "part_studio": "CAD Studio 1",
                     "part": part, "fixed": fixed,
                 }))),
             )
@@ -399,7 +407,7 @@ mod tests {
         let asm = call(
             &mut w,
             Call::InsertInstance(p(json!({
-                "assembly": "Assembly 1", "part_studio": "Part Studio 1", "part": "Part 2",
+                "assembly": "Assembly 1", "part_studio": "CAD Studio 1", "part": "Part 2",
             }))),
         )
         .unwrap();
@@ -407,7 +415,7 @@ mod tests {
         let e = call(
             &mut w,
             Call::InsertInstance(p(json!({
-                "assembly": "Assembly 1", "part_studio": "Part Studio 1", "part": "Lever",
+                "assembly": "Assembly 1", "part_studio": "CAD Studio 1", "part": "Lever",
             }))),
         )
         .unwrap_err();
@@ -610,7 +618,7 @@ mod tests {
         call(
             &mut w,
             Call::InsertInstance(p(json!({
-                "assembly": "Part Studio 1", "part_studio": "Pin", "part": "Part 1",
+                "assembly": "CAD Studio 1", "part_studio": "Pin", "part": "Part 1",
                 "translation": [50, 50, 0],
             }))),
         )
@@ -619,7 +627,7 @@ mod tests {
         let asm = call(
             &mut w,
             Call::AddMate(p(json!({
-                "assembly": "Part Studio 1", "mate_type": "Fastened",
+                "assembly": "CAD Studio 1", "mate_type": "Fastened",
                 "a": { "instance": "Pedal", "origin": [25, 5, 5] },
                 "b": { "instance": "Part 1 <1>", "origin": [0, 0, 0] },
             }))),

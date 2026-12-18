@@ -2773,6 +2773,7 @@ fn a_round_wider_than_the_face_beside_its_edge_is_refused_without_overflow() {
             allow_overflow: false,
             profile: FilletProfile::Circular,
             propagate: true,
+            ride_rims: false,
         };
         let said = k.fillet_with(b, &e, &spec).unwrap_err().to_string();
         assert!(
@@ -3032,4 +3033,215 @@ fn rounds_higher_than_their_riser_measure_as_onshapes() {
             .bodies[0];
         as_onshape(&k, out, measures, &what);
     }
+}
+
+/// #934's part: a plate (105 × 105 × 15 under z = 0, its front y = 0) with a rib 8 deep at its
+/// foot, starting at the plate's front top edge and leaning forward at 50°, its sides drafted 4°
+/// about its top (±24.821 at the foot); the rib's back rounded by 15 and the edge under it,
+/// between its lower face and the plate's front, by 30. Returns the body before and after that
+/// R30.
+fn drafted_rib_on_a_plate(k: &mut NativeKernel) -> (BodyId, BodyId) {
+    let p = |x, y| Point2::new(x, y);
+    let low = Plane {
+        origin: Point3::new(0.0, 0.0, -15.0),
+        ..Plane::top()
+    };
+    let c = [p(-52.5, 0.0), p(52.5, 0.0), p(52.5, 105.0), p(-52.5, 105.0)];
+    let plate = prism(
+        k,
+        low,
+        (0..4).map(|i| line(c[i], c[(i + 1) % 4])).collect(),
+        15.0,
+    );
+    // Sketch (u, v) = model (y, z), extruded along +x from x = −20.
+    let side = Plane {
+        origin: Point3::new(-20.0, 0.0, 0.0),
+        x_dir: Vector3::y_axis(),
+        normal: Vector3::x_axis(),
+    };
+    let top = 68.944;
+    let c = [p(0.0, 0.0), p(8.0, 0.0), p(-49.8509, top), p(-57.8509, top)];
+    let rib = prism(
+        k,
+        side,
+        (0..4).map(|i| line(c[i], c[(i + 1) % 4])).collect(),
+        40.0,
+    );
+    let b = k.boolean(BoolOp::Union, plate, &[rib]).unwrap().bodies[0];
+    let sides: Vec<FaceId> = k
+        .faces(b)
+        .unwrap()
+        .iter()
+        .filter(|f| {
+            f.center.z > 0.0
+                && f.plane
+                    .as_ref()
+                    .is_some_and(|pl| pl.normal.x.abs() > 1.0 - 1e-9)
+        })
+        .map(|f| f.id)
+        .collect();
+    assert_eq!(sides.len(), 2);
+    let spec = DraftSpec {
+        faces: sides,
+        angle: 4f64.to_radians(),
+        pull: Vector3::z_axis(),
+        neutral: Point3::new(0.0, 0.0, top),
+        neutral_normal: None,
+        tangent_propagation: false,
+    };
+    let b = k.draft(b, &spec).unwrap().bodies[0];
+    // The one edge along x at (y, z), between −`half` and `half`.
+    let along_x = |k: &NativeKernel, b: BodyId, y: f64, half: f64| {
+        let e: Vec<EdgeId> = k
+            .edges(b)
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                [e.start, e.end].iter().all(|q| {
+                    (q.y - y).abs() < 1e-9 && q.z.abs() < 1e-9 && (q.x.abs() - half).abs() < 1e-3
+                })
+            })
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(e.len(), 1, "edges along x at y = {y}");
+        e
+    };
+    let foot = 20.0 + top * 4f64.to_radians().tan();
+    let back = along_x(k, b, 8.0, foot);
+    let b = k.fillet(b, &back, 15.0).unwrap().bodies[0];
+    let under = along_x(k, b, 0.0, foot);
+    (b, k.fillet(b, &under, 30.0).unwrap().bodies[0])
+}
+
+/// #934: the R30 under the rib ends on the rib's drafted sides. Its edge runs straight on, past
+/// the rib, into the plate's front top edge, which turns the other way: the round stopped
+/// square there, in a flat end face of its own below the top (7.38 mm² a side) that met the
+/// rib's side at 4°.
+#[test]
+fn a_fill_ends_on_the_wall_where_its_edge_runs_on_into_a_convex_one() {
+    let mut k = NativeKernel::new();
+    let (before, after) = drafted_rib_on_a_plate(&mut k);
+    assert!(
+        k.get(after)
+            .unwrap()
+            .check_with(CheckLevel::Full)
+            .is_empty()
+    );
+    let planes = |k: &NativeKernel, b: BodyId| {
+        let faces = k.faces(b).unwrap();
+        faces
+            .iter()
+            .filter(|f| f.kind == SurfaceKind::Plane)
+            .count()
+    };
+    // One round more, and the same flat faces: each end is part of the rib's side.
+    assert_eq!(planes(&k, after), planes(&k, before));
+    assert_eq!(
+        k.faces(after).unwrap().len(),
+        k.faces(before).unwrap().len() + 1
+    );
+    // The round reaches from side to side at the plate's front: 30 tan 20° below the top the
+    // sides are that much times tan 4° further out than at the foot.
+    let foot = 20.0 + 68.944 * 4f64.to_radians().tan();
+    let low = 30.0 * 20f64.to_radians().tan();
+    let wide = foot + low * 4f64.to_radians().tan();
+    let reach = k
+        .edges(after)
+        .unwrap()
+        .iter()
+        .flat_map(|e| [e.start, e.end])
+        .filter(|q| q.y.abs() < 1e-9 && (q.z + low).abs() < 1e-3 && q.x.abs() < 40.0)
+        .map(|q| q.x.abs())
+        .fold(0.0, f64::max);
+    // (The sketch's three decimals lean the rib 50.0003°.)
+    assert!((reach - wide).abs() < 1e-4, "{reach} for {wide}");
+}
+
+/// #934: an r5 round of the edges between each side of the rib and the plate's top, and between
+/// it and the plate's front. The two on a side meet at the plate's convex front top edge. Each
+/// stopped there in a flat face (4.55 and 8.30 mm²) with a notch between them; now the one along
+/// the top runs on over the edge to meet the other in a crease, as Onshape's, whose figures
+/// these are: 81.75 mm² along the top (to y = −4.36, where the R30 cuts it), 29.10 mm² down the
+/// front, the crease 7.11 mm from the top's contact line at the front edge to (24.82, −3.53,
+/// 3.20), and the R30 reaching to x = ±30.6.
+#[test]
+fn two_fills_meeting_round_a_convex_edge_mitre_beside_a_drafted_wall() {
+    let mut k = NativeKernel::new();
+    let (_, b) = drafted_rib_on_a_plate(&mut k);
+    let foot = 20.0 + 68.944 * 4f64.to_radians().tan();
+    let picks: Vec<EdgeId> = k
+        .edges(b)
+        .unwrap()
+        .iter()
+        .filter(|e| {
+            let at_foot =
+                |q: &Point3<f64>| (q.x.abs() - foot).abs() < 1e-6 && q.y.abs() + q.z.abs() < 1e-6;
+            // From the rib's foot at the front edge: back along the top, or down the front.
+            let (a, z) = if at_foot(&e.start) {
+                (e.start, e.end)
+            } else {
+                (e.end, e.start)
+            };
+            at_foot(&a)
+                && a.x * z.x > 0.0
+                && ((z.z.abs() < 1e-9 && z.y > 1.0) || (z.y.abs() < 1e-9 && z.z < -1.0))
+                && (z.x.abs() - foot).abs() < 1.0
+        })
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(picks.len(), 4);
+    let r = k.fillet(b, &picks, 5.0).unwrap().bodies[0];
+    assert!(k.get(r).unwrap().check_with(CheckLevel::Full).is_empty());
+    let (was, now) = (k.faces(b).unwrap(), k.faces(r).unwrap());
+    let planes = |f: &[FaceInfo]| f.iter().filter(|f| f.kind == SurfaceKind::Plane).count();
+    // Four rounds and nothing else: no flat end faces, no slivers.
+    assert_eq!(planes(&now), planes(&was));
+    assert_eq!(now.len(), was.len() + 4);
+    let round = |f: &&FaceInfo| f.kind == SurfaceKind::Cylinder && f.radius == Some(5.0);
+    let mut areas: Vec<f64> = now.iter().filter(round).map(|f| f.area).collect();
+    areas.sort_by(f64::total_cmp);
+    assert_eq!(areas.len(), 4);
+    for (got, want) in areas.iter().zip([29.10, 29.10, 81.75, 81.75]) {
+        assert!((got - want).abs() < 0.03, "rounds of {areas:?} mm²");
+    }
+    // The creases: the edges between two of the rounds.
+    let rounds: Vec<FaceId> = now.iter().filter(round).map(|f| f.id).collect();
+    let edges = k.edges(r).unwrap();
+    let creases: Vec<&EdgeInfo> = edges
+        .iter()
+        .filter(|e| {
+            e.faces
+                .iter()
+                .all(|f| f.is_some_and(|f| rounds.contains(&f)))
+        })
+        .filter(|e| e.faces[0] != e.faces[1])
+        .collect();
+    assert_eq!(creases.len(), 2);
+    for e in creases {
+        assert!((e.length - 7.11).abs() < 0.01, "a crease of {}", e.length);
+        let (lo, hi) = if e.start.z < e.end.z {
+            (e.start, e.end)
+        } else {
+            (e.end, e.start)
+        };
+        let side = hi.x.signum();
+        let off = |q: Point3<f64>, w: [f64; 3]| (q - Point3::new(side * w[0], w[1], w[2])).norm();
+        assert!(off(lo, [29.48, 0.0, 0.0]) < 0.02, "{lo:?}");
+        assert!(off(hi, [24.82, -3.53, 3.20]) < 0.01, "{hi:?}");
+    }
+    // The round along the top, cut by the R30; the R30, grown out under the round down the front.
+    let ys = edges.iter().flat_map(|e| [e.start, e.end]);
+    let front = ys
+        .filter(|q| (q.z - 4.651).abs() < 1e-3 && q.x.abs() < 25.0)
+        .map(|q| q.y)
+        .fold(f64::MAX, f64::min);
+    assert!((front + 4.36).abs() < 0.01, "{front}");
+    let low = 30.0 * 20f64.to_radians().tan();
+    let out = edges
+        .iter()
+        .flat_map(|e| [e.start, e.end])
+        .filter(|q| q.y.abs() < 1e-9 && (q.z + low).abs() < 1e-3 && q.x.abs() < 40.0)
+        .map(|q| q.x.abs())
+        .fold(0.0, f64::max);
+    assert!((out - 30.6).abs() < 0.01, "{out}");
 }

@@ -1,0 +1,35 @@
+{
+  "challenge_module": "ComparatorChallenges.Corner",
+  "solution_module": "BRep.Corner",
+  "theorem_names": [
+    "BRep.Corner.continuous_F",
+    "BRep.Corner.swept_eq",
+    "BRep.Corner.isPreconnected_P",
+    "BRep.Corner.touch",
+    "BRep.Corner.not_crease",
+    "BRep.Corner.unfolded",
+    "BRep.Corner.outward",
+    "BRep.Corner.frontier_by_trim",
+    "BRep.Corner.compl_swept",
+    "BRep.Corner.frontier_eq",
+    "BRep.Corner.regular",
+    "BRep.Corner.frontier_subset_M",
+    "BRep.Corner.cover",
+    "BRep.Corner.sheet_first",
+    "BRep.Corner.sheet_second",
+    "BRep.Corner.isSheetAt_M",
+    "BRep.Corner.mem_swept_iff",
+    "BRep.Corner.isClosed_K",
+    "BRep.Corner.fst_ne_zero",
+    "BRep.Corner.snd_ne_zero",
+    "BRep.Corner.regular_g",
+    "BRep.Corner.mem_M_iff",
+    "BRep.Corner.frontier_by_sheets"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

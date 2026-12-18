@@ -46,7 +46,7 @@ Scenario(
         WaitFor("sketch-dialog"),
         Key("C"),
         Click(xyz(30, 20, 0)),
-        Click(xyz(35, 20, 0)),
+        Hover(xyz(35, 20, 0)),
         Type("10"),
         Key("Enter"),
         Key("Escape"),

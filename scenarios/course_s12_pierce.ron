@@ -18,7 +18,7 @@ Scenario(
         ClickWorld(-20, -15),
         MoveWorld(20, 15),
         Wait(2),
-        ClickWorld(20, 15),
+        MoveWorld(20, 15),
         Type("40"),
         Key("Enter"),
         Type("30"),

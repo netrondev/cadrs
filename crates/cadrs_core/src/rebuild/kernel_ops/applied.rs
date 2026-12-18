@@ -330,6 +330,7 @@ impl Rebuilder {
             allow_overflow: x.allow_overflow,
             profile,
             propagate: x.tangent_propagation,
+            ride_rims: false,
         };
         if x.partial {
             return self.partial_fillet(id, x, &groups, &spec, state);
@@ -480,6 +481,7 @@ impl Rebuilder {
                     .map(|l| cadrs_kernel::FilletLaw {
                         edge: l.edge,
                         radii: l.radii,
+                        by_length: false,
                     })
                     .collect::<Vec<_>>(),
                 slopes,
@@ -596,6 +598,7 @@ impl Rebuilder {
                 corners,
                 first_on: Vec::new(),
                 overflow: true,
+                propagate: false,
             };
             k.chamfer_with(body, &edges[i], &opts)
         })

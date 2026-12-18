@@ -192,8 +192,9 @@ pub enum CheckLevel {
     /// their edges at 7 points, edge ends on their vertices, loops not crossing themselves and
     /// a face's outer loop counter-clockwise about the outward normal (both by 8 samples per
     /// coedge, confirmed by the full check's test), each edge of a closed shell
-    /// used once each way by that shell's faces, the rules of each body kind, and solids
-    /// enclosing a positive volume.
+    /// used once each way by that shell's faces, the rules of each body kind, solids
+    /// enclosing a positive volume, and each solid's voids: each void shell enclosing a negative
+    /// volume, with no vertex outside the outer shell (touching it is allowed).
     #[default]
     Fast,
     /// Everything `Fast` checks, and (for tests, imports and debugging):
@@ -208,9 +209,7 @@ pub enum CheckLevel {
     ///   the others holes inside it running the other way, no hole inside another;
     /// - each shell edge-connected, and each face in at most one shell;
     /// - no two faces of a shell crossing each other away from their shared edges
-    ///   ([`super::check_faces`]);
-    /// - each solid's outer shell enclosing a positive volume and each void shell a negative
-    ///   one, with no vertex outside the outer shell (touching it is allowed).
+    ///   ([`super::check_faces`]).
     Full,
 }
 
@@ -1485,7 +1484,9 @@ impl Body {
                     ));
                 }
             }
-            if full && errs.is_empty() {
+            // (Voids at every level: a void outside its shell bounds no solid, and only a solid
+            // with voids pays for asking.)
+            if errs.is_empty() {
                 errs.extend(self.check_voids());
             }
         }

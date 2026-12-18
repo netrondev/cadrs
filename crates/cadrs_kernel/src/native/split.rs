@@ -250,6 +250,57 @@ fn one_chart(surf: &Surface, boundary: &[Vec<Arc>], cuts: &[Arc]) -> (Vec<Vec<Ar
     (loops, out_cuts)
 }
 
+/// Whether the closed loop of `arcs` runs round `p`, all seen through `o` (`poly`: points along
+/// it): by how far its curves themselves turn about `p`, each piece halved until it is short
+/// beside its distance from `p`. A polygon of the loop runs inside its arcs by their chords'
+/// sag (4 µm on a circle of 2 mm, of 48 sides), more than may lie between two loops.
+fn loop_holds<'a>(
+    p: &P2,
+    arcs: impl Iterator<Item = &'a Arc>,
+    poly: &[P2],
+    o: &impl Fn(P2) -> P2,
+) -> bool {
+    // Farther outside the points' box than any of their chords is long: outside.
+    let (mut lo, mut hi, mut chord) = (poly[0], poly[0], 0.0f64);
+    for (i, q) in poly.iter().enumerate() {
+        (lo, hi) = (lo.inf(q), hi.sup(q));
+        chord = chord.max((q - poly[(i + 1) % poly.len()]).norm());
+    }
+    if (0..2).any(|k| p[k] < lo[k] - chord || p[k] > hi[k] + chord) {
+        return false;
+    }
+    /// Halvings of a piece, at most: past these `p` is on the curve.
+    const HALVINGS: u32 = 40;
+    let turn = |a: &P2, b: &P2| {
+        let (u, v) = (a - p, b - p);
+        cross2(&u, &v).atan2(u.dot(&v))
+    };
+    let mut turned = 0.0;
+    for arc in arcs {
+        let at = |s: f64| o(arc.uv_at(s));
+        if matches!(arc.pc, Curve::Line { .. }) {
+            turned += turn(&at(0.0), &at(1.0));
+            continue;
+        }
+        let n = 48;
+        let mut pieces: Vec<(f64, P2, f64, P2, u32)> = (0..n)
+            .map(|i| [i, i + 1].map(|i| i as f64 / n as f64))
+            .map(|[s0, s1]| (s0, at(s0), s1, at(s1), 0))
+            .collect();
+        while let Some((s0, a, s1, b, halved)) = pieces.pop() {
+            if halved == HALVINGS || (b - a).norm() <= seg_dist2(p, &a, &b) {
+                turned += turn(&a, &b);
+                continue;
+            }
+            let s = 0.5 * (s0 + s1);
+            let m = at(s);
+            pieces.push((s0, a, s, m, halved + 1));
+            pieces.push((s, m, s1, b, halved + 1));
+        }
+    }
+    turned.abs() > PI
+}
+
 pub struct SplitResult {
     /// Each face: loops of arcs, outer first.
     pub faces: Vec<Vec<Vec<Arc>>>,
@@ -766,7 +817,7 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
         polygon_area(&fine)
     };
     let mut outers: Vec<(Vec<usize>, Vec<P2>, f64)> = Vec::new();
-    let mut holes: Vec<(Vec<usize>, Vec<P2>)> = Vec::new();
+    let mut holes: Vec<Vec<usize>> = Vec::new();
     for lp in loops {
         // Drop loops made only of a cut and its twin (slivers); by springrep's rules such a
         // loop is a slit in the face it lies in, a hole of no area.
@@ -774,32 +825,35 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
         let a = loop_area(&lp, &pts);
         if a.abs() < size * size * tol::EXACT {
             if slits && lp.iter().all(|&k| arcs[k].cut) {
-                holes.push((lp, pts));
+                holes.push(lp);
             }
             continue;
         }
         if a > 0.0 {
             outers.push((lp, pts, a));
         } else {
-            holes.push((lp, pts));
+            holes.push(lp);
         }
     }
     let mut faces: Vec<Vec<Vec<Arc>>> = outers
         .iter()
         .map(|(lp, _, _)| vec![lp.iter().map(|&k| arcs[k].clone()).collect()])
         .collect();
-    for (lp, pts) in holes {
-        // A point just beside the hole, on its material side (left of its direction).
+    for lp in holes {
+        // The smallest loop round it, by a point of the hole itself. The hole's first arc run
+        // the other way bounds the piece on its other side: that piece is in the hole.
         let a0 = &arcs[lp[0]];
-        let pm = o(a0.uv_at(0.5));
-        let pn = o(a0.uv_at(0.5 + 1e-3));
-        let d = pn - pm;
-        let d = if d.norm() > 0.0 { d.normalize() } else { d };
-        let q = pm + V2::new(-d.y, d.x) * (size * tol::REL_POINT);
-        let _ = &pts;
+        let p = o(a0.uv_at(0.5));
         let mut best: Option<(f64, usize)> = None;
-        for (i, (_, op, a)) in outers.iter().enumerate() {
-            if point_in_polygon(&q, op) && best.is_none_or(|(ba, _)| *a < ba) {
+        for (i, (olp, op, a)) in outers.iter().enumerate() {
+            if best.is_some_and(|(ba, _)| *a >= ba)
+                || olp
+                    .iter()
+                    .any(|&k| arcs[k].edge == a0.edge && arcs[k].fwd != a0.fwd && arcs[k].t == a0.t)
+            {
+                continue;
+            }
+            if loop_holds(&p, olp.iter().map(|&k| &arcs[k]), op, &o) {
                 best = Some((*a, i));
             }
         }

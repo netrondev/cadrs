@@ -795,6 +795,13 @@ pub(crate) fn sweep_law_tagged(
             "the profile has nothing to sweep".into(),
         ));
     }
+    if solid && folds_past_a_bend(&path, &faces, &plane) {
+        return Err(KernelError::InvalidParameter(
+            "the profile reaches past the centre of a bend in the path: the sweep would cross \
+             itself"
+                .into(),
+        ));
+    }
     let center = profile_center(&faces, &chains, &plane);
     let sp = spines(path, closed, &plane, &center);
     if !sections.is_empty() || aux.is_some() {
@@ -851,15 +858,33 @@ pub(crate) fn sweep_law_tagged(
                 "a sweep that twists or scales round a corner of its path",
             ));
         }
-        let (mut b, _) = super::frames::sweep_seg_law(
-            &faces,
-            &chains,
-            plane,
-            spine,
-            Frames::Control(spec.control),
-            solid,
-            *law,
-        )?;
+        // A straight path with an even twist and no scale: a screw about it, its sides the
+        // screw's sheets (exact to their sections' fit), not a skin through sections a twist apart.
+        let screwed = match (spine.as_slice(), spec.control) {
+            ([seg], SweepControl::None)
+                if law.scale == 1.0
+                    && law.twist.abs() > tol::ANGULAR
+                    && matches!(seg.c, Curve::Line { .. })
+                    && !crate::native::env_flag!("CADRS_NO_TWIST_SCREW") =>
+            {
+                Some(super::frames::sweep_line_twisted(
+                    &faces, &chains, plane, seg, solid, law.twist,
+                )?)
+            }
+            _ => None,
+        };
+        let (mut b, _) = match screwed {
+            Some(made) => made,
+            None => super::frames::sweep_seg_law(
+                &faces,
+                &chains,
+                plane,
+                spine,
+                Frames::Control(spec.control),
+                solid,
+                *law,
+            )?,
+        };
         if let ([seg], 1.0) = (spine.as_slice(), law.scale)
             && let Curve::Line { o, d } = &seg.c
             && !crate::native::env_flag!("CADRS_NO_TWIST_CYLINDERS")
@@ -890,6 +915,69 @@ pub(crate) fn sweep_law_tagged(
         }
     }
     sweep_spines(&faces, &chains, plane, sp, spec.control, join, solid)
+}
+
+/// Whether the profile, square to a planar path of lines and arcs at its start and carried
+/// rigidly along it, reaches past the centre of one of its arcs: the solid swept there folds
+/// through itself about the arc's axis. Each point of the profile keeps its offset across the
+/// path (along the path's plane's normal crossed with the tangent) as the path turns, so it
+/// reaches the centre of an arc of radius r where that offset is r towards the centre. False
+/// for any other path or profile, which this does not judge.
+fn folds_past_a_bend(path: &[Seg], faces: &[MergedFace], plane: &Plane) -> bool {
+    let Some(first) = path.first() else {
+        return false;
+    };
+    let p0 = first.start();
+    let t0 = first.dir(0.0).normalize();
+    let n = plane.normal.into_inner();
+    if n.cross(&t0).norm() > tol::ANGULAR_POINT || (p0 - plane.origin).dot(&n).abs() > tol::point()
+    {
+        return false;
+    }
+    let mut axis: Option<V3> = None;
+    for g in path {
+        match &g.c {
+            Curve::Line { .. } => {}
+            Curve::Circle { x, y, .. } => {
+                let a = x.cross(y).normalize();
+                match axis {
+                    None => axis = Some(a),
+                    Some(b) if b.cross(&a).norm() > tol::ANGULAR_POINT => return false,
+                    Some(_) => {}
+                }
+            }
+            _ => return false,
+        }
+    }
+    let Some(b) = axis else {
+        return false;
+    };
+    if path.iter().any(|g| {
+        [g.start(), g.end()]
+            .iter()
+            .any(|q| (q - p0).dot(&b).abs() > tol::point())
+    }) {
+        return false;
+    }
+    // Each profile point's offset across the path, the polygons' vertices on the curves (so
+    // never past the profile's own reach).
+    let left = b.cross(&t0);
+    let (x, y) = (plane.x_dir.into_inner(), n.cross(&plane.x_dir.into_inner()));
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for f in faces {
+        for q in profile::loop_polygon(&f.outer, tol::point()) {
+            let u = (x * q.x + y * q.y + (plane.origin - p0)).dot(&left);
+            lo = lo.min(u);
+            hi = hi.max(u);
+        }
+    }
+    path.iter().any(|g| match &g.c {
+        Curve::Circle { c, r, .. } => {
+            let toward_left = (c - g.start()).dot(&b.cross(&g.dir(0.0).normalize())) > 0.0;
+            (if toward_left { hi } else { -lo }) > r + tol::point()
+        }
+        _ => false,
+    })
 }
 
 /// The source given to the chord that closes an open chain in [`cornered_sheet`].

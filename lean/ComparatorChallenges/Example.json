@@ -1,0 +1,38 @@
+{
+  "challenge_module": "ComparatorChallenges.Example",
+  "solution_module": "BRep.Example",
+  "theorem_names": [
+    "BRep.Turnback.c_nonneg",
+    "BRep.Turnback.c_le",
+    "BRep.Turnback.one_le_c",
+    "BRep.Turnback.hasDerivAt_c",
+    "BRep.Turnback.hasDerivAt_G",
+    "BRep.Turnback.deriv_G",
+    "BRep.Turnback.hasDerivAt_deriv_G",
+    "BRep.Turnback.deriv2_G",
+    "BRep.Turnback.hasDerivAt_G_space",
+    "BRep.Turnback.continuous_G",
+    "BRep.Turnback.differentiableAt_G",
+    "BRep.Turnback.contactAt_cases",
+    "BRep.Turnback.contactSet_subset",
+    "BRep.Turnback.crossingSet_eq_empty",
+    "BRep.Turnback.foldSet_eq_empty",
+    "BRep.Turnback.rimSet_eq_empty",
+    "BRep.Turnback.flatSet_eq_empty",
+    "BRep.Turnback.sweptI_eq",
+    "BRep.Turnback.frontier_direct",
+    "BRep.Turnback.contactAt_P",
+    "BRep.Turnback.cover",
+    "BRep.Turnback.w_start_out",
+    "BRep.Turnback.w_front_out",
+    "BRep.Turnback.w_finish_in",
+    "BRep.Turnback.frontier_by_witnesses",
+    "BRep.Turnback.frontier_by_smooth_trim"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

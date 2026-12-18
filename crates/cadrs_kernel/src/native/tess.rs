@@ -239,7 +239,103 @@ pub fn edge_samples_with(body: &Body, p: &TessParams) -> EdgeSamples {
             }
         }
     }
-    let one = |(ei, e): (usize, &super::topo::Edge)| {
+    let one = |(ei, e): (usize, &super::topo::Edge)| sample_edge(body, e, &sides[ei], p);
+    // (On the threads when the edges are many or curved: see `par`.)
+    let curved = body
+        .edges
+        .iter()
+        .any(|e| matches!(e.curve, super::curve::Curve::Nurbs(_)));
+    let mut out: EdgeSamples = if super::par::threads_for(body.edges.len(), curved) {
+        body.edges.par_iter().enumerate().map(one).collect()
+    } else {
+        body.edges.iter().enumerate().map(one).collect()
+    };
+    apart_by_the_chord(body, &sides, p, &mut out);
+    out
+}
+
+/// Re-samples the edges of a face's loops that come closer together than their chords can
+/// pass (a ring a ten-thousandth wide meshed to a hundredth): chords of one loop would cross
+/// the other's and the face would have no mesh. Each such loop's edges are sampled again to a
+/// quarter of the gap their polylines leave, a few times at most and never below the point
+/// tolerance, so loops that touch are left as they are.
+fn apart_by_the_chord(
+    body: &Body,
+    sides: &[Vec<(&Surface, &super::curve::Curve)>],
+    p: &TessParams,
+    out: &mut EdgeSamples,
+) {
+    let mut chord: Vec<f64> = vec![p.chord; body.edges.len()];
+    for _ in 0..4 {
+        let mut finer: Vec<(usize, f64)> = Vec::new();
+        for f in &body.faces {
+            if f.loops.len() < 2 {
+                continue;
+            }
+            let polys: Vec<(Vec<P3>, Bbox, Vec<usize>)> = f
+                .loops
+                .iter()
+                .map(|lp| {
+                    let mut pts: Vec<P3> = Vec::new();
+                    let mut bb = Bbox::empty();
+                    let edges: Vec<usize> = lp.iter().map(|c| c.edge).collect();
+                    for &e in &edges {
+                        for q in &out[e].1 {
+                            pts.push(*q);
+                            bb.add(q);
+                        }
+                    }
+                    (pts, bb, edges)
+                })
+                .collect();
+            for i in 0..polys.len() {
+                for j in i + 1..polys.len() {
+                    let (a, b) = (&polys[i], &polys[j]);
+                    let c =
+                        a.2.iter()
+                            .chain(&b.2)
+                            .map(|&e| chord[e])
+                            .fold(0.0, f64::max);
+                    if !a.1.grow(2.0 * c).overlaps(&b.1) {
+                        continue;
+                    }
+                    let gap = loop_gap(&a.0, &b.0).min(loop_gap(&b.0, &a.0));
+                    if gap < 2.0 * c && gap / 4.0 > tol::point() {
+                        for &e in a.2.iter().chain(&b.2) {
+                            finer.push((e, gap / 4.0));
+                        }
+                    }
+                }
+            }
+        }
+        if finer.is_empty() {
+            return;
+        }
+        for (e, c) in finer {
+            if c < chord[e] {
+                chord[e] = c;
+                let q = TessParams { chord: c, ..*p };
+                out[e] = sample_edge(body, &body.edges[e], &sides[e], &q);
+            }
+        }
+    }
+}
+
+/// The least distance from a vertex of polyline `a` to a segment of polyline `b`.
+fn loop_gap(a: &[P3], b: &[P3]) -> f64 {
+    a.iter()
+        .flat_map(|q| b.windows(2).map(move |w| seg_dist3(q, &w[0], &w[1])))
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// One edge's sample parameters and points ([`edge_samples_with`]).
+fn sample_edge(
+    body: &Body,
+    e: &super::topo::Edge,
+    sides: &[(&Surface, &super::curve::Curve)],
+    p: &TessParams,
+) -> (Vec<f64>, Vec<P3>) {
+    {
         if e.degenerate {
             return (
                 vec![e.t[0], e.t[1]],
@@ -248,7 +344,7 @@ pub fn edge_samples_with(body: &Body, p: &TessParams) -> EdgeSamples {
         }
         let ts = e.curve.mesh_params(e.t[0], e.t[1], p.chord, p.ang());
         let ts = refine_polyline(|t| e.point(t), &ts, p);
-        let ts = refine_by_faces(|t| e.point(t), &ts, &sides[ei], p);
+        let ts = refine_by_faces(|t| e.point(t), &ts, sides, p);
         let mut pts: Vec<P3> = ts.iter().map(|&t| e.point(t)).collect();
         let n = pts.len();
         pts[0] = body.verts[e.v[0]].p;
@@ -269,16 +365,6 @@ pub fn edge_samples_with(body: &Body, p: &TessParams) -> EdgeSamples {
         kt.push(ts[n - 1]);
         kp.push(pts[n - 1]);
         (kt, kp)
-    };
-    // (On the threads when the edges are many or curved: see `par`.)
-    let curved = body
-        .edges
-        .iter()
-        .any(|e| matches!(e.curve, super::curve::Curve::Nurbs(_)));
-    if super::par::threads_for(body.edges.len(), curved) {
-        body.edges.par_iter().enumerate().map(one).collect()
-    } else {
-        body.edges.iter().enumerate().map(one).collect()
     }
 }
 
@@ -1989,6 +2075,19 @@ fn load_cdt(
     Some((cdt, at))
 }
 
+/// `f`, a call into the triangulation, or None where it panicked. Its walk to a point can go
+/// round for ever among long thin triangles, which it gives up on with a panic ("Failed to
+/// locate position", spade 2.15.1): an imported lead screw's thread, faces 0.06 mm wide and
+/// 4 m along the helix, did, and the panic took the whole rebuild with it (#859).
+fn spade_or_none<T>(f: impl FnOnce() -> T) -> Option<T> {
+    #[cfg(test)]
+    let f = || {
+        tests::giving_up();
+        f()
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
+}
+
 /// The constrained Delaunay triangulation of a face, refined to the controls when `refine`.
 fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
     let Setup {
@@ -2073,16 +2172,19 @@ fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
         let n0 = cdt.num_vertices();
         let k0 = cdt.num_constraints();
         let size = p.chord.max(1e-3 * extent);
-        cdt.refine(
-            RefinementParameters::new()
-                .exclude_outer_faces(true)
-                .keep_constraint_edges()
-                .with_angle_limit(AngleLimit::from_deg(angle))
-                .with_min_required_area(0.5 * size * size)
-                .with_max_additional_vertices(max_verts.saturating_sub(n0)),
-        );
-        if cdt.num_constraints() != k0 {
-            // A boundary segment was split after all: start again without it.
+        let refined = spade_or_none(|| {
+            cdt.refine(
+                RefinementParameters::new()
+                    .exclude_outer_faces(true)
+                    .keep_constraint_edges()
+                    .with_angle_limit(AngleLimit::from_deg(angle))
+                    .with_min_required_area(0.5 * size * size)
+                    .with_max_additional_vertices(max_verts.saturating_sub(n0)),
+            );
+        });
+        if refined.is_none() || cdt.num_constraints() != k0 {
+            // A boundary segment was split after all (or the refinement gave up part way):
+            // start again without it.
             match load_cdt(verts, &s.cons, |_| {}) {
                 Some((c, _)) => cdt = c,
                 None => return FaceMesh::default(),
@@ -2110,8 +2212,11 @@ fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
     // triangles keep their index from round to round, so most are told good by one look-up in
     // this array instead of the set (a triangle at that index now with other corners isn't).
     let mut ok_at: Vec<[usize; 3]> = Vec::new();
+    // The triangulation found no place for a point ([`spade_or_none`]), as it then goes on
+    // doing: the face is left as fine as it is.
+    let mut stuck = false;
     for _ in 0..if refine { 64 } else { 0 } {
-        if cdt.num_vertices() >= max_verts {
+        if cdt.num_vertices() >= max_verts || stuck {
             break;
         }
         let inside = sides(&cdt);
@@ -2205,7 +2310,11 @@ fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
                         ) > snap
                 })
             };
-            let free = match cdt.locate(v.at) {
+            let Some(place) = spade_or_none(|| cdt.locate(v.at)) else {
+                stuck = true;
+                break;
+            };
+            let free = match place {
                 PositionInTriangulation::OnFace(f) => clear(f),
                 PositionInTriangulation::OnEdge(e) => {
                     let e = cdt.directed_edge(e);
@@ -2216,8 +2325,14 @@ fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
                 }
                 _ => false,
             };
-            if free {
-                let _ = cdt.insert(v);
+            if free && spade_or_none(|| cdt.insert(v)).is_none() {
+                // Given up while changing the triangulation: only the boundary's is sure.
+                match load_cdt(verts, &s.cons, |_| {}) {
+                    Some((c, _)) => cdt = c,
+                    None => return FaceMesh::default(),
+                }
+                stuck = true;
+                break;
             }
         }
     }
@@ -3191,6 +3306,50 @@ mod tests {
                 check_triangles(tris).is_watertight(),
                 "far {far}: mesh not watertight"
             );
+        }
+    }
+
+    thread_local! {
+        /// Which of this thread's coming calls into the triangulation panics (1 the next),
+        /// 0 for none.
+        static GIVE_UP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Panics where a test asked the triangulation to give up ([`GIVE_UP`]).
+    pub(super) fn giving_up() {
+        let n = GIVE_UP.get();
+        GIVE_UP.set(n.saturating_sub(1));
+        assert!(n != 1, "the triangulation gives up (a test's)");
+    }
+
+    /// The triangulation giving up at any of a face's calls into it, as spade does on a lead
+    /// screw's thread (#859), leaves the face a mesh: all of it, of fewer triangles.
+    #[test]
+    fn a_face_is_meshed_where_the_triangulation_gives_up() {
+        use std::f64::consts::PI;
+        let r = 10.0;
+        let b = hemisphere(r, false);
+        let p = TessParams::lenient(0.01, 0.1);
+        let es = edge_samples_with(&b, &p);
+        let mesh = |give_up: usize| {
+            GIVE_UP.set(give_up);
+            let m = mesh_face_with(&b, &b.faces[0], &es, &p);
+            GIVE_UP.set(0);
+            let area: f64 = m
+                .indices
+                .iter()
+                .map(|t| t.map(|i| m.positions[i as usize]))
+                .map(|[a, b, c]| (b - a).cross(&(c - a)).norm() / 2.0)
+                .sum();
+            (m.indices.len(), area)
+        };
+        let (whole, area) = mesh(0);
+        assert!((area - 2.0 * PI * r * r).abs() < 0.01 * area, "area {area}");
+        for give_up in [1, 2, 3] {
+            let (n, a) = mesh(give_up);
+            assert!(n > 0 && n < whole, "at call {give_up}: {n} of {whole}");
+            // (Coarser: the triangles are inside the sphere.)
+            assert!(a > 0.5 * area && a < area, "at call {give_up}: area {a}");
         }
     }
 

@@ -143,8 +143,8 @@ fn on_remove(ev: On<SelectionListRemove>, q: Query<&Name>, mut commands: Command
     });
 }
 
-/// The mates of `s`'s plan: (kept, removed) names, and the plan itself.
-#[allow(clippy::type_complexity)]
+/// What ✓ would do to the mates: (kept, removed). `None`: nothing is chosen, or the part isn't
+/// in the configuration it would come in.
 fn plan(
     world: &mut World,
     s: &ReplaceSession,
@@ -152,14 +152,26 @@ fn plan(
     Vec<cadrs_core::assembly::mate::MateFeature>,
     Vec<cadrs_core::assembly::mate::MateId>,
 )> {
-    let (el, part) = s.with?;
+    let (element, part) = s.with?;
+    let source = InstanceSource::Part { element, part };
     world.resource_scope(|world, mut parts: Mut<super::AssemblyParts>| {
-        let doc = world.get_resource::<ActiveDocument>()?;
-        let model = doc.doc.element(s.element)?.assembly_model()?;
-        let old = cadrs_core::assembly::source_solids(model, |e| parts.build(&doc.doc, e));
-        let new = parts.build(&doc.doc, el)?.part(part)?.solid.clone();
-        Some(replace::plan(model, &s.instances, &old, &new))
+        let doc = &world.get_resource::<ActiveDocument>()?.doc;
+        replace::plan_replacing(doc, s.element, &s.instances, source, |e| {
+            parts.build(doc, e)
+        })
     })
+}
+
+/// Whether an instance isn't the chosen part already.
+fn changes(world: &World, s: &ReplaceSession) -> bool {
+    let doc = &world.resource::<ActiveDocument>().doc;
+    let asm = doc.element(s.element).and_then(|e| e.assembly_model());
+    let (Some(asm), Some((element, part))) = (asm, s.with) else {
+        return false;
+    };
+    let source = InstanceSource::Part { element, part };
+    let mut all = s.instances.iter().filter_map(|i| asm.instance(*i));
+    all.any(|i| replace::replaced(doc, i, source).is_some())
 }
 
 /// ✓: the instances take the chosen part, with the mates that match (one undo step).
@@ -176,6 +188,11 @@ pub fn accept(world: &mut World) {
     };
     let n = dropped.len();
     let source = InstanceSource::Part { element: el, part };
+    // Nothing to do, and no undo step.
+    if !changes(world, &s) {
+        world.remove_resource::<ReplaceSession>();
+        return;
+    }
     if super::run(
         world,
         &ReplaceInstances {
@@ -300,9 +317,13 @@ fn sync_dialog(world: &mut World) {
     {
         return;
     }
-    let summary = match plan(world, &s) {
+    let planned = plan(world, &s);
+    let valid = !names.is_empty() && planned.is_some();
+    let summary = match planned {
         None if s.with.is_none() => tr("asm-replace-choose-part"),
-        None => String::new(),
+        None if names.is_empty() => String::new(),
+        None => tr("asm-replace-not-in-configuration"),
+        Some(_) if !names.is_empty() && !changes(world, &s) => tr("asm-replace-already"),
         Some((kept, dropped)) => {
             let mut t = tr_with(
                 "asm-replace-mates-kept",
@@ -342,7 +363,7 @@ fn sync_dialog(world: &mut World) {
             }
             let mut qd = world.query::<&mut FeatureDialogState>();
             if let Ok(mut st) = qd.get_mut(world, *e) {
-                st.valid = !names.is_empty() && s.with.is_some();
+                st.valid = valid;
             }
             world.entity_mut(*e).insert(key);
             return;
@@ -370,7 +391,6 @@ fn sync_dialog(world: &mut World) {
     });
     let t = world.resource::<Theme>().clone();
     let tb = t.clone();
-    let valid = !names.is_empty() && s.with.is_some();
     let chosen = s.with;
     let bundle = (
         ReplaceDialog,

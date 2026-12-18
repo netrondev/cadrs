@@ -146,6 +146,7 @@ fn a_smooth_variable_fillet_removes_its_sections() {
     let level = FilletLaw {
         edge,
         radii: vec![(0.0, 2.0), (1.0, 4.0)],
+        by_length: false,
     };
     let flat = vec![0.0, 0.0];
     let r = |t: f64| 2.0 + 2.0 * (3.0 * t * t - 2.0 * t * t * t);
@@ -161,7 +162,11 @@ fn a_smooth_variable_fillet_removes_its_sections() {
 
     let pts = vec![(0.0, 2.0), (0.4, 3.5), (1.0, 2.5)];
     let slopes = smooth_slopes(&pts, false);
-    let three = FilletLaw { edge, radii: pts };
+    let three = FilletLaw {
+        edge,
+        radii: pts,
+        by_length: false,
+    };
     let out = k
         .fillet_variable_smooth(
             b,
@@ -209,6 +214,7 @@ fn a_variable_fillet_round_a_closed_edge() {
     let law = FilletLaw {
         edge: top.id,
         radii: pts,
+        by_length: false,
     };
     let out = k
         .fillet_variable_smooth(
@@ -290,6 +296,7 @@ fn a_smooth_variable_fillet_along_a_tangent_chain() {
                 FilletLaw {
                     edge: e.id,
                     radii: vec![(0.0, ra), (1.0, rc)],
+                    by_length: false,
                 },
                 vec![ma, mc],
             )
@@ -298,6 +305,7 @@ fn a_smooth_variable_fillet_along_a_tangent_chain() {
                 FilletLaw {
                     edge: e.id,
                     radii: vec![(0.0, rc), (1.0, ra)],
+                    by_length: false,
                 },
                 vec![-mc, -ma],
             )

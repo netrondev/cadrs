@@ -533,9 +533,9 @@ pub(super) fn fit_patch_sited(
             .extend(new.iter().map(|&(u, v)| key(u, v)).zip(got));
         !unsound.load(Ordering::Relaxed)
     };
-    // Twelve rounds, and on while each three more halve the worst miss: a bend a thousandth of
-    // the patch wide (a hull's chine, fitted smooth) takes sixteen halvings of the sites
-    // about it.
+    // Twelve rounds, and on while each three more halve the worst miss, or leave it within
+    // sixteen times what is asked: a bend a thousandth of the patch wide (a hull's chine,
+    // fitted smooth) takes sixteen halvings of the sites about it.
     // Before that, six rounds whose last three all leave it over half what it was, and
     // sixteen times what is asked, are a jump or an end where the surface stands upright,
     // which no number of sites fits: a bend's miss halves every round, if not evenly (a body
@@ -543,7 +543,7 @@ pub(super) fn fit_patch_sited(
     for round in 0..24 {
         if round >= 12 {
             let r = rounds.borrow();
-            if !(r[round - 1].2 <= 0.5 * r[round - 4].2) {
+            if !(r[round - 1].2 <= (0.5 * r[round - 4].2).max(16.0 * tol)) {
                 break;
             }
         } else if round >= 4 && {
@@ -671,8 +671,18 @@ pub(super) fn fit_patch_sited(
             out.push(x[x.len() - 1]);
             out
         };
-        us = halve(&us, &split_u);
-        vs = halve(&vs, &split_v);
+        // (Late, the spans beside too: one long beside one short leaves the spline a wave there
+        // that a site more only moves along, a round at a time.)
+        let beside = |split: Vec<bool>| -> Vec<bool> {
+            if round < 11 {
+                return split;
+            }
+            (0..split.len())
+                .map(|i| split[i.saturating_sub(1)..(i + 2).min(split.len())].contains(&true))
+                .collect()
+        };
+        us = halve(&us, &beside(split_u));
+        vs = halve(&vs, &beside(split_v));
     }
     give_up("too many rounds");
     None

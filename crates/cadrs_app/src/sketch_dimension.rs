@@ -196,6 +196,31 @@ pub fn dimension_text_of(
     }
 }
 
+/// [`dimension_text_of`], led by the dimension's name ("D2: 40") when `names`.
+pub fn dimension_text_shown(
+    sketch: &cadrs_sketch::Sketch,
+    id: DimensionId,
+    d: &Dimension,
+    u: &units::Units,
+    expressions: bool,
+    names: bool,
+) -> String {
+    let text = dimension_text_of(sketch, id, d, u, expressions);
+    match names.then(|| dimension_name(sketch, id)).flatten() {
+        Some(n) => format!("{n}: {text}"),
+        None => text,
+    }
+}
+
+/// A dimension's name, "D1" for the sketch's first: as Configure ▸ names it.
+pub fn dimension_name(sketch: &cadrs_sketch::Sketch, id: DimensionId) -> Option<String> {
+    sketch
+        .dimensions
+        .iter()
+        .position(|(k, _)| k == id)
+        .map(|k| format!("D{}", k + 1))
+}
+
 #[derive(Default)]
 struct PointerState {
     press: Option<Vec2>,

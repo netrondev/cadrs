@@ -1,0 +1,16 @@
+{
+  "challenge_module": "ComparatorChallenges.Count",
+  "solution_module": "BRep.Count",
+  "theorem_names": [
+    "BRep.count_eq_zero_iff",
+    "BRep.count_eq_add_one",
+    "BRep.count_eq_of_clear",
+    "BRep.ordConnected_holds"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

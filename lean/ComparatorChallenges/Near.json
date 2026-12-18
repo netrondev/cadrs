@@ -1,0 +1,16 @@
+{
+  "challenge_module": "ComparatorChallenges.Near",
+  "solution_module": "BRep.Near",
+  "theorem_names": [
+    "BRep.lead_sub_le",
+    "BRep.slope_mul_le",
+    "BRep.zeros_near",
+    "BRep.contacts_near"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

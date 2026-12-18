@@ -13,3 +13,9 @@ ensure the cadrs adapter is up to date and supports the latest requirements to d
 run the bench and the site and show me the local url to view the results. download the nist step files if needed.
 
 commit the changes to our fork main branch
+
+if any cases failed, fix cadrs until every brep-conformance case passes. fixes are general, never specific to a case.
+
+ensure cadrs is as fast or faster than all other kernels on all tests. clone their source, investigate their strategy, and adopt or improve upon it.
+
+when all work is done and cadrs passes every brep-conformance test, open a PR on cadrs.

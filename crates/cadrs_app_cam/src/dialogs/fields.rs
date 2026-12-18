@@ -2,6 +2,10 @@
 
 use super::*;
 pub(super) use cadrs_app::machine_form::{index_of, labels};
+use cadrs_core::configuration::{
+    ConfigChange, ConfigValues, Configuration, InputKind, InputValue, Resolved,
+};
+use cadrs_sketch::units::Units;
 use cadrs_ui::i18n::{tr, tr_with};
 
 /// The work plane origins offered (catalog keys).
@@ -23,55 +27,109 @@ pub(super) const AXES: [(&str, [f64; 3]); 6] = [
     ("−Y", [0.0, -1.0, 0.0]),
 ];
 
-/// A configured Part Studio's inputs as fields: a list per List input (`config-<k>`), a check
-/// per Checkbox input (`config-<k>-checked`).
+/// A configured Part Studio's inputs as fields, as the configuration form shows them
+/// ([`cadrs_app::config_form`]): its presets (`config-preset`), a list per List input and per
+/// Value with allowed values (`config-<k>`), a check per Checkbox input (`config-<k>-checked`),
+/// a Value's text with its range under it (`config-<k>`).
 pub(super) fn config_fields(
     f: &mut Vec<Field>,
-    c: &cadrs_core::configuration::Configuration,
-    values: &cadrs_core::configuration::ConfigValues,
+    c: &Configuration,
+    values: &ConfigValues,
+    units: &Units,
 ) {
-    use cadrs_core::configuration::{InputKind, Resolved};
     f.push(Field::section(&tr("config-configuration")));
+    if !c.offered_presets().is_empty() {
+        let mut names: Vec<String> = c.offered_presets().iter().map(|p| p.name.clone()).collect();
+        let at = c
+            .preset_like(&[], values)
+            .and_then(|p| c.offered_presets().iter().position(|x| x.id == p.id));
+        // (No preset as it stands: said last.)
+        if at.is_none() {
+            names.push(tr("config-preset-custom"));
+        }
+        let at = at.unwrap_or(names.len() - 1);
+        f.push(Field::select(
+            "config-preset",
+            &tr("config-preset"),
+            names,
+            at,
+        ));
+    }
+    if c.offer == cadrs_core::configuration::Offer::PresetsOnly {
+        return;
+    }
     for (k, (input, r)) in c.inputs.iter().zip(c.resolve(values)).enumerate() {
+        if !input.access.visible() {
+            continue;
+        }
+        if !c.sets(input) {
+            let value = cadrs_app::config_form::value_text(input, r, units);
+            f.push(Field::note(format!("{}: {value}", input.name)));
+            continue;
+        }
+        let key = format!("config-{k}");
         match (&input.kind, r) {
             (InputKind::List { rows, .. }, Resolved::Row(i)) => f.push(Field::select(
-                &format!("config-{k}"),
+                &key,
                 &input.name,
                 rows.iter().map(|r| r.name.clone()),
                 i,
             )),
-            (InputKind::Checkbox { .. }, Resolved::Checked(on)) => f.push(Field::check(
-                &format!("config-{k}-checked"),
-                &input.name,
-                on,
-            )),
+            (InputKind::Checkbox { .. }, Resolved::Checked(on)) => {
+                f.push(Field::check(&format!("{key}-checked"), &input.name, on));
+            }
+            (InputKind::Value { limits, .. }, Resolved::Number(x)) => {
+                let text = input.show(x, Some(units));
+                if limits.allowed.is_empty() {
+                    f.push(Field::text(&key, &input.name, &text));
+                    if let Some(range) = cadrs_app::config_form::range_text(input, units) {
+                        f.push(Field::note(range));
+                    }
+                } else {
+                    let all = limits.allowed.iter().map(|a| input.show(*a, Some(units)));
+                    let at = all.clone().position(|a| a == text).unwrap_or(0);
+                    f.push(Field::select(&key, &input.name, all, at));
+                }
+            }
             _ => {}
         }
     }
 }
 
-/// `values` with the configuration field `key` changed to `v` (`None` when it is not one).
+/// `values` with the configuration field `key` changed to `v`, or why it can't be (`None` when
+/// it is not one, or says what there is).
 pub(super) fn config_value(
-    c: &cadrs_core::configuration::Configuration,
-    values: &cadrs_core::configuration::ConfigValues,
+    c: &Configuration,
+    values: &ConfigValues,
     key: &str,
     v: &Value,
-) -> Option<cadrs_core::configuration::ConfigValues> {
-    use cadrs_core::configuration::{InputKind, InputValue};
+    units: &Units,
+) -> Option<Result<ConfigValues, String>> {
     let rest = key.strip_prefix("config-")?;
-    let (k, checked) = match rest.strip_suffix("-checked") {
-        Some(k) => (k, true),
-        None => (rest, false),
+    let change = match (rest, v) {
+        ("preset", Value::Index(i)) => ConfigChange::Preset(c.offered_presets().get(*i)?.id),
+        _ => {
+            let k = rest.strip_suffix("-checked").unwrap_or(rest);
+            let input = c.inputs.get(k.parse::<usize>().ok()?)?;
+            let value = match (&input.kind, v) {
+                (InputKind::List { rows, .. }, Value::Index(i)) => {
+                    InputValue::Row(rows.get(*i)?.id)
+                }
+                (InputKind::Checkbox { .. }, Value::Bool(b)) => InputValue::Checked(*b),
+                (InputKind::Value { limits, .. }, Value::Index(i)) => {
+                    InputValue::Number(*limits.allowed.get(*i)?)
+                }
+                (InputKind::Value { .. }, Value::Text(t)) => match input.parse(t, units) {
+                    Ok(x) => InputValue::Number(x),
+                    Err(e) => return Some(Err(e)),
+                },
+                _ => return None,
+            };
+            ConfigChange::Input(input.id, value)
+        }
     };
-    let input = c.inputs.get(k.parse::<usize>().ok()?)?;
-    let value = match (&input.kind, v, checked) {
-        (InputKind::List { rows, .. }, Value::Index(i), false) => InputValue::Row(rows.get(*i)?.id),
-        (InputKind::Checkbox { .. }, Value::Bool(b), true) => InputValue::Checked(*b),
-        _ => return None,
-    };
-    let mut out = values.clone();
-    out.set(input.id, value);
-    Some(c.complete(&out))
+    let r = c.change(&[], &values.clone().into(), &change, units);
+    Some(r.map(|choice| choice.values))
 }
 
 /// The configured Part Studio an insert takes parts from (this document's workspace) and the
@@ -97,7 +155,7 @@ pub(super) fn insert_configuration(
     let values = d
         .configuration
         .clone()
-        .unwrap_or_else(|| el.configuration.active.clone());
+        .unwrap_or_else(|| el.configuration.starting().values);
     Some((el.configuration.clone(), el.configuration.complete(&values)))
 }
 
@@ -418,7 +476,7 @@ impl Draft {
                             f.push(Field::note(tr("cam-insert-workspace-note")));
                         }
                         if let Some((c, values)) = insert_configuration(ctx.doc, d) {
-                            config_fields(&mut f, &c, &values);
+                            config_fields(&mut f, &c, &values, &ctx.doc.units);
                         }
                     }
                 }
@@ -445,7 +503,7 @@ impl Draft {
                 if let Some((cfg, values)) =
                     cadrs_app::derived_ui::source_configuration(ctx.doc, &c.derived)
                 {
-                    config_fields(&mut f, &cfg, &values);
+                    config_fields(&mut f, &cfg, &values, &ctx.doc.units);
                 }
             }
             Draft::Job { .. } => self.job_fields(&mut f, ctx, picking),

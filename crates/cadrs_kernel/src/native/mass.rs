@@ -155,6 +155,101 @@ fn gauss(n: usize) -> Gauss {
     Gauss { x, w }
 }
 
+/// For each point of the `n`-point Gauss rule, its weight times `(2k + 1)·Pₖ` there for `k` =
+/// `n − 2` and `n − 1`: summed against the integrand's values they give twice the coefficients
+/// of those Legendre polynomials in the polynomial through the values, all the rule sees of it.
+/// Where the integrand is analytic about the piece its coefficients fall fast, so where the last
+/// two add next to nothing the rule has it (after springrep's settled inner rule, MIT OR
+/// Apache-2.0, https://github.com/springcraft-ai/springrep, and Gonnet, "A review of error
+/// estimation in adaptive quadrature", ACM Computing Surveys 44, 2012).
+fn tail_weights(n: usize) -> &'static [[f64; 2]] {
+    static TAILS: OnceLock<Vec<Vec<[f64; 2]>>> = OnceLock::new();
+    &TAILS.get_or_init(|| {
+        (0..=MAX_GAUSS)
+            .map(|n| {
+                if n < 2 {
+                    return vec![[0.0; 2]; n];
+                }
+                let g = gauss(n);
+                g.x.iter()
+                    .zip(g.w)
+                    .map(|(&x, &w)| {
+                        let (mut below, mut at) = (1.0, x);
+                        for k in 2..n {
+                            let next =
+                                ((2 * k - 1) as f64 * x * at - (k - 1) as f64 * below) / k as f64;
+                            (below, at) = (at, next);
+                        }
+                        [w * (2 * n - 3) as f64 * below, w * (2 * n - 1) as f64 * at]
+                    })
+                    .collect()
+            })
+            .collect()
+    })[n.clamp(1, MAX_GAUSS)]
+}
+
+/// How many times over [`settled`] halves a piece: a piece is then a four-thousandth of the
+/// one it began with.
+const DEEPEST: u32 = 12;
+
+/// The integrals over `(lo, hi)` at the rule's points by `eval` (its value at a parameter): the
+/// sums, and what the last two Legendre coefficients of the area's integrand add at most
+/// ([`tail_weights`]).
+#[allow(clippy::too_many_arguments)]
+fn rule_piece<const ALL: bool>(
+    eval: &dyn Fn(f64) -> (P3, V3, V3),
+    g: &Gauss,
+    tail: &[[f64; 2]],
+    (lo, hi): (f64, f64),
+    shift: &V3,
+    w: f64,
+) -> (QE, f64) {
+    let (m, r) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+    let mut part = [0.0; NE];
+    let mut last = [0.0; 2];
+    for (i, (x, gw)) in g.x.iter().zip(g.w).enumerate() {
+        let (p, su, sv) = eval(m + r * x);
+        if ALL {
+            let a = su.cross(&sv).norm();
+            last[0] += tail[i][0] * a;
+            last[1] += tail[i][1] * a;
+        }
+        accumulate::<ALL>(&p, &su, &sv, shift, &mut part, w * gw * r);
+    }
+    (part, (r * w).abs() * (last[0].abs() + last[1].abs()))
+}
+
+/// The area's share of a piece's integrals settled to [`tol::REL`] of itself: `whole` (the
+/// rule's sums over `(lo, hi)` and its tail) as it is where its tail is that small, else the
+/// rule on each half, where the halves agree with `whole` their sum, else each half settled in
+/// turn. The area's integrand `|Su × Sv|` is neither polynomial nor rational, and it can turn
+/// sharply within a span (a fine screw's side, where its rulings cross the axis's direction).
+#[allow(clippy::too_many_arguments)]
+fn settled<const ALL: bool>(
+    eval: &dyn Fn(f64) -> (P3, V3, V3),
+    g: &Gauss,
+    tail: &[[f64; 2]],
+    (lo, hi): (f64, f64),
+    (whole, t): (QE, f64),
+    shift: &V3,
+    w: f64,
+    depth: u32,
+) -> QE {
+    let tol = tol::REL * whole[0].abs();
+    if !ALL || t <= tol {
+        return whole;
+    }
+    let m = 0.5 * (lo + hi);
+    let l = rule_piece::<ALL>(eval, g, tail, (lo, m), shift, w);
+    let r = rule_piece::<ALL>(eval, g, tail, (m, hi), shift, w);
+    if (l.0[0] + r.0[0] - whole[0]).abs() <= tol || depth >= DEEPEST {
+        return std::array::from_fn(|i| l.0[i] + r.0[i]);
+    }
+    let a = settled::<ALL>(eval, g, tail, (lo, m), l, shift, w, depth + 1);
+    let b = settled::<ALL>(eval, g, tail, (m, hi), r, shift, w, depth + 1);
+    std::array::from_fn(|i| a[i] + b[i])
+}
+
 /// The nodes and weights of the n-point Gauss–Legendre rule, ascending.
 fn legendre_rule(n: usize) -> (Vec<f64>, Vec<f64>) {
     let (mut x, mut w) = (vec![0.0; n], vec![0.0; n]);
@@ -369,6 +464,7 @@ fn inner<const ALL: bool>(
     }
     plan.pieces(u0, u, scratch);
     let g = gauss(plan.n);
+    let tail = tail_weights(plan.n);
     // The surface's cells as polynomials: each piece (inside one cell) a row of them at this
     // v, then a Horner sum a point.
     if let Some(cells) = cells {
@@ -385,10 +481,14 @@ fn inner<const ALL: bool>(
                 whole = false;
                 break;
             };
-            let (m, h) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
-            for (x, gw) in g.x.iter().zip(g.w) {
-                let (p, su, sv) = r.d1(m + h * x);
-                accumulate::<ALL>(&p, &su, &sv, shift, &mut part, w * gw * h);
+            let (piece, t) = rule_piece::<ALL>(&|x| r.d1(x), &g, tail, (lo, hi), shift, w);
+            if ALL && t > tol::REL * piece[0].abs() {
+                // (The area unsettled on this piece: the usual way, which halves it.)
+                whole = false;
+                break;
+            }
+            for (a, x) in part.iter_mut().zip(piece) {
+                *a += x;
             }
         }
         if whole {
@@ -415,12 +515,24 @@ fn inner<const ALL: bool>(
         let (m, r) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
         // (A whole span the table holds: its points' bases from there, the same to the bit.)
         let held = table.and_then(|t| Some((t, t.span(lo, hi)?)));
+        let mut part = [0.0; NE];
+        let mut last = [0.0; 2];
         for (i, (x, gw)) in g.x.iter().zip(g.w).enumerate() {
             let (p, su, sv) = held
                 .zip(iso.as_ref())
                 .and_then(|((t, span), iso)| iso.d1_on(t, span, i))
                 .unwrap_or_else(|| eval(m + r * x));
-            accumulate::<ALL>(&p, &su, &sv, shift, acc, w * gw * r);
+            if ALL {
+                let a = su.cross(&sv).norm();
+                last[0] += tail[i][0] * a;
+                last[1] += tail[i][1] * a;
+            }
+            accumulate::<ALL>(&p, &su, &sv, shift, &mut part, w * gw * r);
+        }
+        let t = (r * w).abs() * (last[0].abs() + last[1].abs());
+        let part = settled::<ALL>(&eval, &g, tail, (lo, hi), (part, t), shift, w, 0);
+        for (a, x) in acc.iter_mut().zip(part) {
+            *a += x;
         }
     }
 }
@@ -1415,8 +1527,22 @@ fn boundary_jobs<const ALL: bool>(body: &Body, f: &Face) -> Option<(Inner, Vec<[
     // The inner integrals gathered as jobs (shared across the cores when there are many; a
     // B-spline face's run on the GPU when it is on).
     let mut jobs: Vec<[f64; 4]> = Vec::new();
+    let half_turn = |periodic: bool, d: f64| periodic && d.abs() >= PI;
     for l in &f.loops {
-        for c in l {
+        for (k, c) in l.iter().enumerate() {
+            // Where the next coedge starts elsewhere in (u, v) than this one ends (a rail the
+            // surface takes to within the tolerance of a point, its ends merged; a pole), the
+            // loop closes along the straight line between: Green's theorem would otherwise weigh
+            // the gap by the whole inner integral (a plane's corner a micron across, by the
+            // face's width). Midway along it, by its rise in v (none along a pole). Not across a
+            // seam, a whole turn on.
+            let next = &l[(k + 1) % l.len()];
+            let end = c.pc.point(co_range(&body.edges[c.edge], c.fwd).1);
+            let start = next.pc.point(co_range(&body.edges[next.edge], next.fwd).0);
+            let (du, dv) = (start.x - end.x, start.y - end.y);
+            if dv != 0.0 && !half_turn(f.surf.u_periodic(), du) && !half_turn(v_periodic, dv) {
+                jobs.push([u_ref, 0.5 * (end.x + start.x), 0.5 * (end.y + start.y), dv]);
+            }
             // A p-curve along which v stays put adds nothing (each job is weighted by dv): a
             // swept face's ends, fitted to the profile's own parameter in u.
             if constant_v(&c.pc) {

@@ -1127,7 +1127,7 @@ mod tests {
                 parent: None,
             },
         );
-        let mut doc = Document::with_part_studio("Plate");
+        let mut doc = Document::new("Plate");
         let part = PartId::new(FeatureId::new(), 0);
         let mut p = PartProps::new(part);
         p.properties.part_number = Some("PRT-000001".into());

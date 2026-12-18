@@ -978,6 +978,7 @@ mod migrate {
                 linked: Vec::new(),
                 moved: Vec::new(),
                 tab_tree: Default::default(),
+                own_presets: Vec::new(),
             },
         })
     }
