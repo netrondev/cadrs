@@ -180,6 +180,150 @@ fn cap_shaved_off_a_ball() {
     assert!((v - exact).abs() < 1e-6 * exact, "{v:e} against {exact:e}");
 }
 
+/// A lemon (an arc turned about its chord, a spindle torus's inner part) with a slab cutting
+/// just below its tip: the plane meets the torus in a circle round the far side of its axis
+/// (radius rmaj − w < 0), which is the cap's rim at |rmaj − w|. Its volume is
+/// π ∫ (√(25 − z²) − 3)² dz over the cap.
+#[test]
+fn a_lemons_tip_cut_off_by_a_slab() {
+    use cadrs_kernel::*;
+    use nalgebra::{Point2, Point3, Vector3};
+    let half = Profile::of(
+        Plane::xz(0.0),
+        vec![Loop::new(vec![
+            Curve2::Arc {
+                center: Point2::new(-3.0, 0.0),
+                radius: 5.0,
+                start_angle: -0.8f64.asin(),
+                sweep: 2.0 * 0.8f64.asin(),
+                source: None,
+            },
+            Curve2::line([0.0, 4.0], [0.0, -4.0]),
+        ])],
+    );
+    // ∫ (√(25 − z²) − 3)² dz
+    let f = |z: f64| {
+        34.0 * z
+            - z * z * z / 3.0
+            - 6.0 * (0.5 * z * (25.0 - z * z).sqrt() + 12.5 * (z / 5.0).asin())
+    };
+    for depth in [0.5, 0.01] {
+        let mut k = DefaultKernel::new();
+        let axis = Axis::new(Point3::origin(), Vector3::z());
+        let lemon = k
+            .revolve_with(&half, &RevolveSpec::solid(axis, None))
+            .unwrap()
+            .first()
+            .unwrap();
+        let slab = k
+            .primitive(&Primitive::block(
+                Point3::new(-9.0, -9.0, 4.0 - depth),
+                Point3::new(9.0, 9.0, 9.0),
+            ))
+            .unwrap()
+            .first()
+            .unwrap();
+        let cap = k.boolean(BoolOp::Intersect, lemon, &[slab]).unwrap();
+        assert_eq!(cap.bodies.len(), 1, "at depth {depth}");
+        let v = k.mass_properties(cap.bodies[0]).unwrap().volume;
+        let exact = std::f64::consts::PI * (f(4.0) - f(4.0 - depth));
+        assert!(
+            (v - exact).abs() < 1e-6 * exact,
+            "at depth {depth}: {v:e} against {exact:e}"
+        );
+    }
+}
+
+/// A 4 × 4 × 3 key in its own pocket of a block, moved 2 µm (twice the point tolerance) across
+/// the pocket's side: it shares a sliver 2 µm × 4 × 3 with the block, whichever operand comes
+/// first. The key's sides are not snapped onto the pocket's (they lie apart all over, past every
+/// distance the boolean takes as one); the key's strips beside the pocket's faces, 2 µm wide,
+/// are inside the block, not on the faces their middles lie a micron from; and the stubs of the
+/// key's top edges past the pocket's corners imprint the block's top.
+#[test]
+fn a_key_moved_two_microns_across_its_pocket_shares_a_sliver() {
+    use cadrs_kernel::*;
+    use nalgebra::{Matrix3, Point3, Vector3};
+    type F = [f64; 3];
+    // (The block's frame; the pocket's and the key's corners, the key's 2 µm along gx; gx, gy.)
+    let cases: [(F, F, F, F, F, F, F, F); 2] = [
+        (
+            [-1.8624911776890278, 6.104857767615691, -10.002023612633252],
+            [0.28702073894376445, 0.11383524559688055, 0.9511364950815804],
+            [-0.2708990313956219, -0.9427370124981362, 0.1945781078513263],
+            [
+                0.9188214245461896,
+                -0.31350990754039393,
+                -0.23974721618597417,
+            ],
+            [1.5206994949996329, 2.6831896764385803, -5.074855159616876],
+            [1.520699721235104, 2.683188930869997, -5.074853317622034],
+            [0.11311773564047067, -0.3727842917161288, 0.9209974211328046],
+            [
+                -0.37811581252108895,
+                -0.8733518247096741,
+                -0.3070586631212332,
+            ],
+        ),
+        (
+            [-4.685129190634159, 4.398948128703276, -7.080659152588798],
+            [
+                -0.26441216581114135,
+                -0.5990118946440568,
+                0.7558246864491783,
+            ],
+            [0.8902061498709832, 0.14987056915865216, 0.43019974806122596],
+            [-0.3709706421038489, 0.7865898312176424, 0.49361647067542125],
+            [-4.281802503731373, 4.092922801160618, -0.21229277470232333],
+            [-4.281802071500529, 4.092921913512151, -0.21229103537581673],
+            [0.2161154222733799, -0.4438242333514749, 0.8696632533030094],
+            [
+                0.9031472232989795,
+                0.42929766749305376,
+                -0.005348432701902106,
+            ],
+        ),
+    ];
+    for (o, x, y, z, po, ko, gx, gy) in cases {
+        let mut k = DefaultKernel::new();
+        let mut framed = |o: F, x: F, y: F, s: F| {
+            let b = k
+                .primitive(&Primitive::Box {
+                    min: Point3::origin(),
+                    max: Point3::new(s[0], s[1], s[2]),
+                })
+                .unwrap()
+                .bodies[0];
+            let r = Matrix3::from_columns(&[Vector3::from(x), Vector3::from(y), Vector3::from(z)]);
+            k.transform_affine(b, r, Vector3::from(o)).unwrap().bodies[0]
+        };
+        let block = framed(o, x, y, [12.0, 12.0, 6.0]);
+        let pocket = framed(po, gx, gy, [4.0, 4.0, 3.0]);
+        let key = framed(ko, gx, gy, [4.0, 4.0, 3.0]);
+        let held = k
+            .boolean(BoolOp::Subtract, block, &[pocket])
+            .unwrap()
+            .bodies[0];
+        let s = 2e-6;
+        for (x, y) in [(held, key), (key, held)] {
+            let r = k.boolean(BoolOp::Intersect, x, &[y]).unwrap();
+            assert_eq!(r.bodies.len(), 1);
+            let m = k.mass_properties(r.bodies[0]).unwrap();
+            assert!(
+                (m.volume - 12.0 * s).abs() < 1e-3 * 12.0 * s,
+                "volume {:e}",
+                m.volume
+            );
+            let area = 24.0 + 14.0 * s;
+            assert!(
+                (m.surface_area - area).abs() < 1e-6,
+                "area {}",
+                m.surface_area
+            );
+        }
+    }
+}
+
 #[test]
 fn cylinder_crossing_through_a_node_is_fitted_between_corners() {
     // The suite's calibration: a cylinder of radius 1.5 across one of radius 2 whose side it

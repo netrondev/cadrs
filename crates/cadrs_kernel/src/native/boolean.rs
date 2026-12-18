@@ -5961,10 +5961,20 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                         point_in_face(&faces[fi], &pm, run_tol)
                     );
                 }
-                if !has_cut.contains(&(fi, pe))
-                    && point_in_face(&faces[fi], &pm, run_tol) == InFace::Inside
-                    && has_cut.insert((fi, pe))
-                {
+                // (A piece whose middle is within the tolerance of the face's boundary runs
+                // along it only if its ends are on it too: one with an end inside the face leaves
+                // the boundary there, as the stub of a key's edge 2 µm past its pocket's corner,
+                // and closes the strip between the two.)
+                let inside = |p: &P3| point_in_face(&faces[fi], p, run_tol);
+                let on = match inside(&pm) {
+                    InFace::Inside => true,
+                    InFace::Boundary => {
+                        ed.v.iter()
+                            .any(|&v| inside(&pool.verts[v]) == InFace::Inside)
+                    }
+                    InFace::Outside => false,
+                };
+                if !has_cut.contains(&(fi, pe)) && on && has_cut.insert((fi, pe)) {
                     cuts[fi].push(pe);
                 }
             }
@@ -6365,10 +6375,29 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         Some((f.surf.eval(uv.x, uv.y), n_out))
     };
     // Its class on a face of the other body it lies on, if any.
-    let on_other = |fi: usize, at: Option<(P3, V3)>| -> Option<Class> {
+    let on_other = |fi: usize, loops: &[Vec<Arc>], at: Option<(P3, V3)>| -> Option<Class> {
         let f = &faces[fi];
         let mut class = None;
         if let Some((p, n_out)) = at {
+            // How deep the point lies in its sub-face: the other face's boundary, imprinted on
+            // this face, is among the sub-face's edges or beyond them, so at least that far.
+            let depth = || {
+                loops
+                    .iter()
+                    .flatten()
+                    .filter(|a| !a.deg)
+                    .map(|a| {
+                        let ed = &pool.edges[a.edge];
+                        let s = ed.curve.closest(&p, a.t[0].min(a.t[1]), a.t[0].max(a.t[1]));
+                        (ed.curve.point(s) - p).norm()
+                    })
+                    .fold(f64::INFINITY, f64::min)
+            };
+            let depth = if coincident[fi].is_empty() {
+                f64::INFINITY
+            } else {
+                depth()
+            };
             for &g in &coincident[fi] {
                 let gf = &faces[g];
                 // (A face coinciding with g over part: where this sub-face lies on g's surface.)
@@ -6377,7 +6406,10 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                 // (Within the tolerance of g's boundary only: a sliver of this face between
                 // g's edge and its own a few tolerances wide (boxes whose sides are 1e-5
                 // apart) has its middle off g by more than the tolerance.)
-                let near = run_tol.max(f.tol).max(gf.tol);
+                // (And within half the point's depth: a strip of this face beside g, narrower
+                // than twice the tolerance (a key moved 2 µm across its pocket's side), has its
+                // middle off g's boundary by its half width.)
+                let near = run_tol.max(f.tol).max(gf.tol).min(0.5 * depth);
                 if on_g && point_in_face(gf, &p, near) != InFace::Outside {
                     let (gu, gv) = gf.surf.project(&p, Some((gf.uv_center.x, gf.uv_center.y)));
                     let gn = gf.surf.normal(gu, gv) * if gf.sense { 1.0 } else { -1.0 };
@@ -6412,7 +6444,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             (has_interior(loops), None, None)
         } else {
             let at = point_of(*fi, loops);
-            (true, Some(at), on_other(*fi, at))
+            (true, Some(at), on_other(*fi, loops, at))
         }
     };
     let ready: Vec<Ready> =
@@ -6449,7 +6481,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         let class = if found.is_some() {
             on_face
         } else {
-            on_other(fi, at)
+            on_other(fi, loops, at)
         };
         let shared = settled.filter(|_| class.is_none());
         let fresh = class.is_none() && shared.is_none();

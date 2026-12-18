@@ -18425,11 +18425,20 @@ mod tests {
         let s = [0.0, total];
         for f in [0.1, 0.5, 0.9] {
             let t = param_at_length(&c, (t0, t1), total, f * total);
-            assert!((c.length(t0, t) - f * total).abs() < tol::ROUNDOFF_FINE, "at {f}");
+            assert!(
+                (c.length(t0, t) - f * total).abs() < tol::ROUNDOFF_FINE,
+                "at {f}"
+            );
             let (r, dr) = law_value_by_length(&law, &s, None, &c, t);
-            assert!((r - (1.0 + 2.0 * f)).abs() < tol::ROUNDOFF_FINE, "at {f}: {r}");
+            assert!(
+                (r - (1.0 + 2.0 * f)).abs() < tol::ROUNDOFF_FINE,
+                "at {f}: {r}"
+            );
             let want = 2.0 / total * c.tangent(t).norm();
-            assert!((dr - want).abs() < tol::ROUNDOFF_FINE, "at {f}: {dr} against {want}");
+            assert!(
+                (dr - want).abs() < tol::ROUNDOFF_FINE,
+                "at {f}: {dr} against {want}"
+            );
         }
     }
 
