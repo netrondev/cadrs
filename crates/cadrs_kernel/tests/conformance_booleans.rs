@@ -672,3 +672,97 @@ fn a_coil_meets_a_cylinder_about_its_axis_along_helices() {
         "{vu} + {vi} vs {va} + {vb}"
     );
 }
+
+/// A spherical sector (a cone's apex at a ball's centre, the cone capped by the ball) about `z`
+/// from `o`, its half-angle atan(2.397/4.388), radius 5: revolved from its profile drawn in the
+/// plane of `x` and `z`.
+fn sector(
+    k: &mut cadrs_kernel::DefaultKernel,
+    o: [f64; 3],
+    x: [f64; 3],
+    y: [f64; 3],
+    z: [f64; 3],
+) -> cadrs_kernel::BodyId {
+    use cadrs_kernel::*;
+    use nalgebra::{Point2, Point3, Unit, Vector3};
+    let o = Point3::from(o);
+    let plane = Plane {
+        origin: o,
+        x_dir: Unit::new_normalize(Vector3::from(x)),
+        normal: Unit::new_normalize(-Vector3::from(y)),
+    };
+    let p = Profile::of(
+        plane,
+        vec![Loop::new(vec![
+            Curve2::Line {
+                a: Point2::new(0.0, 0.0),
+                b: Point2::new(2.397127693021015, 4.387912809451864),
+                source: None,
+            },
+            Curve2::Arc {
+                center: Point2::new(0.0, 0.0),
+                radius: 5.0,
+                start_angle: 1.0707963267948966,
+                sweep: 0.5,
+                source: None,
+            },
+            Curve2::Line {
+                a: Point2::new(0.0, 5.0),
+                b: Point2::new(0.0, 0.0),
+                source: None,
+            },
+        ])],
+    );
+    let axis = Axis {
+        origin: o,
+        dir: Unit::new_normalize(Vector3::from(z)),
+    };
+    k.revolve_with(&p, &RevolveSpec::solid(axis, None))
+        .unwrap()
+        .bodies[0]
+}
+
+/// Two spherical sectors sharing their apex, each one's axis on the other's cone: the second
+/// ball's pole falls on the first's rim, at its seam. Their caps, on one sphere, merge into one
+/// face, and the second's pole edge was taken for a pole of the merged face (a dome's) where
+/// the first sphere is regular, the face built round it and its p-curve 4.8 off the point.
+#[test]
+fn sectors_whose_axes_lie_on_each_others_cones_unite() {
+    use cadrs_kernel::*;
+    let mut k = DefaultKernel::new();
+    let o = [2.9661893929555454, -2.184506708625368, 3.162234163507545];
+    let y = [
+        0.9533053913217535,
+        -0.08881958800829226,
+        -0.2886518866436102,
+    ];
+    let a = sector(
+        &mut k,
+        o,
+        [0.0682095559797824, -0.8677584216922278, 0.49228322950843517],
+        y,
+        [0.2942044992006738, 0.48898507376836253, 0.8211804371037037],
+    );
+    let b = sector(
+        &mut k,
+        o,
+        [
+            -0.08118963360692062,
+            -0.9959615911714249,
+            0.038324304378000884,
+        ],
+        y,
+        [0.2908901412417622, 0.013099225065663023, 0.9566667842206225],
+    );
+    let union = k.boolean(BoolOp::Union, a, &[b]).unwrap().bodies[0];
+    let common = k.boolean(BoolOp::Intersect, a, &[b]).unwrap().bodies[0];
+    let vu = k.mass_properties(union).unwrap().volume;
+    let vi = k.mass_properties(common).unwrap().volume;
+    // A sector's volume, (2/3)πr³(1 − cos α), twice over: the union and the common part.
+    let one = 2.0 / 3.0 * std::f64::consts::PI * 125.0 * (1.0 - 4.387912809451864 / 5.0);
+    assert!(
+        (vu + vi - 2.0 * one).abs() < 1e-7 * one,
+        "{vu} + {vi} against {}",
+        2.0 * one
+    );
+}
