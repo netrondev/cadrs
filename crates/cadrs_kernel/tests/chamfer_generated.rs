@@ -1192,3 +1192,195 @@ fn an_octagonal_prism_filleted_all_round() {
         }
     }
 }
+
+/// A wall tangent to a groove along its top (faces at 0°, which the local chamfer passes to the
+/// blend tool) chamfered by a straight distance d: the contact on the groove lies d from the edge
+/// in a straight line, the chord of the groove's arc 2R·asin(d/2R), and the prism loses the
+/// triangle of the corner, the two contacts and the groove's segment over the chord.
+/// Regression: the tool took d along the groove, its contact 1e-3 short of the chord's end.
+#[test]
+fn a_knife_edge_chamfered_by_a_straight_distance_ends_at_the_chord() {
+    use nalgebra::Point2;
+    use std::f64::consts::PI;
+    for (big, h, depth, d) in [
+        (
+            9.659468172691891,
+            14.178151389546326,
+            8.519576232928678,
+            1.2815294793,
+        ),
+        (7.6, 11.8, 12.5, 0.304),
+    ] {
+        let mut k = NativeKernel::new();
+        let edges = vec![
+            Curve2::Line {
+                a: Point2::new(0.0, 0.0),
+                b: Point2::new(2.0 * big, 0.0),
+                source: None,
+            },
+            Curve2::Line {
+                a: Point2::new(2.0 * big, 0.0),
+                b: Point2::new(2.0 * big, h),
+                source: None,
+            },
+            Curve2::Arc {
+                center: Point2::new(big, h),
+                radius: big,
+                start_angle: 0.0,
+                sweep: -PI,
+                source: None,
+            },
+            Curve2::Line {
+                a: Point2::new(0.0, h),
+                b: Point2::new(0.0, 0.0),
+                source: None,
+            },
+        ];
+        let b = k
+            .extrude(
+                &Profile::of(Plane::top(), vec![Loop::new(edges)]),
+                Extent::Blind(depth),
+            )
+            .unwrap()
+            .bodies[0];
+        let knife: Vec<EdgeId> = k
+            .edges(b)
+            .unwrap()
+            .iter()
+            .filter(|e| e.mid.x.abs() < 1e-9 && (e.mid.y - h).abs() < 1e-9)
+            .map(|e| e.id)
+            .collect();
+        let opts = ChamferOpts {
+            measurement: ChamferMeasure::Straight,
+            ..ChamferOpts::new(ChamferSpec::EqualDistance(d))
+        };
+        let out = k.chamfer_with(b, &knife, &opts).unwrap().bodies[0];
+        // The groove's angle from the top to the contact, whose chord is d.
+        let th = 2.0 * (d / (2.0 * big)).asin();
+        let c = (big * (1.0 - th.cos()), h - big * th.sin());
+        // The triangle (0, h), (0, h − d), c, less the groove's segment over the chord.
+        let triangle = 0.5 * d * c.0;
+        let segment = 0.5 * big * big * (th - th.sin());
+        let want = (2.0 * big * h - PI * big * big / 2.0 - (triangle - segment)) * depth;
+        let v = k.mass_properties(out).unwrap().volume;
+        assert!(
+            (v - want).abs() < 1e-9 * want,
+            "R {big}, d {d}: {v}, not {want}"
+        );
+    }
+}
+
+/// A spheroid's cap above the plane through its latitude π/6, its rim chamfered by straight
+/// distances (one, and two with the first on the flat): the contact on the spheroid lies on the
+/// ellipse the straight distance from the rim, and the cut is the cone through the two contacts'
+/// circles, so the volume is Pappus's from the meridian so cut, V = π∮x² dz. Regression: a face
+/// turned from an ellipse had no meridian in the rim's closed form, and the blend tool put the
+/// contact where the cut meets the spheroid past its tangent's point, 1e-3 out.
+#[test]
+fn a_spheroid_cap_rim_chamfered_by_straight_distances_is_pappus() {
+    use nalgebra::{Point2, Unit};
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_6, PI};
+    for (a, c) in [(3.0f64, 2.0f64), (2.0, 3.0), (2.0, 2.0)] {
+        for (d1, d2) in [(0.3, 0.3), (0.3, 0.13146151934580855), (0.2, 0.17)] {
+            let p = |t: f64| (a * t.cos(), c * t.sin());
+            let corner = p(FRAC_PI_6);
+            let h = corner.1;
+            let mut k = NativeKernel::new();
+            let plane = Plane {
+                origin: Point3::origin(),
+                x_dir: Vector3::x_axis(),
+                normal: Unit::new_normalize(-Vector3::y()),
+            };
+            let edges = vec![
+                Curve2::Line {
+                    a: Point2::new(0.0, h),
+                    b: Point2::new(corner.0, h),
+                    source: None,
+                },
+                Curve2::EllipseArc {
+                    center: Point2::new(0.0, 0.0),
+                    major_radius: a,
+                    minor_radius: c,
+                    rotation: 0.0,
+                    start: FRAC_PI_6,
+                    sweep: FRAC_PI_2 - FRAC_PI_6,
+                    source: None,
+                },
+                Curve2::Line {
+                    a: Point2::new(0.0, c),
+                    b: Point2::new(0.0, h),
+                    source: None,
+                },
+            ];
+            let axis = Axis {
+                origin: Point3::origin(),
+                dir: Vector3::z_axis(),
+            };
+            let b = k
+                .revolve_with(
+                    &Profile::of(plane, vec![Loop::new(edges)]),
+                    &RevolveSpec::solid(axis, None),
+                )
+                .unwrap()
+                .bodies[0];
+            let rim: Vec<EdgeId> = k
+                .edges(b)
+                .unwrap()
+                .iter()
+                .filter(|e| {
+                    (e.mid.z - h).abs() < 1e-9 && (e.mid.x.hypot(e.mid.y) - corner.0).abs() < 1e-6
+                })
+                .map(|e| e.id)
+                .collect();
+            let flat = k
+                .faces(b)
+                .unwrap()
+                .iter()
+                .find(|f| matches!(f.kind, SurfaceKind::Plane) && (f.center.z - h).abs() < 1e-9)
+                .unwrap()
+                .id;
+            let spec = if d1 == d2 {
+                ChamferSpec::EqualDistance(d1)
+            } else {
+                ChamferSpec::TwoDistances(d1, d2)
+            };
+            let opts = ChamferOpts {
+                measurement: ChamferMeasure::Straight,
+                ..ChamferOpts::new(spec).first_on(flat)
+            };
+            let out = k.chamfer_with(b, &rim, &opts).unwrap().bodies[0];
+            let v = k.mass_properties(out).unwrap().volume;
+            // The latitude of the contact on the spheroid, d2 from the rim (bisection: the
+            // distance grows along the ellipse from the rim to the top).
+            let (mut lo, mut hi) = (FRAC_PI_6, FRAC_PI_2);
+            for _ in 0..200 {
+                let m = 0.5 * (lo + hi);
+                let q = p(m);
+                if (q.0 - corner.0).hypot(q.1 - corner.1) < d2 {
+                    lo = m
+                } else {
+                    hi = m
+                }
+            }
+            let q = p(0.5 * (lo + hi));
+            let th = 0.5 * (lo + hi);
+            // π∮x² dz: a segment's, and the ellipse's (x = a cos t, z = c sin t).
+            let seg = |x0: f64, z0: f64, x1: f64, z1: f64| {
+                (z1 - z0) * (x0 * x0 + x0 * x1 + x1 * x1) / 3.0
+            };
+            let arc = |t0: f64, t1: f64| {
+                let f = |t: f64| a * a * c * (t.sin() - t.sin().powi(3) / 3.0);
+                f(t1) - f(t0)
+            };
+            let want = PI
+                * (seg(0.0, h, corner.0 - d1, h)
+                    + seg(corner.0 - d1, h, q.0, q.1)
+                    + arc(th, FRAC_PI_2)
+                    + seg(0.0, c, 0.0, h));
+            assert!(
+                (v - want).abs() < 1e-7 * want,
+                "({a}, {c}) by ({d1}, {d2}): {v}, not {want}"
+            );
+        }
+    }
+}

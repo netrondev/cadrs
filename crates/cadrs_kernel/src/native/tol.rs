@@ -159,6 +159,13 @@ pub const TANGENT: f64 = 1e-3;
 /// from 1e-8 back to the rounding, and a step that does not help stops the polish sooner.
 pub const ROOT_POLISH_STEPS: usize = 3;
 
+/// Newton steps that bring a point onto a smooth curve from a guess near it: a rim chamfer's
+/// contact on a face turned from a general curve, started from the face's tangent at the rim
+/// the same distance out. Inside the root's basin each step doubles the digits, so a sixth of
+/// this takes a guess good to a tenth down to the rounding; the bound only stops a solve that
+/// wanders.
+pub const CURVE_NEWTON_STEPS: usize = 32;
+
 /// Samples along v of each iso-u curve a skinned loft's surface is checked at for folding back
 /// (`loft_build::folds_along_v`): a fold between sections spans a good part of their spacing, so
 /// a sixteenth of the spacing of the most sections a single span takes (nine) finds it.

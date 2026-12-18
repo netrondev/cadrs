@@ -5957,7 +5957,13 @@ pub fn chamfer_tool(
         // Tangent measurement: a face curving across the edge (a cylinder along a straight edge,
         // a sphere) of radius R takes the arc R·atan(d/R) round it on that side (its chord
         // 2R sin(atan(d/R)/2)).
+        // Straight measurement: as along the face, save round a cylinder along a straight edge,
+        // where the chord d is the arc 2R asin(d/2R) round it ([`straight_to_offset`], as the
+        // local chamfer takes it).
         let chord = |side: usize, d: f64| -> f64 {
+            if opts.measurement == ChamferMeasure::Straight {
+                return straight_to_offset(&b, ei, [d, d])[side];
+            }
             if opts.measurement != ChamferMeasure::Tangent {
                 return d;
             }

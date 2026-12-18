@@ -43,16 +43,75 @@ pub(crate) enum NotCut {
 }
 
 /// A face's cut by the half-plane through the axis, near the rim: a line through `p` or a
-/// circle about `q`, with `n` its outward normal at the rim (in (radius, height)).
+/// circle about `q`, with `n` its outward normal at the rim (in (radius, height)); or a face
+/// turned from a curve about the axis through `c` along `z` (`s`, a [`Surface::Revolution`]),
+/// read by each point's distance from the axis and height, `out` square to the axis.
 enum Meridian {
     Line { p: V2, n: V2 },
     Circle { q: V2, r: f64, out: f64 },
+    Turned { s: Surface, c: P3, z: V3, out: V3 },
+}
+
+/// The point of the turned curve `m` at `v` in the half-plane through the axis (`c`, `z`), and
+/// its derivative in `v`: the distance from the axis and the height, and theirs.
+fn turned_at(m: &Curve, c: &P3, z: &V3, v: f64) -> Option<(V2, V2)> {
+    let (p, dp) = m.d1(v);
+    let d = p - c;
+    let h = d.dot(z);
+    let off = d - z * h;
+    let rho = off.norm();
+    let out = off.try_normalize(tol::TINY)?;
+    Some((V2::new(rho, h), V2::new(dp.dot(&out), dp.dot(z))))
 }
 
 impl Meridian {
+    /// For a turned face: its curve, and the curve's parameter at the point of the face
+    /// nearest the half-plane's point `x`.
+    fn turned_param<'s>(
+        s: &'s Surface,
+        c: &P3,
+        z: &V3,
+        out: &V3,
+        x: &V2,
+    ) -> Option<(&'s Curve, f64)> {
+        let Surface::Revolution { m, .. } = s else {
+            return None;
+        };
+        Some((m, s.project(&(c + out * x.x + z * x.y), None).1))
+    }
+
+    /// For a turned face: where `g` (signed, and its gradient) is nought on its curve, by
+    /// Newton's method in the curve's parameter from the point nearest `near`.
+    fn turned_root(
+        s: &Surface,
+        c: &P3,
+        z: &V3,
+        out: &V3,
+        near: &V2,
+        g: impl Fn(&V2) -> (f64, V2),
+    ) -> Option<V2> {
+        let (m, mut v) = Self::turned_param(s, c, z, out, near)?;
+        for _ in 0..tol::CURVE_NEWTON_STEPS {
+            let (x, dx) = turned_at(m, c, z, v)?;
+            let (val, grad) = g(&x);
+            if val.abs() <= tol::ROUNDOFF * (1.0 + x.norm()) {
+                return Some(x);
+            }
+            let slope = grad.dot(&dx);
+            if slope.abs() <= tol::TINY {
+                return None;
+            }
+            v -= val / slope;
+        }
+        let (x, _) = turned_at(m, c, z, v)?;
+        (g(&x).0.abs() <= tol::point()).then_some(x)
+    }
+
     /// This moved into the solid by `k` (out of it for less than nought).
     fn moved_in(&self, k: f64) -> Option<Meridian> {
         Some(match *self {
+            // (A turned curve's offset is no turned curve of the same kind.)
+            Meridian::Turned { .. } => return None,
             Meridian::Line { p, n } => Meridian::Line { p: p - n * k, n },
             Meridian::Circle { q, r, out } => {
                 let r = r - out * k;
@@ -69,6 +128,10 @@ impl Meridian {
         Some(match *self {
             Meridian::Line { p, n } => x - n * (x - p).dot(&n),
             Meridian::Circle { q, r, .. } => q + (x - q).try_normalize(tol::TINY)? * r,
+            Meridian::Turned { ref s, c, z, out } => {
+                let (m, v) = Self::turned_param(s, &c, &z, &out, x)?;
+                turned_at(m, &c, &z, v)?.0
+            }
         })
     }
 
@@ -82,6 +145,21 @@ impl Meridian {
             }
         };
         match (self, o) {
+            (Meridian::Turned { s, c, z, out }, other)
+            | (other, Meridian::Turned { s, c, z, out }) => {
+                match *other {
+                    Meridian::Line { p, n } => {
+                        Self::turned_root(s, c, z, out, near, |x| ((x - p).dot(&n), n))
+                    }
+                    Meridian::Circle { q, r, .. } => Self::turned_root(s, c, z, out, near, |x| {
+                        let d = x - q;
+                        let l = d.norm();
+                        (l - r, d / l.max(tol::TINY))
+                    }),
+                    // (Two turned curves: not needed where one face is flat or round.)
+                    Meridian::Turned { .. } => None,
+                }
+            }
             (Meridian::Line { p, n }, Meridian::Line { p: p2, n: n2 }) => {
                 let (x, y) = super::math::solve2_any(n.x, n.y, n2.x, n2.y, p.dot(n), p2.dot(n2))?;
                 Some(V2::new(x, y))
@@ -171,6 +249,14 @@ impl Rim {
                     q,
                     r: *rmin,
                     out: (x - q).dot(&n).signum(),
+                }
+            }
+            Surface::Revolution { f: fr, .. } if along(&fr.z) && on_axis(&fr.o) => {
+                Meridian::Turned {
+                    s: f.surf.clone(),
+                    c: self.c,
+                    z: self.z,
+                    out: self.m,
                 }
             }
             _ => return None,
@@ -317,11 +403,18 @@ impl<'a> Read<'a> {
             .iter()
             .map(|&f| rim.meridian(&b.faces[f], &start))
             .collect::<Option<_>>()?;
-        let normal = |m: &Meridian| match *m {
-            Meridian::Line { n, .. } => n,
-            Meridian::Circle { q, out, .. } => (e2 - q).normalize() * out,
+        // (A turned curve's from its face's normal at the rim.)
+        let normal = |m: &Meridian, f: usize| match *m {
+            Meridian::Line { n, .. } => Some(n),
+            Meridian::Circle { q, out, .. } => Some((e2 - q).normalize() * out),
+            Meridian::Turned { .. } => {
+                let face = &b.faces[faces[f]];
+                let (u, v) = face.surf.project(&start, None);
+                let n3 = face.surf.normal(u, v) * if face.sense { 1.0 } else { -1.0 };
+                rim.flat_dir(&n3).try_normalize(tol::TINY)
+            }
         };
-        let (n0, n1) = (normal(&lines[0]), normal(&lines[1]));
+        let (n0, n1) = (normal(&lines[0], 0)?, normal(&lines[1], 1)?);
         let polys: Vec<Vec<Vec<P2>>> = faces
             .iter()
             .map(|&f| classify::face_polygons(b, &b.faces[f]))
