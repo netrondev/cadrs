@@ -11,8 +11,9 @@
 //! the combs share one scale ([`cadrs_sketch::comb::auto_scale`]: the longest tooth is a fifth
 //! of the combs' size), so tooth lengths compare across curves. The scale is in the sketch's
 //! millimetres, not screen pixels as the Part Studio's combs ([`crate::analysis`]) are: the
-//! teeth zoom with the curves. They are drawn from the sketch as it is each frame, so a comb
-//! (and the shared scale) follows a curve's point or control point while it is dragged.
+//! teeth zoom with the curves. They are worked out again whenever the sketch or the selection
+//! changes ([`CombCache`]), so a comb (and the shared scale) follows a curve's point or control
+//! point while it is dragged.
 //!
 //! Like the dialog's other display options, it is a view setting: nothing in the document
 //! changes, and it is remembered from one sketch to the next.
@@ -79,9 +80,11 @@ fn draw_combs(
     doc: Option<Res<ActiveDocument>>,
     screen: Res<SketchScreen>,
     selection: Res<SketchSelection>,
+    mut cache: Local<CombCache>,
     mut g: Gizmos<SketchCombGizmos>,
 ) {
     if !settings.show_combs {
+        *cache = CombCache::default();
         return;
     }
     let (Some(map), Some(sketch)) = (
@@ -90,11 +93,12 @@ fn draw_combs(
     ) else {
         return;
     };
-    let Some((combs, scale)) = scaled_combs(sketch, &selected_curves(&selection)) else {
+    let Some((combs, scale)) = cache.get(sketch, selected_curves(&selection)) else {
         return;
     };
+    let scale = *scale;
     let frame = map.plane.frame();
-    for comb in &combs {
+    for comb in combs {
         for t in &comb.teeth {
             g.line(world(&frame, t.at), world(&frame, t.tip(scale)), TOOTH);
         }
@@ -104,6 +108,35 @@ fn draw_combs(
                 ENVELOPE,
             );
         }
+    }
+}
+
+/// The combs shown last, kept while the sketch and the curves selected in it stay as they were.
+#[derive(Default)]
+struct CombCache(Option<CachedCombs>);
+
+struct CachedCombs {
+    sketch: Sketch,
+    selected: Vec<CurveId>,
+    /// [`scaled_combs`] of them.
+    combs: Option<(Vec<Comb>, f64)>,
+}
+
+impl CombCache {
+    /// [`scaled_combs`], worked out only if something changed.
+    fn get(&mut self, sketch: &Sketch, selected: Vec<CurveId>) -> Option<&(Vec<Comb>, f64)> {
+        if !self
+            .0
+            .as_ref()
+            .is_some_and(|c| c.selected == selected && c.sketch == *sketch)
+        {
+            self.0 = Some(CachedCombs {
+                combs: scaled_combs(sketch, &selected),
+                sketch: sketch.clone(),
+                selected,
+            });
+        }
+        self.0.as_ref()?.combs.as_ref()
     }
 }
 
@@ -198,5 +231,32 @@ mod tests {
         let only = lines.add_line(SVec2::ZERO, SVec2::new(5.0, 5.0));
         assert!(scaled_combs(&lines, &[only]).is_none());
         assert!(scaled_combs(&Sketch::new(), &[]).is_none());
+    }
+
+    /// The combs kept between frames are the ones worked out afresh: while nothing changes,
+    /// after a point moves (a drag) and after another curve is selected.
+    #[test]
+    fn kept_combs_follow_the_sketch_and_the_selection() {
+        let mut s = Sketch::new();
+        let (small, big) = (arc(&mut s, 5.0), arc(&mut s, 20.0));
+        let mut cache = CombCache::default();
+        let check = |cache: &mut CombCache, s: &Sketch, selected: &[CurveId]| {
+            let want = scaled_combs(s, selected);
+            assert_eq!(cache.get(s, selected.to_vec()), want.as_ref());
+        };
+        check(&mut cache, &s, &[]);
+        let kept = cache.get(&s, vec![]).unwrap().0.as_ptr();
+        assert_eq!(cache.get(&s, vec![]).unwrap().0.as_ptr(), kept, "kept");
+        check(&mut cache, &s, &[big]);
+        let cadrs_sketch::CurveKind::Arc { start, end, .. } = s.curves[small].kind else {
+            unreachable!()
+        };
+        s.points[start].pos = SVec2::new(8.0, 0.0);
+        s.points[end].pos = SVec2::new(0.0, 8.0);
+        check(&mut cache, &s, &[]);
+        check(&mut cache, &s, &[small]);
+        // Nothing curved left.
+        s.curves.clear();
+        check(&mut cache, &s, &[]);
     }
 }

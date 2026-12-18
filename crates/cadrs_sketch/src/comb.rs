@@ -663,6 +663,46 @@ mod tests {
         assert!(close(end, start, 1e-6), "{end} vs {start}");
     }
 
+    /// A Bézier curve of any degree is combed from all its control points: at its start the
+    /// curvature is (n − 1)/n · |(P1 − P0) × (P2 − P1)| / |P1 − P0|³ for degree n, and raising
+    /// its degree, which leaves the curve as it is, leaves its comb as it is.
+    #[test]
+    fn a_bezier_of_any_degree_is_combed() {
+        let v = Vec2::new;
+        let poles = [
+            v(0.0, 0.0),
+            v(8.0, 12.0),
+            v(20.0, -6.0),
+            v(31.0, 4.0),
+            v(40.0, 9.0),
+            v(52.0, -3.0),
+        ];
+        for count in 3..=poles.len() {
+            let p = &poles[..count];
+            let n = (count - 1) as f64;
+            let mut s = Sketch::new();
+            let id = s.add_bezier(p, false).unwrap();
+            let comb = curve_comb(&s, id, DEFAULT_TEETH).unwrap();
+            let (d, e) = (p[1] - p[0], p[2] - p[1]);
+            let start = (n - 1.0) / n * d.cross(e) / d.length().powi(3);
+            assert!(close(comb.teeth[0].curvature, start, 1e-12), "degree {n}");
+            // The same curve, one degree higher.
+            let mut raised = vec![p[0]];
+            for i in 1..count {
+                let w = i as f64 / count as f64;
+                raised.push(p[i - 1] * w + p[i] * (1.0 - w));
+            }
+            raised.push(p[count - 1]);
+            let id = s.add_bezier(&raised, false).unwrap();
+            let same = curve_comb(&s, id, DEFAULT_TEETH).unwrap();
+            assert_eq!(same.teeth.len(), comb.teeth.len());
+            for (t, u) in comb.teeth.iter().zip(&same.teeth) {
+                assert!(t.at.distance(u.at) < 1e-9, "degree {n}");
+                assert!(close(t.curvature, u.curvature, 1e-9), "degree {n}");
+            }
+        }
+    }
+
     #[test]
     fn a_bezier_with_a_handle_on_its_end_leaves_that_tooth_out() {
         let mut s = Sketch::new();
