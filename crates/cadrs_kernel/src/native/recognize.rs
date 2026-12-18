@@ -476,11 +476,14 @@ fn candidate(n: &NurbsSurface, poles: bool) -> Option<Surface> {
         y: a.cross(&radial),
         z: a,
     };
+    // Every point at one radius from the axis: a cylinder, whatever the normals' angle with it
+    // (a fitted surface's normals stray by its fit, and a cone of a slope that small has its
+    // apex 1e16 away, where every intersection with it is lost to rounding).
+    let r = s0.1;
+    if pts.iter().all(|p| (dist_axis(p) - r).abs() < tol) {
+        return Some(Surface::Cylinder { f: seam_frame, r });
+    }
     if s.abs() < tol::ROUNDOFF {
-        let r = s0.1;
-        if pts.iter().all(|p| (dist_axis(p) - r).abs() < tol) {
-            return Some(Surface::Cylinder { f: seam_frame, r });
-        }
         return None;
     }
     // A cone: the radius changing linearly along the axis, heights measured from the first

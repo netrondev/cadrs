@@ -518,3 +518,72 @@ fn a_void_outside_its_shell_is_found_invalid() {
         "{errs:?}"
     );
 }
+
+/// A slab whose top is a flat bicubic B-spline, an edge of its top rounded: the round is
+/// written as a B-spline, which the reader recognised as a cone of half-angle 8.8e-17 (its
+/// fitted normals a hair off square to the axis), apex 1e16 away, and the faces trimmed
+/// against it read back 3.5e-2 short. Every point at one radius from the axis is a cylinder.
+#[test]
+fn a_round_on_a_spline_topped_slab_reads_back_as_written() {
+    use nalgebra::{Point3, Unit, Vector3};
+    let mut k = DefaultKernel::new();
+    let third = 1.0 / 3.0;
+    let heights = (0..4)
+        .map(|i| {
+            (0..4)
+                .map(|j| 5.0 + 2.0 * third * i as f64 + third * j as f64)
+                .collect()
+        })
+        .collect();
+    let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    let slab = k
+        .slab(&SlabSpec {
+            origin: Point3::origin(),
+            x: Unit::new_normalize(Vector3::x()),
+            y: Unit::new_normalize(Vector3::y()),
+            size: [20.0, 20.0],
+            knots_u: knots.clone(),
+            knots_v: knots,
+            heights,
+        })
+        .unwrap()
+        .bodies[0];
+    // The top's edge along y = 0, from (0, 0, 5) to (20, 0, 7).
+    let at = Point3::new(9.348692804964417, 0.0, 5.934869280496442);
+    let edge = k
+        .edges(slab)
+        .unwrap()
+        .into_iter()
+        .map(|e| {
+            let d = k
+                .min_distance(
+                    &DistanceTarget::Point(at),
+                    &DistanceTarget::Edge(slab, e.id),
+                )
+                .unwrap()
+                .distance;
+            (d, e.id)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .unwrap()
+        .1;
+    let spec = FilletSpec {
+        ride_rims: true,
+        ..FilletSpec::radius(1.0)
+    };
+    let b = k.fillet_with(slab, &[edge], &spec).unwrap().bodies[0];
+    let v = k.mass_properties(b).unwrap().volume;
+    let step = k.export_step(&[b]).unwrap();
+    let read = k.import_step(&step).unwrap();
+    assert_eq!(read.len(), 1);
+    assert!(k.get(read[0]).unwrap().check().is_empty());
+    let got = k.mass_properties(read[0]).unwrap().volume;
+    // (The slab's 2600 less the round's section, cot(θ/2) − (π − θ)/2 at the faces' angle θ,
+    // along the 20·√1.01 of edge.)
+    let exact = 2596.1621078425546;
+    assert!((v - exact).abs() < 1e-6, "made {v} against {exact}");
+    assert!(
+        (got - exact).abs() < 1e-5,
+        "read back {got} against {exact}"
+    );
+}
