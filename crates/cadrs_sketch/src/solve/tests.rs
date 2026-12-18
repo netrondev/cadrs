@@ -1442,7 +1442,7 @@ fn mirroring_and_pasting_a_quartic_bezier_copies_its_control_points() {
     );
     // Pasted into another sketch, it is still a quartic.
     let mut t = Sketch::new();
-    let new = crate::edit::paste(&mut t, &s, v(100.0, 0.0));
+    let new = crate::edit::paste(&mut t, &s, v(100.0, 0.0), &[]);
     let degrees: Vec<usize> = new
         .iter()
         .filter_map(|c| t.bezier_geom(*c))

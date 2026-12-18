@@ -148,7 +148,11 @@ when it is over the sketch plane and otherwise where they were (in the sketch th
 on top of the originals). Constraints and dimensions that tie the copied geometry to anything
 else, the origin and the axes included, are left behind, so the pasted copy is free to place
 and constrain again; formulas typed into the copied dimensions are left too (their values
-stay). Selected dimensions and constraints come only with their geometry. Unlike
+stay). An **Equal** is the exception: pasted into the sketch they came from, the copies stay
+equal to the curves the originals are equal to, so a copy of a hole made equal to the first
+hole still takes its size from that first hole. (A copied dimension that would only repeat that
+size comes in as a driven one.) In another sketch there is nothing to be equal to, and the copy
+keeps the size it had. Selected dimensions and constraints come only with their geometry. Unlike
 <kbd>Delete</kbd>, Cut leaves a line whose end alone was selected (a box that the line leaves):
 that point is neither copied nor cut. Texts and sketch patterns in the selection aren't copied
 yet. A whole sketch is copied with **Copy sketch** in the feature list's context menu.
