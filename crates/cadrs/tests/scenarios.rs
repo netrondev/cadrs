@@ -2309,6 +2309,12 @@ fn scenario_course_asm_exploded_view() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_asm_auto_explode() {
+    run_scenario("asm_auto_explode");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_asm_folders() {
     run_scenario("course_asm_folders");
 }

@@ -360,6 +360,13 @@ moved apart in steps. Constraints and positions stay as they are.
 - For a step, select instances, choose move or rotate and **X**, **Y** or **Z**, type the
   **Distance** or **Angle** and click **Add step**.
 - Or drag an arrow of the triad at the selected instances.
+- Or click **Auto explode** for a whole view's worth of steps at once: one move per instance
+  shown, each moving it away from the instances' common centre by **Scale** times its distance
+  from it (1 by default, so every instance ends twice as far out; -100 to 100, and a negative
+  scale pulls the instances in). The steps are added after the existing ones as one undo step,
+  so clicking again adds another set. They edit like any other step; a step that moves along a
+  direction of its own rather than X, Y or Z reads "Own direction" and keeps that direction
+  when its distance is changed, until an axis is chosen or a triad arrow is dragged.
 - **Done** ends the editing; click a view's row to show it, and again to put the assembly back.
 - The slider plays the steps from **Assembled** to **Exploded**, and **Trail lines** draws each
   moved instance's path as a dash-dot line, from the middle of its parts as assembled; parts in
