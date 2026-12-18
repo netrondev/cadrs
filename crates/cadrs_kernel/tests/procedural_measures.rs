@@ -3997,3 +3997,63 @@ fn a_round_higher_than_the_riser_it_rolls_on_is_cut_by_the_tread() {
         compare_volume(&k, made, whole + len * section, &about)
     });
 }
+
+/// An elliptic cylinder a × b cut flat at x = c, its outline the flat and two arcs of the
+/// ellipse as rational quadratics (weights 1, w, 1): the flat deleted, the arcs run on round
+/// the ellipse to meet, and the cylinder is whole again, πab·h. As B-splines the arcs stopped
+/// at their ends and the caps couldn't close; recognised as the ellipse they are, they go on.
+#[test]
+fn an_elliptic_cylinder_cut_flat_is_whole_once_the_flat_is_deleted() {
+    for (a, b, c, h) in [
+        (5.0f64, 3.0f64, 4.0f64, 6.0f64),
+        (2.0, 7.0, -1.5, 3.0),
+        (4.0, 1.0, 0.5, 10.0),
+    ] {
+        let mut k = NativeKernel::new();
+        // The arc from (c, y0) over (−a, 0) and on to (c, −y0), in two halves: each the conic
+        // whose tangents at its ends meet at its middle pole (the ellipse's tangent at angle θ
+        // is (−a sin θ, b cos θ)).
+        let t0 = (c / a).acos();
+        let at = |t: f64| Point2::new(a * t.cos(), b * t.sin());
+        let half = |s: f64, e: f64| {
+            let (p, q) = (at(s), at(e));
+            let m = 0.5 * (e - s);
+            let apex = at(s + m) * (1.0 / m.cos());
+            Curve2::Spline {
+                degree: 2,
+                knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                poles: vec![p, apex, q],
+                weights: vec![1.0, m.cos(), 1.0],
+                source: None,
+            }
+        };
+        let segs = vec![
+            Curve2::Line {
+                a: at(-t0),
+                b: at(t0),
+                source: None,
+            },
+            half(t0, PI),
+            half(PI, TAU - t0),
+        ];
+        let base = k
+            .extrude(
+                &Profile::of(Plane::top(), vec![Loop::new(segs)]),
+                Extent::Blind(h),
+            )
+            .unwrap()
+            .bodies[0];
+        let flat = k.face_at(base, Point3::new(c, 0.0, 0.5 * h)).unwrap();
+        let whole = k
+            .delete_faces(base, &[flat])
+            .unwrap_or_else(|e| panic!("{a} × {b} at {c}: {e}"))
+            .bodies[0];
+        assert!(k.get(whole).unwrap().check().is_empty());
+        let v = k.mass_properties(whole).unwrap().volume;
+        let want = PI * a * b * h;
+        assert!(
+            (v - want).abs() < 1e-9 * want,
+            "{a} × {b} at {c}: {v} against {want}"
+        );
+    }
+}

@@ -1114,14 +1114,32 @@ fn plane_extrusion(
     if hi <= lo {
         return Some(vec![]);
     }
+    let mut shift = 0.0;
     let curve = match c {
         Curve::Line { o, d: dl } => {
             let o2 = aff.point(o);
             let d2 = m * dl;
             Curve::Line { o: o2, d: d2 }
         }
-        Curve::Circle { .. } | Curve::Ellipse { .. } => {
-            Curve::Nurbs(Arc::new(c.to_nurbs(lo, hi).transformed(&aff)))
+        // (An affine image of a circle or ellipse is one: its centre moved, its two
+        // semi-axes conjugate semi-diameters of the image.)
+        Curve::Circle { c: o, x, y, r } => {
+            match super::curve::conic_of_conjugates(aff.point(o), m * (x * *r), m * (y * *r)) {
+                Some((e, s)) => {
+                    shift = s;
+                    e
+                }
+                None => Curve::Nurbs(Arc::new(c.to_nurbs(lo, hi).transformed(&aff))),
+            }
+        }
+        Curve::Ellipse { c: o, x, y, a, b } => {
+            match super::curve::conic_of_conjugates(aff.point(o), m * (x * *a), m * (y * *b)) {
+                Some((e, s)) => {
+                    shift = s;
+                    e
+                }
+                None => Curve::Nurbs(Arc::new(c.to_nurbs(lo, hi).transformed(&aff))),
+            }
         }
         Curve::Nurbs(nc) => Curve::Nurbs(Arc::new(nc.transformed(&aff))),
     };
@@ -1134,8 +1152,8 @@ fn plane_extrusion(
     let closed = (c.is_periodic() && (hi - lo) >= TAU - tol::ANGULAR) || whole_spline;
     Some(vec![IntCurve {
         c: curve,
-        t0: lo,
-        t1: hi,
+        t0: lo - shift,
+        t1: hi - shift,
         closed,
         pcs: None,
     }])

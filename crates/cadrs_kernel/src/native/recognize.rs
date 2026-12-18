@@ -1,6 +1,6 @@
 //! B-splines that are exactly simple geometry, recognised so the exact algorithms (analytic
-//! intersections, blend sections, offsets) apply to them: curves that are lines or circular
-//! arcs, surfaces that are planes, cylinders, cones, spheres or tori. Files from systems that write
+//! intersections, blend sections, offsets) apply to them: curves that are lines, circular or
+//! elliptic arcs, surfaces that are planes, cylinders, cones, spheres or tori. Files from systems that write
 //! everything as NURBS (many STEP exporters') then model like native geometry.
 //!
 //! Each test samples the B-spline on a grid and accepts the candidate only when every sample
@@ -16,7 +16,7 @@ use super::tol;
 /// How far a sample may lie off a candidate: a fraction of its size, or of a unit vector.
 const REL: f64 = tol::REL_CONFUSION;
 
-/// The line or circle a B-spline curve is (over its whole range), if it is one.
+/// The line, circle or ellipse a B-spline curve is (over its whole range), if it is one.
 pub fn curve(n: &NurbsCurve) -> Option<Curve> {
     let (a, b) = n.range();
     let m = 24.max(4 * n.cps.len());
@@ -48,12 +48,14 @@ pub fn curve(n: &NurbsCurve) -> Option<Curve> {
     if n.degree < 2 {
         return None;
     }
-    let (c, nrm, r) = circle3(&pts[0], &pts[m / 3], &pts[2 * m / 3])?;
+    let Some((c, nrm, r)) = circle3(&pts[0], &pts[m / 3], &pts[2 * m / 3]) else {
+        return ellipse(n, &pts, tol);
+    };
     if pts
         .iter()
         .any(|p| ((p - c).norm() - r).abs() > tol || (p - c).dot(&nrm).abs() > tol)
     {
-        return None;
+        return ellipse(n, &pts, tol);
     }
     let x = (pts[0] - c) / r;
     // Turning from the first sample towards the next.
@@ -65,6 +67,44 @@ pub fn curve(n: &NurbsCurve) -> Option<Curve> {
         y: z.cross(&x),
         r,
     })
+}
+
+/// The ellipse a rational quadratic Bézier arc is (one span, its middle weight below the
+/// ends'), by the conic's construction from its control triangle: with the weights made 1, w,
+/// 1 and `d` from the chord's middle `m` to the middle pole, the centre is `m − d·w²/(1 − w²)`,
+/// `d·w/(1 − w²)` and half the chord over `√(1 − w²)` are conjugate semi-diameters, and the arc
+/// runs from −acos w to acos w between them ([`super::curve::conic_of_conjugates`] turns them
+/// onto the axes). Every sample of `pts` must lie on it within `tol`.
+fn ellipse(n: &NurbsCurve, pts: &[P3], tol: f64) -> Option<Curve> {
+    if n.degree != 2 || n.cps.len() != 3 {
+        return None;
+    }
+    let ws = [n.cps[0].w, n.cps[1].w, n.cps[2].w];
+    if ws[0] <= 0.0 || ws[2] <= 0.0 {
+        return None;
+    }
+    let w = ws[1] / (ws[0] * ws[2]).sqrt();
+    if !(w > 0.0 && w < 1.0) {
+        return None;
+    }
+    let [p0, p1, p2] = [0, 1, 2].map(|i| dehom(&n.cps[i]));
+    let m = P3::from((p0.coords + p2.coords) * 0.5);
+    let d = p1 - m;
+    let k = 1.0 - w * w;
+    let c = m - d * (w * w / k);
+    let u = d * (w / k);
+    let v = (p2 - p0) * (0.5 / k.sqrt());
+    let (e, _) = super::curve::conic_of_conjugates(c, u, v)?;
+    let Curve::Ellipse { c, x, y, a, b } = e else {
+        return None;
+    };
+    let z = x.cross(&y);
+    let on = |p: &P3| {
+        let q = p - c;
+        let r = ((q.dot(&x) / a).powi(2) + (q.dot(&y) / b).powi(2)).sqrt();
+        (r - 1.0).abs() * a <= tol && q.dot(&z).abs() <= tol
+    };
+    pts.iter().all(on).then_some(e)
 }
 
 fn circle3(a: &P3, b: &P3, c: &P3) -> Option<(P3, V3, f64)> {
