@@ -1,18 +1,17 @@
 # Sweep work
 
-Status on 2026-12-12, branch `swept_exact`, build `c16` (the working tree as it stands). The plan this file first held is at the end, each item marked with what happened to it.
+Status on 2026-12-13, branch `swept_exact_boat` (from `main` after PR #869), commit 47f25582. The sections from "Shapes" on describe build `c16` of 2026-12-12 unless they say otherwise.
 
 ## Where it stands
 
-- All eighteen test shapes pass with the point check, as ordinary tests with none ignored. Five did not exist before this work and three of those (ball, cone, capsule) failed on the committed code.
-- The exact sweep is 1.2× to 2.2× faster on the shapes that passed before, by instruction count as well as by the clock.
-- Two shapes' results changed, and both changes are explained below: they are corrections, apart from the speedups.
-- The boat's contact set takes about 160 s, down from about 770 s. The boat still does not finish: a run with no time limit was stopped by hand after 19 minutes, 16 of them in the crossing search. No STEP was written.
-- The boat also has bad geometry that time is not the cause of (see "The boat").
+- The eighteen test shapes are solids with the same face counts and volumes as the builds before. The kernel's integration tests pass on 5c8aa244 (967, 41 ignored).
+- The boat's tumble is **not a valid solid yet**. After its first pass no edge is without two faces, and no part of the 1 mm band is without a kept face. The finished body is refused for 10 faults: one p-curve that does not meet the next, and nine loops that cross themselves, on faces with corners a few µm across.
+- Also open on the boat: five edges run the same way in both their faces, all on one piece, the middle layer of a fold 1.9e-6 mm deep; and seven of the 4837 kept faces have points off the band (at the point printed for each, on 5c8aa244: five 2.6e-4 to 1.9e-3 mm inside the sweep, one 1.2e-5 mm inside, one 2e-4 mm outside). These seven are not explained yet.
+- A whole run from a kept contact set takes about 250 s without the band check (363 s with it, 1048 s the day before, when it took four passes). The contact set itself takes 5 to 9 minutes on the loaded machine and is not in those times.
 
-The Rust changes are not committed. The Lean proofs are, `square_iff_rows_cols` included.
+What closed the boat's last open edges: a contact's boundaries were followed from whichever curve came first, so a hole could run the same way round as its outline, and a cut that joined the two sewed the hole to the wrong part. On the letters of the boat's name whole contact pieces lay across the holes. Holes are now turned against their outline first (`against` in `sweep_contact.rs`, `sewn_leaves_out` in `lean/Sweep/Tip.lean`).
 
-## brep-bench on this commit
+## brep-bench on build `c16`
 
 This commit is the tree brep-bench was run on (2026-12-12, build `c16`), by the review session: the `sweep/` and `swept/` cases, 112 without `tumbling-benchy`, at 10 s a case.
 

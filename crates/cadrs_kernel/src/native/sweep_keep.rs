@@ -94,6 +94,8 @@ type About = Result<(f64, Vec<(usize, i64)>), Mute>;
 enum Mute {
     Loose,
     Touching,
+    /// Of a stretch a third cell holds: that cell's own crossings were not traced there.
+    Held,
 }
 
 /// The pieces about an edge, each with how far its low count is above that of the wedge
@@ -124,7 +126,12 @@ fn about(rays: &[(usize, V3, V3)], along: &V3) -> About {
 }
 
 impl Env<'_> {
-    /// Each piece's count on its low side ([`Counted`]): `edges` are the pieces' edges,
+    /// Each piece's count on its low side ([`Counted`]): `edges` are the pieces' edges, those
+    /// of `held_edges` carrying no count from piece to piece (fewer edges that say leave
+    /// every count said a true one: `lean/Sweep/Exec/About.lean`, `spread_sound`), those of
+    /// `laid_parts` none by how the pieces lie about them (such an edge is as far off one of
+    /// the sheets as a vertex reaches, and two sheets a thousandth of a radian apart there
+    /// change sides within that), only by the pieces' number,
     /// `facing` the way out of the body that made a cell at a point of it, `instant` when
     /// the body touches that point and `open` whether the cell's contact is open there
     /// (None where that is not known). The pieces `alone` along an edge whose other cell is
@@ -136,6 +143,8 @@ impl Env<'_> {
         &self,
         shell: &Body,
         edges: &[Edge],
+        held_edges: &std::collections::HashSet<usize>,
+        laid_parts: &std::collections::HashSet<usize>,
         made: &[Made],
         facing: &(dyn Fn(usize, &P2) -> V3 + Sync),
         instant: &(dyn Fn(usize, &P2) -> Option<f64> + Sync),
@@ -204,11 +213,17 @@ impl Env<'_> {
         let within: Vec<bool> = (0..made.len())
             .into_par_iter()
             .map(|k| {
-                let surf = &shell.faces[made[k].0].surf;
-                spots[k].0.iter().any(|q| {
-                    let p = surf.eval(q.x, q.y);
-                    self.held_deeper(&p, deep, None, true).0.is_some()
-                })
+                let fi = made[k].0;
+                let surf = &shell.faces[fi].surf;
+                let at = |q: &P2| surf.eval(q.x, q.y);
+                let by_mesh = |q: &P2| self.held_deeper(&at(q), deep, None, true).0.is_some();
+                // (Less deep than the mesh's error the faces themselves tell. A count carried
+                // here over an edge is no answer to it: a crossing nearer that edge than the
+                // sheets' fit is not found, and the count beyond it is another.)
+                let by_faces = |q: &P2| {
+                    instant(fi, q).is_some_and(|t| self.sunk(&at(q), &[t.clamp(0.0, 1.0)]) > deep)
+                };
+                spots[k].0.iter().any(by_mesh) || spots[k].0.iter().any(by_faces)
             })
             .collect();
         for k in (0..made.len()).filter(|&k| within[k]) {
@@ -309,6 +324,12 @@ impl Env<'_> {
         let lows: Vec<Result<Vec<(usize, i64)>, Mute>> = uses
             .par_iter()
             .map(|(e, us)| {
+                if held_edges.contains(e) {
+                    return Err(Mute::Held);
+                }
+                if laid_parts.contains(e) {
+                    return Err(Mute::Touching);
+                }
                 // (A crossing only one cell is cut along parts nothing of the other's.)
                 let one_cell = us.iter().all(|u| made[u.0].0 == made[us[0].0].0);
                 if one_cell && us.iter().any(|u| u.1.cut) {
@@ -368,6 +389,16 @@ impl Env<'_> {
                 }
                 match best {
                     Some(Ok((gap, _))) if gap < tol::TANGENT => Err(Mute::Touching),
+                    // (One piece at two counts has none: a crossing beside the edge is
+                    // missing or there twice, and the edge tells nothing
+                    // (`lean/Sweep/Exec/About.lean`, `one_piece_one_low`).)
+                    Some(Ok((_, lows)))
+                        if lows
+                            .iter()
+                            .any(|a| lows.iter().any(|z| a.0 == z.0 && a.1 != z.1)) =>
+                    {
+                        Err(Mute::Loose)
+                    }
                     Some(Ok((_, lows))) => Ok(lows),
                     Some(Err(mute)) => Err(mute),
                     None => Err(Mute::Loose),
@@ -448,7 +479,11 @@ impl Env<'_> {
         // Not across an edge with a cell of one piece alone, whose other was left out.
         loop {
             let mut more: std::collections::BTreeMap<usize, (u32, usize)> = Default::default();
-            for ((_, us), _) in uses.iter().zip(&lows).filter(|(_, l)| l.is_err()) {
+            for ((_, us), _) in uses
+                .iter()
+                .zip(&lows)
+                .filter(|(_, l)| matches!(l, Err(m) if !matches!(m, Mute::Held)))
+            {
                 // (A crossing only one cell is cut along parts nothing of the other's.)
                 if us.iter().all(|u| made[u.0].0 == made[us[0].0].0) {
                     continue;

@@ -506,21 +506,6 @@ const KNOWN: &[(&str, &str, &str, &str, Known)] = &[
         "shell open top rounded",
         Known::Hangs,
     ),
-    // Every edge rounded, shelled outward: the boolean leaves an open shell.
-    (
-        "unevenly tapered block",
-        "*",
-        "fillet all",
-        "shell open top outward",
-        Known::Fails,
-    ),
-    (
-        "unevenly tapered block",
-        "*",
-        "fillet all",
-        "shell open top rounded",
-        Known::Fails,
-    ),
 ];
 
 fn known(shape: &str, way: &str, m: &str, f: &str) -> Option<Known> {

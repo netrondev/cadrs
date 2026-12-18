@@ -25,6 +25,11 @@ const FINE: usize = 256;
 /// The most sections a run is skinned through.
 const MAX_SECTIONS: usize = 1024;
 
+/// The most sections a screw's sheets are made through: one per fifth of a radian or so holds
+/// [`SCREW_TOL`], so a hundred turns and more of a fine screw (a straight sweep twisted 128
+/// times) take thousands; each is a quintic span of the sheet's columns.
+const MAX_SCREW_SECTIONS: usize = 8192;
+
 /// How far (mm, per mm of the profile's reach from the path, plus one) the skinned sections may
 /// stray from the true sweep between them: the gap a loop may have ([`crate::native::tol::LOOP_GAP`]).
 const SECTION_TOL: f64 = crate::native::tol::LOOP_GAP;
@@ -328,15 +333,32 @@ impl Helix {
             + self.a * self.c)
             .normalize()
     }
+    /// A helix of radius 0, its axis itself (a straight path's screw, as an even twist along it
+    /// makes): the angle of a point on the axis, told by its height, where its direction out from
+    /// the axis tells nothing.
+    fn on_axis(&self, w: &V3) -> Option<f64> {
+        let across = w - self.a * w.dot(&self.a);
+        (self.r == 0.0
+            && self.k == 0.0
+            && self.c.abs() > tol::DEGENERATE
+            && across.norm() <= tol::REL_POINT * (1.0 + w.norm()))
+        .then(|| w.dot(&self.a) / self.c)
+    }
     /// The angle of a point near the helix, unwrapped next to `near`.
     fn angle(&self, p: &P3, near: f64) -> f64 {
         let w = p - self.o;
+        if let Some(t) = self.on_axis(&w) {
+            return t;
+        }
         let a = w.dot(&self.e2).atan2(w.dot(&self.e1));
         a + ((near - a) / TAU).round() * TAU
     }
     /// The angle of a point on the helix, its turn told by its height (when the helix rises).
     fn angle_of(&self, p: &P3, near: f64) -> f64 {
         let w = p - self.o;
+        if let Some(t) = self.on_axis(&w) {
+            return t;
+        }
         let a = w.dot(&self.e2).atan2(w.dot(&self.e1));
         let guess = if self.c.abs() > tol::DEGENERATE {
             w.dot(&self.a) / self.c
@@ -1013,7 +1035,7 @@ impl PathSweep {
             let far = h.radius(a).abs().max(h.radius(z).abs()) + me.profile_reach();
             let most = (46080.0 * SCREW_TOL * (1.0 + me.profile_reach()) / far.max(tol::TINY))
                 .powf(1.0 / 6.0);
-            let n = (((z - a).abs() / most).ceil() as usize).clamp(1, MAX_SECTIONS);
+            let n = (((z - a).abs() / most).ceil() as usize).clamp(1, MAX_SCREW_SECTIONS);
             me.v = (0..=n).map(|i| i as f64 / n as f64).collect();
             me.pts = pts;
             me.rots = rots;
@@ -2106,6 +2128,42 @@ pub fn sweep_seg(
 }
 
 /// [`sweep_seg`] twisting and scaling the profile by `law` along the segments.
+/// A straight path's sweep with an even twist along it, `twist` radians by its end: a screw
+/// motion of the profile about the path ([`Helix`] of radius 0), its sides the screw's sheets,
+/// as a helical sweep's (after springrep's straight twisted sweep, MIT OR Apache-2.0).
+pub fn sweep_line_twisted(
+    faces: &[MergedFace],
+    chains: &[Vec<Piece>],
+    plane: Plane,
+    seg: &Seg,
+    solid: bool,
+    twist: f64,
+) -> Result<(Built, Plane)> {
+    let (o, end) = (seg.start(), seg.end());
+    let a = (end - o).normalize();
+    let e1 = {
+        let x = plane.x_dir.into_inner();
+        let x = x - a * x.dot(&a);
+        match x.try_normalize(tol::ANGULAR) {
+            Some(x) => x,
+            None => any_perpendicular(&a),
+        }
+    };
+    let helix = Helix::new(o, a, e1, a.cross(&e1), 0.0, (end - o).norm() / twist, 0.0);
+    sweep_seg_with(
+        faces,
+        chains,
+        plane,
+        std::slice::from_ref(seg),
+        Frames::Control(SweepControl::None),
+        solid,
+        Some(helix),
+        SweepLaw::default(),
+        &[],
+        None,
+    )
+}
+
 pub fn sweep_seg_law(
     faces: &[MergedFace],
     chains: &[Vec<Piece>],

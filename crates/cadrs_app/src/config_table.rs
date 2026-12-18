@@ -30,7 +30,7 @@ use cadrs_core::configuration::{self as cfg, ConfigInput, Configuration, InputKi
 use cadrs_core::ids::{ConfigInputId, ConfigRowId};
 use cadrs_core::{ElementId, Feature};
 use cadrs_sketch::units::Units;
-use cadrs_ui::i18n::tr;
+use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::inline_edit::InlineEditHide;
 use cadrs_ui::menu::ContextMenuAnchor;
 use cadrs_ui::prelude::*;
@@ -70,6 +70,10 @@ pub(crate) enum ConfigRole {
     /// A Value's kind and value.
     Kind(ConfigInputId),
     Value(ConfigInputId),
+    /// A Value's allowed value picked from its list (the list's index).
+    Pick(ConfigInputId),
+    /// A Value typed in a configuration form ([`crate::config_form`]), not a table.
+    Form(Entity, ConfigInputId),
     /// A configuration's heading (its index): clicked, shown; double-clicked, renamed.
     Show(ConfigInputId, usize),
     /// [+]: a configuration (a List's) added, a copy of the last.
@@ -121,6 +125,15 @@ fn input_columns(input: &ConfigInput) -> (f32, f32) {
         .flat_map(|p| &p.values)
         .filter_map(|v| v.as_expr())
         .map(|e| e.chars().count())
+        // (A Value's allowed values, its drop-down's options, with a little room for the ▾.)
+        .chain(match &input.kind {
+            InputKind::Value { kind, limits, .. } => limits
+                .allowed
+                .iter()
+                .map(|a| kind.plain(*a).chars().count() + 3)
+                .collect(),
+            _ => Vec::new(),
+        })
         .chain(input.row_names().iter().enumerate().map(|(k, n)| {
             let default = matches!(input.kind, InputKind::List { default, .. } if default == k);
             n.chars().count() + 2 + if default { 7 } else { 0 }
@@ -179,7 +192,7 @@ fn kind_label(k: cfg::ColumnKind) -> String {
     })
 }
 
-fn kind_key(k: cfg::ValueKind) -> &'static str {
+pub(crate) fn kind_key(k: cfg::ValueKind) -> &'static str {
     match k {
         cfg::ValueKind::Length => "node-view-kind-length",
         cfg::ValueKind::Angle => "node-view-kind-angle",
@@ -220,6 +233,8 @@ pub(crate) struct TableSpec<'a> {
     /// Each column's heading where it differs from its target's own (an instance's input is
     /// headed by the instance), by column; empty: every target's own.
     pub labels: &'a [String],
+    /// Each column's values to pick from (an instance's allowed values); empty: typed.
+    pub choices: &'a [Vec<String>],
     pub units: Units,
     /// The value a feature can't take, outlined red.
     pub problem: Option<ProblemAt>,
@@ -319,7 +334,7 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                             .build(t),
                     ));
                     match &input.kind {
-                        InputKind::Value { kind, .. } => {
+                        InputKind::Value { kind, limits, .. } => {
                             let mut sel =
                                 Select::new(format!("{out}-type")).width(Val::Px(OUT_TYPE_W));
                             for k in cfg::ValueKind::ALL {
@@ -334,8 +349,24 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                                 cfg::Resolved::Number(x) => x,
                                 _ => 0.0,
                             };
+                            if !limits.allowed.is_empty() {
+                                let mut pick =
+                                    Select::new(format!("{out}-1")).width(Val::Px(cell_w));
+                                for a in &limits.allowed {
+                                    pick = pick.option(input.show(*a, Some(&s.units)), true);
+                                }
+                                let at = limits
+                                    .allowed
+                                    .iter()
+                                    .position(|a| (a - value).abs() <= 1e-9 * a.abs().max(1.0));
+                                if let Some(at) = at {
+                                    pick = pick.selected(at);
+                                }
+                                r.spawn((ConfigRole::Pick(id), pick.build(t)));
+                                return;
+                            }
                             let mut field = TextInput::new(format!("{out}-1"))
-                                .value(s.units.with_unit(value, kind.quantity()))
+                                .value(input.show(value, Some(&s.units)))
                                 .width(Val::Px(cell_w))
                                 .height(22.0)
                                 .select_all_on_focus();
@@ -400,7 +431,11 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                 });
             }
         });
-        // The configurations' columns, scrolled sideways under a slim scrollbar.
+        // The configurations' columns, scrolled sideways under a slim scrollbar (a Value has
+        // none).
+        if is_value {
+            return;
+        }
         let columns_w = (configs as f32 * (cell_w + OUT_GAP) - OUT_GAP).max(0.0);
         b.spawn(Node {
             flex_grow: 1.0,
@@ -498,6 +533,24 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                                                 ));
                                             });
                                         }
+                                        v if s.choices.get(j).is_some_and(|c| !c.is_empty()) => {
+                                            let options = &s.choices[j];
+                                            let now = v.as_expr().unwrap_or_default().trim();
+                                            let mut pick = Select::new(name).width(Val::Px(cell_w));
+                                            for o in options {
+                                                pick = pick.option(o.clone(), true);
+                                            }
+                                            if let Some(at) = options.iter().position(|o| {
+                                                o.eq_ignore_ascii_case(now)
+                                                    || same_value_text(o, now, &s.units)
+                                            }) {
+                                                pick = pick.selected(at);
+                                            }
+                                            r.spawn((
+                                                ConfigRole::Cell(id, j, row_at),
+                                                pick.build(t),
+                                            ));
+                                        }
                                         v => {
                                             let mut field = TextInput::new(name)
                                                 .value(v.as_expr().unwrap_or_default().to_string())
@@ -575,6 +628,10 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
             }
         });
     });
+    if is_value {
+        let width = name_w + OUT_TYPE_W + cell_w + 2.0 * OUT_GAP;
+        spawn_notes(b, t, s, &config, width);
+    }
     // + Output (not a Value's: it is one), and the input's removal.
     b.spawn(Node {
         height: Val::Px(30.0),
@@ -605,6 +662,45 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                 .build(t),
         ));
     });
+}
+
+/// Under a Value's row: the limits it keeps to, and what reads it (or how to make something
+/// read it).
+fn spawn_notes(b: &mut ChildSpawner, t: &Theme, s: &TableSpec, config: &str, width: f32) {
+    let readers: Vec<String> = cfg::readers_of(s.features, &s.input.name)
+        .iter()
+        .map(|p| p.label(s.features, s.settings, &|_| String::new()))
+        .collect();
+    let hint = if readers.is_empty() {
+        tr_with("config-value-unused", &[("name", &s.input.name)])
+    } else {
+        tr_with("config-value-read-by", &[("list", &readers.join(", "))])
+    };
+    let range = crate::config_form::range_text(s.input, &s.units);
+    for (name, text) in [("range", range), ("hint", Some(hint))] {
+        let Some(text) = text else { continue };
+        b.spawn((
+            Name::new(format!("{config}-{name}")),
+            t.text(text, t.font_sm, FontWeight::NORMAL, t.muted_foreground),
+            Node {
+                max_width: Val::Px(width),
+                margin: UiRect::vertical(Val::Px(2.0)),
+                ..default()
+            },
+        ))
+        .insert(TextLayout::default());
+    }
+}
+
+/// Whether a cell's text `b` is the value the choice `a` names ("0.1 m" is "100 mm").
+fn same_value_text(a: &str, b: &str, units: &Units) -> bool {
+    use cadrs_sketch::units::Quantity;
+    [Quantity::Length, Quantity::Angle, Quantity::Count]
+        .into_iter()
+        .any(|q| match (units.eval(a, q), units.eval(b, q)) {
+            (Ok(x), Ok(y)) => (x - y).abs() <= 1e-9 * x.abs().max(1.0),
+            _ => false,
+        })
 }
 
 /// Configuration `k`'s heading: its name (clicked: shown; double-clicked: renamed), a ✓ on the
@@ -833,20 +929,33 @@ pub(crate) fn edit_config(
     label: &str,
     f: impl FnOnce(&mut Configuration, &[String]) -> bool,
 ) {
+    try_edit_config(world, element, label, f);
+}
+
+/// `false`: the edit was refused (as a toast says).
+fn try_edit_config(
+    world: &mut World,
+    element: ElementId,
+    label: &str,
+    f: impl FnOnce(&mut Configuration, &[String]) -> bool,
+) -> bool {
     let Some((mut c, taken)) = config_of(world, element) else {
-        return;
+        return true;
     };
     if !f(&mut c, &taken) {
-        return;
+        return true;
     }
-    run(
-        world,
-        &cfg::EditConfiguration {
+    let r = world
+        .resource_mut::<ActiveDocument>()
+        .execute(&cfg::EditConfiguration {
             element,
             configuration: c,
             label: label.into(),
-        },
-    );
+        });
+    if let Err(e) = &r {
+        toast(world, e.to_string());
+    }
+    r.is_ok()
 }
 
 /// Shows `value` of `input` in the Part Studio.
@@ -1252,11 +1361,50 @@ fn on_config_select(ev: On<SelectChange>, mut commands: Commands) {
             return;
         };
         match role {
+            // An instance's allowed value picked for a configuration.
+            ConfigRole::Cell(input, j, row) => {
+                let Some(choice) = config_of(world, element).and_then(|(c, _)| {
+                    let i = c.input(input)?;
+                    crate::configuration_ui::column_choices(world, element, i)
+                        .get(j)?
+                        .get(index)
+                        .cloned()
+                }) else {
+                    return;
+                };
+                edit_config(world, element, "Edit configuration table", |c, _| {
+                    let Some(v) = c
+                        .input_mut(input)
+                        .and_then(|i| i.params.get_mut(j))
+                        .and_then(|p| p.values.get_mut(row))
+                    else {
+                        return false;
+                    };
+                    let new = cfg::CellValue::Expr(choice);
+                    if *v == new {
+                        return false;
+                    }
+                    *v = new;
+                    true
+                });
+                world.resource_mut::<ActiveDocument>().set_changed();
+            }
+            ConfigRole::Pick(input) => {
+                let Some(x) =
+                    config_of(world, element).and_then(|(c, _)| match &c.input(input)?.kind {
+                        InputKind::Value { limits, .. } => limits.allowed.get(index).copied(),
+                        _ => None,
+                    })
+                else {
+                    return;
+                };
+                show_value(world, element, input, cfg::InputValue::Number(x));
+            }
             ConfigRole::Kind(input) => {
                 let Some(k) = cfg::ValueKind::ALL.get(index).copied() else {
                     return;
                 };
-                edit_config(world, element, "Edit configuration input", |c, _| {
+                let done = try_edit_config(world, element, "Edit configuration input", |c, _| {
                     match c.input_mut(input).map(|i| &mut i.kind) {
                         Some(InputKind::Value { kind, .. }) if *kind != k => {
                             *kind = k;
@@ -1265,6 +1413,9 @@ fn on_config_select(ev: On<SelectChange>, mut commands: Commands) {
                         _ => false,
                     }
                 });
+                if !done {
+                    crate::configuration_ui::refused(world);
+                }
             }
             // A free output's type: a value that is a number and a unit kept as the number in
             // the new one ("3 mm" → "3 deg"); to a Switch, on where it isn't 0, and back, 1 or 0.
@@ -1272,7 +1423,7 @@ fn on_config_select(ev: On<SelectChange>, mut commands: Commands) {
                 let Some(k) = FREE_KINDS.get(index).copied() else {
                     return;
                 };
-                edit_config(world, element, "Edit configuration output", |c, _| {
+                let done = try_edit_config(world, element, "Edit configuration output", |c, _| {
                     let Some(p) = c.input_mut(input).and_then(|i| i.params.get_mut(j)) else {
                         return false;
                     };
@@ -1300,6 +1451,9 @@ fn on_config_select(ev: On<SelectChange>, mut commands: Commands) {
                     }
                     true
                 });
+                if !done {
+                    crate::configuration_ui::refused(world);
+                }
             }
             _ => {}
         }
@@ -1341,6 +1495,35 @@ struct FieldEdit {
     refocus: Option<(String, Entity, u8)>,
 }
 
+/// Commits what is typed and not committed yet, now: a dialog's ✓ comes before
+/// [`commit_on_blur`] does.
+pub(crate) fn commit_typed(world: &mut World) {
+    let Some(mut edit) = world.get_resource_mut::<FieldEdit>() else {
+        return;
+    };
+    let (ed, mut pending) = (edit.editing.take(), std::mem::take(&mut edit.pending));
+    if let Some(ed) = ed {
+        let now = world
+            .get::<bevy::text::EditableText>(ed.field)
+            .map_or(ed.now, |t| t.value().to_string());
+        let now = now.trim();
+        if now != ed.at_focus.trim() {
+            pending.push((ed.element, ed.role, now.to_string()));
+        }
+    }
+    for (element, role, value) in pending {
+        commit_text(world, element, role, value);
+    }
+}
+
+/// What is typed and not committed yet goes (Escape).
+pub(crate) fn drop_typed(world: &mut World) {
+    if let Some(mut edit) = world.get_resource_mut::<FieldEdit>() {
+        edit.editing = None;
+        edit.pending.clear();
+    }
+}
+
 /// Leaving a table field after typing in it commits what was typed, as Enter does.
 #[allow(clippy::too_many_arguments)]
 fn commit_on_blur(
@@ -1358,10 +1541,17 @@ fn commit_on_blur(
             if frames > 0 {
                 edit.refocus = Some((name, old, frames - 1));
             }
-        } else if focus.get().is_none_or(|e| e == old)
-            && let Some((field, ..)) = q_text.iter().find(|(_, _, n)| n.as_str() == name)
-        {
-            focus.set(field, bevy::input_focus::FocusCause::Navigated);
+        } else if focus.get().is_none_or(|e| e == old) && !q_text.contains(old) {
+            if let Some((field, ..)) = q_text.iter().find(|(_, _, n)| n.as_str() == name) {
+                focus.set(field, bevy::input_focus::FocusCause::Navigated);
+                // (A change can rebuild it again in the next frames.)
+                if frames > 0 {
+                    edit.refocus = Some((name, field, frames - 1));
+                }
+            } else if frames > 0 {
+                // (A form fills itself a frame later.)
+                edit.refocus = Some((name, old, frames - 1));
+            }
         }
     }
     let now = focus.get();
@@ -1407,7 +1597,12 @@ fn commit_on_blur(
         .take(16)
         .find_map(|e| q_element.get(e).ok().map(|c| c.0));
     if let (
-        Some(role @ (ConfigRole::OutputName(..) | ConfigRole::Value(_) | ConfigRole::Cell(..))),
+        Some(
+            role @ (ConfigRole::OutputName(..)
+            | ConfigRole::Value(_)
+            | ConfigRole::Cell(..)
+            | ConfigRole::Form(..)),
+        ),
         Some(element),
     ) = (role, element)
     {
@@ -1448,23 +1643,21 @@ fn commit_text(world: &mut World, element: ElementId, role: ConfigRole, value: S
         }
         // A Value's value (the configuration shown).
         ConfigRole::Value(input) => {
-            let Some(kind) =
-                config_of(world, element).and_then(|(c, _)| match c.input(input)?.kind {
-                    InputKind::Value { kind, .. } => Some(kind),
-                    _ => None,
-                })
+            let units = world.resource::<ActiveDocument>().doc.units;
+            let Some(parsed) = config_of(world, element)
+                .and_then(|(c, _)| c.input(input).map(|i| i.parse(&value, &units)))
             else {
                 return;
             };
-            let units = world.resource::<ActiveDocument>().doc.units;
-            match units.eval(&value, kind.quantity()) {
+            match parsed {
                 Ok(v) => show_value(world, element, input, cfg::InputValue::Number(v)),
                 Err(err) => {
-                    toast(world, err.to_string());
+                    toast(world, err);
                     world.resource_mut::<ActiveDocument>().set_changed();
                 }
             }
         }
+        ConfigRole::Form(form, input) => crate::config_form::typed(world, form, input, &value),
         // An output's value in a configuration: a property's text as typed (empty: not
         // set), an expression with a bare number taking the unit.
         ConfigRole::Cell(input, j, row) => {
@@ -1513,6 +1706,8 @@ fn commit_text(world: &mut World, element: ElementId, role: ConfigRole, value: S
 /// place), an output's row.
 #[derive(Component, Debug, Clone, Copy)]
 enum TableMenu {
+    /// A node's title (the entity, to rename it in place).
+    Title(ElementId, ConfigInputId, Entity),
     Configuration(ElementId, ConfigInputId, usize, Entity),
     Output(ElementId, ConfigInputId, usize),
 }
@@ -1578,6 +1773,15 @@ fn on_context_menu(ev: On<ContextMenuRequested>, mut commands: Commands) {
                     );
                 (m, TableMenu::Output(element, input, j))
             }
+            ConfigRole::Title(input) => {
+                let m = menu
+                    .item(MenuItem::new("config-table-rename", tr("common-rename")))
+                    .item(
+                        MenuItem::new("config-table-properties", tr("common-properties"))
+                            .icon("properties"),
+                    );
+                (m, TableMenu::Title(element, input, e))
+            }
             _ => return,
         };
         let theme = world.resource::<Theme>().clone();
@@ -1600,6 +1804,14 @@ fn on_menu_action(
     };
     let item = ev.item.clone();
     commands.queue(move |world: &mut World| match (what, item.as_str()) {
+        (TableMenu::Title(_, input, title), "config-table-rename") => {
+            if world.get_entity(title).is_ok() {
+                begin_title_edit(world, title, input);
+            }
+        }
+        (TableMenu::Title(el, input, _), "config-table-properties") => {
+            crate::config_input_dialog::open(world, el, input)
+        }
         (TableMenu::Configuration(el, input, k, _), "config-table-show") => {
             show_configuration(world, el, input, k)
         }

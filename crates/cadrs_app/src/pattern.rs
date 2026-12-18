@@ -766,10 +766,25 @@ fn connector_key(
     }
 }
 
-/// The part cache knows whether connectors are shown (only shown ones are picked).
-fn sync_connectors_shown(shown: Res<MateConnectorsShown>, mut cache: ResMut<PartCache>) {
+/// The part cache knows whether connectors are shown, and which are hidden on their own (only
+/// shown ones are picked).
+pub(crate) fn sync_connectors_shown(
+    shown: Res<MateConnectorsShown>,
+    doc: Option<Res<ActiveDocument>>,
+    mut cache: ResMut<PartCache>,
+) {
     if cache.connectors_shown != shown.0 {
         cache.connectors_shown = shown.0;
+    }
+    let el = doc.as_ref().and_then(|d| d.active_element());
+    let hidden: std::collections::HashSet<FeatureId> = cache
+        .connectors
+        .keys()
+        .filter(|id| el.is_some_and(|el| el.sketch_visibility(**id) == Some(false)))
+        .copied()
+        .collect();
+    if cache.hidden_connectors != hidden {
+        cache.hidden_connectors = hidden;
     }
 }
 
@@ -828,8 +843,9 @@ fn draw_connectors(
     let scale = view.view.scale;
     for (id, f) in &cache.connectors {
         let p = Pick::Feature(*id);
-        // Hidden (K), a connector still shows while its feature-list row is hovered.
-        if !shown.0 && highlight.list != Some(p) {
+        // Hidden (K, or its own Hide), a connector still shows while its feature-list row is
+        // hovered.
+        if (!shown.0 || cache.hidden_connectors.contains(id)) && highlight.list != Some(p) {
             continue;
         }
         let hl = if highlight.is_hovered(p) {
@@ -1215,6 +1231,7 @@ pub fn pick_connector(
     cache
         .connectors
         .iter()
+        .filter(|(id, _)| !cache.hidden_connectors.contains(*id))
         .map(|(id, f)| (view.project(v3(f.origin)).distance(offset), *id))
         .filter(|(d, _)| *d <= crate::parts::VERTEX_PICK_PX + 2.0)
         .min_by(|a, b| a.0.total_cmp(&b.0))

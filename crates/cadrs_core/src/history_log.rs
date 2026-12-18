@@ -296,6 +296,7 @@ fn head_of(doc: &Document) -> Document {
         linked,
         moved,
         tab_tree,
+        own_presets,
     } = doc;
     Document {
         id: *id,
@@ -310,6 +311,7 @@ fn head_of(doc: &Document) -> Document {
         linked: linked.clone(),
         moved: moved.clone(),
         tab_tree: tab_tree.clone(),
+        own_presets: own_presets.clone(),
     }
 }
 

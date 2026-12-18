@@ -634,13 +634,7 @@ fn draft_now(world: &World) -> Option<Draft> {
             S::Arc { start, end } => chain(&[Some(start), end]),
             S::AlignedRect { p0, p1 } => chain(&[Some(p0), p1]),
             S::Circle3 { p1, p2 } => chain(&[Some(p1), p2]),
-            S::Bezier { pts, n } => chain(
-                &pts[..n.min(3) as usize]
-                    .iter()
-                    .map(|p| Some(*p))
-                    .collect::<Vec<_>>(),
-            ),
-            S::Spline { .. } => Some(Draft::Chain(
+            S::Spline { .. } | S::Bezier { .. } => Some(Draft::Chain(
                 d.pending_points().into_iter().map(to).collect(),
             )),
         };

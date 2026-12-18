@@ -1,0 +1,2956 @@
+# Catalogue of the formalized results. Paths are relative to lean/.
+# Written by tools/make_challenges.py; do not edit by hand.
+version: "v0.5"
+
+project:
+  name: "Exact B-rep algorithms in Lean"
+  description: "Lean proofs of the mathematics under exact B-rep operations: Booleans, extrusion, revolution, and the trim of a general sweep."
+
+sources:
+  - title: "The exact trim of a swept solid"
+    id: papers/exact-trim.md
+    type: article
+
+status:
+  scope: "The main results first: the general ones, all checked by the one challenge Main, and the worked cases; then every other public theorem of the library, with the challenge of its own file."
+  main_results:
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.frontier_swept_subset_shell
+      file: BRep/Family.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.trim_regular
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.trim_correct
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.frontier_union_diff_common
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.union_kept_pieces
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.inter_kept_pieces
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.diff_kept_pieces
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.closure_interior_union
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.frontier_prism
+      file: BRep/Extrude.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.frontier_oblique_prism
+      file: BRep/Extrude.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.volume_prism
+      file: BRep/Extrude.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.frontier_revolve_meridian_full
+      file: BRep/Revolve.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.frontier_revolve_meridian
+      file: BRep/Revolve.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.frontier_sweptI_subset_contactSet
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.trim_sweptI_smooth
+      file: BRep/SweepTrim.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.frontier_sweep_faces
+      file: BRep/Parametric.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.closure_interior_sweep
+      file: BRep/Motion.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.trim_sweep_sheets_probes
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.probe_decided
+      file: BRep/Walk.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.Arrangement.isBRep_steps
+      file: BRep/Assemble.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.frontier_subset_closure_sdiff_of_null
+      file: BRep/Assemble.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.exists_finite_envelope_patches
+      file: BRep/Envelope.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.measure_crossing_eq_zero
+      file: BRep/Cuts.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.measure_tangentialOf_merged
+      file: BRep/Merge.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.solid_isBRep_merged
+      file: BRep/General.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.boolean_isBRep
+      file: BRep/General.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.faceAt_mem_keptFaces_iff_step
+      file: BRep/General.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.sweepSheets_subset
+      file: BRep/General.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.exists_envelope_charts
+      file: BRep/General.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.sweep_isBRep
+      file: BRep/Assemble.lean
+
+    - comparator_config: ComparatorChallenges/Main.json
+      declaration: BRep.sweep_isBRep_general
+      file: BRep/General.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.frontier_eq
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.isBRep
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.isBRep
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.isBRep_general
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.frontier_eq
+      file: BRep/Swallow.lean
+
+  supporting_results:
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.frontier_union_subset_of_closed
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.frontier_diff_subset_frontier_union
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.frontier_inter_subset_of_closed
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.frontier_inter_interior_subset_frontier_inter
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.frontier_closure_diff_subset
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.frontier_diff_subset_frontier_closure_diff
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.frontier_inter_interior_subset_frontier_closure_diff
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.piece_subset_interior_or_disjoint_closure
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.diff_kept_pieces_of_second
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.closure_interior_closure_diff
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.frontier_regularized_inter
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.regularized_inter_kept_pieces
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.mem_frontier_union_iff_of_same
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.mem_frontier_inter_iff_of_same
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.notMem_closure_diff_of_same
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.notMem_frontier_union_of_cover
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.notMem_closure_regularized_inter_of_opposite
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Boolean.json
+      declaration: BRep.mem_frontier_closure_diff_iff_of_opposite
+      file: BRep/Boolean.lean
+
+    - comparator_config: ComparatorChallenges/Family.json
+      declaration: BRep.buried_subset_swept
+      file: BRep/Family.lean
+
+    - comparator_config: ComparatorChallenges/Family.json
+      declaration: BRep.shell_subset_swept
+      file: BRep/Family.lean
+
+    - comparator_config: ComparatorChallenges/Family.json
+      declaration: BRep.disjoint_buried_shell
+      file: BRep/Family.lean
+
+    - comparator_config: ComparatorChallenges/Family.json
+      declaration: BRep.swept_eq_buried_union_shell
+      file: BRep/Family.lean
+
+    - comparator_config: ComparatorChallenges/Family.json
+      declaration: BRep.compl_swept
+      file: BRep/Family.lean
+
+    - comparator_config: ComparatorChallenges/Family.json
+      declaration: BRep.not_mem_buried_iff
+      file: BRep/Family.lean
+
+    - comparator_config: ComparatorChallenges/Family.json
+      declaration: BRep.sweptOn_univ
+      file: BRep/Family.lean
+
+    - comparator_config: ComparatorChallenges/Family.json
+      declaration: BRep.sweptOn_iUnion
+      file: BRep/Family.lean
+
+    - comparator_config: ComparatorChallenges/Family.json
+      declaration: BRep.isOpen_buried
+      file: BRep/Family.lean
+
+    - comparator_config: ComparatorChallenges/Family.json
+      declaration: BRep.isClosed_swept
+      file: BRep/Family.lean
+
+    - comparator_config: ComparatorChallenges/Family.json
+      declaration: BRep.buried_subset_interior_swept
+      file: BRep/Family.lean
+
+    - comparator_config: ComparatorChallenges/Family.json
+      declaration: BRep.frontier_swept_eq
+      file: BRep/Family.lean
+
+    - comparator_config: ComparatorChallenges/Family.json
+      declaration: BRep.frontier_iUnion_subset_of_isClosed
+      file: BRep/Family.lean
+
+    - comparator_config: ComparatorChallenges/Family.json
+      declaration: BRep.mem_frontier_iff_of_eventuallyEq
+      file: BRep/Family.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.pos_off_of_not_crease
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.eventually_pos_off
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.eventually_unburied
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.piece_buried_or_unburied
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.collar_subset
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.piece_subset_frontier_of_collar
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.piece_subset_buried_of_collar
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.frontier_swept_iff_witness
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.mem_frontier_swept_of_outward
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.piece_frontier_or_interior
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.piece_trim_probe
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.eventually_mem_swept_iff_sweptOn
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.mem_frontier_swept_iff_lobes
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.piece_trim
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.closure_interior_swept
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.sweptOn_eq_swept_restrict
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.sweptOn_subset_swept
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.isClosed_sweptOn
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.eventually_frontier_swept_iff_of_between
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Trim.json
+      declaration: BRep.eventually_frontier_swept_iff_two_lobes
+      file: BRep/Trim.lean
+
+    - comparator_config: ComparatorChallenges/Finite.json
+      declaration: BRep.swept_eq_iUnion
+      file: BRep/Finite.lean
+
+    - comparator_config: ComparatorChallenges/Finite.json
+      declaration: BRep.swept_cond
+      file: BRep/Finite.lean
+
+    - comparator_config: ComparatorChallenges/Finite.json
+      declaration: BRep.continuous_uncurry_of_discrete
+      file: BRep/Finite.lean
+
+    - comparator_config: ComparatorChallenges/Finite.json
+      declaration: BRep.frontier_iUnion_sublevel_subset_shell
+      file: BRep/Finite.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.sweptI_eq_swept
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.continuous_onInterval
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.isClosed_sweptI
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.frontier_sweptI_nonneg
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.frontier_sweptI_exists_zero
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.deriv_nonneg_of_min_right
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.deriv_nonpos_of_min_left
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.eventually_neg_left_of_deriv_pos
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.eventually_neg_right_of_deriv_neg
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.deriv_eq_zero_of_nonneg
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.deriv_nonneg_of_nonneg_start
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.deriv_nonpos_of_nonneg_end
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.deriv2_nonneg_of_nonneg
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.contactAt_of_nonneg
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.shell_subset_contactSet
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.crease_subset_crossingSet
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.contact_interior
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.contact_start
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.contact_end
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.exposure_nonneg
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.notMem_sweptI_iff
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.contact_convex_edge
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/Contact.json
+      declaration: BRep.contact_concave_edge
+      file: BRep/Contact.lean
+
+    - comparator_config: ComparatorChallenges/SweepTrim.json
+      declaration: BRep.le_of_deriv_eq_zero_of_deriv2_nonneg
+      file: BRep/SweepTrim.lean
+
+    - comparator_config: ComparatorChallenges/SweepTrim.json
+      declaration: BRep.unfolded_of_convex
+      file: BRep/SweepTrim.lean
+
+    - comparator_config: ComparatorChallenges/SweepTrim.json
+      declaration: BRep.unfolded_of_exposure_pos
+      file: BRep/SweepTrim.lean
+
+    - comparator_config: ComparatorChallenges/SweepTrim.json
+      declaration: BRep.unfolded_start_of_monotone
+      file: BRep/SweepTrim.lean
+
+    - comparator_config: ComparatorChallenges/SweepTrim.json
+      declaration: BRep.unfolded_end_of_antitone
+      file: BRep/SweepTrim.lean
+
+    - comparator_config: ComparatorChallenges/SweepTrim.json
+      declaration: BRep.unfolded_start_of_deriv_pos
+      file: BRep/SweepTrim.lean
+
+    - comparator_config: ComparatorChallenges/SweepTrim.json
+      declaration: BRep.unfolded_end_of_deriv_neg
+      file: BRep/SweepTrim.lean
+
+    - comparator_config: ComparatorChallenges/SweepTrim.json
+      declaration: BRep.trim_sweptI_correct
+      file: BRep/SweepTrim.lean
+
+    - comparator_config: ComparatorChallenges/SweepTrim.json
+      declaration: BRep.trim_sweptI_regular
+      file: BRep/SweepTrim.lean
+
+    - comparator_config: ComparatorChallenges/SweepTrim.json
+      declaration: BRep.outward_of_increasing
+      file: BRep/SweepTrim.lean
+
+    - comparator_config: ComparatorChallenges/SweepTrim.json
+      declaration: BRep.outward_of_deriv_pos
+      file: BRep/SweepTrim.lean
+
+    - comparator_config: ComparatorChallenges/SweepTrim.json
+      declaration: BRep.outward_of_fderiv_ne_zero
+      file: BRep/SweepTrim.lean
+
+    - comparator_config: ComparatorChallenges/SweepTrim.json
+      declaration: BRep.sweptI_piece_probe
+      file: BRep/SweepTrim.lean
+
+    - comparator_config: ComparatorChallenges/Certificate.json
+      declaration: BRep.pos_of_lipschitz_samples
+      file: BRep/Certificate.lean
+
+    - comparator_config: ComparatorChallenges/Certificate.json
+      declaration: BRep.ball_disjoint_sweptI
+      file: BRep/Certificate.lean
+
+    - comparator_config: ComparatorChallenges/Certificate.json
+      declaration: BRep.ball_subset_interior_sweptI
+      file: BRep/Certificate.lean
+
+    - comparator_config: ComparatorChallenges/Certificate.json
+      declaration: BRep.disjoint_image_of_far
+      file: BRep/Certificate.lean
+
+    - comparator_config: ComparatorChallenges/Certificate.json
+      declaration: BRep.inter_image_subset_unexcluded
+      file: BRep/Certificate.lean
+
+    - comparator_config: ComparatorChallenges/Certificate.json
+      declaration: BRep.exists_dist_lt_mem
+      file: BRep/Certificate.lean
+
+    - comparator_config: ComparatorChallenges/Certificate.json
+      declaration: BRep.kept_pairs_subset
+      file: BRep/Certificate.lean
+
+    - comparator_config: ComparatorChallenges/Motion.json
+      declaration: BRep.sweep_eq_iUnion
+      file: BRep/Motion.lean
+
+    - comparator_config: ComparatorChallenges/Motion.json
+      declaration: BRep.sweep_sublevel
+      file: BRep/Motion.lean
+
+    - comparator_config: ComparatorChallenges/Motion.json
+      declaration: BRep.isClosed_sweep
+      file: BRep/Motion.lean
+
+    - comparator_config: ComparatorChallenges/Motion.json
+      declaration: BRep.frontier_sweep_subset
+      file: BRep/Motion.lean
+
+    - comparator_config: ComparatorChallenges/Motion.json
+      declaration: BRep.lead_eq_zero
+      file: BRep/Motion.lean
+
+    - comparator_config: ComparatorChallenges/Motion.json
+      declaration: BRep.lead_start
+      file: BRep/Motion.lean
+
+    - comparator_config: ComparatorChallenges/Motion.json
+      declaration: BRep.lead_end
+      file: BRep/Motion.lean
+
+    - comparator_config: ComparatorChallenges/Extrude.json
+      declaration: BRep.mem_extrude
+      file: BRep/Extrude.lean
+
+    - comparator_config: ComparatorChallenges/Extrude.json
+      declaration: BRep.extrude_eq_add_segment
+      file: BRep/Extrude.lean
+
+    - comparator_config: ComparatorChallenges/Extrude.json
+      declaration: BRep.continuous_extrude_motion
+      file: BRep/Extrude.lean
+
+    - comparator_config: ComparatorChallenges/Extrude.json
+      declaration: BRep.isClosed_extrude
+      file: BRep/Extrude.lean
+
+    - comparator_config: ComparatorChallenges/Extrude.json
+      declaration: BRep.frontier_extrude_subset
+      file: BRep/Extrude.lean
+
+    - comparator_config: ComparatorChallenges/Extrude.json
+      declaration: BRep.hasDerivAt_extrude_motion
+      file: BRep/Extrude.lean
+
+    - comparator_config: ComparatorChallenges/Extrude.json
+      declaration: BRep.extrude_side
+      file: BRep/Extrude.lean
+
+    - comparator_config: ComparatorChallenges/Extrude.json
+      declaration: BRep.extrude_start
+      file: BRep/Extrude.lean
+
+    - comparator_config: ComparatorChallenges/Extrude.json
+      declaration: BRep.extrude_end
+      file: BRep/Extrude.lean
+
+    - comparator_config: ComparatorChallenges/Extrude.json
+      declaration: BRep.prism_eq_extrude
+      file: BRep/Extrude.lean
+
+    - comparator_config: ComparatorChallenges/Extrude.json
+      declaration: BRep.frontier_slab
+      file: BRep/Extrude.lean
+
+    - comparator_config: ComparatorChallenges/Extrude.json
+      declaration: BRep.shear_image_eq_extrude
+      file: BRep/Extrude.lean
+
+    - comparator_config: ComparatorChallenges/Revolve.json
+      declaration: BRep.continuous_revolve_motion
+      file: BRep/Revolve.lean
+
+    - comparator_config: ComparatorChallenges/Revolve.json
+      declaration: BRep.mem_revolve_iff
+      file: BRep/Revolve.lean
+
+    - comparator_config: ComparatorChallenges/Revolve.json
+      declaration: BRep.isClosed_revolve
+      file: BRep/Revolve.lean
+
+    - comparator_config: ComparatorChallenges/Revolve.json
+      declaration: BRep.frontier_revolve_subset
+      file: BRep/Revolve.lean
+
+    - comparator_config: ComparatorChallenges/Revolve.json
+      declaration: BRep.exp_neg_arg_mul
+      file: BRep/Revolve.lean
+
+    - comparator_config: ComparatorChallenges/Revolve.json
+      declaration: BRep.revolve_meridian_full
+      file: BRep/Revolve.lean
+
+    - comparator_config: ComparatorChallenges/Revolve.json
+      declaration: BRep.hasDerivAt_revolve_motion
+      file: BRep/Revolve.lean
+
+    - comparator_config: ComparatorChallenges/Revolve.json
+      declaration: BRep.revolve_side
+      file: BRep/Revolve.lean
+
+    - comparator_config: ComparatorChallenges/Revolve.json
+      declaration: BRep.continuous_polar
+      file: BRep/Revolve.lean
+
+    - comparator_config: ComparatorChallenges/Revolve.json
+      declaration: BRep.closure_preimage_polar
+      file: BRep/Revolve.lean
+
+    - comparator_config: ComparatorChallenges/Revolve.json
+      declaration: BRep.frontier_preimage_polar
+      file: BRep/Revolve.lean
+
+    - comparator_config: ComparatorChallenges/Revolve.json
+      declaration: BRep.isClosed_revolve_meridian_full
+      file: BRep/Revolve.lean
+
+    - comparator_config: ComparatorChallenges/Revolve.json
+      declaration: BRep.revolve_meridian
+      file: BRep/Revolve.lean
+
+    - comparator_config: ComparatorChallenges/Revolve.json
+      declaration: BRep.notMem_sector
+      file: BRep/Revolve.lean
+
+    - comparator_config: ComparatorChallenges/Revolve.json
+      declaration: BRep.mem_interior_sector
+      file: BRep/Revolve.lean
+
+    - comparator_config: ComparatorChallenges/Parametric.json
+      declaration: BRep.frontier_image_subset
+      file: BRep/Parametric.lean
+
+    - comparator_config: ComparatorChallenges/Parametric.json
+      declaration: BRep.frontier_parametric_sweep
+      file: BRep/Parametric.lean
+
+    - comparator_config: ComparatorChallenges/Parametric.json
+      declaration: BRep.border_or_critical_of_mem_frontier
+      file: BRep/Parametric.lean
+
+    - comparator_config: ComparatorChallenges/Parametric.json
+      declaration: BRep.notMem_criticalSet_of_injective
+      file: BRep/Parametric.lean
+
+    - comparator_config: ComparatorChallenges/Parametric.json
+      declaration: BRep.notMem_criticalSet_of_transversal
+      file: BRep/Parametric.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.TwoSided.symm
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.TwoSided.pos_subset
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.TwoSided.side_inside_or_outside
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.TwoSided.subset_of_inside
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.TwoSided.disjoint_of_outside
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.TwoSided.subset_frontier_of_mixed
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.TwoSided.mem_frontier_iff
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.TwoSided.subset_frontier
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.TwoSided.sides_of_mem_frontier
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.piece_subset_frontier_or_disjoint_of_shown
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.piece_subset_frontier_or_disjoint
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.trim_sheets_shown
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.trim_sheets
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.frontier_eq_closure_kept
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.piece_trim_two_probes
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.twoSided_of_chart
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.isSheetAt_of_chart
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.trim_sheets_probes
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.IsSheetAt.image
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.isSheetAt_of_graph
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.isSheetAt_abs_graph
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.trim_sweep_sheets
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.union_trim_sheets
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.diff_trim_sheets
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.frontier_regularized_inter_subset
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.inter_trim_sheets
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.exists_twoSided_of_regular_patch
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.isSheetAt_of_regular_patch
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.exists_twoSided_of_patches
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Sheet.json
+      declaration: BRep.isSheetAt_of_patches
+      file: BRep/Sheet.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.TwoSided.disjoint_frontier_of_sides_meet
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.exists_twoSided_of_flattening
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.isSheetAt_of_flattening
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.frontier_subset_closure_sdiff
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.frontier_eq_closure_of_trim
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.frontier_eq_closure_of_cuts
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.regular_image
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.TwoSided.mem_frontier_iff_count
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.isPreconnected_ball_sdiff_center
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.frontier_subset_closure_sdiff_of_finite
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.regular_image_of_hasStrictFDerivAt
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.eventually_pos_right_of_deriv_pos
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.frequently_of_forall_small
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.not_frequently_of_forall_small
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.eventually_of_forall_small
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.exists_twoSided_of_implicit
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.isSheetAt_of_implicit
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.eventually_mem_frontier_iff_probes
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.tendsto_step
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.tendsto_step_back
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.hasDerivAt_along
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.fderiv_pos_of_growth
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.exists_hasStrictFDerivAt_ne_zero
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.mem_interior_sweptI
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.regular_sweptI
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.trim_by_equations
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.exists_off_tangent
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.hasStrictFDerivAt_thickening
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.Arrangement.exists_twoSided
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.Arrangement.isSheetAt
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.Arrangement.face_subset_frontier_or_disjoint
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.Arrangement.trim
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.Arrangement.trim_probes
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Regular.json
+      declaration: BRep.Arrangement.closure_face
+      file: BRep/Regular.lean
+
+    - comparator_config: ComparatorChallenges/Assemble.json
+      declaration: BRep.Face.inner_subset_points
+      file: BRep/Assemble.lean
+
+    - comparator_config: ComparatorChallenges/Assemble.json
+      declaration: BRep.IsBRep.points_subset
+      file: BRep/Assemble.lean
+
+    - comparator_config: ComparatorChallenges/Assemble.json
+      declaration: BRep.IsBRep.disjoint_inner_points
+      file: BRep/Assemble.lean
+
+    - comparator_config: ComparatorChallenges/Assemble.json
+      declaration: BRep.IsBRep.existsUnique_face
+      file: BRep/Assemble.lean
+
+    - comparator_config: ComparatorChallenges/Assemble.json
+      declaration: BRep.mem_iff_of_clear
+      file: BRep/Assemble.lean
+
+    - comparator_config: ComparatorChallenges/Assemble.json
+      declaration: BRep.frequently_probes_iff_of_clear
+      file: BRep/Assemble.lean
+
+    - comparator_config: ComparatorChallenges/Assemble.json
+      declaration: BRep.Arrangement.pointsOut
+      file: BRep/Assemble.lean
+
+    - comparator_config: ComparatorChallenges/Assemble.json
+      declaration: BRep.Arrangement.isOpen_uncut
+      file: BRep/Assemble.lean
+
+    - comparator_config: ComparatorChallenges/Assemble.json
+      declaration: BRep.Arrangement.isBRep
+      file: BRep/Assemble.lean
+
+    - comparator_config: ComparatorChallenges/Assemble.json
+      declaration: BRep.Arrangement.kept_iff_probes
+      file: BRep/Assemble.lean
+
+    - comparator_config: ComparatorChallenges/Assemble.json
+      declaration: BRep.Arrangement.isBRep_probes
+      file: BRep/Assemble.lean
+
+    - comparator_config: ComparatorChallenges/Assemble.json
+      declaration: BRep.Arrangement.exists_clear_step
+      file: BRep/Assemble.lean
+
+    - comparator_config: ComparatorChallenges/Envelope.json
+      declaration: BRep.eventually_regular
+      file: BRep/Envelope.lean
+
+    - comparator_config: ComparatorChallenges/Envelope.json
+      declaration: BRep.exists_patch_of_zeros
+      file: BRep/Envelope.lean
+
+    - comparator_config: ComparatorChallenges/Envelope.json
+      declaration: BRep.exists_patch_of_zero
+      file: BRep/Envelope.lean
+
+    - comparator_config: ComparatorChallenges/Envelope.json
+      declaration: BRep.exists_finite_patches_of_zeros
+      file: BRep/Envelope.lean
+
+    - comparator_config: ComparatorChallenges/Envelope.json
+      declaration: BRep.exists_envelope_patch
+      file: BRep/Envelope.lean
+
+    - comparator_config: ComparatorChallenges/Envelope.json
+      declaration: BRep.criticalSet_subset_det
+      file: BRep/Envelope.lean
+
+    - comparator_config: ComparatorChallenges/Cuts.json
+      declaration: BRep.exists_nhds_separated
+      file: BRep/Cuts.lean
+
+    - comparator_config: ComparatorChallenges/Cuts.json
+      declaration: BRep.exists_injOn_nhds
+      file: BRep/Cuts.lean
+
+    - comparator_config: ComparatorChallenges/Cuts.json
+      declaration: BRep.AtAngle.exists_direction
+      file: BRep/Cuts.lean
+
+    - comparator_config: ComparatorChallenges/Cuts.json
+      declaration: BRep.arrangement_cutsOf
+      file: BRep/Cuts.lean
+
+    - comparator_config: ComparatorChallenges/Cuts.json
+      declaration: BRep.cutsOf_subset
+      file: BRep/Cuts.lean
+
+    - comparator_config: ComparatorChallenges/Cuts.json
+      declaration: BRep.isClosed_cutsOf
+      file: BRep/Cuts.lean
+
+    - comparator_config: ComparatorChallenges/Cuts.json
+      declaration: BRep.measure_cutsOf_eq_zero
+      file: BRep/Cuts.lean
+
+    - comparator_config: ComparatorChallenges/Merge.json
+      declaration: BRep.isClosed_overlap
+      file: BRep/Merge.lean
+
+    - comparator_config: ComparatorChallenges/Merge.json
+      declaration: BRep.merged_subset
+      file: BRep/Merge.lean
+
+    - comparator_config: ComparatorChallenges/Merge.json
+      declaration: BRep.isCompact_merged
+      file: BRep/Merge.lean
+
+    - comparator_config: ComparatorChallenges/Merge.json
+      declaration: BRep.iUnion_merged
+      file: BRep/Merge.lean
+
+    - comparator_config: ComparatorChallenges/Merge.json
+      declaration: BRep.merged_inter_overlap_subset
+      file: BRep/Merge.lean
+
+    - comparator_config: ComparatorChallenges/Merge.json
+      declaration: BRep.measure_transition_eq_zero
+      file: BRep/Merge.lean
+
+    - comparator_config: ComparatorChallenges/General.json
+      declaration: BRep.faceAt_mem_keptFaces_iff
+      file: BRep/General.lean
+
+    - comparator_config: ComparatorChallenges/General.json
+      declaration: BRep.solid_isBRep
+      file: BRep/General.lean
+
+    - comparator_config: ComparatorChallenges/Count.json
+      declaration: BRep.count_eq_zero_iff
+      file: BRep/Count.lean
+
+    - comparator_config: ComparatorChallenges/Count.json
+      declaration: BRep.count_eq_add_one
+      file: BRep/Count.lean
+
+    - comparator_config: ComparatorChallenges/Count.json
+      declaration: BRep.count_eq_of_clear
+      file: BRep/Count.lean
+
+    - comparator_config: ComparatorChallenges/Count.json
+      declaration: BRep.ordConnected_holds
+      file: BRep/Count.lean
+
+    - comparator_config: ComparatorChallenges/Search.json
+      declaration: BRep.not_bare_iff
+      file: BRep/Search.lean
+
+    - comparator_config: ComparatorChallenges/Search.json
+      declaration: BRep.closedBall_disjoint_swept
+      file: BRep/Search.lean
+
+    - comparator_config: ComparatorChallenges/Search.json
+      declaration: BRep.closedBall_subset_buried
+      file: BRep/Search.lean
+
+    - comparator_config: ComparatorChallenges/Search.json
+      declaration: BRep.search_complete
+      file: BRep/Search.lean
+
+    - comparator_config: ComparatorChallenges/Search.json
+      declaration: BRep.search_subset
+      file: BRep/Search.lean
+
+    - comparator_config: ComparatorChallenges/Search.json
+      declaration: BRep.pair_split
+      file: BRep/Search.lean
+
+    - comparator_config: ComparatorChallenges/Search.json
+      declaration: BRep.pair_split_left
+      file: BRep/Search.lean
+
+    - comparator_config: ComparatorChallenges/Search.json
+      declaration: BRep.crossings_found
+      file: BRep/Search.lean
+
+    - comparator_config: ComparatorChallenges/Search.json
+      declaration: BRep.disjoint_of_boxes
+      file: BRep/Search.lean
+
+    - comparator_config: ComparatorChallenges/Search.json
+      declaration: BRep.disjoint_of_buried
+      file: BRep/Search.lean
+
+    - comparator_config: ComparatorChallenges/Search.json
+      declaration: BRep.injOn_of_slope_near
+      file: BRep/Search.lean
+
+    - comparator_config: ComparatorChallenges/Search.json
+      declaration: BRep.twice_split
+      file: BRep/Search.lean
+
+    - comparator_config: ComparatorChallenges/Search.json
+      declaration: BRep.twice_eq_empty_of_injOn
+      file: BRep/Search.lean
+
+    - comparator_config: ComparatorChallenges/Walk.json
+      declaration: BRep.swept_outside
+      file: BRep/Walk.lean
+
+    - comparator_config: ComparatorChallenges/Walk.json
+      declaration: BRep.pos_of_near
+      file: BRep/Walk.lean
+
+    - comparator_config: ComparatorChallenges/Walk.json
+      declaration: BRep.walk_true
+      file: BRep/Walk.lean
+
+    - comparator_config: ComparatorChallenges/Walk.json
+      declaration: BRep.walk_false
+      file: BRep/Walk.lean
+
+    - comparator_config: ComparatorChallenges/Walk.json
+      declaration: BRep.walk_ends
+      file: BRep/Walk.lean
+
+    - comparator_config: ComparatorChallenges/Walk.json
+      declaration: BRep.not_mem_swept_of_walk
+      file: BRep/Walk.lean
+
+    - comparator_config: ComparatorChallenges/Walk.json
+      declaration: BRep.mem_swept_of_walk
+      file: BRep/Walk.lean
+
+    - comparator_config: ComparatorChallenges/Walk.json
+      declaration: BRep.outside_lipschitz_time
+      file: BRep/Walk.lean
+
+    - comparator_config: ComparatorChallenges/Walk.json
+      declaration: BRep.notMem_sweptI_of_walk
+      file: BRep/Walk.lean
+
+    - comparator_config: ComparatorChallenges/Walk.json
+      declaration: BRep.mem_sweptI_of_walk
+      file: BRep/Walk.lean
+
+    - comparator_config: ComparatorChallenges/Walk.json
+      declaration: BRep.walk_ends_of_margin
+      file: BRep/Walk.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.buried_iff_heldDeeper
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.HeldDeeper.mono
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.HeldDeeper.of_standIn
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.not_heldDeeper_of_standIn
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.HeldDeeper.near
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.not_heldDeeper_near
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.not_heldDeeper_of_point
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.subset_buried_of_heldDeeper
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.disjoint_of_heldDeeper
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.ball_widest
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.no_hold_near
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.stride_longest
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.visits_mono
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.search_mono
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.search_of_small
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.search_add
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.foldl_skip
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/Prune.json
+      declaration: BRep.spread_step_skip
+      file: BRep/Prune.lean
+
+    - comparator_config: ComparatorChallenges/ExecBoxes.json
+      declaration: BRep.Exec.Box.holds_iff
+      file: BRep/Exec/Boxes.lean
+
+    - comparator_config: ComparatorChallenges/ExecBoxes.json
+      declaration: BRep.Exec.Box.holds_halves
+      file: BRep/Exec/Boxes.lean
+
+    - comparator_config: ComparatorChallenges/ExecBoxes.json
+      declaration: BRep.Exec.Box.holds_of_halves
+      file: BRep/Exec/Boxes.lean
+
+    - comparator_config: ComparatorChallenges/ExecBoxes.json
+      declaration: BRep.Exec.find_complete
+      file: BRep/Exec/Boxes.lean
+
+    - comparator_config: ComparatorChallenges/ExecBoxes.json
+      declaration: BRep.Exec.find_subset
+      file: BRep/Exec/Boxes.lean
+
+    - comparator_config: ComparatorChallenges/ExecAbout.json
+      declaration: BRep.Exec.foldl_about
+      file: BRep/Exec/About.lean
+
+    - comparator_config: ComparatorChallenges/ExecAbout.json
+      declaration: BRep.Exec.lowsFrom_spec
+      file: BRep/Exec/About.lean
+
+    - comparator_config: ComparatorChallenges/ExecAbout.json
+      declaration: BRep.Exec.about_spec
+      file: BRep/Exec/About.lean
+
+    - comparator_config: ComparatorChallenges/ExecAbout.json
+      declaration: BRep.Exec.about_count
+      file: BRep/Exec/About.lean
+
+    - comparator_config: ComparatorChallenges/ExecAbout.json
+      declaration: BRep.Exec.Spread.Keeps.refl
+      file: BRep/Exec/About.lean
+
+    - comparator_config: ComparatorChallenges/ExecAbout.json
+      declaration: BRep.Exec.Spread.Keeps.trans
+      file: BRep/Exec/About.lean
+
+    - comparator_config: ComparatorChallenges/ExecAbout.json
+      declaration: BRep.Exec.tell_agrees
+      file: BRep/Exec/About.lean
+
+    - comparator_config: ComparatorChallenges/ExecAbout.json
+      declaration: BRep.Exec.tell_keeps
+      file: BRep/Exec/About.lean
+
+    - comparator_config: ComparatorChallenges/ExecAbout.json
+      declaration: BRep.Exec.spreadLoop_agrees
+      file: BRep/Exec/About.lean
+
+    - comparator_config: ComparatorChallenges/ExecAbout.json
+      declaration: BRep.Exec.spreadLoop_keeps
+      file: BRep/Exec/About.lean
+
+    - comparator_config: ComparatorChallenges/ExecAbout.json
+      declaration: BRep.Exec.spread_sound
+      file: BRep/Exec/About.lean
+
+    - comparator_config: ComparatorChallenges/ExecAbout.json
+      declaration: BRep.Exec.spread_seeds
+      file: BRep/Exec/About.lean
+
+    - comparator_config: ComparatorChallenges/ExecSpans.json
+      declaration: BRep.Exec.spansFrom_succ
+      file: BRep/Exec/Spans.lean
+
+    - comparator_config: ComparatorChallenges/ExecSpans.json
+      declaration: BRep.Exec.le_of_spansFrom
+      file: BRep/Exec/Spans.lean
+
+    - comparator_config: ComparatorChallenges/ExecSpans.json
+      declaration: BRep.Exec.spansFrom_zero
+      file: BRep/Exec/Spans.lean
+
+    - comparator_config: ComparatorChallenges/ExecSpans.json
+      declaration: BRep.Exec.spans_zero
+      file: BRep/Exec/Spans.lean
+
+    - comparator_config: ComparatorChallenges/ExecSpans.json
+      declaration: BRep.Exec.spansFrom_pos
+      file: BRep/Exec/Spans.lean
+
+    - comparator_config: ComparatorChallenges/ExecSpans.json
+      declaration: BRep.Exec.spans_pos
+      file: BRep/Exec/Spans.lean
+
+    - comparator_config: ComparatorChallenges/ExecSpans.json
+      declaration: BRep.Exec.spansFrom_ends
+      file: BRep/Exec/Spans.lean
+
+    - comparator_config: ComparatorChallenges/ExecSpans.json
+      declaration: BRep.Exec.spans_ends
+      file: BRep/Exec/Spans.lean
+
+    - comparator_config: ComparatorChallenges/ExecSpans.json
+      declaration: BRep.Exec.spansFrom_witnesses
+      file: BRep/Exec/Spans.lean
+
+    - comparator_config: ComparatorChallenges/ExecSpans.json
+      declaration: BRep.Exec.spans_witnesses
+      file: BRep/Exec/Spans.lean
+
+    - comparator_config: ComparatorChallenges/ExecSpans.json
+      declaration: BRep.Exec.stepBound_of_lipschitz
+      file: BRep/Exec/Spans.lean
+
+    - comparator_config: ComparatorChallenges/ExecSpans.json
+      declaration: BRep.Exec.not_mem_buried_of_spans
+      file: BRep/Exec/Spans.lean
+
+    - comparator_config: ComparatorChallenges/ExecSpans.json
+      declaration: BRep.Exec.not_mem_buried_of_spans_lipschitz
+      file: BRep/Exec/Spans.lean
+
+    - comparator_config: ComparatorChallenges/ExecSpans.json
+      declaration: BRep.Exec.mem_buried_of_spans
+      file: BRep/Exec/Spans.lean
+
+    - comparator_config: ComparatorChallenges/ExecSpans.json
+      declaration: BRep.Exec.mem_swept_of_spans
+      file: BRep/Exec/Spans.lean
+
+    - comparator_config: ComparatorChallenges/ExecSpans.json
+      declaration: BRep.Exec.spansFrom_cast
+      file: BRep/Exec/Spans.lean
+
+    - comparator_config: ComparatorChallenges/ExecSpans.json
+      declaration: BRep.Exec.spans_cast
+      file: BRep/Exec/Spans.lean
+
+    - comparator_config: ComparatorChallenges/ExecSlide.json
+      declaration: BRep.Exec.foldl_slide
+      file: BRep/Exec/Slide.lean
+
+    - comparator_config: ComparatorChallenges/ExecSlide.json
+      declaration: BRep.Exec.inSlide_iff_cast
+      file: BRep/Exec/Slide.lean
+
+    - comparator_config: ComparatorChallenges/ExecSlide.json
+      declaration: BRep.Exec.inSlide_iff
+      file: BRep/Exec/Slide.lean
+
+    - comparator_config: ComparatorChallenges/ExecSlide.json
+      declaration: BRep.Exec.inSlide_iff_real
+      file: BRep/Exec/Slide.lean
+
+    - comparator_config: ComparatorChallenges/ExecSlide.json
+      declaration: BRep.Exec.outOf_nonpos_iff
+      file: BRep/Exec/Slide.lean
+
+    - comparator_config: ComparatorChallenges/ExecSlide.json
+      declaration: BRep.Exec.dotR_toReal
+      file: BRep/Exec/Slide.lean
+
+    - comparator_config: ComparatorChallenges/ExecSlide.json
+      declaration: BRep.Exec.dotR_slide_symm
+      file: BRep/Exec/Slide.lean
+
+    - comparator_config: ComparatorChallenges/ExecSlide.json
+      declaration: BRep.Exec.inSlide_iff_mem_swept
+      file: BRep/Exec/Slide.lean
+
+    - comparator_config: ComparatorChallenges/ExecSlide.json
+      declaration: BRep.Exec.inSlide_iff_mem_places
+      file: BRep/Exec/Slide.lean
+
+    - comparator_config: ComparatorChallenges/ExecSlide.json
+      declaration: BRep.Exec.inSlide_iff_mem_extrude
+      file: BRep/Exec/Slide.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.c_nonneg
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.c_le
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.one_le_c
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.hasDerivAt_c
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.hasDerivAt_G
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.deriv_G
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.hasDerivAt_deriv_G
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.deriv2_G
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.hasDerivAt_G_space
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.continuous_G
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.differentiableAt_G
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.contactAt_cases
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.contactSet_subset
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.crossingSet_eq_empty
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.foldSet_eq_empty
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.rimSet_eq_empty
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.flatSet_eq_empty
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.sweptI_eq
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.frontier_direct
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.contactAt_P
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.cover
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.w_start_out
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.w_front_out
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.w_finish_in
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.frontier_by_witnesses
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Example.json
+      declaration: BRep.Turnback.frontier_by_smooth_trim
+      file: BRep/Example.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.continuous_F
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.swept_eq
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.isPreconnected_P
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.touch
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.not_crease
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.unfolded
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.outward
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.frontier_by_trim
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.compl_swept
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.frontier_eq
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.regular
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.frontier_subset_M
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.cover
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.sheet_first
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.sheet_second
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.isSheetAt_M
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.mem_swept_iff
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.isClosed_K
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.fst_ne_zero
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.snd_ne_zero
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.regular_g
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.mem_M_iff
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Corner.json
+      declaration: BRep.Corner.frontier_by_sheets
+      file: BRep/Corner.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.back_fst
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.back_snd
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.forth_fst
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.forth_snd
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.S_eq
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.frontier_S
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.level_any
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.upright_start
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.upright_end
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.upright_track
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.hasStrictFDerivAt_upright
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.criticalSet_upright
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.continuous_back
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.isOpenMap_back
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.isClosed_B
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.regular_B
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.candidates
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.isPreconnected_upright
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.isPreconnected_level
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.gap
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.upright_subset
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.level_subset
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.isPreconnected_P
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.P_subset
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.cover
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.chartU_mid
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.chartL_mid
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.twoSided_upright
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.isSheetAt_upright
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.twoSided_level
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.isSheetAt_level
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.window_upright
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.window_level
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.isSheetAt_P
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.isClosed_S
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.regular_S
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.mem_S_iff
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.upright_nonempty
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.level_nonempty
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.upright_decided
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.level_decided
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.upright_kept
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.upright_dropped
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.level_kept
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.kept_iff
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.frontier_by_sheets
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Push.json
+      declaration: BRep.Push.frontier_by_sheets_eq_direct
+      file: BRep/Push.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.continuous_G
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.hasDerivAt_G
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.deriv_G
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.mem_sweptI_iff
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.norm_sq_smul
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.regular
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.frontier_subset_M
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.cover
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.setOf_norm_sq_lt
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.isPreconnected_cap_above
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.isPreconnected_cap_below
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.isPreconnected_band
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.isPreconnected_Q
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.isClosed_sphere₀
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.isClosed_sphere₁
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.isClosed_tube
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.isClosed_K
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.contDiff_gs
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.contDiff_gt
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.norm_sq_add_smul
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.norm_sq_sub_smul
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.gs_out
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.gs_in
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.gt_out
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.gt_in
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.regular_gs
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.regular_gt
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.g_zero
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.regular_g
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.off_K
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.gs_zero_iff₀
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.gs_zero_iff₁
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.near
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.norm_sq_e
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.x₀_mem
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.g_pos
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.g_neg
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.kept_startOuter
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.kept_endOuter
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.kept_side
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.dropped_startBand
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.dropped_endBand
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.dropped_startInner
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.dropped_endInner
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.frontier_trimmed
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Capsule.json
+      declaration: BRep.Capsule.tube_subset_closure_side
+      file: BRep/Capsule.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.mem_Cut_iff
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.G_eq
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.continuous_G
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.hasDerivAt_G
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.deriv_G
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.deriv_deriv_G
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.mem_sweptI_iff
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.regular
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.frontier_subset_M
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.cover
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.image_arcX
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.image_arcY
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.image_Ioo
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.continuous_σ
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.isPreconnected_Q
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.isClosed_C₀
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.isClosed_C₁
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.isClosed_arc
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.isClosed_K
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.rad_pos
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.contDiff_gc
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.gc_out
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.gc_in
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.regular_gc
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.g_zero
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.regular_g
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.off_K
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.gc_zero_iff₀
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.gc_zero_iff₁
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.near
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.x₀_mem
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.g_pos
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.g_neg
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.mem_start
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.mem_mid
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.mem_end
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.notMem_below
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.notMem_above
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.kept_startLow
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.kept_endLow
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.kept_outer
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.dropped_startUp
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.dropped_endUp
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.dropped_startBack
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.dropped_endBack
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.frontier_trimmed
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.finite_Cut
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.one_lt_rank
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.frontier_eq
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.piece_unique
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.ends_mem_Cut
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.lo_lt_hi
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.notMem_Cut
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.mem_Ioo_of_notMem_Cut
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.back_σ
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.contDiffAt_arcX
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.contDiffAt_arcY
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.contDiffAt_σ
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.arrangement
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.u₀_spec
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.n_off
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Orbit.json
+      declaration: BRep.Orbit.candidates
+      file: BRep/Orbit.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.rot_apply
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.rot_rot
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.rot_zero
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.far_rot
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.height_rot
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.forth_back
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.back_forth
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.continuous_back
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.continuous_forth
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.exists_angle
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.exists_turn
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.mem_S_iff
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.isClosed_B
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.regular_B
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.isOpenMap_back
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.isClosed_S
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.regular_S
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.rot_mem_frontier
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.τ_subset
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.frontier_rect
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.frontier_B
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.hasStrictFDerivAt_carried
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.notMem_critical
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.two_pi_ne
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.middle_of_critical
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.axis_of_critical
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.frontier_subset_M
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.sq_ge
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.sq_le
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.rad_sq
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.rad_ge
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.rad_le
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.sq_step
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.rad_step
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.lo_lt_hi
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.far_σ
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.dist_pos
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.sq_mem
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.height_mem
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.ring_far
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.ring_far_strict
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.between
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.mem_C_of_far
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.mem_Q_of_notMem_C
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.notMem_C_of_mem_Q
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.interior_D
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.A_apply
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.hasStrictFDerivAt_σ
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.A_injective
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.arrangement
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.D_subset_M
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.M_subset
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.mid_mem
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.probe_off
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.cyl_probe
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.ring_probe
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.step_far
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.near_sq
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.cyl_clear
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.mid_far
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.ring_clear
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.clear
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.verdict
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Turn.json
+      declaration: BRep.Turn.kept_iff
+      file: BRep/Turn.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.rigid
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.hasDerivAt_time
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.hasDerivAt_G
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.deriv_G
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.hasDerivAt_deriv_G
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.deriv2_G
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.continuous_G
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.hasFDerivAt_G
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.fderiv_G
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.continuous_curve
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.cusp_pos
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.cusp_sq
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.cusp_lt
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.when_denom
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.when_curve
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.continuousAt_when
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.contact_curve
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.curve_of_contact
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.contact_start
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.contact_end
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.curve_fst_lt
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.curve_twice
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.time_mem
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.time_inj
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.instant
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.crossing_subset
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.cusp_cases
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.folds_subset
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.rims_subset
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.flats_empty
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.cover
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.isPreconnected_P
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.clear_of_piece
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.curve_notMem_C
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.line_notMem_C
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.disjoint_P
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.arc_instant
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.continuousOn_τ
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.contact_P
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.above_curve
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.arm_out
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.flap_in
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.kept_iff
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.frontier_trimmed
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Swallow.json
+      declaration: BRep.Swallow.regular
+      file: BRep/Swallow.lean
+
+    - comparator_config: ComparatorChallenges/Arcs.json
+      declaration: BRep.IsBRep.tight
+      file: BRep/Arcs.lean
+
+    - comparator_config: ComparatorChallenges/Arcs.json
+      declaration: BRep.exists_finite_crossing_arcs
+      file: BRep/Arcs.lean
+
+    - comparator_config: ComparatorChallenges/Arcs.json
+      declaration: BRep.exists_finite_fold_arcs
+      file: BRep/Arcs.lean
+
+    - comparator_config: ComparatorChallenges/Arcs.json
+      declaration: BRep.cutsOf_subset_arcs
+      file: BRep/Arcs.lean
+
+    - comparator_config: ComparatorChallenges/Solids.json
+      declaration: BRep.isBRep_of_clean
+      file: BRep/Solids.lean
+
+    - comparator_config: ComparatorChallenges/Solids.json
+      declaration: BRep.IsProfile.volume_border
+      file: BRep/Solids.lean
+
+    - comparator_config: ComparatorChallenges/Solids.json
+      declaration: BRep.IsProfile.notMem_arc
+      file: BRep/Solids.lean
+
+    - comparator_config: ComparatorChallenges/Solids.json
+      declaration: BRep.volume_rect_border
+      file: BRep/Solids.lean
+
+    - comparator_config: ComparatorChallenges/Solids.json
+      declaration: BRep.interior_rect
+      file: BRep/Solids.lean
+
+    - comparator_config: ComparatorChallenges/Solids.json
+      declaration: BRep.prism_isBRep
+      file: BRep/Solids.lean
+
+    - comparator_config: ComparatorChallenges/Parity.json
+      declaration: BRep.even_boundary_iff
+      file: BRep/Parity.lean
+
+    - comparator_config: ComparatorChallenges/Parity.json
+      declaration: BRep.even_boundary
+      file: BRep/Parity.lean
+
+    - comparator_config: ComparatorChallenges/Parity.json
+      declaration: BRep.even_boundary_of_buried
+      file: BRep/Parity.lean
+
+    - comparator_config: ComparatorChallenges/Parity.json
+      declaration: BRep.boundary_iff_odd_others
+      file: BRep/Parity.lean
+
+    - comparator_config: ComparatorChallenges/Parity.json
+      declaration: BRep.buried_of_alone
+      file: BRep/Parity.lean
+
+    - comparator_config: ComparatorChallenges/Parity.json
+      declaration: BRep.even_boundary_count
+      file: BRep/Parity.lean
+
+    - comparator_config: ComparatorChallenges/Clear.json
+      declaration: BRep.disjoint_passed
+      file: BRep/Clear.lean
+
+    - comparator_config: ComparatorChallenges/Clear.json
+      declaration: BRep.away_of_told
+      file: BRep/Clear.lean
+
+    - comparator_config: ComparatorChallenges/Clear.json
+      declaration: BRep.buried_of_alone_of_clear
+      file: BRep/Clear.lean
+
+    - comparator_config: ComparatorChallenges/Layers.json
+      declaration: BRep.eventually_ne_of_regular
+      file: BRep/Layers.lean
+
+    - comparator_config: ComparatorChallenges/Layers.json
+      declaration: BRep.not_injective_of_layers
+      file: BRep/Layers.lean
+
+    - comparator_config: ComparatorChallenges/Layers.json
+      declaration: BRep.cross_eq_zero_of_layers
+      file: BRep/Layers.lean
+
+    - comparator_config: ComparatorChallenges/Near.json
+      declaration: BRep.lead_sub_le
+      file: BRep/Near.lean
+
+    - comparator_config: ComparatorChallenges/Near.json
+      declaration: BRep.slope_mul_le
+      file: BRep/Near.lean
+
+    - comparator_config: ComparatorChallenges/Near.json
+      declaration: BRep.zeros_near
+      file: BRep/Near.lean
+
+    - comparator_config: ComparatorChallenges/Near.json
+      declaration: BRep.contacts_near
+      file: BRep/Near.lean
+
+    - comparator_config: ComparatorChallenges/Fold.json
+      declaration: BRep.boundary_merge
+      file: BRep/Fold.lean
+
+    - comparator_config: ComparatorChallenges/Fold.json
+      declaration: BRep.closed_merge
+      file: BRep/Fold.lean
+
+    - comparator_config: ComparatorChallenges/Fold.json
+      declaration: BRep.shared_gone
+      file: BRep/Fold.lean
+
+    - comparator_config: ComparatorChallenges/Fold.json
+      declaration: BRep.left_subset
+      file: BRep/Fold.lean
+
+    - comparator_config: ComparatorChallenges/Fold.json
+      declaration: BRep.old_near
+      file: BRep/Fold.lean
+
+    - comparator_config: ComparatorChallenges/Fold.json
+      declaration: BRep.hausdorffDist_fold_le
+      file: BRep/Fold.lean
+
+    - comparator_config: ComparatorChallenges/Shared.json
+      declaration: BRep.parted_of_parted
+      file: BRep/Shared.lean
+
+    - comparator_config: ComparatorChallenges/Shared.json
+      declaration: BRep.joined_of_clear
+      file: BRep/Shared.lean
+
+    - comparator_config: ComparatorChallenges/Shared.json
+      declaration: BRep.closed_taken
+      file: BRep/Shared.lean
+
+    - comparator_config: ComparatorChallenges/Back.json
+      declaration: BRep.swept_reparam
+      file: BRep/Back.lean
+
+    - comparator_config: ComparatorChallenges/Back.json
+      declaration: BRep.swept_backwards
+      file: BRep/Back.lean
+
+    - comparator_config: ComparatorChallenges/Back.json
+      declaration: BRep.net_move_le
+      file: BRep/Back.lean
+
+    - comparator_config: ComparatorChallenges/Refit.json
+      declaration: BRep.refit_le
+      file: BRep/Refit.lean
+
+    - comparator_config: ComparatorChallenges/Over.json
+      declaration: BRep.patch_norm_le
+      file: BRep/Over.lean
+
+    - comparator_config: ComparatorChallenges/Over.json
+      declaration: BRep.face_move_le
+      file: BRep/Over.lean
+
+    - comparator_config: ComparatorChallenges/Knots.json
+      declaration: BRep.share_move_le
+      file: BRep/Knots.lean
+
+    - comparator_config: ComparatorChallenges/Knots.json
+      declaration: BRep.blend_move_le
+      file: BRep/Knots.lean
+
+    - comparator_config: ComparatorChallenges/Knots.json
+      declaration: BRep.boor_within
+      file: BRep/Knots.lean
+
+    - comparator_config: ComparatorChallenges/Knots.json
+      declaration: BRep.boor_move_le
+      file: BRep/Knots.lean
+
+    - comparator_config: ComparatorChallenges/Knots.json
+      declaration: BRep.proj_move_le
+      file: BRep/Knots.lean
+
+    - comparator_config: ComparatorChallenges/Cover.json
+      declaration: BRep.bare_about
+      file: BRep/Cover.lean
+
+    - comparator_config: ComparatorChallenges/Cover.json
+      declaration: BRep.held_about
+      file: BRep/Cover.lean
+
+    - comparator_config: ComparatorChallenges/Cover.json
+      declaration: BRep.frontier_between
+      file: BRep/Cover.lean
+
+    - comparator_config: ComparatorChallenges/Cover.json
+      declaration: BRep.flat_face_near
+      file: BRep/Cover.lean
+
+    - comparator_config: ComparatorChallenges/Ray.json
+      declaration: BRep.Ray.no_zero_of_side
+      file: BRep/Ray.lean
+
+    - comparator_config: ComparatorChallenges/Ray.json
+      declaration: BRep.Ray.turns_of_poles
+      file: BRep/Ray.lean
+
+    - comparator_config: ComparatorChallenges/Ray.json
+      declaration: BRep.Ray.zero_unique
+      file: BRep/Ray.lean
+
+    - comparator_config: ComparatorChallenges/Tip.json
+      declaration: BRep.Tip.nearer_side
+      file: BRep/Tip.lean
+
+    - comparator_config: ComparatorChallenges/ExecAlone.json
+      declaration: BRep.Exec.crowded_mono
+      file: BRep/Exec/Alone.lean
+
+    - comparator_config: ComparatorChallenges/ExecAlone.json
+      declaration: BRep.Exec.alone_eq_none
+      file: BRep/Exec/Alone.lean
+
+    - comparator_config: ComparatorChallenges/ExecAlone.json
+      declaration: BRep.Exec.turns_prefix
+      file: BRep/Exec/Alone.lean
+
+    - comparator_config: ComparatorChallenges/ExecAlone.json
+      declaration: BRep.Exec.walkAlone_eq
+      file: BRep/Exec/Alone.lean
+
+    - comparator_config: ComparatorChallenges/ExecRides.json
+      declaration: BRep.Exec.spansFrom_patient
+      file: BRep/Exec/Rides.lean
+
+    - comparator_config: ComparatorChallenges/ExecRides.json
+      declaration: BRep.Exec.spans_patient
+      file: BRep/Exec/Rides.lean
+
+    - comparator_config: ComparatorChallenges/ExecRides.json
+      declaration: BRep.Exec.spans_agree
+      file: BRep/Exec/Rides.lean

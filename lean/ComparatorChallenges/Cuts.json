@@ -1,0 +1,20 @@
+{
+  "challenge_module": "ComparatorChallenges.Cuts",
+  "solution_module": "BRep.Cuts",
+  "theorem_names": [
+    "BRep.exists_nhds_separated",
+    "BRep.exists_injOn_nhds",
+    "BRep.AtAngle.exists_direction",
+    "BRep.measure_crossing_eq_zero",
+    "BRep.arrangement_cutsOf",
+    "BRep.cutsOf_subset",
+    "BRep.isClosed_cutsOf",
+    "BRep.measure_cutsOf_eq_zero"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

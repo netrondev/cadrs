@@ -2411,3 +2411,69 @@ fn replace_a_bore_with_a_spline_turning_the_other_way() {
         close(volume(&k, out), PI * 24.0 * 6.0, 1e-9);
     }
 }
+
+/// A puck (a rounded section turned whole) hollowed thinner than its rounds, at the origin and
+/// turned and moved: the same volume. The inner rounds' seams end on the circles where they meet
+/// the caps' planes tangentially: the seam's line meets the plane there in a double root, which
+/// pins the corner (the plane and the round alone don't, meeting all along the circle).
+#[test]
+fn a_puck_hollowed_within_its_rounds_anywhere() {
+    let (r, w, h) = (1.0413960770987656, 3.5203592629725478, 7.290645735240626);
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let arc = |cx: f64, cy: f64, start: f64| Curve2::Arc {
+        center: Point2::new(cx, cy),
+        radius: r,
+        start_angle: start,
+        sweep: quarter,
+        source: None,
+    };
+    let section = Loop::new(vec![
+        Curve2::line([0.0, 0.0], [w - r, 0.0]),
+        arc(w - r, r, -quarter),
+        Curve2::line([w, r], [w, h - r]),
+        arc(w - r, h - r, 0.0),
+        Curve2::line([w - r, h], [0.0, h]),
+        Curve2::line([0.0, h], [0.0, 0.0]),
+    ]);
+    let hollowed = |o: Point3<f64>, x: Vector3<f64>, y: Vector3<f64>, z: Vector3<f64>| {
+        let mut k = NativeKernel::new();
+        // Drawn with x out from the axis and y along it: the plane of the frame's x and z.
+        let plane = Plane {
+            origin: o,
+            x_dir: nalgebra::Unit::new_normalize(x),
+            normal: nalgebra::Unit::new_normalize(-y),
+        };
+        let axis = Axis::new(o, z);
+        let puck = one(k
+            .revolve_with(
+                &Profile::of(plane, vec![section.clone()]),
+                &RevolveSpec::solid(axis, None),
+            )
+            .unwrap());
+        let spec = ShellSpec {
+            remove: vec![],
+            thickness: 0.4976794778709086,
+            outward: false,
+            hollow: true,
+            sharp: false,
+            nothing_hollowed: Default::default(),
+        };
+        let out = one(k.shell_with(puck, &spec).unwrap());
+        k.mass_properties(out).unwrap().volume
+    };
+    let at_origin = hollowed(Point3::origin(), Vector3::x(), Vector3::y(), Vector3::z());
+    let moved = hollowed(
+        Point3::new(28.83424768825762, -9.379869681095343, -10.847075793157224),
+        Vector3::new(
+            0.8187635414157577,
+            0.5741282875781357,
+            -0.0017241377335421304,
+        ),
+        Vector3::new(-0.2743813367482228, 0.3939292094832366, 0.8772312465708062),
+        Vector3::new(0.5043224616181448, -0.7177718908668057, 0.4800649616342617),
+    );
+    assert!(
+        (moved - at_origin).abs() < 1e-9 * at_origin,
+        "{moved} against {at_origin}"
+    );
+}

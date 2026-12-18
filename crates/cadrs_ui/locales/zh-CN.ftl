@@ -1139,6 +1139,7 @@ view-drag-parts = { $count } 个零件
 ## crates/cadrs_app/src/parts_list.rs
 view-part-show-named = 显示 { $name }
 view-part-hide-named = 隐藏 { $name }
+view-part-eye-alt = Alt+单击：仅显示此零件，或全部显示
 view-part-fallback-name = 零件
 view-part-assign-material = 指定材料…
 view-ctx-find-in-parts-list = 在零件列表中查找

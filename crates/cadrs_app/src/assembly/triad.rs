@@ -2053,6 +2053,8 @@ mod movement_tests {
     #[test]
     fn whole_part_selection_places_widget_at_shared_bounds_and_prefers_movable_part() {
         let mut doc = Document::new("Selection widget");
+        doc.elements
+            .push(cadrs_core::Element::assembly("Assembly 1"));
         let studio = doc.elements[0].id;
         let assembly = doc.elements[1].id;
         let ids = [InstanceId::new(), InstanceId::new()];

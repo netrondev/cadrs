@@ -503,6 +503,7 @@ fn a_studio_is_not_placed_inside_itself() {
             cadrs_core::configuration::InstanceConfiguration {
                 studio: b.bench,
                 values,
+                preset: None,
             }
         });
         let (top, _) = top_of(&mut b, configuration).unwrap();
