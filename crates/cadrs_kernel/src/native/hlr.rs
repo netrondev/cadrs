@@ -752,6 +752,102 @@ fn crossings(frame: &ViewFrame, srcs: &[Src]) -> Vec<Vec<f64>> {
     out
 }
 
+/// The split parameters of every line where another line ends on it: a T in the view, as an
+/// outline ending where it grazes the rim of its face (the side of a cylinder seen aslant, its
+/// outlines ending on its circles). A line's visibility may change there as at a crossing, and
+/// the end, on the exact curve, lies off the line's polyline by up to its chord: the polylines
+/// alone don't meet. Each end near a line's polyline is set onto the exact curve; where it lies
+/// on it, there is a split.
+fn touchings(frame: &ViewFrame, srcs: &[Src], tol: f64) -> Vec<Vec<f64>> {
+    let mut out = vec![Vec::new(); srcs.len()];
+    let reach = tol + EPS2;
+    let segs: Vec<(u32, u32)> = srcs
+        .iter()
+        .enumerate()
+        .flat_map(|(s, src)| (0..src.p2.len() - 1).map(move |k| (s as u32, k as u32)))
+        .collect();
+    if segs.is_empty() {
+        return out;
+    }
+    let seg = |&(s, k): &(u32, u32)| {
+        (
+            srcs[s as usize].p2[k as usize],
+            srcs[s as usize].p2[k as usize + 1],
+        )
+    };
+    let (lo, hi) = bounds(segs.iter().flat_map(|sk| {
+        let (a, b) = seg(sk);
+        [a, b]
+    }));
+    let g = V2::repeat(reach);
+    let mut grid = Grid::new(lo - g, hi + g, segs.len());
+    for (k, sk) in segs.iter().enumerate() {
+        let (a, b) = seg(sk);
+        grid.insert(k as u32, a.inf(&b) - g, a.sup(&b) + g);
+    }
+    let ends: Vec<(usize, P2)> = srcs
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.closed)
+        .flat_map(|(si, s)| [(si, s.p2[0]), (si, s.p2[s.p2.len() - 1])])
+        .collect();
+    let found: Vec<(usize, f64)> = ends
+        .par_iter()
+        .flat_map_iter(|&(si, q)| {
+            let mut hits: Vec<(usize, f64)> = Vec::new();
+            for &k in grid.at(q) {
+                let (sj, kj) = segs[k as usize];
+                let sj = sj as usize;
+                if sj == si || hits.iter().any(|h| h.0 == sj) {
+                    continue;
+                }
+                let (a, b) = seg(&segs[k as usize]);
+                let ab = b - a;
+                let l2 = ab.norm_squared();
+                let f = if l2 > 0.0 {
+                    ((q - a).dot(&ab) / l2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                if (a + ab * f - q).norm() > reach {
+                    continue;
+                }
+                let o = &srcs[sj];
+                let ts = &o.ts;
+                let mut t = ts[kj as usize] + (ts[kj as usize + 1] - ts[kj as usize]) * f;
+                // Onto the exact curve: Newton on the 2D distance.
+                for _ in 0..8 {
+                    let d = frame.to_2d(&o.point(t)) - q;
+                    let j = frame.dir_2d(&o.deriv(t));
+                    let jj = j.norm_squared();
+                    if jj < tol::TINY {
+                        break;
+                    }
+                    let dt = d.dot(&j) / jj;
+                    t = (t - dt).clamp(o.t.0, o.t.1);
+                    if dt.abs() < tol::ROUNDOFF {
+                        break;
+                    }
+                }
+                let p = frame.to_2d(&o.point(t));
+                // On the line, and not at one of its own ends (a shared vertex is a split already).
+                if (p - q).norm() < tol::point()
+                    && (o.closed
+                        || ((p - o.p2[0]).norm() > EPS2
+                            && (p - o.p2[o.p2.len() - 1]).norm() > EPS2))
+                {
+                    hits.push((sj, t));
+                }
+            }
+            hits
+        })
+        .collect();
+    for (s, t) in found {
+        out[s].push(t);
+    }
+    out
+}
+
 /// A piece of a line between two parameters, and its visibility.
 struct Piece {
     src: usize,
@@ -836,7 +932,10 @@ pub fn project(bodies: &[HlrBody], frame: &ViewFrame, opts: &ProjectOptions) -> 
     }
     let occ = Occluders::new(bodies, &doms, frame, defl, tol);
     // Split at crossings and turning points.
-    let splits = crossings(frame, &srcs);
+    let mut splits = crossings(frame, &srcs);
+    for (s, t) in splits.iter_mut().zip(touchings(frame, &srcs, tol)) {
+        s.extend(t);
+    }
     let p2 = |s: &Src, t: f64| frame.to_2d(&s.point(t));
     let pieces: Vec<Piece> = srcs
         .par_iter()

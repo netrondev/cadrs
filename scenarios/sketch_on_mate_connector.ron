@@ -35,7 +35,7 @@ Scenario(
         Screenshot("02-sketch-on-mate-connector"),
         Key("C"),
         Click(xyz(30, 20, 20)),
-        Click(xyz(40, 20, 20)),
+        Hover(xyz(40, 20, 20)),
         Type("20"),
         Key("Enter"),
         Key("Escape"),

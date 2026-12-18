@@ -25,6 +25,9 @@ pub mod change_preview;
 pub mod collab;
 pub mod composite_ui;
 pub mod compute;
+pub mod config_form;
+pub mod config_input_dialog;
+pub mod config_presets;
 pub mod config_table;
 pub mod configuration_tree;
 pub mod configuration_ui;
@@ -164,6 +167,7 @@ pub mod sketch_pattern;
 pub mod sketch_pattern_labels;
 pub mod sketch_text;
 pub mod sketch_tools;
+pub mod sketch_typed;
 pub mod social_area;
 pub mod spacemouse;
 pub mod suppress_variable;
@@ -1127,6 +1131,9 @@ impl Plugin for CadrsAppPlugin {
                 repair::RepairPlugin,
                 replace_reference::ReplaceReferencePlugin,
                 configuration_ui::ConfigurationPlugin,
+                config_form::ConfigFormPlugin,
+                config_input_dialog::ConfigInputDialogPlugin,
+                config_presets::ConfigPresetsPlugin,
                 config_table::ConfigTablePlugin,
                 configuration_tree::ConfigurationTreePlugin,
             ))
@@ -1355,6 +1362,9 @@ mod tests {
     #[test]
     fn undoing_a_tab_delete_reactivates_the_tab() {
         let mut d = ActiveDocument::new(Document::new("Doc"));
+        d.doc
+            .elements
+            .push(cadrs_core::Element::assembly("Assembly 1"));
         let asm = d.doc.elements[1].id;
         d.set_active(asm);
         d.execute(&DeleteElement { id: asm }).unwrap();
@@ -1371,6 +1381,9 @@ mod tests {
     #[test]
     fn a_read_only_document_refuses_edits() {
         let mut d = ActiveDocument::new(Document::new("Doc"));
+        d.doc
+            .elements
+            .push(cadrs_core::Element::assembly("Assembly 1"));
         let ps = d.doc.elements[0].id;
         d.read_only = Some("V1 of Doc".into());
         let before = d.doc.clone();

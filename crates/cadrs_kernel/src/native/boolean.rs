@@ -3806,6 +3806,10 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     // Disjoint boxes: nothing to intersect.
     let (ba, bb) = (a.bbox(), b.bbox());
     if !ba.grow(run_tol).overlaps(&bb.grow(run_tol)) {
+        // (A section of bodies apart is nothing: not the first body.)
+        if matches!(mode, Mode::Section) {
+            return Err(KernelError::EmptyResult("the bodies are apart".into()));
+        }
         if imprinting {
             return Ok(BoolOut {
                 body: a.clone(),
@@ -4272,13 +4276,32 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         // found 0.02 mm either side of the point or not at all.)
         let ed = &pool.edges[e];
         let surf = &faces[fi].surf;
-        let p = ed.curve.point(t);
+        let (p, d1, d2) = ed.curve.d2(t);
         let (u, v) = surf.project(&p, None);
-        let tn = ed.curve.tangent(t);
-        let l = tn.norm();
-        l > 0.0
-            && (tn.dot(&surf.normal(u, v)) / l).abs()
-                < if fitted { 1e-2 } else { tol::ANGULAR_POINT }
+        let l = d1.norm();
+        if l == 0.0 {
+            return false;
+        }
+        let n = surf.normal(u, v);
+        let sin = (d1.dot(&n) / l).abs();
+        if sin < if fitted { 1e-2 } else { tol::ANGULAR_POINT } {
+            return true;
+        }
+        if fitted {
+            return false;
+        }
+        // Tangent to rounding: an edge crossing at the angle θ, bent off the surface at κ (its
+        // curvature along the normal less the surface's own the same way), dips θ²/2κ past it
+        // and back: no deeper than rounding, the crossing is a touch the rounding parted (a
+        // round's end circle touching a wall's plane at its end, found crossing a micron short
+        // of there, 4e-12 off).
+        let tt = d1 / l;
+        let bend = (d2 - tt * tt.dot(&d2)) / (l * l);
+        let Some(own) = Surface::normal_curvature(&surf.d2(u, v), &n, &tt) else {
+            return false;
+        };
+        let kappa = (bend.dot(&n) - own).abs();
+        kappa > 0.0 && sin * sin / (2.0 * kappa) <= tol::ROUNDOFF
     };
     let meets: Vec<Meet> = near_pairs
         .iter()
@@ -5157,7 +5180,12 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         }
         for ic in curves {
             let mut ps: Vec<(f64, usize)> = Vec::new();
-            let on = (run_tol * 2.0).max(ft);
+            // (Within a tolerance and a half of an exact curve (a line, circle, ellipse), as
+            // exact edges are one only within that: a seam vertex of a cylinder's rim 2 µm out
+            // from the circle a coaxial cylinder's plane cuts is not on it. Twice the tolerance
+            // of a traced one, placed within the tolerance itself.)
+            let exact = !matches!(ic.c, Curve::Nurbs(_));
+            let on = (run_tol * if exact { 1.5 } else { 2.0 }).max(ft);
             // (A vertex outside the curve's own box by more than `on` isn't on it: no
             // nearest point of the curve is looked for. A raster's pass meets the stock's
             // top along a short curve, the top's hundreds of vertices in the faces' box.)
@@ -5942,10 +5970,20 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                         point_in_face(&faces[fi], &pm, run_tol)
                     );
                 }
-                if !has_cut.contains(&(fi, pe))
-                    && point_in_face(&faces[fi], &pm, run_tol) == InFace::Inside
-                    && has_cut.insert((fi, pe))
-                {
+                // (A piece whose middle is within the tolerance of the face's boundary runs
+                // along it only if its ends are on it too: one with an end inside the face leaves
+                // the boundary there, as the stub of a key's edge 2 µm past its pocket's corner,
+                // and closes the strip between the two.)
+                let inside = |p: &P3| point_in_face(&faces[fi], p, run_tol);
+                let on = match inside(&pm) {
+                    InFace::Inside => true,
+                    InFace::Boundary => {
+                        ed.v.iter()
+                            .any(|&v| inside(&pool.verts[v]) == InFace::Inside)
+                    }
+                    InFace::Outside => false,
+                };
+                if !has_cut.contains(&(fi, pe)) && on && has_cut.insert((fi, pe)) {
                     cuts[fi].push(pe);
                 }
             }
@@ -6346,10 +6384,29 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         Some((f.surf.eval(uv.x, uv.y), n_out))
     };
     // Its class on a face of the other body it lies on, if any.
-    let on_other = |fi: usize, at: Option<(P3, V3)>| -> Option<Class> {
+    let on_other = |fi: usize, loops: &[Vec<Arc>], at: Option<(P3, V3)>| -> Option<Class> {
         let f = &faces[fi];
         let mut class = None;
         if let Some((p, n_out)) = at {
+            // How deep the point lies in its sub-face: the other face's boundary, imprinted on
+            // this face, is among the sub-face's edges or beyond them, so at least that far.
+            let depth = || {
+                loops
+                    .iter()
+                    .flatten()
+                    .filter(|a| !a.deg)
+                    .map(|a| {
+                        let ed = &pool.edges[a.edge];
+                        let s = ed.curve.closest(&p, a.t[0].min(a.t[1]), a.t[0].max(a.t[1]));
+                        (ed.curve.point(s) - p).norm()
+                    })
+                    .fold(f64::INFINITY, f64::min)
+            };
+            let depth = if coincident[fi].is_empty() {
+                f64::INFINITY
+            } else {
+                depth()
+            };
             for &g in &coincident[fi] {
                 let gf = &faces[g];
                 // (A face coinciding with g over part: where this sub-face lies on g's surface.)
@@ -6358,7 +6415,10 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                 // (Within the tolerance of g's boundary only: a sliver of this face between
                 // g's edge and its own a few tolerances wide (boxes whose sides are 1e-5
                 // apart) has its middle off g by more than the tolerance.)
-                let near = run_tol.max(f.tol).max(gf.tol);
+                // (And within half the point's depth: a strip of this face beside g, narrower
+                // than twice the tolerance (a key moved 2 µm across its pocket's side), has its
+                // middle off g's boundary by its half width.)
+                let near = run_tol.max(f.tol).max(gf.tol).min(0.5 * depth);
                 if on_g && point_in_face(gf, &p, near) != InFace::Outside {
                     let (gu, gv) = gf.surf.project(&p, Some((gf.uv_center.x, gf.uv_center.y)));
                     let gn = gf.surf.normal(gu, gv) * if gf.sense { 1.0 } else { -1.0 };
@@ -6393,11 +6453,59 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             (has_interior(loops), None, None)
         } else {
             let at = point_of(*fi, loops);
-            (true, Some(at), on_other(*fi, at))
+            (true, Some(at), on_other(*fi, loops, at))
         }
     };
     let ready: Vec<Ready> =
         super::par::map(&(0..subs.len()).collect::<Vec<usize>>(), |&i| ready_one(i));
+    // Sub-faces of the two bodies bounded by the same edges (a lens where two surfaces crossing
+    // twice at next to no angle stay within the tolerance of each other between the crossings,
+    // the surfaces not found coincident as wholes): each lies on the other where its point lies
+    // in the other's face.
+    let twin: HashMap<usize, usize> = {
+        let mut by_edges: HashMap<Vec<usize>, Vec<usize>> = HashMap::default();
+        for (sk, (_, loops)) in subs.iter().enumerate() {
+            let mut es: Vec<usize> = loops
+                .iter()
+                .flatten()
+                .filter(|a| !a.deg)
+                .map(|a| a.edge)
+                .collect();
+            if es.is_empty() {
+                continue;
+            }
+            es.sort_unstable();
+            es.dedup();
+            by_edges.entry(es).or_default().push(sk);
+        }
+        let mut twin = HashMap::default();
+        for g in by_edges.values().filter(|g| g.len() == 2) {
+            let (s, t) = (g[0], g[1]);
+            if faces[subs[s].0].owner != faces[subs[t].0].owner {
+                twin.insert(s, t);
+                twin.insert(t, s);
+            }
+        }
+        twin
+    };
+    let on_twin = |sk: usize, at: Option<(P3, V3)>| -> Option<Class> {
+        let (p, n_out) = at?;
+        let t = *twin.get(&sk)?;
+        let (f, gf) = (&faces[subs[sk].0], &faces[subs[t].0]);
+        // (In the other face, not only on its surface: a quarter of a sphere and the other
+        // three quarters are bounded by the same two meridians.)
+        let near = run_tol.max(f.tol).max(gf.tol);
+        if gf.surf.distance(&p) > near || point_in_face(gf, &p, near) == InFace::Outside {
+            return None;
+        }
+        let (gu, gv) = gf.surf.project(&p, Some((gf.uv_center.x, gf.uv_center.y)));
+        let gn = gf.surf.normal(gu, gv) * if gf.sense { 1.0 } else { -1.0 };
+        Some(if gn.dot(&n_out) > 0.0 {
+            Class::OnSame
+        } else {
+            Class::OnOpp
+        })
+    };
     for (sk, &(fi, ref loops)) in subs.iter().enumerate() {
         let f = &faces[fi];
         if imprinting && !(splitting && f.owner == 1) {
@@ -6415,7 +6523,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         // A sub-face on no face of the other body, whose group's class is settled, takes it: no
         // point inside it to find (most of a large part's faces, untouched); but one with no
         // inside at all is dropped, as ever.
-        let at = if settled.is_some() && coincident[fi].is_empty() {
+        let at = if settled.is_some() && coincident[fi].is_empty() && !twin.contains_key(&sk) {
             if !has_inside {
                 continue;
             }
@@ -6430,8 +6538,9 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         let class = if found.is_some() {
             on_face
         } else {
-            on_other(fi, at)
-        };
+            on_other(fi, loops, at)
+        }
+        .or_else(|| on_twin(sk, at));
         let shared = settled.filter(|_| class.is_none());
         let fresh = class.is_none() && shared.is_none();
         let class = class.or(shared).unwrap_or_else(|| {

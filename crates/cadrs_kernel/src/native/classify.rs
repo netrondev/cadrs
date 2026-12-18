@@ -60,14 +60,24 @@ fn loop_polygon(body: &Body, l: &[super::topo::Coedge], fine: f64) -> Vec<P2> {
             coedge_steps(&c.pc, a, b, fine)
         })
         .collect();
-    let mut pts = Vec::with_capacity(steps.iter().sum());
-    for (c, &n) in l.iter().zip(&steps) {
+    let mut pts = Vec::with_capacity(steps.iter().sum::<usize>() + l.len());
+    for (k, (c, &n)) in l.iter().zip(&steps).enumerate() {
         let e = &body.edges[c.edge];
         let (a, b) = co_range(e, c.fwd);
         for i in 0..n {
             let t = a + (b - a) * i as f64 / n as f64;
             let p = c.pc.point(t);
             pts.push(P2::new(p.x, p.y));
+        }
+        // Each coedge's start stands for the end of the one before, unless the next starts
+        // elsewhere in (u, v): across a pole, or a rail the surface takes to within the
+        // tolerance of a point (a torus's ring a micron round, its ends merged). Its end then
+        // goes in too, the loop running along that line of the domain, not across the face.
+        let next = &l[(k + 1) % l.len()];
+        let (na, _) = co_range(&body.edges[next.edge], next.fwd);
+        let (end, start) = (c.pc.point(b), next.pc.point(na));
+        if (end.x - start.x).hypot(end.y - start.y) > fine {
+            pts.push(P2::new(end.x, end.y));
         }
     }
     pts
@@ -710,7 +720,7 @@ fn ray_surface_with(
                 }
             }
         }
-        Surface::Torus { f, rmaj, rmin } => ts = ray_torus(s, f, *rmaj, *rmin, o, d, tmin, tmax),
+        Surface::Torus { f, rmaj, rmin } => return ray_torus(f, *rmaj, *rmin, o, d, tmin, tmax),
         Surface::Extrusion { c, d: dir } => {
             // The plane through the ray parallel to the extrusion cuts it in rulings where the
             // base curve crosses that plane; each ruling meets the ray at one point.
@@ -761,10 +771,25 @@ fn ray_surface_with(
             {
                 return hits;
             }
-            return match grid {
-                Some(g) => ray_parametric(s, g.get_or_init(|| RayGrid::new(s)), o, d),
-                None => ray_parametric(s, &RayGrid::new(s), o, d),
+            if let Surface::Revolution { f, m } = s
+                && let Some(hits) = ray_revolved_conic(f, m, o, d, tmin, tmax)
+            {
+                return hits;
+            }
+            let made;
+            let g = match grid {
+                Some(g) => g.get_or_init(|| RayGrid::new(s)),
+                None => {
+                    made = RayGrid::new(s);
+                    &made
+                }
             };
+            if let (Surface::Nurbs(ns), Some(spans)) = (s, &g.spans)
+                && let Some(hits) = ray_spline(ns, spans, s, o, d)
+            {
+                return hits;
+            }
+            return ray_parametric(s, g, o, d);
         }
     }
     let mut out = hits;
@@ -1147,7 +1172,7 @@ fn ray_graph(ns: &super::nurbs::NurbsSurface, o: &P3, d: &V3) -> Option<Vec<(f64
 /// (homogeneous) distances. Only a knot span whose coefficients change sign can hold one
 /// (the variation-diminishing property); there g is sampled, and each sign change bisected to
 /// rounding. A touch without a crossing is not one (a ray's parity is unchanged by it).
-fn nurbs_plane_crossings(c: &super::nurbs::NurbsCurve, n: &V3, o: &P3) -> Vec<f64> {
+pub(crate) fn nurbs_plane_crossings(c: &super::nurbs::NurbsCurve, n: &V3, o: &P3) -> Vec<f64> {
     let p = c.degree;
     let k = &c.knots;
     let no = n.dot(&o.coords);
@@ -1263,13 +1288,14 @@ fn nurbs_plane_crossings(c: &super::nurbs::NurbsCurve, n: &V3, o: &P3) -> Vec<f6
     out
 }
 
-/// Parameters t in [tmin, tmax] where the line o + t·d meets the torus of `s` (frame `f`,
-/// radii `rmaj` and `rmin`): the roots of the quartic (|p|² + R² − r²)² = 4R²(x² + y²) along
-/// it (in the torus's frame, from the line's point nearest its centre), each then settled by
-/// Newton on the torus's own distance, and kept where the point lies on it.
-#[allow(clippy::too_many_arguments)]
+/// Line–torus hits as (t, u, v), from the quartic (|p|² + R² − r²)² = 4R²ρ² in the torus's
+/// frame. It is the product of the near tube's |p|² + R² − r² − 2Rρ and the far tube's (the
+/// tube of the meridian across the axis, which a spindle torus reaches, r > R) +2Rρ, each with
+/// simple roots where the line crosses it. Where the ring is small beside the tube the two
+/// nearly agree and every crossing is a near double root of the quartic, which rounding may lose
+/// (no change of sign to find it by): the roots of its slope are seeds too. Each seed is taken
+/// to the root of the tube it lies on by Newton steps (while they help), and (u, v) read there.
 fn ray_torus(
-    s: &Surface,
     f: &Frame,
     rmaj: f64,
     rmin: f64,
@@ -1277,7 +1303,7 @@ fn ray_torus(
     d: &V3,
     tmin: f64,
     tmax: f64,
-) -> Vec<f64> {
+) -> Vec<(f64, f64, f64)> {
     let e = V3::new(d.dot(&f.x), d.dot(&f.y), d.dot(&f.z));
     let a = e.norm_squared();
     if !(a > 0.0) {
@@ -1303,34 +1329,84 @@ fn ray_torus(
         2.0 * a * b,
         a * a,
     ];
-    let dist = |t: f64| s.signed_distance(&(o + d * t));
-    let mut ts = Vec::new();
-    for x in poly_roots(&coeffs, tmin - t0, tmax - t0) {
-        let mut t = x + t0;
-        // (The quartic's root holds only to the square root of its rounding where the line
-        // nearly grazes the torus: a few Newton steps on the distance, taken while they help.)
-        if let Some(mut g) = dist(t) {
-            for _ in 0..3 {
-                // (The distance's slope along the line: its gradient, the torus's normal at
-                // the foot, along the line's direction.)
-                let Some(slope) = s.signed_distance_gradient(&(o + d * t)).map(|n| n.dot(d)) else {
-                    break;
-                };
-                if !(slope.abs() > tol::ANGULAR_POINT) {
-                    break;
-                }
-                let nt = t - g / slope;
-                match dist(nt) {
-                    Some(ng) if ng.abs() < g.abs() => (t, g) = (nt, ng),
-                    _ => break,
-                }
+    let slope: [f64; 4] = std::array::from_fn(|i| (i + 1) as f64 * coeffs[i + 1]);
+    // How far the line's point at x is from a tube (`side` +1 the near one, −1 the far one).
+    let off = |x: f64, side: f64| {
+        let p = q + e * x;
+        ((side * p.x.hypot(p.y) - rmaj).hypot(p.z) - rmin).abs()
+    };
+    let mut seeds = poly_roots(&coeffs, tmin - t0, tmax - t0);
+    // (The slope's roots stand for double roots only, which lie on the torus: one elsewhere,
+    // a few Newton steps from a crossing, would stop short of it and count it twice.)
+    seeds.extend(
+        poly_roots(&slope, tmin - t0, tmax - t0)
+            .into_iter()
+            .filter(|&x| off(x, 1.0).min(off(x, -1.0)) < tol::point()),
+    );
+    // A tube's equation along the line, from the closest point (x = t − t0), and its slope.
+    let tube = |x: f64, side: f64| {
+        let p = q + e * x;
+        let rho = p.x.hypot(p.y);
+        let drho = if rho > 0.0 {
+            (p.x * e.x + p.y * e.y) / rho
+        } else {
+            0.0
+        };
+        (
+            p.norm_squared() + rmaj * rmaj - rmin * rmin - 2.0 * side * rmaj * rho,
+            2.0 * p.dot(&e) - 2.0 * side * rmaj * drho,
+        )
+    };
+    let mut hits: Vec<(f64, f64, f64)> = Vec::with_capacity(4);
+    let mut seen: Vec<(f64, f64)> = Vec::with_capacity(4);
+    for seed in seeds {
+        // The tube or tubes the seed lies on (both where they nearly agree, at a near double
+        // root), else the nearer: Newton from another tube's root nearby would stop short of
+        // this one's in its few steps and count it twice.
+        let (near, far) = (off(seed, 1.0), off(seed, -1.0));
+        for side in [1.0, -1.0] {
+            let (mine, other) = if side > 0.0 { (near, far) } else { (far, near) };
+            if !(mine < tol::point() || mine < other) {
+                continue;
             }
-        }
-        if s.distance(&(o + d * t)) < tol::point() {
-            ts.push(t);
+            let mut x = seed;
+            let (mut g, mut dg) = tube(x, side);
+            for _ in 0..tol::ROOT_POLISH_STEPS {
+                if !(dg.abs() > tol::TINY) {
+                    break;
+                }
+                let nx = x - g / dg;
+                let (ng, nd) = tube(nx, side);
+                if !(ng.abs() < g.abs()) {
+                    break;
+                }
+                (x, g, dg) = (nx, ng, nd);
+            }
+            let t = x + t0;
+            if !(tmin..=tmax).contains(&t)
+                || seen
+                    .iter()
+                    .any(|&(u, s)| s == side && (u - t).abs() < tol::ROUNDOFF)
+            {
+                continue;
+            }
+            // On this tube: the distance from its meridian circle is the tube's radius.
+            if off(x, side) >= tol::point() {
+                continue;
+            }
+            let l = q + e * x;
+            let rho = l.x.hypot(l.y);
+            seen.push((t, side));
+            let turn = l.y.atan2(l.x) + if side < 0.0 { PI } else { 0.0 };
+            let u = turn.rem_euclid(TAU);
+            hits.push((
+                t,
+                if u < TAU { u } else { 0.0 },
+                l.z.atan2(side * rho - rmaj),
+            ));
         }
     }
-    ts
+    hits
 }
 
 /// Line–surface hits on the surface a line `lo + v·ld` sweeps turning about the z axis of `f` (a
@@ -1376,38 +1452,542 @@ fn ray_revolved_line(f: &Frame, lo: &P3, ld: &V3, o: &P3, d: &V3) -> Option<Vec<
     Some(out)
 }
 
+/// Ray hits (t, u, v), t in [tmin, tmax], where `o + t·d` meets the surface a circle or an ellipse
+/// sweeps turning about the z axis of `f` (a spheroid, a torus, a lemon or an apple: none of them
+/// with a parameter range a grid could cover, the meridian being periodic). None for any other
+/// meridian, and for a conic off the plane of the frame's x and z.
+///
+/// In that plane the conic is the points (r, h) with ξ²/a² + η²/b² = 1, ξ and η the point's
+/// offsets from the centre along the conic's axes; in r that is G = α r² + P r + Q = 0, with P
+/// linear and Q quadratic in the height. A point of the ray at distance ρ from the axis lies on
+/// the surface when (ρ, h) or (−ρ, h) is on the conic (the turn carries both there), so where
+/// (α ρ² + Q)² = P² ρ², and ρ² and h are quadratic and linear in t: a quartic in t. Its roots,
+/// good to the square root of the rounding where the ray grazes, are polished by Newton steps on
+/// G itself, on the side of the axis whose sign of r solves it. A hit is the surface's point
+/// from the conic's point on the side it lies on: on the far side (r = −ρ, a lemon's circle past
+/// the axis, the part of a spindle torus that is not the face) u is turned by π and v is that
+/// point's, so the face's own bounds tell whether it is the face's.
+fn ray_revolved_conic(
+    f: &Frame,
+    m: &super::curve::Curve,
+    o: &P3,
+    d: &V3,
+    tmin: f64,
+    tmax: f64,
+) -> Option<Vec<(f64, f64, f64)>> {
+    use super::curve::Curve;
+    let (c, x, y, a, b) = match *m {
+        Curve::Circle { c, x, y, r } => (c, x, y, r, r),
+        Curve::Ellipse { c, x, y, a, b } => (c, x, y, a, b),
+        _ => return None,
+    };
+    if super::surface::meridian_off_plane(f, m) || !(a > 0.0 && b > 0.0) {
+        return None;
+    }
+    let e = V3::new(d.dot(&f.x), d.dot(&f.y), d.dot(&f.z));
+    let ee = e.norm_squared();
+    if !(ee > 0.0) {
+        return None;
+    }
+    // (t measured from the ray's point nearest the frame's origin, for the quartic's conditioning.)
+    let q0 = f.local(o);
+    let t0 = -q0.dot(&e) / ee;
+    let q = q0 + e * t0;
+    let cl = f.local(&c);
+    let (xr, xh) = (x.dot(&f.x), x.dot(&f.z));
+    let (yr, yh) = (y.dot(&f.x), y.dot(&f.z));
+    let (a2, b2) = (a * a, b * b);
+    let al = xr * xr / a2 + yr * yr / b2;
+    let be = 2.0 * (xr * xh / a2 + yr * yh / b2);
+    let ga = xh * xh / a2 + yh * yh / b2;
+    // Polynomials in t, lowest power first: H = h − c_h, ρ², P and Q.
+    let hh = [q.z - cl.z, e.z];
+    let rho2 = [
+        q.x * q.x + q.y * q.y,
+        2.0 * (q.x * e.x + q.y * e.y),
+        e.x * e.x + e.y * e.y,
+    ];
+    let p = [be * hh[0] - 2.0 * al * cl.x, be * hh[1]];
+    let qq = [
+        al * cl.x * cl.x - be * cl.x * hh[0] + ga * hh[0] * hh[0] - 1.0,
+        -be * cl.x * hh[1] + 2.0 * ga * hh[0] * hh[1],
+        ga * hh[1] * hh[1],
+    ];
+    // (α ρ² + Q)² − P² ρ²
+    let s: [f64; 3] = std::array::from_fn(|i| al * rho2[i] + qq[i]);
+    let p2 = [p[0] * p[0], 2.0 * p[0] * p[1], p[1] * p[1]];
+    let mut quartic = [0.0; 5];
+    for i in 0..3 {
+        for j in 0..3 {
+            quartic[i + j] += s[i] * s[j] - p2[i] * rho2[j];
+        }
+    }
+    let poly = |c: &[f64], t: f64| c.iter().rev().fold(0.0, |acc, &k| acc * t + k);
+    // The conic's parameter at a point of its plane, and whether the point is on it.
+    let (cx, cy) = (x / a, y / b);
+    let on_conic = |pt: &P3| {
+        let w = pt - c;
+        let v = (w.dot(&cy)).atan2(w.dot(&cx));
+        (v, (m.point(v) - pt).norm() < tol::point())
+    };
+    // G on the side of the axis whose r solves it best, and its slope along the ray.
+    let g = |t: f64| {
+        let r2 = poly(&rho2, t).max(0.0);
+        let rho = r2.sqrt();
+        let (pt, st) = (poly(&p, t), poly(&s, t));
+        let r = if pt * st > 0.0 { -rho } else { rho };
+        let gv = st + pt * r;
+        // dG/dt = S' + P' r + P r', r' = ±(ρ²)'/(2ρ)
+        let ds = s[1] + 2.0 * s[2] * t;
+        let dr = if rho > 0.0 {
+            r.signum() * (rho2[1] + 2.0 * rho2[2] * t) / (2.0 * rho)
+        } else {
+            0.0
+        };
+        (gv, ds + p[1] * r + pt * dr)
+    };
+    // A root of even multiplicity has no change of sign to find it by, and every root is one
+    // where the conic is symmetric about the axis (a spheroid: P ≡ 0, the quartic S²): those
+    // are roots of the slope too, kept where they lie on the surface.
+    let slope: [f64; 4] = std::array::from_fn(|i| (i + 1) as f64 * quartic[i + 1]);
+    // (The slope's roots stand for double roots only, which lie on the surface: one elsewhere,
+    // a few Newton steps from a crossing, would stop short of it and count it twice.)
+    let on_surface = |x: f64| {
+        let l = f.local(&(o + d * (x + t0)));
+        let rho = l.x.hypot(l.y);
+        [rho, -rho]
+            .iter()
+            .any(|&r| on_conic(&f.world_point(&V3::new(r, 0.0, l.z))).1)
+    };
+    let mut roots = poly_roots(&quartic, tmin - t0, tmax - t0);
+    roots.extend(
+        poly_roots(&slope, tmin - t0, tmax - t0)
+            .into_iter()
+            .filter(|&x| on_surface(x)),
+    );
+    let mut hits: Vec<(f64, f64, f64)> = Vec::with_capacity(4);
+    let mut seen: Vec<(f64, bool)> = Vec::with_capacity(4);
+    for root in roots {
+        let mut t = root;
+        let (mut gv, mut slope) = g(t);
+        for _ in 0..tol::ROOT_POLISH_STEPS {
+            if !(slope.abs() > tol::TINY) {
+                break;
+            }
+            let nt = t - gv / slope;
+            let (ng, ns) = g(nt);
+            if !(ng.abs() < gv.abs()) {
+                break;
+            }
+            (t, gv, slope) = (nt, ng, ns);
+        }
+        let t = t + t0;
+        if !(tmin..=tmax).contains(&t) {
+            continue;
+        }
+        let l = f.local(&(o + d * t));
+        let rho = (l.x * l.x + l.y * l.y).sqrt();
+        let turn = l.y.atan2(l.x);
+        // Either side of the axis whose point is on the conic (both, for one symmetric about it).
+        for far in [false, true] {
+            if seen
+                .iter()
+                .any(|&(u, s)| s == far && (u - t).abs() < tol::ROUNDOFF)
+            {
+                continue;
+            }
+            let r = if far { -rho } else { rho };
+            let (v, on) = on_conic(&f.world_point(&V3::new(r, 0.0, l.z)));
+            if on {
+                seen.push((t, far));
+                let u = (turn - if far { PI } else { 0.0 }).rem_euclid(TAU);
+                hits.push((t, if u < TAU { u } else { 0.0 }, v));
+            }
+        }
+    }
+    Some(hits)
+}
+
 /// A parametric surface's points over a grid of its parameter box, for rays against it
 /// ([`ray_parametric`]): the same for every ray, so made once for the many a classifier casts.
 pub(crate) struct RayGrid {
     u: (f64, f64),
     v: (f64, f64),
-    n: usize,
+    /// The cells along u and along v.
+    n: [usize; 2],
     pts: Vec<P3>,
+    /// Blocks of [`Self::BLOCK`] cells each way: the first cell's (i, j), and the box of the
+    /// block's points grown by what a cell's test reaches past its own ([`ray_parametric`]),
+    /// so a ray whose line misses the box meets none of the block's cells.
+    blocks: Vec<(usize, usize, Bbox)>,
+    /// The periods of a B-spline surface's directions that close on themselves without being
+    /// periodic ([`super::pcurve::closed_periods`]): past its range there it only extrapolates,
+    /// off the surface it closes, so a hit is followed across the seam into the range.
+    seams: [Option<f64>; 2],
+    /// A B-spline's spans instead, its weights all positive: searched whole ([`ray_spline`]).
+    spans: Option<RaySpans>,
+}
+
+/// A B-spline surface's knot spans with the boxes of their poles, in blocks with theirs.
+struct RaySpans {
+    blocks: Vec<(Bbox, Vec<(Bbox, usize, usize)>)>,
+}
+
+impl RaySpans {
+    /// How many spans a block is wide, each way.
+    const BLOCK: usize = 8;
+
+    fn new(ns: &super::nurbs::NurbsSurface) -> Option<Self> {
+        let (p, q) = (ns.du, ns.dv);
+        let m = ns.cps.first()?.len();
+        if ns.cps.iter().flatten().any(|h| !(h.w > 0.0)) {
+            return None;
+        }
+        let open = |k: &[f64], d: usize, n: usize| -> Vec<usize> {
+            (d..n).filter(|&j| k[j + 1] > k[j]).collect()
+        };
+        let (us, vs) = (open(&ns.ku, p, ns.cps.len()), open(&ns.kv, q, m));
+        let mut blocks = Vec::new();
+        for a in us.chunks(Self::BLOCK) {
+            for b in vs.chunks(Self::BLOCK) {
+                let mut all = Bbox::empty();
+                let mut list = Vec::with_capacity(a.len() * b.len());
+                for &i in a {
+                    for &j in b {
+                        let mut at = Bbox::empty();
+                        for row in &ns.cps[i - p..=i] {
+                            for h in &row[j - q..=j] {
+                                let c = P3::new(h.x / h.w, h.y / h.w, h.z / h.w);
+                                at.add(&c);
+                                all.add(&c);
+                            }
+                        }
+                        list.push((at, i, j));
+                    }
+                }
+                blocks.push((all, list));
+            }
+        }
+        Some(RaySpans { blocks })
+    }
+}
+
+/// Every point where the line o + t·d meets a B-spline surface. The two coordinates of its
+/// poles square to the line (times their weights, all positive) are a patch of the plane whose
+/// zeros are the hits. A patch whose poles lie to one side of the line has none
+/// (`lean/Sweep/Ray.lean`, `no_zero_of_side`); one whose pole steps along u all turn the same way to
+/// those along v has one at most (`zero_unique`), which Newton finds; any other is halved. (A
+/// grid over the whole surface passed a strip 0.3 mm wide and 200 mm long by: its cells lay
+/// farther off the sheet than it is wide.) None where a ray runs along the sheet and the halving
+/// comes to no end.
+///
+/// Proved: those two rules, of a patch whose change between two points is a mean of its pole
+/// steps along each way. Not proved, only argued or tested: that mean itself, that Newton comes
+/// to the hit (where it does not, the patch is halved on), and the slack for rounding.
+fn ray_spline(
+    ns: &super::nurbs::NurbsSurface,
+    g: &RaySpans,
+    s: &Surface,
+    o: &P3,
+    d: &V3,
+) -> Option<Vec<(f64, f64, f64)>> {
+    /// The most patches looked at for one ray.
+    const MOST: usize = 20_000;
+    /// The most times one is halved: past this it is a point to rounding.
+    const DEEP: usize = 48;
+    let e1 = any_perpendicular(d).normalize();
+    let e2 = d.cross(&e1).normalize();
+    let (p, q) = (ns.du, ns.dv);
+    let far = |b: &Bbox| {
+        let (c, h) = (b.center() - o, (b.max - b.min) * 0.5);
+        let reach = |e: &V3| h.x * e.x.abs() + h.y * e.y.abs() + h.z * e.z.abs();
+        let slack = tol::REL_FINE * (c.norm() + h.norm());
+        c.dot(&e1).abs() > reach(&e1) + slack || c.dot(&e2).abs() > reach(&e2) + slack
+    };
+    // The pole k of the Bézier arc over span j, of the span's own d + 1 poles (by blossoms).
+    let bezier = |k: &[f64], deg: usize, j: usize, own: &[V2]| -> Vec<V2> {
+        (0..=deg)
+            .map(|c| {
+                let mut x = own.to_vec();
+                for r in 1..=deg {
+                    let at = if r <= c { k[j + 1] } else { k[j] };
+                    for i in (r..=deg).rev() {
+                        let (lo, hi) = (k[j - deg + i], k[j + 1 + i - r]);
+                        let a = (at - lo) / (hi - lo);
+                        x[i] = x[i - 1] * (1.0 - a) + x[i] * a;
+                    }
+                }
+                x[deg]
+            })
+            .collect()
+    };
+    let (wu, wv) = (p + 1, q + 1);
+    let halve = |net: &[V2], along_u: bool| -> [Vec<V2>; 2] {
+        let (mut a, mut b) = (net.to_vec(), net.to_vec());
+        let (lines, deg) = if along_u { (wv, p) } else { (wu, q) };
+        for l in 0..lines {
+            let at = |i: usize| if along_u { i * wv + l } else { l * wv + i };
+            let mut x: Vec<V2> = (0..=deg).map(|i| net[at(i)]).collect();
+            for r in 0..=deg {
+                (a[at(r)], b[at(deg - r)]) = (x[0], x[deg - r]);
+                for i in 0..deg - r {
+                    x[i] = (x[i] + x[i + 1]) * 0.5;
+                }
+            }
+        }
+        [a, b]
+    };
+    let mut out: Vec<(f64, f64, f64)> = Vec::new();
+    let mut looked = 0;
+    let spans = (g.blocks.iter())
+        .filter(|b| !far(&b.0))
+        .flat_map(|b| &b.1)
+        .filter(|b| !far(&b.0));
+    for &(_, iu, iv) in spans {
+        let seen = |h: &super::nurbs::H| {
+            let x = V3::new(h.x - o.x * h.w, h.y - o.y * h.w, h.z - o.z * h.w);
+            V2::new(x.dot(&e1), x.dot(&e2))
+        };
+        // (Along v row by row, then along u.)
+        let rows: Vec<Vec<V2>> = ns.cps[iu - p..=iu]
+            .iter()
+            .map(|row| {
+                let own: Vec<V2> = row[iv - q..=iv].iter().map(seen).collect();
+                bezier(&ns.kv, q, iv, &own)
+            })
+            .collect();
+        let mut net = vec![V2::zeros(); wu * wv];
+        for j in 0..wv {
+            let own: Vec<V2> = rows.iter().map(|r| r[j]).collect();
+            for (i, x) in bezier(&ns.ku, p, iu, &own).into_iter().enumerate() {
+                net[i * wv + j] = x;
+            }
+        }
+        let size = net.iter().map(|x| x.norm()).fold(0.0, f64::max);
+        let slack = tol::EXACT * size;
+        type Patch = (Vec<V2>, [f64; 4], usize);
+        let mut left: Vec<Patch> =
+            vec![(net, [ns.ku[iu], ns.ku[iu + 1], ns.kv[iv], ns.kv[iv + 1]], 0)];
+        while let Some((net, [u0, u1, v0, v1], deep)) = left.pop() {
+            looked += 1;
+            if looked > MOST {
+                return None;
+            }
+            // All on one side of a line through 0: of the axes, and square to their middle.
+            let mid: V2 = net.iter().sum::<V2>() / net.len() as f64;
+            let sided = [V2::x(), -V2::x(), V2::y(), -V2::y(), mid]
+                .iter()
+                .any(|n| net.iter().all(|x| n.dot(x) > slack * n.norm()));
+            if sided {
+                continue;
+            }
+            let along_u = |k: usize| net[k + wv] - net[k];
+            let along_v = |k: usize| net[k + 1] - net[k];
+            let us: Vec<V2> = (0..p * wv).map(along_u).collect();
+            let vs: Vec<V2> = (0..wu * wv).filter(|k| k % wv != q).map(along_v).collect();
+            let way = us[0].perp(&vs[0]);
+            let one = way != 0.0
+                && us
+                    .iter()
+                    .all(|a| vs.iter().all(|b| a.perp(b) * way.signum() > 0.0));
+            let (du, dv) = (u1 - u0, v1 - v0);
+            if one || deep >= DEEP {
+                let (mut u, mut v) = (0.5 * (u0 + u1), 0.5 * (v0 + v1));
+                let ((ul, uh), (vl, vh)) = ns.range();
+                for _ in 0..30 {
+                    let (x, su, sv) = s.d1(u, v);
+                    let off = x - o;
+                    let f = V2::new(off.dot(&e1), off.dot(&e2));
+                    let (a, b) = (
+                        V2::new(su.dot(&e1), su.dot(&e2)),
+                        V2::new(sv.dot(&e1), sv.dot(&e2)),
+                    );
+                    let det = a.perp(&b);
+                    if det == 0.0 {
+                        break;
+                    }
+                    let (hu, hv) = (-f.perp(&b) / det, -a.perp(&f) / det);
+                    let (nu, nv) = (u + hu, v + hv);
+                    // (Out of the patch: none of its own, or not yet told; halved on.)
+                    let pad = tol::REL_FINE;
+                    if nu < u0 - (pad + 0.5) * du
+                        || nu > u1 + (pad + 0.5) * du
+                        || nv < v0 - (pad + 0.5) * dv
+                        || nv > v1 + (pad + 0.5) * dv
+                    {
+                        break;
+                    }
+                    (u, v) = (nu, nv);
+                    let moved = (su * hu + sv * hv).norm();
+                    if moved <= tol::EXACT * (1.0 + off.norm()) {
+                        break;
+                    }
+                }
+                let held = u >= u0 - tol::REL_FINE * du
+                    && u <= u1 + tol::REL_FINE * du
+                    && v >= v0 - tol::REL_FINE * dv
+                    && v <= v1 + tol::REL_FINE * dv;
+                let (u, v) = (u.clamp(ul, uh), v.clamp(vl, vh));
+                let x = s.eval(u, v);
+                let t = (x - o).dot(d) / d.norm_squared();
+                if held && (x - (o + d * t)).norm() < tol::ROUNDOFF {
+                    if !out.iter().any(|h| (h.0 - t).abs() < tol::ROUNDOFF) {
+                        out.push((t, u, v));
+                    }
+                    continue;
+                }
+                if deep >= DEEP {
+                    continue;
+                }
+            }
+            // Halved along the longer way its poles run.
+            let long = |x: &[V2]| x.iter().map(|d| d.norm()).fold(0.0, f64::max);
+            let by_u = p as f64 * long(&us) >= q as f64 * long(&vs);
+            let [a, b] = halve(&net, by_u);
+            let (um, vm) = (0.5 * (u0 + u1), 0.5 * (v0 + v1));
+            let (ra, rb) = if by_u {
+                ([u0, um, v0, v1], [um, u1, v0, v1])
+            } else {
+                ([u0, u1, v0, vm], [u0, u1, vm, v1])
+            };
+            left.push((b, rb, deep + 1));
+            left.push((a, ra, deep + 1));
+        }
+    }
+    Some(out)
 }
 
 impl RayGrid {
+    /// The fewest cells along each direction, and the most.
+    const CELLS: [usize; 2] = [32, 8192];
+    /// The most cells in all: a screw of a hundred turns and more takes thousands along its
+    /// turn ([`Self::STRAY`] of its width a cell), and a ray looks only into the blocks its
+    /// line meets.
+    const MOST: usize = 1 << 18;
+    /// Cells a block has along each direction.
+    const BLOCK: usize = 16;
+    /// How far a cell's side may run from the surface, as a fraction of the surface's width
+    /// across it: a ray through the surface nearer its border than that can pass the grid by.
+    const STRAY: f64 = 0.005;
+
     fn new(s: &Surface) -> Self {
-        let (u, v) = match s {
-            Surface::Revolution { m, .. } => ((0.0, TAU), m.nurbs_range().unwrap_or((-1e3, 1e3))),
-            _ => s.param_box(),
+        let (u, v, bounded) = match s {
+            Surface::Revolution { m, .. } => {
+                let range = m.nurbs_range();
+                ((0.0, TAU), range.unwrap_or((-1e3, 1e3)), range.is_some())
+            }
+            _ => {
+                let (u, v) = s.param_box();
+                (u, v, true)
+            }
         };
         let mut g = RayGrid {
             u,
             v,
-            n: 32,
+            n: [Self::CELLS[0]; 2],
             pts: Vec::new(),
+            blocks: Vec::new(),
+            seams: match s {
+                Surface::Nurbs(_) => super::pcurve::closed_periods(s),
+                _ => [None; 2],
+            },
+            spans: match s {
+                Surface::Nurbs(ns) => RaySpans::new(ns),
+                _ => None,
+            },
         };
+        // A long narrow face with bends in it (a chamfer or a round all along a winding rim) is
+        // cut finer along them.
+        for k in 0..2 {
+            while bounded
+                && g.n[k] < Self::CELLS[1]
+                && g.n[0] * g.n[1] * 2 <= Self::MOST
+                && g.strays(s, k)
+            {
+                g.n[k] *= 2;
+            }
+        }
         let pts = surface_grid(s, g.n, |i, j| g.at(i, j));
         g.pts = pts;
+        g.blocks = g.block_boxes();
         g
+    }
+
+    /// The blocks' first cells and grown boxes ([`Self::blocks`]).
+    fn block_boxes(&self) -> Vec<(usize, usize, Bbox)> {
+        let [nu, nv] = self.n;
+        let w = nv + 1;
+        let mut out = Vec::new();
+        for i0 in (0..nu).step_by(Self::BLOCK) {
+            for j0 in (0..nv).step_by(Self::BLOCK) {
+                let (i1, j1) = ((i0 + Self::BLOCK).min(nu), (j0 + Self::BLOCK).min(nv));
+                let mut b = Bbox::empty();
+                let mut reach: f64 = 0.0;
+                for i in i0..i1 {
+                    for j in j0..j1 {
+                        let mut c = Bbox::empty();
+                        for k in [
+                            i * w + j,
+                            (i + 1) * w + j,
+                            i * w + j + 1,
+                            (i + 1) * w + j + 1,
+                        ] {
+                            c.add(&self.pts[k]);
+                        }
+                        // (A cell's shadow is at most its box's diagonal each way, and its test
+                        // reaches 0.3 of the shadow's width and height past it.)
+                        reach = reach.max(0.6 * c.diagonal());
+                        b.add(&c.min);
+                        b.add(&c.max);
+                    }
+                }
+                out.push((i0, j0, b.grow(reach + tol::ROUNDOFF)));
+            }
+        }
+        out
+    }
+
+    /// Whether the straight sides of the cells along direction `k` (0 for u, 1 for v), at either
+    /// border and midway between, run farther than [`Self::STRAY`] from the surface `s`.
+    fn strays(&self, s: &Surface, k: usize) -> bool {
+        let n = self.n[k];
+        // The point at fraction `x` along the direction and `y` across it.
+        let at = |x: f64, y: f64| {
+            let f = if k == 0 { [x, y] } else { [y, x] };
+            s.eval(
+                self.u.0 + (self.u.1 - self.u.0) * f[0],
+                self.v.0 + (self.v.1 - self.v.0) * f[1],
+            )
+        };
+        let across = [0.0, 0.5, 1.0];
+        let (mut stray, mut width) = (0.0_f64, 0.0);
+        let mut from = across.map(|y| at(0.0, y));
+        // (Midway, and at the golden section too: a cell a whole number of turns of a screw
+        // long has its middle on its side, half a turn on, but never its golden section.)
+        let golden = (3.0 - 5f64.sqrt()) * 0.5;
+        for i in 0..n {
+            let mid = across.map(|y| at((i as f64 + 0.5) / n as f64, y));
+            let gold = across.map(|y| at((i as f64 + golden) / n as f64, y));
+            let to = across.map(|y| at((i + 1) as f64 / n as f64, y));
+            for (((a, m), g), b) in from.iter().zip(&mid).zip(&gold).zip(&to) {
+                let side = b - a;
+                for w in [m - a, g - a] {
+                    let along = w.dot(&side) / side.norm_squared().max(tol::TINY);
+                    stray = stray.max((w - side * along).norm());
+                }
+            }
+            width += ((mid[1] - mid[0]).norm() + (mid[2] - mid[1]).norm()) / n as f64;
+            from = to;
+        }
+        stray > Self::STRAY * width
     }
 
     /// The (u, v) of the grid's point (i, j).
     fn at(&self, i: usize, j: usize) -> (f64, f64) {
-        let ((u0, u1), (v0, v1), n) = (self.u, self.v, self.n);
+        let ((u0, u1), (v0, v1), [nu, nv]) = (self.u, self.v, self.n);
         (
-            u0 + (u1 - u0) * i as f64 / n as f64,
-            v0 + (v1 - v0) * j as f64 / n as f64,
+            u0 + (u1 - u0) * i as f64 / nu as f64,
+            v0 + (v1 - v0) * j as f64 / nv as f64,
         )
     }
 }
@@ -1415,20 +1995,18 @@ impl RayGrid {
 /// Line–surface hits on a parametric surface: the ray against a triangulated grid of the
 /// surface's parameter box (`g`, of `s`), each hit refined by Newton on S(u, v) = o + t·d.
 fn ray_parametric(s: &Surface, g: &RayGrid, o: &P3, d: &V3) -> Vec<(f64, f64, f64)> {
-    let (n, grid) = (g.n, &g.pts);
+    let ([nu, nv], grid) = (g.n, &g.pts);
     let at = |i: usize, j: usize| g.at(i, j);
     // The grid seen along the ray: each point's place in the plane square to it, about the ray.
     // A triangle the ray goes through (within the margin below) has the ray's point in its
-    // shadow there, so only cells whose shadow's box (grown for the margin) holds it are tried.
+    // shadow there, so only cells whose shadow's box (grown for the margin) holds it are tried,
+    // in the blocks whose boxes the ray's line meets.
     let e1 = any_perpendicular(d).normalize();
     let e2 = d.cross(&e1).normalize();
-    let shadow: Vec<[f64; 2]> = grid
-        .iter()
-        .map(|q| {
-            let w = q - o;
-            [w.dot(&e1), w.dot(&e2)]
-        })
-        .collect();
+    let shadow = |k: usize| {
+        let w = grid[k] - o;
+        [w.dot(&e1), w.dot(&e2)]
+    };
     let mut out: Vec<(f64, f64, f64)> = Vec::new();
     let tri = |a: &P3, b: &P3, c: &P3| -> Option<(f64, f64, f64)> {
         // Möller–Trumbore with a small margin; returns (t, β, γ).
@@ -1449,19 +2027,28 @@ fn ray_parametric(s: &Surface, g: &RayGrid, o: &P3, d: &V3) -> Vec<(f64, f64, f6
         }
         Some((f * e2.dot(&q), bu, bv))
     };
-    for i in 0..n {
-        for j in 0..n {
+    let cells = g
+        .blocks
+        .iter()
+        .filter(|(.., b)| line_meets_box(o, d, b))
+        .flat_map(|&(i0, j0, _)| {
+            (i0..(i0 + RayGrid::BLOCK).min(nu))
+                .flat_map(move |i| (j0..(j0 + RayGrid::BLOCK).min(nv)).map(move |j| (i, j)))
+        });
+    for (i, j) in cells {
+        {
             let corners = [
-                i * (n + 1) + j,
-                (i + 1) * (n + 1) + j,
-                i * (n + 1) + j + 1,
-                (i + 1) * (n + 1) + j + 1,
+                i * (nv + 1) + j,
+                (i + 1) * (nv + 1) + j,
+                i * (nv + 1) + j + 1,
+                (i + 1) * (nv + 1) + j + 1,
             ];
             let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
             for &k in &corners {
+                let sk = shadow(k);
                 for a in 0..2 {
-                    lo[a] = lo[a].min(shadow[k][a]);
-                    hi[a] = hi[a].max(shadow[k][a]);
+                    lo[a] = lo[a].min(sk[a]);
+                    hi[a] = hi[a].max(sk[a]);
                 }
             }
             // (Barycentric margins of m reach at most 3m of the triangle's edges past it; the
@@ -1471,25 +2058,41 @@ fn ray_parametric(s: &Surface, g: &RayGrid, o: &P3, d: &V3) -> Vec<(f64, f64, f6
                 continue;
             }
             let (p00, p10, p01, p11) = (
-                grid[i * (n + 1) + j],
-                grid[(i + 1) * (n + 1) + j],
-                grid[i * (n + 1) + j + 1],
-                grid[(i + 1) * (n + 1) + j + 1],
+                grid[i * (nv + 1) + j],
+                grid[(i + 1) * (nv + 1) + j],
+                grid[i * (nv + 1) + j + 1],
+                grid[(i + 1) * (nv + 1) + j + 1],
             );
             let (ua, va) = at(i, j);
             let (ub, vb) = at(i + 1, j + 1);
+            let mut seeds: Vec<(f64, f64, f64)> = Vec::with_capacity(2);
+            let mut guess = false;
             for (k, (a, b, c)) in [(p00, p10, p11), (p00, p11, p01)].into_iter().enumerate() {
                 let Some((t, bu, bv)) = tri(&a, &b, &c) else {
                     continue;
                 };
                 // Seed (u, v) inside the cell.
-                let (mut u, mut v) = if k == 0 {
-                    (ua + (ub - ua) * (bu + bv), va + (vb - va) * bv)
+                seeds.push(if k == 0 {
+                    (ua + (ub - ua) * (bu + bv), va + (vb - va) * bv, t)
                 } else {
-                    (ua + (ub - ua) * bu, va + (vb - va) * (bu + bv))
-                };
+                    (ua + (ub - ua) * bu, va + (vb - va) * (bu + bv), t)
+                });
+            }
+            // A cell whose corners don't lie in a plane, or seen nearly edge on, the surface
+            // curving across it (a twisted sheet's, across many turns): the ray can pass between
+            // its two triangles, or by their sides, where the surface itself turns into its path.
+            // Where the cell's shadow (grown as above) holds the ray but neither triangle does,
+            // the cell's middle seeds the search.
+            if seeds.is_empty() {
+                let (um, vm) = (0.5 * (ua + ub), 0.5 * (va + vb));
+                let m = P3::from((p00.coords + p10.coords + p01.coords + p11.coords) / 4.0);
+                seeds.push((um, vm, (m - o).dot(d) / d.norm_squared()));
+                guess = true;
+            }
+            for (mut u, mut v, t) in seeds {
                 let mut tt = t;
                 let mut ok = false;
+                let mut last = f64::INFINITY;
                 for _ in 0..30 {
                     let (q, su, sv) = s.d1(u, v);
                     let r = q - (o + d * tt);
@@ -1500,17 +2103,49 @@ fn ray_parametric(s: &Surface, g: &RayGrid, o: &P3, d: &V3) -> Vec<(f64, f64, f6
                     let m = nalgebra::Matrix3::from_columns(&[su, sv, -d]);
                     let Some(inv) = m.try_inverse() else { break };
                     let dx = inv * (-r);
+                    // (From the cell's middle, a search whose steps don't shorten has no
+                    // crossing near: it is given up, not followed across the surface.)
+                    if guess && dx.norm() >= last {
+                        break;
+                    }
+                    last = dx.norm();
                     u += dx.x;
                     v += dx.y;
                     tt += dx.z;
+                    if let Some(p) = g.seams[0] {
+                        u = g.u.0 + (u - g.u.0).rem_euclid(p);
+                    }
+                    if let Some(p) = g.seams[1] {
+                        v = g.v.0 + (v - g.v.0).rem_euclid(p);
+                    }
                     // The Newton step converged.
                     if dx.norm() < tol::EXACT {
                         ok = (s.eval(u, v) - (o + d * tt)).norm() < tol::ROUNDOFF;
                         break;
                     }
                 }
-                if ok && !out.iter().any(|(x, ..)| (x - tt).abs() < tol::ROUNDOFF) {
-                    out.push((tt, u, v));
+                // (From the cell's middle, a crossing in the cell's gap or by its sides: one
+                // farther off is another cell's, or the surface's continuation past its range.)
+                let (du, dv) = (ub - ua, vb - va);
+                if guess && !(u >= ua - du && u <= ub + du && v >= va - dv && v <= vb + dv) {
+                    ok = false;
+                }
+                if !ok {
+                    continue;
+                }
+                // A crossing found twice is kept where its (u, v) lie in the range (a surface
+                // carried on past it can pass the same point again).
+                let inside = |u: f64, v: f64| u >= g.u.0 && u <= g.u.1 && v >= g.v.0 && v <= g.v.1;
+                match out
+                    .iter_mut()
+                    .find(|(x, ..)| (*x - tt).abs() < tol::ROUNDOFF)
+                {
+                    Some(h) => {
+                        if !inside(h.1, h.2) && inside(u, v) {
+                            *h = (tt, u, v);
+                        }
+                    }
+                    None => out.push((tt, u, v)),
                 }
             }
         }
@@ -1518,14 +2153,18 @@ fn ray_parametric(s: &Surface, g: &RayGrid, o: &P3, d: &V3) -> Vec<(f64, f64, f6
     out
 }
 
-/// The surface's points at `at(i, j)` for i, j in 0..=n, row by row of i. A surface of revolution
+/// The surface's points at `at(i, j)` for i in 0..=nu and j in 0..=nv, row by row of i. A surface of revolution
 /// is evaluated as [`Surface::eval`] does, to the bit, but with its meridian's points and the
 /// turns' sines found once per row and column rather than once per point.
-fn surface_grid(s: &Surface, n: usize, at: impl Fn(usize, usize) -> (f64, f64)) -> Vec<P3> {
-    let mut grid = Vec::with_capacity((n + 1) * (n + 1));
+fn surface_grid(
+    s: &Surface,
+    [nu, nv]: [usize; 2],
+    at: impl Fn(usize, usize) -> (f64, f64),
+) -> Vec<P3> {
+    let mut grid = Vec::with_capacity((nu + 1) * (nv + 1));
     if let Surface::Revolution { f, m } = s {
-        let ls: Vec<V3> = (0..=n).map(|j| f.local(&m.point(at(0, j).1))).collect();
-        for i in 0..=n {
+        let ls: Vec<V3> = (0..=nv).map(|j| f.local(&m.point(at(0, j).1))).collect();
+        for i in 0..=nu {
             let (s, c) = at(i, 0).0.sin_cos();
             grid.extend(
                 ls.iter()
@@ -1533,8 +2172,8 @@ fn surface_grid(s: &Surface, n: usize, at: impl Fn(usize, usize) -> (f64, f64)) 
             );
         }
     } else {
-        for i in 0..=n {
-            grid.extend((0..=n).map(|j| {
+        for i in 0..=nu {
+            grid.extend((0..=nv).map(|j| {
                 let (u, v) = at(i, j);
                 s.eval(u, v)
             }));
@@ -2513,6 +3152,59 @@ mod boxed_tests {
 mod ruled_ray_tests {
     use super::*;
     use crate::native::nurbs::{NurbsCurve, NurbsSurface};
+
+    /// A ribbon 0.3 mm wide, bulged 0.05 mm across, wound five turns at radius 20: 630 mm
+    /// long. Rays through known points of it meet it there, whichever way they come.
+    #[test]
+    fn rays_meet_a_thin_ribbon_wherever_they_are_aimed() {
+        let row = |x: f64, out: f64| {
+            let n = 241;
+            let ts: Vec<f64> = (0..n).map(|i| i as f64 / (n - 1) as f64).collect();
+            let pts: Vec<P3> = ts
+                .iter()
+                .map(|t| {
+                    let a = TAU * 5.0 * t;
+                    let r = 20.0 + out + 2.0 * (7.0 * t).sin();
+                    P3::new(r * a.cos(), r * a.sin(), 15.0 * t + x)
+                })
+                .collect();
+            NurbsCurve::interpolate(&pts, &ts, 3, None, None)
+        };
+        let rows = [row(0.0, 0.0), row(0.1, 0.1), row(0.2, 0.1), row(0.3, 0.0)];
+        let s = Surface::Nurbs(std::sync::Arc::new(
+            NurbsSurface::new(
+                3,
+                3,
+                vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                rows[0].knots.clone(),
+                rows.iter().map(|r| r.cps.clone()).collect(),
+            )
+            .unwrap(),
+        ));
+        for k in 0..400 {
+            let (u, v) = (
+                (k as f64 * 0.618_034).fract(),
+                (k as f64 * 0.754_878 + tol::LOOP_GAP).fract(),
+            );
+            let q = s.eval(u, v);
+            let z = 1.0 - (k as f64 + 0.5) / 200.0;
+            let a = 2.4 * k as f64;
+            let r = (1.0 - z * z).sqrt();
+            let d = V3::new(r * a.cos(), r * a.sin(), z);
+            // (Not a ray that runs along the ribbon: that one grazes it.)
+            if s.normal(u, v).dot(&d).abs() < 0.05 {
+                continue;
+            }
+            let hits = ray_surface(&s, &(q - d * 0.01), &d, -1e3, 1e3);
+            assert!(
+                hits.iter().any(|h| (h.0 - 0.01).abs() < tol::CONFUSION),
+                "ray {k} at ({u}, {v}) along {d:?}: {hits:?}"
+            );
+            for h in &hits {
+                assert!((s.eval(h.1, h.2) - (q + d * (h.0 - 0.01))).norm() < 10.0 * tol::ROUNDOFF);
+            }
+        }
+    }
 
     /// A ray meets a segment swept along a helix (ruled along u: degree 1 across, the path
     /// along v) at every turn, as it meets the same surface ruled along v: the seam of a cone

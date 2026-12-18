@@ -128,13 +128,13 @@ fn every_entry_rebuilds_exactly() {
     // Entries read like Onshape's: tab :: action : feature.
     let labels: Vec<&str> = s.log.entries.iter().map(|e| e.label.as_str()).collect();
     assert_eq!(labels[0], "Start");
-    assert_eq!(labels[1], "Part Studio 1 :: Insert : Sketch 1");
-    assert_eq!(labels[2], "Part Studio 1 :: Edit : Sketch 1");
+    assert_eq!(labels[1], "CAD Studio 1 :: Insert : Sketch 1");
+    assert_eq!(labels[2], "CAD Studio 1 :: Edit : Sketch 1");
     assert!(labels.contains(&"Part Studio 2 :: Insert"), "{labels:?}");
     assert!(
         labels
             .iter()
-            .any(|l| l.starts_with("Studio 13 :: Rename") || *l == "Part Studio 1 :: Rename"),
+            .any(|l| l.starts_with("Studio 13 :: Rename") || *l == "CAD Studio 1 :: Rename"),
         "{labels:?}"
     );
     assert!(labels.iter().any(|l| l.contains(":: Undo")), "{labels:?}");
@@ -403,7 +403,7 @@ fn a_version_is_immutable_and_persists() {
 fn a_part_studio_change_stores_only_its_features() {
     let s = two_hundred_steps();
     let edit = &s.log.entries[2];
-    assert_eq!(edit.label, "Part Studio 1 :: Edit : Sketch 1");
+    assert_eq!(edit.label, "CAD Studio 1 :: Edit : Sketch 1");
     let d = &edit.delta;
     assert!(d.elements.is_empty(), "the studio is a patch, not a copy");
     assert_eq!(d.studios.len(), 1);

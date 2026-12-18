@@ -152,6 +152,11 @@ pub struct SelectChange {
     pub index: usize,
 }
 
+/// On a select: choosing the option it shows already triggers [`SelectChange`] too (it stands for
+/// several things, and only one has that option).
+#[derive(Component, Debug, Clone, Copy)]
+pub struct SelectRepeats;
+
 #[derive(Component, Debug, Clone, Copy)]
 struct SelectValue(Entity);
 
@@ -352,10 +357,10 @@ fn on_select_activate(
 
 fn on_select_menu_action(
     ev: On<MenuAction>,
-    mut q: Query<(&mut SelectState, &Name)>,
+    mut q: Query<(&mut SelectState, &Name, Has<SelectRepeats>)>,
     mut commands: Commands,
 ) {
-    let Ok((mut state, name)) = q.get_mut(ev.entity) else {
+    let Ok((mut state, name, repeats)) = q.get_mut(ev.entity) else {
         return;
     };
     let Some(i) =
@@ -364,7 +369,7 @@ fn on_select_menu_action(
         return;
     };
     commands.queue(crate::menu::close_all_menus);
-    if state.selected != i {
+    if state.selected != i || repeats {
         state.selected = i;
         commands.trigger(SelectChange {
             entity: ev.entity,

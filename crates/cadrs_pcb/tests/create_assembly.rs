@@ -79,7 +79,7 @@ fn create_assembly_makes_a_studio_and_an_assembly_named_after_the_board() {
     let (mut doc, mut h, g) = created("vision controller", "Vision PCB", CreateOptions::default());
     let names: Vec<&str> = doc.elements.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(
-        names[2..],
+        names[1..],
         [
             "PCB Studio 1",
             "Vision PCB",
@@ -122,7 +122,7 @@ fn create_assembly_makes_a_studio_and_an_assembly_named_after_the_board() {
     assert!(r >= 2, "resistors numbered <1>, <2>, …");
     // One undo step removes all three tabs and the link.
     h.undo(&mut doc);
-    assert_eq!(doc.elements.len(), 3);
+    assert_eq!(doc.elements.len(), 2);
     assert!(
         doc.element(PCB)
             .unwrap()

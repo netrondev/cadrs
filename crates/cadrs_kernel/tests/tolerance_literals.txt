@@ -1,4 +1,4 @@
-# Literal 1e-N per source file of cadrs_kernel (tests/tolerance_literals.rs); 1084 in all.
+# Literal 1e-N per source file of cadrs_kernel (tests/tolerance_literals.rs); 1082 in all.
 5 src/cadquery/geom.rs
 33 src/cadquery/make.rs
 1 src/cadquery/mod.rs
@@ -65,7 +65,7 @@
 1 src/native/rim_blend.rs
 14 src/native/silhouette.rs
 3 src/native/snap.rs
-10 src/native/split.rs
+9 src/native/split.rs
 1 src/native/split_area.rs
 44 src/native/ssi.rs
 7 src/native/ssi_cci.rs

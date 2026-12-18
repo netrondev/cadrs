@@ -450,6 +450,41 @@ pub fn machine_of(
     Ok((r.machine, r.issues))
 }
 
+/// `text` (the `Debug` of a Part Studio's features, for [`machine_key`]) without the empty
+/// `beziers` map every sketch has had since Bézier curves of other degrees than 3 came: a
+/// document's keys stay what they were until it has one.
+fn without_empty_beziers(text: &str) -> String {
+    const START: &str = ", beziers: SecondaryMap { slots: [";
+    const END: &str =
+        "], num_elems: 0, _k: PhantomData<fn(cadrs_sketch::CurveId) -> cadrs_sketch::CurveId> }";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find(START) {
+        let after = &rest[i + START.len()..];
+        // An empty map's slots are all `Vacant` (curves since removed leave more of them).
+        let empty = after
+            .find(']')
+            .filter(|&j| {
+                after[..j]
+                    .split(", ")
+                    .all(|s| s == "Vacant" || s.is_empty())
+            })
+            .filter(|&j| after[j..].starts_with(END));
+        match empty {
+            Some(j) => {
+                out.push_str(&rest[..i]);
+                rest = &after[j + END.len()..];
+            }
+            None => {
+                out.push_str(&rest[..i + START.len()]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// A key of everything an assembly's machine is worked out from (its definition, mates and
 /// instances): the same key, the same machine.
 pub fn machine_key(doc: &Document, element: ElementId) -> u64 {
@@ -494,7 +529,7 @@ pub fn machine_key(doc: &Document, element: ElementId) -> u64 {
         }
         // (A studio with instances builds parts of its own too.)
         if el.assembly_model().is_none() || el.has_own_parts() {
-            h.update(format!("{:?}", el.features()).as_bytes());
+            h.update(without_empty_beziers(&format!("{:?}", el.features())).as_bytes());
         }
     }
     let b = h.finalize();

@@ -1,6 +1,6 @@
 // M7: the Dimension tool on a rectangle from the origin (compare reference/onshape/screens/16,
-// 16a, 16b, 17, 17a and NOTES.md "Dimension tool"). G draws a rectangle from the origin; Esc
-// skips both quick-dimension boxes, so it is blue (under-defined). D: hovering the bottom edge
+// 16a, 16b, 17, 17a and NOTES.md "Dimension tool"). G draws a rectangle from the origin with two
+// clicks (no sizes typed), so it is blue (under-defined). D: hovering the bottom edge
 // turns it orange; clicking picks it and the dimension follows the cursor with its live value;
 // clicking below places it and opens the value editor with the value selected; typing 50 and
 // Enter sets it. The same for the right edge: 30. The rectangle is then fully defined: black.

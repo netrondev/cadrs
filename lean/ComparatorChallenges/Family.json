@@ -1,0 +1,27 @@
+{
+  "challenge_module": "ComparatorChallenges.Family",
+  "solution_module": "BRep.Family",
+  "theorem_names": [
+    "BRep.buried_subset_swept",
+    "BRep.shell_subset_swept",
+    "BRep.disjoint_buried_shell",
+    "BRep.swept_eq_buried_union_shell",
+    "BRep.compl_swept",
+    "BRep.not_mem_buried_iff",
+    "BRep.sweptOn_univ",
+    "BRep.sweptOn_iUnion",
+    "BRep.isOpen_buried",
+    "BRep.isClosed_swept",
+    "BRep.buried_subset_interior_swept",
+    "BRep.frontier_swept_subset_shell",
+    "BRep.frontier_swept_eq",
+    "BRep.frontier_iUnion_subset_of_isClosed",
+    "BRep.mem_frontier_iff_of_eventuallyEq"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

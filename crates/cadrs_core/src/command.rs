@@ -56,6 +56,11 @@ pub trait Command: fmt::Debug + Send + Sync + 'static {
     fn label(&self) -> String;
     /// The part of the document this command edits.
     fn scope(&self) -> Scope;
+    /// Other elements whose contents it changes for good, beside a [`Scope::Element`]: their
+    /// undo can't be worked out from the scope's.
+    fn also(&self, _doc: &Document) -> Vec<ElementId> {
+        Vec::new()
+    }
     /// Applies the command. It may leave the scope half-edited on error; [`History`] restores it.
     fn apply(&self, doc: &mut Document) -> Result<(), CommandError>;
 }
@@ -82,6 +87,15 @@ impl Command for Batch {
             c.apply(doc)?;
         }
         Ok(())
+    }
+    fn also(&self, doc: &Document) -> Vec<ElementId> {
+        if !matches!(self.scope, Scope::Element(_)) {
+            return Vec::new();
+        }
+        let mut all: Vec<ElementId> = self.commands.iter().flat_map(|c| c.also(doc)).collect();
+        all.sort();
+        all.dedup();
+        all
     }
 }
 
@@ -167,10 +181,18 @@ impl Snapshot {
         }
     }
 
-    /// The element whose contents this snapshot holds.
+    /// The element whose contents this snapshot holds: steps joined within one element
+    /// ([`History::join_last`], a shape and the sizes typed for it) still hold just that one.
     fn element_id(&self) -> Option<ElementId> {
         match self {
             Snapshot::Element { element, .. } => Some(element.id),
+            Snapshot::Several(parts) => {
+                let first = parts.first()?.element_id()?;
+                parts
+                    .iter()
+                    .all(|p| p.element_id() == Some(first))
+                    .then_some(first)
+            }
             _ => None,
         }
     }
@@ -281,11 +303,24 @@ impl History {
     /// is recorded.
     pub fn execute(&mut self, doc: &mut Document, cmd: &dyn Command) -> Result<(), CommandError> {
         let scope = cmd.scope();
-        let before = Snapshot::take(doc, scope)?;
+        let mut before = Snapshot::take(doc, scope)?;
+        let also = cmd.also(doc);
+        if !also.is_empty() {
+            let mut all = vec![before];
+            for id in also {
+                all.push(Snapshot::take(doc, Scope::Element(id))?);
+            }
+            before = Snapshot::Several(all);
+        }
         // (Sketches on parts left for later, with the app's switch on.)
         let deferring = crate::parts::Deferring::enter();
         let listed = crate::assembly::placed::listed(doc);
-        if let Err(e) = cmd.apply(doc) {
+        let readers = crate::configuration::value_readers(doc);
+        crate::configuration::take_breaches();
+        if let Err(e) = cmd
+            .apply(doc)
+            .and_then(|()| crate::configuration::follow_value_edits(doc, &readers))
+        {
             before.restore(doc);
             drop(deferring);
             crate::parts::take_deferred();
@@ -302,8 +337,15 @@ impl History {
         crate::configuration::refresh_copies(doc);
         // What a studio places has its entries in the feature list.
         crate::assembly::placed::sync_after(doc, &listed);
+        // An assembly gave an instance's input a value its part's limits refuse.
+        if let Some(why) = crate::configuration::take_breaches().into_iter().next() {
+            before.restore(doc);
+            drop(deferring);
+            crate::parts::take_deferred();
+            return Err(CommandError::Invalid(why));
+        }
         drop(deferring);
-        let after = Snapshot::take(doc, scope)?;
+        let after = before.retake(doc)?;
         if after == before {
             // A no-op (e.g. renaming to the same name) is not worth an undo step.
             return Ok(());
@@ -350,6 +392,20 @@ impl History {
     /// past the history's limit).
     pub fn has_step(&self, id: u64) -> bool {
         self.undo.iter().any(|e| e.id == id)
+    }
+
+    /// How many steps are under and including step `id` ([`History::last_step`]; `None`: the
+    /// bottom), for [`History::squash_since`]; `None` when it was undone or dropped.
+    pub fn depth_of(&self, id: Option<u64>) -> Option<usize> {
+        match id {
+            None => Some(0),
+            Some(id) => self.undo.iter().position(|e| e.id == id).map(|k| k + 1),
+        }
+    }
+
+    /// The step above the first `mark` ([`History::last_step`]).
+    pub fn step_at(&self, mark: usize) -> Option<u64> {
+        self.undo.get(mark).map(|e| e.id)
     }
 
     /// Joins the last undo step into the one before it when that is step `onto`
@@ -635,7 +691,7 @@ mod scope_tests {
         h.undo(&mut doc);
         h.undo(&mut doc);
         assert_eq!(doc.name, "Doc");
-        assert_eq!(doc.elements[0].name, "Part Studio 1");
+        assert_eq!(doc.elements[0].name, "CAD Studio 1");
         assert!(doc.elements[0].features().is_empty());
     }
 
@@ -668,5 +724,31 @@ mod scope_tests {
         h.redo(&mut doc);
         assert_eq!(doc.name, "B");
         assert_eq!(doc.elements[0].features().len(), 1);
+    }
+
+    /// Steps joined within one element (a shape and the sizes typed for it) are still that
+    /// element's: accepting its sketch squashes them with the rest.
+    #[test]
+    fn joined_element_steps_squash() {
+        let mut doc = Document::new("Doc");
+        let mut h = History::default();
+        let ps = doc.elements[0].id;
+        let add = |f: FeatureId| AddSketch {
+            element: ps,
+            feature: f,
+            plane: None,
+        };
+        h.execute(&mut doc, &add(FeatureId::new())).unwrap();
+        let onto = h.last_step().unwrap();
+        h.execute(&mut doc, &add(FeatureId::new())).unwrap();
+        assert!(h.join_last(onto));
+        h.execute(&mut doc, &add(FeatureId::new())).unwrap();
+        let (idx, pushed) = h.squash_element_since(0, ps, "Insert Sketch 1");
+        assert_eq!((idx, pushed), (vec![0, 1], true));
+        assert_eq!(h.undo_len(), 1);
+        h.undo(&mut doc);
+        assert!(doc.elements[0].features().is_empty());
+        h.redo(&mut doc);
+        assert_eq!(doc.elements[0].features().len(), 3);
     }
 }

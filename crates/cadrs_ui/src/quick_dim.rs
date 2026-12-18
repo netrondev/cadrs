@@ -6,9 +6,13 @@
 //!   keyboard focus inside and the whole value selected (but not highlighted, as in Onshape).
 //! - Typing replaces the value and switches it to **editing**: a wider box (at least 100 px)
 //!   with a blue border, a 3 px blue bottom edge, dark right-aligned text and a caret.
-//! - **Tab** appends the default unit (`"5"` → `"5 mm"`, all selected) instead of moving focus.
+//! - **Tab** appends the default unit (`"5"` → `"5 mm"`, all selected) instead of moving focus;
+//!   a box built with [`QuickDim::tab_commits`] (the sketch tools' boxes while drawing) commits
+//!   on Tab as on Enter ([`QuickDimCommit::tab`]).
 //! - **Enter** triggers [`QuickDimCommit`], **Esc** [`QuickDimCancel`]. Both bubble. The owner
 //!   decides what to do (usually despawn the box and open the next one).
+//! - A box at rest can show a value that keeps changing ([`set_rest_value`]: a shape's size
+//!   while it is drawn); once typed in, it keeps what was typed.
 //! - A **passive** box ([`QuickDim::passive`], the line tool's length box) opens without
 //!   keyboard focus, so the tool's keys keep working while it shows; the owner calls
 //!   [`start_typing`] when a digit is typed, which focuses it with that digit. A touch screen
@@ -53,6 +57,8 @@ impl Plugin for QuickDimPlugin {
 pub struct QuickDimCommit {
     pub entity: Entity,
     pub value: String,
+    /// Committed with Tab ([`QuickDim::tab_commits`]) rather than Enter.
+    pub tab: bool,
 }
 
 /// Esc in a quick-dimension box. Bubbles like [`QuickDimCommit`].
@@ -73,6 +79,8 @@ pub struct QuickDimBox {
     pub editing: bool,
     /// It opened without the keyboard's focus ([`QuickDim::passive`]).
     passive: bool,
+    /// Tab commits ([`QuickDim::tab_commits`]).
+    tab_commits: bool,
     colors: Colors,
 }
 
@@ -97,6 +105,7 @@ pub struct QuickDim {
     value: String,
     unit: String,
     passive: bool,
+    tab_commits: bool,
 }
 
 /// Rest height and editing minimum width, measured in `screens/12` and `13`.
@@ -110,12 +119,19 @@ impl QuickDim {
             value: value.into(),
             unit: "mm".into(),
             passive: false,
+            tab_commits: false,
         }
     }
 
     /// Opens without keyboard focus (see [`start_typing`]).
     pub fn passive(mut self, p: bool) -> Self {
         self.passive = p;
+        self
+    }
+
+    /// Tab commits the value, as Enter does, instead of appending the unit.
+    pub fn tab_commits(mut self, on: bool) -> Self {
+        self.tab_commits = on;
         self
     }
 
@@ -138,6 +154,7 @@ impl QuickDim {
         let field_name = format!("{}-field", self.name);
         let value = self.value.clone();
         let passive = self.passive;
+        let tab_commits = self.tab_commits;
         (
             Name::new(self.name.into_owned()),
             QuickDimBox {
@@ -145,6 +162,7 @@ impl QuickDim {
                 unit: self.unit,
                 editing: false,
                 passive,
+                tab_commits,
                 colors,
             },
             Node {
@@ -217,6 +235,27 @@ pub fn start_typing(world: &mut World, quick_dim: Entity, text: &str) {
     }
     if let Some(mut focus) = world.get_resource_mut::<InputFocus>() {
         focus.set(field, FocusCause::Pressed);
+    }
+}
+
+/// Shows `text` in a box at rest (one not typed in yet): the value it would commit, which
+/// follows what it measures. A box being typed in keeps its text.
+pub fn set_rest_value(world: &mut World, quick_dim: Entity, text: &str) {
+    match world.get_mut::<QuickDimBox>(quick_dim) {
+        Some(mut b) if !b.editing && b.initial != text => b.initial = text.to_string(),
+        _ => return,
+    }
+    let field = world
+        .get::<Children>(quick_dim)
+        .and_then(|c| c.iter().find(|c| world.get::<QuickDimField>(*c).is_some()));
+    // All selected, so a typed value replaces it (`style_boxes` waits for the edits to land
+    // before it compares the text with `initial`).
+    if let Some(field) = field
+        && let Some(mut t) = world.get_mut::<EditableText>(field)
+    {
+        t.queue_edit(TextEdit::SelectAll);
+        t.queue_edit(TextEdit::Insert(text.to_string().into()));
+        t.queue_edit(TextEdit::SelectAll);
     }
 }
 
@@ -330,11 +369,20 @@ fn on_key(
             commands.trigger(QuickDimCommit {
                 entity,
                 value: text.value().to_string(),
+                tab: false,
             });
         }
         KeyCode::Escape => {
             ev.propagate(false);
             commands.trigger(QuickDimCancel { entity });
+        }
+        KeyCode::Tab if q_box.get(parent.parent()).is_ok_and(|b| b.tab_commits) => {
+            ev.propagate(false);
+            commands.trigger(QuickDimCommit {
+                entity,
+                value: text.value().to_string(),
+                tab: true,
+            });
         }
         KeyCode::Tab => {
             // Onshape appends the unit rather than moving on.
@@ -380,14 +428,18 @@ fn style_boxes(
         };
         // The box fits its text (plus padding and room for the caret).
         let text_w = layout.size.x * computed.inverse_scale_factor();
-        if !b.editing && text.value() != b.initial {
+        if !b.editing && text.pending_edits.is_empty() && text.value() != b.initial {
             b.editing = true;
         }
         let c = b.colors;
         let (border_color, fg, bw, bottom, min_w) = if b.editing {
             (c.edit_border, c.edit_text, 1.0, 3.0, EDIT_MIN_WIDTH)
         } else {
-            (c.rest_border, c.rest_text, 1.0, 1.0, 0.0)
+            // A box typed into while drawing (`tab_commits`) shows a live value whose length
+            // changes as the mouse moves: wide enough at rest for any, it never scrolls the text
+            // (the width follows the text a frame late).
+            let min_w = if b.tab_commits { EDIT_MIN_WIDTH } else { 0.0 };
+            (c.rest_border, c.rest_text, 1.0, 1.0, min_w)
         };
         border.set_if_neq(BorderColor::all(border_color));
         color.set_if_neq(TextColor(fg));

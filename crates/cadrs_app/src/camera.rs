@@ -257,7 +257,7 @@ impl ViewState {
     }
 
     /// The view with the camera frame (right, up, back) = `q` applied to (X, Y, Z).
-    fn with_rotation(self, q: Quat) -> Self {
+    pub(crate) fn with_rotation(self, q: Quat) -> Self {
         let back = (q * Vec3::Z).normalize();
         let right = (q * Vec3::X).normalize();
         let elevation = back.z.clamp(-1.0, 1.0).asin().to_degrees();

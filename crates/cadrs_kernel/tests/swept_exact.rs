@@ -1335,3 +1335,293 @@ fn a_second_roughing_level_on_the_first_ones_walls_is_cut_exactly() {
     assert!(removed[0] > 50.0 && removed[0] < 80.0, "{removed:?}");
     assert!(removed[1] > 0.9 * removed[0], "{removed:?}");
 }
+
+/// A disc of radius 0.5 centred 1.5 off a straight path of 10, twisted 4 to 128 whole turns
+/// along it: each section square to the path is the disc turned, so the volume is the disc's
+/// area times the length whatever the twist. Swept as a screw about the path, its side the
+/// screw's sheet (it was a skin through at most 1024 sections, 9e-3 off at 128 turns).
+#[test]
+fn a_disc_twisted_along_a_straight_path_keeps_its_volume() {
+    use cadrs_kernel::*;
+    use nalgebra::{Point2, Point3};
+    for turns in [4.0, 16.0, 64.0, 128.0] {
+        let mut k = DefaultKernel::new();
+        let p = Profile::of(
+            Plane::xy(0.0),
+            vec![Loop::new(vec![Curve2::Circle {
+                center: Point2::new(1.5, 0.0),
+                radius: 0.5,
+                source: None,
+            }])],
+        );
+        let path = PathCurve::Bspline(Bspline3 {
+            degree: 3,
+            knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            poles: (0..4)
+                .map(|i| Point3::new(0.0, 0.0, 10.0 * i as f64 / 3.0))
+                .collect(),
+            weights: vec![],
+        });
+        let spec = SweepSpec {
+            body: BodyKind::Solid,
+            path: vec![path],
+            control: SweepControl::None,
+            faces: vec![],
+            corners: SweepCorners::Mitre,
+        };
+        let law = SweepLaw {
+            twist: std::f64::consts::TAU * turns,
+            ..SweepLaw::default()
+        };
+        let b = k.sweep_with_law(&p, &spec, &law).unwrap().bodies[0];
+        let v = k.mass_properties(b).unwrap().volume;
+        let want = std::f64::consts::PI * 0.25 * 10.0;
+        assert!((v - want).abs() < 1e-7, "{turns} turns: {v} against {want}");
+    }
+}
+
+/// A disc of radius 0.5 centred 1.5 off a straight path of 10 along `z` from `o`, its profile's
+/// x along `x`, twisted `turns` whole turns along the path (a screw's sheet).
+fn twisted_disc(
+    k: &mut cadrs_kernel::DefaultKernel,
+    o: nalgebra::Point3<f64>,
+    x: nalgebra::Vector3<f64>,
+    z: nalgebra::Vector3<f64>,
+    turns: f64,
+) -> cadrs_kernel::BodyId {
+    use cadrs_kernel::*;
+    use nalgebra::{Point2, Unit};
+    let plane = Plane {
+        origin: o,
+        x_dir: Unit::new_normalize(x),
+        normal: Unit::new_normalize(z),
+    };
+    let p = Profile::of(
+        plane,
+        vec![Loop::new(vec![Curve2::Circle {
+            center: Point2::new(1.5, 0.0),
+            radius: 0.5,
+            source: None,
+        }])],
+    );
+    let z = z.normalize();
+    let path = PathCurve::Bspline(Bspline3 {
+        degree: 3,
+        knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        poles: (0..4).map(|i| o + z * (10.0 * i as f64 / 3.0)).collect(),
+        weights: vec![],
+    });
+    let spec = SweepSpec {
+        body: BodyKind::Solid,
+        path: vec![path],
+        control: SweepControl::None,
+        faces: vec![],
+        corners: SweepCorners::Mitre,
+    };
+    let law = SweepLaw {
+        twist: std::f64::consts::TAU * turns,
+        ..SweepLaw::default()
+    };
+    k.sweep_with_law(&p, &spec, &law).unwrap().bodies[0]
+}
+
+/// The signed distance, near enough, of a point given in the disc's frame (its height along
+/// the path) from the disc twisted `turns` along 10 (negative inside).
+fn twisted_disc_side(q: [f64; 3], turns: f64) -> f64 {
+    let a = -std::f64::consts::TAU * turns / 10.0 * q[2];
+    let (x, y) = (
+        q[0] * a.cos() - q[1] * a.sin(),
+        q[0] * a.sin() + q[1] * a.cos(),
+    );
+    ((x - 1.5).hypot(y) - 0.5).max(-q[2]).max(q[2] - 10.0)
+}
+
+#[test]
+fn a_disc_twisted_128_turns_has_its_sides_area() {
+    // The side's |N| turns sharply where the profile's tangent runs along the turn: the area's
+    // rule halves its pieces where their Gauss sums' last Legendre terms aren't small, where one
+    // 16-point sum a span left the area 7.4e-3 short.
+    use nalgebra::{Point3, Vector3};
+    let mut k = cadrs_kernel::DefaultKernel::new();
+    let turns = 128.0;
+    let b = twisted_disc(&mut k, Point3::origin(), Vector3::x(), Vector3::z(), turns);
+    let a = k.mass_properties(b).unwrap().surface_area;
+    // 10·∮√(r² + (ω·off·r·sin s)²) ds, by the midpoint rule (exact to the rounding on a smooth
+    // periodic integrand), and the two ends.
+    let (om, n) = (std::f64::consts::TAU * turns / 10.0, 100_000);
+    let side: f64 = (0..n)
+        .map(|i| {
+            let s = (i as f64 + 0.5) / n as f64 * std::f64::consts::TAU;
+            (0.25f64 + (om * 0.75 * s.sin()).powi(2)).sqrt()
+        })
+        .sum::<f64>()
+        * std::f64::consts::TAU
+        / n as f64;
+    let want = 10.0 * side + 2.0 * std::f64::consts::PI * 0.25;
+    assert!(
+        (a - want).abs() <= 1e-7 * want,
+        "area {a} against {want}, {:e} off",
+        a - want
+    );
+}
+
+#[test]
+fn a_disc_twisted_64_turns_projects_onto_its_own_turn() {
+    // A point of the screw's sheet projected from a coarse grid of the sheet's parameters fell to
+    // the nearest of 64 turns of the same curve, not its own: seeded along the screw instead.
+    use cadrs_kernel::native::surface::Surface;
+    use nalgebra::{Point3, Vector3};
+    let mut k = cadrs_kernel::DefaultKernel::new();
+    let b = twisted_disc(&mut k, Point3::origin(), Vector3::x(), Vector3::z(), 64.0);
+    let body = k.get(b).unwrap().clone();
+    let f = body
+        .faces
+        .iter()
+        .find(|f| matches!(f.surf, Surface::Nurbs(_)))
+        .unwrap();
+    let ((u0, u1), (v0, v1)) = f.surf.param_box();
+    let mut worst: f64 = 0.0;
+    for i in 0..1000 {
+        let (u, v) = (
+            u0 + (u1 - u0) * (i as f64 * 0.618034).fract(),
+            v0 + (v1 - v0) * (i as f64 * 0.414213).fract(),
+        );
+        let q = f.surf.eval(u, v);
+        let (pu, pv) = f.surf.project(&q, None);
+        worst = worst.max((f.surf.eval(pu, pv) - q).norm());
+    }
+    assert!(
+        worst <= 1e-9,
+        "a point of the sheet projected {worst:e} off"
+    );
+}
+
+#[test]
+fn points_about_a_disc_twisted_64_turns_are_classified() {
+    // Rays through the sheet cross it thousands of times: its cells kept refining while a cell
+    // spanning whole turns showed no stray at its midpoint, where 100 of 4096 points came out
+    // on the wrong side.
+    use cadrs_kernel::*;
+    use nalgebra::{Point3, Vector3};
+    let mut k = DefaultKernel::new();
+    let turns = 64.0;
+    let b = twisted_disc(&mut k, Point3::origin(), Vector3::x(), Vector3::z(), turns);
+    let mut seed = 12345u64;
+    let mut rnd = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let pts: Vec<Point3<f64>> = (0..4096)
+        .map(|_| Point3::new(rnd() * 6.0 - 3.0, rnd() * 6.0 - 3.0, rnd() * 12.0 - 1.0))
+        .collect();
+    let got = k.classify_many(b, &pts, 1e-7).unwrap();
+    let wrong: Vec<_> = pts
+        .iter()
+        .zip(&got)
+        .filter_map(|(q, c)| {
+            let d = twisted_disc_side([q.x, q.y, q.z], turns);
+            let want = match d {
+                d if d < -1e-4 => PointClass::Inside,
+                d if d > 1e-4 => PointClass::Outside,
+                _ => return None,
+            };
+            (*c != want).then_some((q, d, c))
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} wrong: {:?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(5)]
+    );
+}
+
+#[test]
+fn an_oblique_plane_cuts_a_disc_twisted_64_turns_in_closed_loops() {
+    // A plane across the screw's sheet, by the sheet's own form: the marched curves strayed
+    // 0.03 off it, and its curves across the sheet's seam met there as two, whose fits ran onto
+    // each other near the meeting, leaving slivers 4e-4 long and the section open.
+    use nalgebra::{Point3, Vector3};
+    let o = Point3::new(
+        0.12035460903154416,
+        -0.17203969027208466,
+        -4.494906648194489,
+    );
+    let x = Vector3::new(
+        -0.14354815732362636,
+        -0.31533056545527194,
+        -0.938062130681465,
+    );
+    let z = Vector3::new(
+        -0.8356833119502171,
+        0.546371475320488,
+        -0.055781834713729106,
+    );
+    let (so, sn) = (
+        Point3::new(-4.058061950719541, 2.559817686330356, -4.773815821763134),
+        Vector3::new(0.6223256095795682, 0.0905684040587652, 0.7775012539203182),
+    );
+    let turns = 64.0;
+    let mut k = cadrs_kernel::DefaultKernel::new();
+    let b = twisted_disc(&mut k, o, x, z, turns);
+    let got = k.section_area(b, so, sn).unwrap();
+    // The section by rows across it, each row's inside found by sign changes of the disc's
+    // side and bisection.
+    let (z, sn) = (z.normalize(), sn.normalize());
+    let x = (x - z * x.dot(&z)).normalize();
+    let y = z.cross(&x);
+    let local = |q: Point3<f64>| {
+        let d = q - o;
+        [d.dot(&x), d.dot(&y), d.dot(&z)]
+    };
+    let e1 = sn.cross(&z).normalize();
+    let e2 = sn.cross(&e1);
+    let h = 2e-4;
+    let mut area = 0.0;
+    let mut t2 = -20.0 + h / 2.0;
+    while t2 < 20.0 {
+        // The row's stretch within 2.05 of the path's line and between its ends.
+        let w = so + e2 * t2 - o;
+        let (wp, ep) = (w - z * w.dot(&z), e1 - z * e1.dot(&z));
+        let (qa, qb, qc) = (ep.dot(&ep), 2.0 * wp.dot(&ep), wp.dot(&wp) - 2.05 * 2.05);
+        let disc = qb * qb - 4.0 * qa * qc;
+        if disc > 0.0 && qa > 0.0 {
+            let (a, b) = (
+                (-qb - disc.sqrt()) / (2.0 * qa),
+                (-qb + disc.sqrt()) / (2.0 * qa),
+            );
+            let side = |t: f64| twisted_disc_side(local(so + e2 * t2 + e1 * t), turns);
+            let m = ((b - a) / 1e-3).ceil() as usize;
+            let mut inside_from: Option<f64> = None;
+            let mut prev = (a, side(a));
+            for i in 1..=m {
+                let t = a + (b - a) * i as f64 / m as f64;
+                let s = side(t);
+                if (prev.1 < 0.0) != (s < 0.0) {
+                    let (mut lo, mut hi) = (prev.0, t);
+                    for _ in 0..50 {
+                        let mid = 0.5 * (lo + hi);
+                        if (side(mid) < 0.0) == (prev.1 < 0.0) {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    let r = 0.5 * (lo + hi);
+                    match inside_from.take() {
+                        Some(f) => area += (r - f) * h,
+                        None => inside_from = Some(r),
+                    }
+                }
+                prev = (t, s);
+            }
+        }
+        t2 += h;
+    }
+    assert!(
+        (got - area).abs() <= 1e-4 * area,
+        "section {got} against {area} by rows"
+    );
+}

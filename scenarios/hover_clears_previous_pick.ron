@@ -1,0 +1,18 @@
+// Issue 942: moving from the right edge to the left face clears the former edge's orange.
+Scenario(
+    start: Some("document"),
+    window_size: Some((1600, 1000)),
+    cursor: false,
+    steps: [
+        WaitFor("document-shell"),
+        Custom("control-arm"),
+        Key("Numpad0"),
+        Key("F"),
+        Hover(xyz(58.0, 25.9, 40)),
+        Wait(5),
+        Screenshot("01-right-edge"),
+        Hover(xyz(-60, 0, 25)),
+        Wait(5),
+        Screenshot("02-left-face"),
+    ],
+)

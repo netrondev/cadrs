@@ -1,0 +1,29 @@
+{
+  "challenge_module": "ComparatorChallenges.Revolve",
+  "solution_module": "BRep.Revolve",
+  "theorem_names": [
+    "BRep.continuous_revolve_motion",
+    "BRep.mem_revolve_iff",
+    "BRep.isClosed_revolve",
+    "BRep.frontier_revolve_subset",
+    "BRep.exp_neg_arg_mul",
+    "BRep.revolve_meridian_full",
+    "BRep.hasDerivAt_revolve_motion",
+    "BRep.revolve_side",
+    "BRep.continuous_polar",
+    "BRep.closure_preimage_polar",
+    "BRep.frontier_preimage_polar",
+    "BRep.frontier_revolve_meridian_full",
+    "BRep.isClosed_revolve_meridian_full",
+    "BRep.revolve_meridian",
+    "BRep.notMem_sector",
+    "BRep.mem_interior_sector",
+    "BRep.frontier_revolve_meridian"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

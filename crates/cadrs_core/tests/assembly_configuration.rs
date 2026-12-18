@@ -259,6 +259,7 @@ fn a_configured_assembly_placed_in_another_builds_its_own_copies() {
     let heavy = InstanceConfiguration {
         studio: d.asm,
         values,
+        preset: None,
     };
     let sub = InstanceId::new();
     let mut i = Instance::new(
@@ -329,6 +330,7 @@ fn placed_twice(d: &mut Doc, variant: ConfigInputId) -> (ElementId, ElementId, E
         let c = InstanceConfiguration {
             studio: d.asm,
             values,
+            preset: None,
         };
         let mut i = Instance::new(
             InstanceId::new(),
@@ -482,4 +484,85 @@ fn an_assemblys_name_is_not_configured() {
         },
     );
     assert!(r.is_err());
+}
+
+/// #850: an assembly's column driving an instance's Value input is held to the part's limits:
+/// a value outside them is refused, in the row shown and when a row that breaks them is picked.
+#[test]
+fn an_instances_value_input_keeps_its_parts_limits() {
+    use cadrs_core::configuration::{ValueKind, ValueLimits};
+    let mut d = Doc::new();
+    let mut c = d.cfg(d.plate);
+    let mut thick = ConfigInput::value("Plate_thickness", ValueKind::Length, 10.0);
+    if let InputKind::Value { limits, .. } = &mut thick.kind {
+        *limits = ValueLimits {
+            min: Some(5.0),
+            max: Some(30.0),
+            ..Default::default()
+        };
+    }
+    let thick_id = thick.id;
+    c.inputs.push(thick);
+    d.run(&EditConfiguration {
+        element: d.plate,
+        configuration: c,
+        label: "Edit".into(),
+    });
+    d.edit(|c| {
+        c.inputs
+            .push(ConfigInput::list("Variant", &["Light", "Heavy"]))
+    });
+    let variant = d.input(d.asm, "Variant").id;
+    let first = d.instances()[0].id;
+    let target = ParamTarget::InstanceInput {
+        instance: first,
+        input: thick_id,
+        kind: ColumnKind::Length,
+    };
+    d.configure(variant, target.clone());
+    let value = |d: &Doc| {
+        d.instance(first)
+            .configuration
+            .unwrap()
+            .values
+            .get(thick_id)
+            .cloned()
+    };
+
+    d.set_cell(&target, 0, CellValue::Expr("20 mm".into()));
+    assert_eq!(value(&d), Some(InputValue::Number(20.0)));
+
+    // Shown: refused, the cell and the instance as they were.
+    let (input, k) = d.column(&target);
+    let mut c = d.cfg(d.asm);
+    c.input_mut(input).unwrap().params[k].values[0] = CellValue::Expr("40 mm".into());
+    let err =
+        d.h.execute(
+            &mut d.d,
+            &EditConfiguration {
+                element: d.asm,
+                configuration: c,
+                label: "Edit".into(),
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("above the maximum"), "{err}");
+    assert_eq!(value(&d), Some(InputValue::Number(20.0)));
+
+    // Another row's: refused when that row is picked.
+    d.set_cell(&target, 1, CellValue::Expr("40 mm".into()));
+    let mut values = ConfigValues::default();
+    values.set(variant, d.row(d.asm, "Variant", "Heavy"));
+    assert!(
+        d.h.execute(
+            &mut d.d,
+            &SetActiveConfiguration {
+                element: d.asm,
+                values,
+            },
+        )
+        .is_err()
+    );
+    assert_eq!(value(&d), Some(InputValue::Number(20.0)));
 }

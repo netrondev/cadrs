@@ -938,6 +938,8 @@ mod movement_tests {
 
     fn scene() -> (ActiveDocument, [InstanceId; 4]) {
         let mut doc = Document::new("Move selection");
+        doc.elements
+            .push(cadrs_core::Element::assembly("Assembly 1"));
         let studio = doc.elements[0].id;
         let element = doc.elements[1].id;
         let ids = [

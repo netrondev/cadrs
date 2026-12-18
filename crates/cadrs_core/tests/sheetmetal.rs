@@ -877,7 +877,7 @@ fn extrude_a_spline_rolls_it_as_tangent_arcs() {
                 label: "Add line",
             },
             SketchOp::AddBezier {
-                points: bz,
+                points: bz.to_vec(),
                 construction: false,
             },
             SketchOp::AddPolyline {

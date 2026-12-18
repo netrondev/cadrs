@@ -10,6 +10,11 @@ lake exe cache get   # Mathlib's built files, once
 lake build
 ```
 
+A second library, `BRep`, is the general theory: Booleans, extrusion, revolution and the trim
+of any sweep, up to the boundary representation itself. It is described in
+[`BRep/README.md`](BRep/README.md), with a manuscript in
+[`papers/exact-trim.md`](papers/exact-trim.md), and `tools/check.sh` builds and checks it.
+
 ## The model
 
 `g x t` is how far the point `x` is out of the body at the instant `t`: below zero within

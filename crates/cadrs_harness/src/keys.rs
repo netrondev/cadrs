@@ -88,6 +88,13 @@ fn parse_key(name: &str, shifted: bool) -> Option<KeySpec> {
         "end" => return named(C::End, Key::End),
         "pageup" => return named(C::PageUp, Key::PageUp),
         "pagedown" => return named(C::PageDown, Key::PageDown),
+        "numpaddecimal" => {
+            return Some(KeySpec {
+                code: C::NumpadDecimal,
+                logical: Key::Character(".".into()),
+                text: Some(".".into()),
+            });
+        }
         "f1" => return named(C::F1, Key::F1),
         "f2" => return named(C::F2, Key::F2),
         "f3" => return named(C::F3, Key::F3),

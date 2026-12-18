@@ -246,6 +246,7 @@ impl Command for DeleteElement {
             return Err(CommandError::Invalid("cannot delete the last tab".into()));
         }
         doc.elements.remove(i);
+        doc.own_presets.retain(|p| p.studio != self.id);
         Ok(())
     }
 }
@@ -1320,15 +1321,19 @@ mod tests {
     use super::*;
     use crate::command::History;
 
+    /// A new document with an Assembly tab added.
     fn doc() -> Document {
-        Document::new("Doc 1")
+        let mut d = Document::new("Doc 1");
+        d.elements.push(Element::assembly("Assembly 1"));
+        d
     }
 
     #[test]
-    fn new_document_has_default_tabs() {
-        let d = doc();
+    fn new_document_has_one_cad_studio() {
+        let d = Document::new("Doc 1");
         let names: Vec<_> = d.elements.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["Part Studio 1", "Assembly 1"]);
+        assert_eq!(names, ["CAD Studio 1"]);
+        assert!(matches!(d.elements[0].kind, ElementKind::PartStudio { .. }));
     }
 
     #[test]
@@ -1480,7 +1485,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(d.element(id).unwrap().name, "Part Studio 2");
+        assert_eq!(d.element(id).unwrap().name, "Part Studio 1");
         h.execute(&mut d, &DeleteElement { id }).unwrap();
         assert!(d.element(id).is_none());
         h.undo(&mut d);
@@ -1506,7 +1511,7 @@ mod tests {
         )
         .unwrap();
         let names: Vec<_> = d.elements.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["Part Studio 1", "Assembly 2", "Assembly 1"]);
+        assert_eq!(names, ["CAD Studio 1", "Assembly 2", "Assembly 1"]);
         assert_eq!(h.undo_label(), Some("Create Assembly"));
         h.undo(&mut d);
         assert!(d.element(id).is_none());
@@ -1574,9 +1579,9 @@ mod tests {
         assert_eq!(
             names,
             [
-                "Part Studio 1",
-                "Part Studio 1 (2)",
-                "Part Studio 1 (1)",
+                "CAD Studio 1",
+                "CAD Studio 1 (2)",
+                "CAD Studio 1 (1)",
                 "Assembly 1"
             ]
         );
@@ -1588,7 +1593,7 @@ mod tests {
     #[test]
     fn cannot_delete_last_tab() {
         let mut d = Document::empty("x");
-        d.elements.push(Element::part_studio("Part Studio 1"));
+        d.elements.push(Element::part_studio("CAD Studio 1"));
         let id = d.elements[0].id;
         let mut h = History::default();
         assert!(h.execute(&mut d, &DeleteElement { id }).is_err());
