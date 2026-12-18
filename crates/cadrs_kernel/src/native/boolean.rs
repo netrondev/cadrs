@@ -6454,6 +6454,54 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     };
     let ready: Vec<Ready> =
         super::par::map(&(0..subs.len()).collect::<Vec<usize>>(), |&i| ready_one(i));
+    // Sub-faces of the two bodies bounded by the same edges (a lens where two surfaces crossing
+    // twice at next to no angle stay within the tolerance of each other between the crossings,
+    // the surfaces not found coincident as wholes): each lies on the other where its point lies
+    // in the other's face.
+    let twin: HashMap<usize, usize> = {
+        let mut by_edges: HashMap<Vec<usize>, Vec<usize>> = HashMap::default();
+        for (sk, (_, loops)) in subs.iter().enumerate() {
+            let mut es: Vec<usize> = loops
+                .iter()
+                .flatten()
+                .filter(|a| !a.deg)
+                .map(|a| a.edge)
+                .collect();
+            if es.is_empty() {
+                continue;
+            }
+            es.sort_unstable();
+            es.dedup();
+            by_edges.entry(es).or_default().push(sk);
+        }
+        let mut twin = HashMap::default();
+        for g in by_edges.values().filter(|g| g.len() == 2) {
+            let (s, t) = (g[0], g[1]);
+            if faces[subs[s].0].owner != faces[subs[t].0].owner {
+                twin.insert(s, t);
+                twin.insert(t, s);
+            }
+        }
+        twin
+    };
+    let on_twin = |sk: usize, at: Option<(P3, V3)>| -> Option<Class> {
+        let (p, n_out) = at?;
+        let t = *twin.get(&sk)?;
+        let (f, gf) = (&faces[subs[sk].0], &faces[subs[t].0]);
+        // (In the other face, not only on its surface: a quarter of a sphere and the other
+        // three quarters are bounded by the same two meridians.)
+        let near = run_tol.max(f.tol).max(gf.tol);
+        if gf.surf.distance(&p) > near || point_in_face(gf, &p, near) == InFace::Outside {
+            return None;
+        }
+        let (gu, gv) = gf.surf.project(&p, Some((gf.uv_center.x, gf.uv_center.y)));
+        let gn = gf.surf.normal(gu, gv) * if gf.sense { 1.0 } else { -1.0 };
+        Some(if gn.dot(&n_out) > 0.0 {
+            Class::OnSame
+        } else {
+            Class::OnOpp
+        })
+    };
     for (sk, &(fi, ref loops)) in subs.iter().enumerate() {
         let f = &faces[fi];
         if imprinting && !(splitting && f.owner == 1) {
@@ -6471,7 +6519,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         // A sub-face on no face of the other body, whose group's class is settled, takes it: no
         // point inside it to find (most of a large part's faces, untouched); but one with no
         // inside at all is dropped, as ever.
-        let at = if settled.is_some() && coincident[fi].is_empty() {
+        let at = if settled.is_some() && coincident[fi].is_empty() && !twin.contains_key(&sk) {
             if !has_inside {
                 continue;
             }
@@ -6487,7 +6535,8 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             on_face
         } else {
             on_other(fi, loops, at)
-        };
+        }
+        .or_else(|| on_twin(sk, at));
         let shared = settled.filter(|_| class.is_none());
         let fresh = class.is_none() && shared.is_none();
         let class = class.or(shared).unwrap_or_else(|| {

@@ -829,3 +829,74 @@ fn a_plane_across_a_shaft_a_hair_off_its_bore_cuts_a_closed_sliver() {
     // The sliver runs 11.5 long: under 1e-6 wide, at most 1.15e-5 of area.
     assert!((0.0..1.15e-5).contains(&area), "{area}");
 }
+
+/// A prism on a closed cubic spline and the same prism turned 1e-4 about its axis and raised:
+/// their sides cross where the outlines do, and between two crossings 0.27 apart they stay
+/// within 7e-7 of each other, a lens under the tolerance. Neither side is found coincident with
+/// the other as a whole, and each piece of the lens lay inside the other body: both were kept,
+/// four edges each on three faces. Bounded by the same edges, on each other's surfaces, they
+/// are one face.
+#[test]
+fn spline_prisms_turned_a_hair_share_their_lenses_once() {
+    use cadrs_kernel::*;
+    use nalgebra::{Point2, Point3, Unit, Vector3};
+    let mut k = DefaultKernel::new();
+    let prism = |k: &mut DefaultKernel, z0: f64, turn: f64| {
+        let outline = [
+            [2.9188442399839936, 0.0],
+            [2.396604835026767, 1.3836804466438621],
+            [1.1399885888372745, 1.9745181559149056],
+            [0.0, 3.1120647279503224],
+            [-1.180561075375576, 2.0447917639886497],
+            [-1.8598761641050625, 1.073800004005426],
+            [-2.0531455170912807, 0.0],
+            [-2.2268095121965414, -1.2856490713006914],
+            [-1.2536867355267447, -2.1714491227074855],
+            [0.0, -3.066902656395875],
+            [1.49991484220954, -2.5979287137335785],
+            [2.706440220909405, -1.562563990087677],
+        ];
+        let (s, c) = turn.sin_cos();
+        let mut poles: Vec<Point2<f64>> = outline
+            .iter()
+            .map(|q| Point2::new(c * q[0] - s * q[1], s * q[0] + c * q[1]))
+            .collect();
+        poles.extend_from_slice(&poles.clone()[..3]);
+        let plane = Plane {
+            origin: Point3::new(0.0, 0.0, z0),
+            x_dir: Unit::new_normalize(Vector3::x()),
+            normal: Unit::new_normalize(Vector3::z()),
+        };
+        let p = Profile::of(
+            plane,
+            vec![Loop::new(vec![Curve2::Spline {
+                degree: 3,
+                knots: (0..19).map(f64::from).collect(),
+                poles,
+                weights: Vec::new(),
+                source: None,
+            }])],
+        );
+        k.extrude(&p, Extent::Blind(5.873035445023598))
+            .unwrap()
+            .bodies[0]
+    };
+    let a = prism(&mut k, 0.0, 0.0);
+    let b = prism(&mut k, 1.4247163241902339, 1e-4);
+    let mut vol = |op: BoolOp| {
+        let r = k.boolean(op, a, &[b]).unwrap().bodies[0];
+        k.mass_properties(r).unwrap().volume
+    };
+    let (u, i, d) = (
+        vol(BoolOp::Union),
+        vol(BoolOp::Intersect),
+        vol(BoolOp::Subtract),
+    );
+    let va = k.mass_properties(a).unwrap().volume;
+    let vb = k.mass_properties(b).unwrap().volume;
+    assert!(
+        (u + i - va - vb).abs() < 1e-7 * va,
+        "{u} + {i} against {va} + {vb}"
+    );
+    assert!((d + i - va).abs() < 1e-7 * va, "{d} + {i} against {va}");
+}
