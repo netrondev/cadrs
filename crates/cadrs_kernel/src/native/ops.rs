@@ -10,7 +10,21 @@ use super::tol;
 use super::topo::{Body, Coedge, Face, Shell, Solid};
 use crate::*;
 
-/// A plane as a large square sheet body (one face) through `o` with normal `n`, `size` across.
+/// The plane through `o` with normal `n` as a square sheet ([`plane_sheet`]) reaching past `b`
+/// all round: every point of `b`'s box lies within `|c − o| + d/2` of `o` (its centre `c`, its
+/// diagonal `d`), so a square of that half side holds the plane's part over the box, and the
+/// sheet goes the tolerance beyond it, clear of `b`.
+pub fn plane_sheet_across(b: &Body, o: P3, n: V3) -> Body {
+    let bb = b.bbox();
+    plane_sheet(
+        o,
+        n,
+        (bb.center() - o).norm() + 0.5 * bb.diagonal() + tol::point(),
+    )
+}
+
+/// A plane as a square sheet body (one face) through `o` with normal `n`, its corners `size`
+/// along each of the plane's axes from `o`.
 pub fn plane_sheet(o: P3, n: V3, size: f64) -> Body {
     let f = Frame::from_z(o, n);
     let mut b = Body::default();
@@ -209,6 +223,12 @@ fn cells_has(roots: &[usize], nf: usize, src: &[(usize, usize)], r: usize) -> bo
 /// A box on one side of a plane, covering `bb`.
 pub(crate) fn half_space_box(o: P3, n: V3, bb: &Bbox) -> Result<Body> {
     let size = bb.diagonal() * 2.0 + (bb.center() - o).norm() * 2.0 + 10.0;
+    slab_box(o, n, bb, size)
+}
+
+/// A box on one side of a plane, `h` deep along `n` from it, covering `bb` across it.
+pub(crate) fn slab_box(o: P3, n: V3, bb: &Bbox, h: f64) -> Result<Body> {
+    let size = bb.diagonal() * 2.0 + (bb.center() - o).norm() * 2.0 + 10.0;
     let f = Frame::from_z(o, n);
     let plane = Plane {
         origin: o,
@@ -233,7 +253,7 @@ pub(crate) fn half_space_box(o: P3, n: V3, bb: &Bbox) -> Result<Body> {
     let regions = super::profile::regions(&prof)?;
     let mf = super::profile::merge_regions(&regions)?;
     let kind = super::sweep::Prism { plane, dir: n };
-    Ok(super::sweep::sweep(&plane, &mf, &kind, 0.0, size, false)?.body)
+    Ok(super::sweep::sweep(&plane, &mf, &kind, 0.0, h, false)?.body)
 }
 
 pub fn split(
@@ -351,12 +371,7 @@ pub fn split_faces(
         imprint(&a, &sheet, Some(list.clone()))?
     } else {
         let (o, n) = tool_plane(k, tool)?;
-        let bb = a.bbox();
-        let sheet = plane_sheet(
-            o,
-            n,
-            bb.diagonal() * 2.0 + (bb.center() - o).norm() * 2.0 + 10.0,
-        );
+        let sheet = plane_sheet_across(&a, o, n);
         imprint(&a, &sheet, Some(list.clone()))?
     };
     if r.body.faces.len() == a.faces.len() {
@@ -559,7 +574,20 @@ pub fn boundary_normals(
                 return Ok(None);
             }
             let mut faces: Vec<usize> = match r.b_at {
-                DistanceLocation::Face(f, ..) => vec![f.0 as usize],
+                // (On a face, and on an edge of it within reach: on the edge, as a point the
+                // search found nearest the face's inside rather than its boundary.)
+                DistanceLocation::Face(f, ..) => {
+                    let f = f.0 as usize;
+                    let mut fs = vec![f];
+                    for c in b.faces[f].loops.iter().flatten() {
+                        if !b.edges[c.edge].degenerate
+                            && super::fillet::edge_distance(b, c.edge, p) <= within
+                        {
+                            fs.extend(ef[c.edge].iter().copied());
+                        }
+                    }
+                    fs
+                }
                 DistanceLocation::Edge(e, _) => ef[e.0 as usize].to_vec(),
                 DistanceLocation::Vertex(v) => (0..b.edges.len())
                     .filter(|&e| b.edges[e].v.contains(&(v.0 as usize)))

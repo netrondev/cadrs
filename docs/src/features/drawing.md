@@ -88,7 +88,8 @@ parent's. An exploded view draws its trail lines, thin and dash-dot and hidden b
 of them, in the drawing and in its
 PDF and DXF exports (layer TRAIL); **Hide trail lines** in the view's right-click menu hides
 them. For a configured Part Studio, the view shows the part in the configuration
-chosen in the card, every input of it. The title block's title names that configuration after
+chosen in the card, every input of it or a preset (later, the view's menu ▸ **Configuration** ▸
+**Configure…**). The title block's title names that configuration after
 the part's name ("Bolt (M8, 40, A4)"), a note's **Configuration** reference property reads it,
 and a Description written as `M{Size}x{Length}-A4` reads each configuration's own value (see
 Properties in Assemblies).

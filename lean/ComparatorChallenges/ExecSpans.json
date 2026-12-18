@@ -1,0 +1,29 @@
+{
+  "challenge_module": "ComparatorChallenges.ExecSpans",
+  "solution_module": "BRep.Exec.Spans",
+  "theorem_names": [
+    "BRep.Exec.spansFrom_succ",
+    "BRep.Exec.le_of_spansFrom",
+    "BRep.Exec.spansFrom_zero",
+    "BRep.Exec.spans_zero",
+    "BRep.Exec.spansFrom_pos",
+    "BRep.Exec.spans_pos",
+    "BRep.Exec.spansFrom_ends",
+    "BRep.Exec.spans_ends",
+    "BRep.Exec.spansFrom_witnesses",
+    "BRep.Exec.spans_witnesses",
+    "BRep.Exec.stepBound_of_lipschitz",
+    "BRep.Exec.not_mem_buried_of_spans",
+    "BRep.Exec.not_mem_buried_of_spans_lipschitz",
+    "BRep.Exec.mem_buried_of_spans",
+    "BRep.Exec.mem_swept_of_spans",
+    "BRep.Exec.spansFrom_cast",
+    "BRep.Exec.spans_cast"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

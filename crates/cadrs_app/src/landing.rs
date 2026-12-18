@@ -1921,7 +1921,7 @@ pub(crate) fn quick_start(world: &mut World) {
     }
 }
 
-/// Creates a document with Part Studio 1 (no Assembly: a tab's + adds one) and opens it.
+/// Creates a document with CAD Studio 1 and opens it.
 fn create_document(world: &mut World, name: &str) {
     let name = match name.trim() {
         "" => "Untitled document",
@@ -1930,7 +1930,7 @@ fn create_document(world: &mut World, name: &str) {
     let store = world.resource::<DocumentStore>().0.clone();
     let now = world.resource::<AppClock>().now();
     let user = world.resource::<UserProfile>().id.clone();
-    let doc = Document::with_part_studio(name);
+    let doc = Document::new(name);
     let mut meta = DocumentMeta::new(&user, now);
     meta.last_opened = Some(now);
     if let Err(e) = store.create(&doc, &meta) {
@@ -2772,7 +2772,7 @@ mod tests {
         // The document modified last is the one opened next time.
         let store = w.resource::<DocumentStore>().0.clone();
         for (name, t) in [("Older", 1_700_000_000), ("Newer", 1_795_000_000)] {
-            let doc = Document::with_part_studio(name);
+            let doc = Document::new(name);
             store.create(&doc, &DocumentMeta::new("user", t)).unwrap();
         }
         let mut w = world(&dir);

@@ -1,0 +1,18 @@
+{
+  "challenge_module": "ComparatorChallenges.Parity",
+  "solution_module": "BRep.Parity",
+  "theorem_names": [
+    "BRep.even_boundary_iff",
+    "BRep.even_boundary",
+    "BRep.even_boundary_of_buried",
+    "BRep.boundary_iff_odd_others",
+    "BRep.buried_of_alone",
+    "BRep.even_boundary_count"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "challenge_module": "ComparatorChallenges.Envelope",
+  "solution_module": "BRep.Envelope",
+  "theorem_names": [
+    "BRep.eventually_regular",
+    "BRep.exists_patch_of_zeros",
+    "BRep.exists_patch_of_zero",
+    "BRep.exists_finite_patches_of_zeros",
+    "BRep.exists_envelope_patch",
+    "BRep.exists_finite_envelope_patches",
+    "BRep.criticalSet_subset_det"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

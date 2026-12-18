@@ -92,6 +92,18 @@ fn run_ends(r: &FaceRun) -> ((P2, f64), (P2, f64)) {
     if r.1 { (a, z) } else { (z, a) }
 }
 
+/// The way a run goes off from its first point (`first`) or its last, the way it is run, in
+/// the face's (u, v) and t.
+fn way_off(r: &FaceRun, first: bool) -> Option<V3> {
+    let of = |q: &(P2, f64)| V3::new(q.0.x, q.0.y, q.1);
+    let off = |a: V3, z: V3| (z - a).try_normalize(tol::TINY);
+    let n = r.2.len();
+    match first == r.1 {
+        true => (1..n).find_map(|k| off(of(&r.2[0]), of(&r.2[k]))),
+        false => (1..n).find_map(|k| off(of(&r.2[n - 1]), of(&r.2[n - 1 - k]))),
+    }
+}
+
 /// Where a point is a joint of the cycles' runs: (cycle, the run it ends).
 fn joints(cycles: &[Vec<FaceRun>], at: (P2, f64)) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
@@ -106,10 +118,42 @@ fn joints(cycles: &[Vec<FaceRun>], at: (P2, f64)) -> Vec<(usize, usize)> {
     out
 }
 
+/// Whether a boundary lies within the doubt about when its corners are: no side of it lasts as
+/// long as the time between the instants two of its sides come to one corner at. (Along an
+/// edge two faces meet at all but smoothly the one curve is the next face's, and comes to a
+/// vertex when that one touches there. The sheet of such a part has its boundary to no
+/// tolerance: seven of a boat's letters had one, 2e-5 mm wide, its sides 3e-5 of the motion
+/// long and 1e-4 apart.)
+fn in_doubt(part: &[FaceRun]) -> bool {
+    let next = part.iter().cycle().skip(1);
+    let apart = part
+        .iter()
+        .zip(next)
+        .map(|(a, z)| (run_ends(a).1.1 - run_ends(z).0.1).abs())
+        .fold(0.0, f64::max);
+    let lasts = part.iter().map(|r| {
+        let ts = || r.2.iter().map(|q| q.1);
+        ts().fold(f64::NEG_INFINITY, f64::max) - ts().fold(f64::INFINITY, f64::min)
+    });
+    lasts.fold(0.0, f64::max) < apart
+}
+
 /// The cycles with one cut along `legs` (each its curve and its points, end to end from one
 /// end of the cut to the other): a cycle with both ends is two, two cycles with an end each
-/// are one. False where an end is no joint of the cycles' runs.
-pub(super) fn cut_cycles(cycles: &mut Vec<Vec<FaceRun>>, legs: &[(usize, Vec<(P2, f64)>)]) -> bool {
+/// are one. False where an end is no joint of the cycles' runs, and where a part it would
+/// split off lies within the doubt about its own corners ([`in_doubt`]). A cut only makes
+/// the sheets' fit easier: the parts have together the boundary the one had
+/// (`lean/Sweep/Fold.lean`, `boundary_merge`), and one may always be left out.
+///
+/// `holes`: the curves of the boundaries that are holes. A cut joins a hole to what it is
+/// in, never two parts of an outline: where two contacts come to one vertex at two instants
+/// a cut at either divides the same two parts, and the second sewed them up again along
+/// itself.
+pub(super) fn cut_cycles(
+    cycles: &mut Vec<Vec<FaceRun>>,
+    legs: &[(usize, Vec<(P2, f64)>)],
+    holes: &std::collections::HashSet<usize>,
+) -> bool {
     let ends = (
         legs.first().and_then(|l| l.1.first()),
         legs.last().and_then(|l| l.1.last()),
@@ -132,10 +176,39 @@ pub(super) fn cut_cycles(cycles: &mut Vec<Vec<FaceRun>>, legs: &[(usize, Vec<(P2
         let n = cycle.len();
         (1..=n).map(|k| cycle[(j + k) % n].clone()).collect()
     };
-    let same = from.iter().find_map(|&(c, p)| {
-        to.iter()
-            .find(|&&(d, q)| d == c && q != p)
-            .map(|&(_, q)| (c, p, q))
+    // Of one cycle's joints at an end of the cut, the one the cut leaves by: a hole joined to
+    // the outline at its tip has the outline pass the tip twice, and the cut that goes on
+    // across lies on the side of the hole's nearer way off (`lean/Sweep/Tip.lean`,
+    // `nearer_side`). By the other the two parts were sewn crosswise, the hole's whole
+    // boundary to the part under it.
+    let nearest = |at: &[(usize, usize)], c: usize, leg: Option<V3>| -> Vec<usize> {
+        let mut of: Vec<([f64; 2], usize)> = (at.iter())
+            .filter(|j| j.0 == c)
+            .map(|&(_, j)| {
+                let n = cycles[c].len();
+                let ways = [
+                    way_off(&cycles[c][j], false),
+                    way_off(&cycles[c][(j + 1) % n], true),
+                ];
+                let mut near = ways.map(|w| match (w, leg) {
+                    (Some(w), Some(leg)) => w.dot(&leg),
+                    _ => -1.0,
+                });
+                near.sort_by(|a, z| z.total_cmp(a));
+                (near, j)
+            })
+            .collect();
+        of.sort_by(|a, z| (z.0[0].total_cmp(&a.0[0])).then(z.0[1].total_cmp(&a.0[1])));
+        of.into_iter().map(|j| j.1).collect()
+    };
+    let (leaves, comes) = (
+        there.first().and_then(|r| way_off(r, true)),
+        there.last().and_then(|r| way_off(r, false)),
+    );
+    let same = from.iter().find_map(|&(c, _)| {
+        let (ps, qs) = (nearest(&from, c, leaves), nearest(&to, c, comes));
+        ps.iter()
+            .find_map(|&p| qs.iter().find(|&&q| q != p).map(|&q| (c, p, q)))
     });
     if let Some((c, p, q)) = same {
         let n = cycles[c].len();
@@ -146,6 +219,9 @@ pub(super) fn cut_cycles(cycles: &mut Vec<Vec<FaceRun>>, legs: &[(usize, Vec<(P2
         a.extend(back);
         let mut b: Vec<FaceRun> = whole[reach..].to_vec();
         b.extend(there);
+        if in_doubt(&a) || in_doubt(&b) {
+            return false;
+        }
         cycles[c] = a;
         cycles.push(b);
         return true;
@@ -156,6 +232,13 @@ pub(super) fn cut_cycles(cycles: &mut Vec<Vec<FaceRun>>, legs: &[(usize, Vec<(P2
     let Some(&(d, q)) = to.iter().find(|j| j.0 != c) else {
         return false;
     };
+    let outline = |cycle: &[FaceRun]| {
+        let mut on_edges = cycle.iter().filter(|r| r.3.is_some());
+        on_edges.any(|r| !holes.contains(&r.0))
+    };
+    if outline(&cycles[c]) && outline(&cycles[d]) {
+        return false;
+    }
     let mut merged = round(&cycles[c], p);
     merged.extend(there);
     merged.extend(round(&cycles[d], q));
@@ -558,6 +641,15 @@ impl Env<'_> {
                         }
                         continue;
                     }
+                    if shown {
+                        eprintln!(
+                            "    face {face}: the cut at t {t:.9} ends on curve {} at ({:.6} {:.6}); followed by {:.6?}",
+                            end.0,
+                            uv.x,
+                            uv.y,
+                            uvs.iter().map(|q| (q.x, q.y)).collect::<Vec<_>>()
+                        );
+                    }
                     uvs.push(uv);
                     found.push(Found {
                         cut: TimeCut {
@@ -849,7 +941,7 @@ impl Env<'_> {
                     .iter()
                     .map(|l| (usize::MAX, l.iter().map(|&q| (q, c.t)).collect()))
                     .collect();
-                cut_cycles(&mut parts, &legs);
+                cut_cycles(&mut parts, &legs, &Default::default());
             }
             for part in &parts {
                 let (first, last) = part
@@ -936,6 +1028,30 @@ impl Env<'_> {
                                 })
                             {
                                 continue;
+                            }
+                            if std::env::var("CADRS_SWEEP_CELL")
+                                .ok()
+                                .and_then(|v| v.parse::<usize>().ok())
+                                == Some(face)
+                            {
+                                eprintln!(
+                                    "    face {face}: the slice at t {t:.9} from curve {i} ends on curve {} at ({:.6} {:.6}); followed by {:.6?}, the lead's slope there {:.4?}",
+                                    end.0,
+                                    uv.x,
+                                    uv.y,
+                                    uvs.iter().map(|q| (q.x, q.y)).collect::<Vec<_>>(),
+                                    uvs.iter()
+                                        .map(|q| {
+                                            let h = tol::DIFF_STEP;
+                                            let g =
+                                                |u: f64, v: f64| self.lead(face, P2::new(u, v), t);
+                                            (
+                                                (g(q.x + h, q.y) - g(q.x - h, q.y)) / (2.0 * h),
+                                                (g(q.x, q.y + h) - g(q.x, q.y - h)) / (2.0 * h),
+                                            )
+                                        })
+                                        .collect::<Vec<_>>()
+                                );
                             }
                             uvs.push(uv);
                             let legs = vec![refined(
@@ -1242,18 +1358,30 @@ mod tests {
             side(2, c, d),
             side(3, d, a),
         ]];
-        assert!(cut_cycles(&mut cycles, &[(9, vec![a, c])]));
+        assert!(cut_cycles(
+            &mut cycles,
+            &[(9, vec![a, c])],
+            &Default::default()
+        ));
         let curves = |cycle: &[FaceRun]| cycle.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>();
         assert_eq!(cycles.len(), 2);
         assert_eq!(curves(&cycles[0]), vec![(0, true), (1, true), (9, false)]);
         assert_eq!(curves(&cycles[1]), vec![(2, true), (3, true), (9, true)]);
         // A second cut from the same corner, to a point no run ends at: none.
-        assert!(!cut_cycles(&mut cycles, &[(8, vec![a, p(0.5, 0.5)])]));
+        assert!(!cut_cycles(
+            &mut cycles,
+            &[(8, vec![a, p(0.5, 0.5)])],
+            &Default::default()
+        ));
         // A cut in two pieces across the first half, and one more to their joint.
         let (m, n) = (p(0.5, 0.0), p(0.75, 0.25));
         let (ab, ba) = (side(0, a, m), side(4, m, b));
         cycles[0] = vec![ab, ba, side(1, b, c), (9, false, vec![a, c], None)];
-        assert!(cut_cycles(&mut cycles, &[(5, vec![m, n]), (6, vec![n, c])]));
+        assert!(cut_cycles(
+            &mut cycles,
+            &[(5, vec![m, n]), (6, vec![n, c])],
+            &Default::default()
+        ));
         assert_eq!(cycles.len(), 3);
         assert_eq!(
             curves(&cycles[0]),
@@ -1263,7 +1391,134 @@ mod tests {
             curves(&cycles[2]),
             vec![(9, false), (0, true), (5, true), (6, true)]
         );
-        assert!(cut_cycles(&mut cycles, &[(7, vec![b, n])]));
+        assert!(cut_cycles(
+            &mut cycles,
+            &[(7, vec![b, n])],
+            &Default::default()
+        ));
         assert_eq!(cycles.len(), 4);
+    }
+
+    #[test]
+    fn a_cut_joins_a_hole_to_its_outline_and_no_two_parts_of_one() {
+        let p = |x: f64, y: f64| (P2::new(x, y), y);
+        let on = |c: usize, a: (P2, f64), z: (P2, f64)| -> FaceRun {
+            (c, true, vec![a, z], Some((c, vec![a.0, z.0])))
+        };
+        let (a, b, c) = (p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0));
+        let (d, e, f) = (p(2.0, 0.0), p(3.0, 0.0), p(3.0, 1.0));
+        let two = vec![
+            vec![on(0, a, b), on(1, b, c), on(2, c, a)],
+            vec![on(3, d, e), on(4, e, f), on(5, f, d)],
+        ];
+        let cut = [(9, vec![b, d])];
+        assert!(!cut_cycles(&mut two.clone(), &cut, &Default::default()));
+        let mut one = two;
+        assert!(cut_cycles(&mut one, &cut, &[3, 4, 5].into()));
+        assert_eq!((one.len(), one[0].len()), (1, 8));
+    }
+
+    /// A boundary whose corner two sides come to at two instants is not cut into a part that
+    /// is shorter than those are apart; one of sides that last longer is.
+    #[test]
+    fn no_cut_is_made_within_the_doubt_about_a_corner() {
+        let on = |c: usize, a: (P2, f64), z: (P2, f64)| -> FaceRun {
+            (c, true, vec![a, z], Some((c, vec![a.0, z.0])))
+        };
+        let (a, b, c, d) = (
+            P2::new(0.0, 0.0),
+            P2::new(1.0, 0.0),
+            P2::new(1.0, 1.0),
+            P2::new(0.0, 1.0),
+        );
+        // (The side from b to c is the next face's curve, `early` before this one's.)
+        let cut = |early: f64| {
+            let mut cycles = vec![vec![
+                on(0, (a, 0.2), (b, 0.5)),
+                on(1, (b, 0.5 - early), (c, 0.51 - early)),
+                on(2, (c, 0.51), (d, 0.5)),
+                on(3, (d, 0.5), (a, 0.2)),
+            ]];
+            let legs = [(9, vec![(b, 0.5), (d, 0.5)])];
+            (
+                cut_cycles(&mut cycles, &legs, &Default::default()),
+                cycles.len(),
+            )
+        };
+        assert_eq!(cut(0.0), (true, 2));
+        assert_eq!(cut(0.005), (true, 2));
+        assert_eq!(cut(0.1), (false, 1));
+    }
+
+    /// A ring (a square with a diamond's hole) cut at the hole's lowest point and at its
+    /// highest, to the left and to the right: the part under the hole, the part over it and
+    /// the two beside it, whichever way each boundary was followed (the hole then turned
+    /// against the outline) and whatever the order of the cuts.
+    #[test]
+    fn a_ring_is_cut_in_four_at_its_holes_tips() {
+        let at = |u: f64, t: f64| (P2::new(u, 0.0), t);
+        let outline = [
+            (0.0, 0.0),
+            (4.0, 0.0),
+            (4.0, 1.0),
+            (4.0, 3.0),
+            (4.0, 4.0),
+            (0.0, 4.0),
+            (0.0, 3.0),
+            (0.0, 1.0),
+        ];
+        let hole = [(2.0, 1.0), (1.0, 2.0), (2.0, 3.0), (3.0, 2.0)];
+        let cycle = |of: &[(f64, f64)], from: usize, turned: bool| -> Vec<FaceRun> {
+            let n = of.len();
+            let mut runs: Vec<FaceRun> = (0..n)
+                .map(|k| {
+                    let (a, z) = (of[k], of[(k + 1) % n]);
+                    let pts = vec![at(a.0, a.1), at(z.0, z.1)];
+                    (from + k, !turned, pts, Some((0, Vec::new())))
+                })
+                .collect();
+            if turned {
+                runs.reverse();
+            }
+            runs
+        };
+        let holes: std::collections::HashSet<usize> = (10..14).collect();
+        let cuts = [(0.0, 1.0), (4.0, 1.0), (0.0, 3.0), (4.0, 3.0)];
+        for (turned, hole_turned) in [(false, false), (true, true), (false, true), (true, false)] {
+            for order in [[0, 1, 2, 3], [1, 0, 3, 2], [3, 2, 1, 0], [0, 2, 1, 3]] {
+                let about = cycle(&outline, 0, turned);
+                let held = super::super::contact::against(&about, cycle(&hole, 10, hole_turned));
+                let mut cycles = vec![about, held];
+                for k in order {
+                    let (u, t) = cuts[k];
+                    let legs = [(20 + k, vec![at(2.0, t), at(u, t)])];
+                    assert!(
+                        cut_cycles(&mut cycles, &legs, &holes),
+                        "cut {k} of {order:?}"
+                    );
+                }
+                let mut parts: Vec<(Vec<usize>, f64, f64)> = cycles
+                    .iter()
+                    .map(|c| {
+                        let mut of: Vec<usize> = c.iter().map(|r| r.0).collect();
+                        of.sort_unstable();
+                        let ts = || c.iter().flat_map(|r| r.2.iter().map(|q| q.1));
+                        let lo = ts().fold(f64::INFINITY, f64::min);
+                        (of, lo, ts().fold(f64::NEG_INFINITY, f64::max))
+                    })
+                    .collect();
+                parts.sort_by(|a, z| a.0.cmp(&z.0));
+                assert_eq!(
+                    parts,
+                    [
+                        (vec![0, 1, 7, 20, 21], 0.0, 1.0),
+                        (vec![2, 12, 13, 21, 23], 1.0, 3.0),
+                        (vec![3, 4, 5, 22, 23], 3.0, 4.0),
+                        (vec![6, 10, 11, 20, 22], 1.0, 3.0),
+                    ],
+                    "turned {turned}, the hole {hole_turned}, {order:?}"
+                );
+            }
+        }
     }
 }

@@ -504,9 +504,11 @@ mod tests {
     use super::*;
     use crate::document::{Feature, FeatureKind, SketchFeature};
 
-    /// A document whose Part Studio has four sketches: "Origin", "Top", "Front", "Right".
+    /// A document whose Part Studio has four sketches: "Origin", "Top", "Front", "Right", and
+    /// an Assembly tab.
     fn shared() -> Document {
         let mut d = Document::new("Shared");
+        d.elements.push(Element::assembly("Assembly 1"));
         let fs = d.elements[0].features_mut().unwrap();
         for name in ["Origin", "Top", "Front", "Right"] {
             fs.push(Feature::new(

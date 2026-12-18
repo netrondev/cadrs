@@ -1,0 +1,18 @@
+{
+  "challenge_module": "ComparatorChallenges.Parametric",
+  "solution_module": "BRep.Parametric",
+  "theorem_names": [
+    "BRep.frontier_image_subset",
+    "BRep.frontier_parametric_sweep",
+    "BRep.frontier_sweep_faces",
+    "BRep.border_or_critical_of_mem_frontier",
+    "BRep.notMem_criticalSet_of_injective",
+    "BRep.notMem_criticalSet_of_transversal"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

@@ -90,7 +90,7 @@ impl Plugin for DerivedPlugin {
             .add_observer(on_cancel)
             .add_observer(on_tab)
             .add_observer(on_check)
-            .add_observer(on_config_select)
+            .add_observer(on_config_change)
             .add_observer(on_button)
             .add_observer(on_graph_pick)
             .add_observer(on_list_activate)
@@ -383,8 +383,13 @@ pub fn set_source(world: &mut World, r: SourceRef, board: Option<BoardId>) {
         || !same_board
     {
         base.selection = DerivedSelection::default();
-        // Another source's configuration is its own.
-        base.configuration = None;
+        // Another source's configuration is its own: what its author has it start from.
+        base.configuration =
+            (r.at == RefAt::Workspace && r.document_or(doc.id) == doc.id && board.is_none())
+                .then(|| doc.elements.iter().find(|e| e.id == r.element))
+                .flatten()
+                .filter(|e| e.is_studio() && !e.configuration.is_empty())
+                .map(|e| e.configuration.starting().values);
         base.placement = DerivedPlacement::BaseOrigin;
         base.board = board.map(|b| Box::new(DerivedBoard::new(b, "", Default::default())));
     }
@@ -439,6 +444,10 @@ pub fn accept(world: &mut World) {
 
 /// ✕ / Esc: takes back everything the dialog did (a new feature is removed).
 pub fn cancel(world: &mut World) {
+    crate::config_form::keeping_own_presets(world, take_back);
+}
+
+fn take_back(world: &mut World) {
     let Some(s) = world.get_resource::<DerivedSession>().cloned() else {
         return;
     };
@@ -546,6 +555,7 @@ fn derived_keys(
     dialog: Res<cadrs_ui::DialogOpen>,
     q_focus: Res<bevy::input_focus::InputFocus>,
     q_fields: Query<(), With<cadrs_ui::KeyboardField>>,
+    esc_taken: Res<cadrs_ui::EscapeTaken>,
     mut commands: Commands,
 ) {
     if session.is_none() {
@@ -563,7 +573,7 @@ fn derived_keys(
         }
         match k.shortcut_code() {
             KeyCode::Enter | KeyCode::NumpadEnter => commands.queue(accept),
-            KeyCode::Escape => commands.queue(cancel),
+            KeyCode::Escape if !esc_taken.0 => commands.queue(cancel),
             _ => {}
         }
     }
@@ -575,7 +585,11 @@ fn on_accept(
     mut commands: Commands,
 ) {
     if q.contains(ev.entity) {
-        commands.queue(accept);
+        commands.queue(|world: &mut World| {
+            if crate::config_form::settle(world, "derived-config") {
+                accept(world);
+            }
+        });
     }
 }
 
@@ -705,19 +719,6 @@ fn on_check(
             break;
         }
     }
-    // A configured source's Checkbox input.
-    if let Some(k) = which
-        .strip_prefix("derived-config-")
-        .and_then(|n| n.strip_suffix("-checked"))
-        .and_then(|k| k.parse::<usize>().ok())
-    {
-        commands.queue(move |world: &mut World| {
-            set_config_value(world, k, |_| {
-                Some(cadrs_core::configuration::InputValue::Checked(on))
-            })
-        });
-        return;
-    }
     commands.queue(move |world: &mut World| {
         let Some((_, _, mut d)) = current(world) else {
             return;
@@ -796,47 +797,23 @@ pub fn source_configuration(
     Some((el.configuration.clone(), el.configuration.complete(&values)))
 }
 
-/// Sets input `k` of the configuration the source is derived in.
-fn set_config_value(
-    world: &mut World,
-    k: usize,
-    value: impl FnOnce(
-        &cadrs_core::configuration::ConfigInput,
-    ) -> Option<cadrs_core::configuration::InputValue>,
-) {
-    let Some((_, _, mut d)) = current(world) else {
+/// The configuration the source is derived in, changed in its form.
+fn on_config_change(ev: On<crate::config_form::ConfigFormChange>, mut commands: Commands) {
+    if ev.form != "derived-config" {
         return;
-    };
-    let Some((c, mut values)) = source_configuration(&world.resource::<ActiveDocument>().doc, &d)
-    else {
-        return;
-    };
-    let Some(input) = c.inputs.get(k) else { return };
-    let Some(v) = value(input) else { return };
-    values.set(input.id, v);
-    let label = format!("Derive in {}", c.describe(&values));
-    d.configuration = Some(values);
-    set(world, d, Vec::new(), &label);
-}
-
-/// A List input of the source's configuration picked (`derived-config-<k>`).
-fn on_config_select(ev: On<cadrs_ui::SelectChange>, q: Query<&Name>, mut commands: Commands) {
-    let Some(k) = q
-        .get(ev.entity)
-        .ok()
-        .and_then(|n| n.as_str().strip_prefix("derived-config-"))
-        .and_then(|k| k.parse::<usize>().ok())
-    else {
-        return;
-    };
-    let i = ev.index;
+    }
+    let values = ev.choice.values.clone();
     commands.queue(move |world: &mut World| {
-        set_config_value(world, k, |input| match &input.kind {
-            cadrs_core::configuration::InputKind::List { rows, .. } => rows
-                .get(i)
-                .map(|r| cadrs_core::configuration::InputValue::Row(r.id)),
-            _ => None,
-        })
+        let Some((_, _, mut d)) = current(world) else {
+            return;
+        };
+        let doc = &world.resource::<ActiveDocument>().doc;
+        let Some((c, _)) = source_configuration(doc, &d) else {
+            return;
+        };
+        let label = format!("Derive in {}", c.describe(&values));
+        d.configuration = Some(values);
+        set(world, d, Vec::new(), &label);
     });
 }
 
@@ -1228,8 +1205,9 @@ struct View {
     bases: Vec<(ConnectorRef, String)>,
     include_connectors: bool,
     include_properties: bool,
-    /// A configured source's configuration and the values it is derived in.
+    /// A configured source, its configuration and the values it is derived in.
     config: Option<(
+        ElementId,
         cadrs_core::configuration::Configuration,
         cadrs_core::configuration::ConfigValues,
     )>,
@@ -1421,7 +1399,8 @@ fn view(world: &World) -> Option<(View, bool)> {
         bases: source_connectors(&d),
         include_connectors: d.include_connectors,
         include_properties: d.include_properties,
-        config: source_configuration(doc, &d),
+        config: source_configuration(doc, &d)
+            .and_then(|(c, values)| Some((d.source?.element, c, values))),
         generation: world.resource::<DocLog>().generation,
     };
     Some((v, valid))
@@ -1747,58 +1726,26 @@ fn spawn_body(
         spawn_board_options(p, t, v, b);
         return;
     }
-    // Configuration (a configured Part Studio): a list per List input, a checkbox per Checkbox.
-    if let Some((c, values)) = &v.config {
-        use cadrs_core::configuration::{InputKind, Resolved};
+    // Configuration (a configured studio): its form.
+    if let Some((studio, c, values)) = &v.config {
         section(p, t, "derived-configuration-label", "config-configuration");
         p.spawn(Node {
             flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(2.0),
             padding: UiRect::horizontal(Val::Px(6.0)),
             ..default()
         })
-        .with_children(|c2| {
-            for (k, (input, r)) in c.inputs.iter().zip(c.resolve(values)).enumerate() {
-                match (&input.kind, r) {
-                    (InputKind::List { rows, .. }, Resolved::Row(i)) => {
-                        c2.spawn(Node {
-                            align_items: AlignItems::Center,
-                            column_gap: Val::Px(8.0),
-                            ..default()
-                        })
-                        .with_children(|row| {
-                            row.spawn((
-                                t.text(
-                                    input.name.clone(),
-                                    t.font_sm,
-                                    FontWeight::NORMAL,
-                                    t.foreground,
-                                ),
-                                Node {
-                                    width: Val::Px(90.0),
-                                    flex_shrink: 0.0,
-                                    ..default()
-                                },
-                            ));
-                            let mut sel = cadrs_ui::Select::new(format!("derived-config-{k}"))
-                                .width(Val::Px(150.0));
-                            for r in rows {
-                                sel = sel.option(r.name.clone(), true);
-                            }
-                            row.spawn(sel.selected(i).build(t));
-                        });
-                    }
-                    (InputKind::Checkbox { .. }, Resolved::Checked(on)) => {
-                        c2.spawn(
-                            cadrs_ui::Checkbox::new(format!("derived-config-{k}-checked"))
-                                .label(input.name.clone())
-                                .checked(on)
-                                .build(t),
-                        );
-                    }
-                    _ => {}
-                }
-            }
+        .with_children(|f| {
+            f.spawn(
+                crate::config_form::ConfigForm::of(
+                    "derived-config",
+                    *studio,
+                    c.clone(),
+                    values.clone().into(),
+                )
+                .by_values()
+                .undoes()
+                .bundle(),
+            );
         });
     }
     // Derive.

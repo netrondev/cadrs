@@ -1976,8 +1976,8 @@ pub trait Kernel {
     }
 
     /// The edges tangent-connected to `edge` (Onshape's "tangent propagation"): `edge` and
-    /// every edge reached from it through vertices where the two edges' tangents are parallel
-    /// (within [`TANGENT_ANGLE`]), but for smooth edges and seams (their faces tangent, or one
+    /// every edge reached from it through vertices where one edge runs on in the other's line
+    /// ([`runs_on`]), but for smooth edges and seams (their faces tangent, or one
     /// face: nothing to round). In id order.
     fn tangent_chain(&self, body: BodyId, edge: EdgeId) -> Result<Vec<EdgeId>> {
         tangent_chain_of(&self.edges(body)?, &self.vertices(body)?, edge, &|_, _| {
@@ -2000,24 +2000,13 @@ pub(crate) fn tangent_chain_of(
     if get(edge).is_none() {
         return Err(KernelError::InvalidParameter(format!("unknown {edge:?}")));
     }
-    // The tangent of an edge where it touches the point `p` (either end of a closed edge).
-    let tangents_at = |e: &EdgeInfo, p: Point3<f64>| -> Vec<nalgebra::Vector3<f64>> {
-        let mut t = Vec::new();
-        if (e.start - p).norm() < tol {
-            t.push(e.start_tangent);
-        }
-        if (e.end - p).norm() < tol {
-            t.push(e.end_tangent);
-        }
-        t
-    };
-    let cos = TANGENT_ANGLE.cos();
+    let leaving = |e: &EdgeInfo, p: Point3<f64>| e.leaving(|q| (q - p).norm() < tol);
     let mut chain = vec![edge];
     let mut todo = vec![edge];
     while let Some(cur) = todo.pop() {
         let Some(e) = get(cur) else { continue };
         for v in vertices.iter().filter(|v| v.edges.contains(&cur)) {
-            let mine = tangents_at(e, v.point);
+            let mine = leaving(e, v.point);
             for &other in &v.edges {
                 if chain.contains(&other) {
                     continue;
@@ -2026,9 +2015,9 @@ pub(crate) fn tangent_chain_of(
                 if o.smooth || (o.faces[0].is_some() && o.faces[0] == o.faces[1]) {
                     continue;
                 }
-                let tangent = tangents_at(o, v.point)
+                let tangent = leaving(o, v.point)
                     .iter()
-                    .any(|t| mine.iter().any(|m| m.dot(t).abs() >= cos));
+                    .any(|t| mine.iter().any(|m| runs_on(m, t)));
                 if tangent && joins(cur, other) {
                     chain.push(other);
                     todo.push(other);
@@ -2043,3 +2032,10 @@ pub(crate) fn tangent_chain_of(
 /// How far apart (radians) two edges' tangents may be at a shared vertex and still count as
 /// tangent-connected: 0.1°.
 pub const TANGENT_ANGLE: f64 = 0.1 * std::f64::consts::PI / 180.0;
+
+/// Whether an edge runs on smoothly as another where they meet, from the unit directions in
+/// which each leaves there: opposite ones, within [`TANGENT_ANGLE`]. Two that leave the same way
+/// are parallel too, but meet in a cusp: there the path turns back on itself.
+pub fn runs_on(a: &nalgebra::Vector3<f64>, b: &nalgebra::Vector3<f64>) -> bool {
+    a.dot(b) <= -TANGENT_ANGLE.cos()
+}

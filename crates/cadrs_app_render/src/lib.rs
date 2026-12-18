@@ -44,6 +44,7 @@ use cadrs_ui::{
 use image::RgbaImage;
 
 use cadrs_app::areas::{RegisterArea, Steps, TabArea, TabPanel};
+use cadrs_app::config_form::{ConfigForm, ConfigFormChange};
 use cadrs_app::viewport::{ActiveKind, ViewportArea, ViewportRect, ViewportView};
 use cadrs_app::{ActiveDocument, AppState};
 
@@ -103,6 +104,7 @@ impl Plugin for RenderUiPlugin {
             .add_observer(on_activate)
             .add_observer(on_select)
             .add_observer(on_checkbox)
+            .add_observer(on_config_change)
             .add_observer(on_submit);
     }
 }
@@ -1037,32 +1039,21 @@ fn panel_body(b: &mut ChildSpawnerCommands, t: &Theme, m: &PanelModel) {
             &tr("render-model"),
             select("render-source", &opts, current.unwrap_or(0)).build(t),
         );
-        // A configured Part Studio's configuration: a list per List, a checkbox per Checkbox.
-        if let Some((c, values)) = &m.config {
-            use cadrs_core::configuration::{InputKind, Resolved};
-            for (k, (input, r)) in c.inputs.iter().zip(c.resolve(values)).enumerate() {
-                match (&input.kind, r) {
-                    (InputKind::List { rows, .. }, Resolved::Row(i)) => {
-                        let names: Vec<String> = rows.iter().map(|r| r.name.clone()).collect();
-                        field_row(
-                            b,
-                            t,
-                            &input.name,
-                            select(&format!("render-config-{k}"), &names, i).build(t),
-                        );
-                    }
-                    (InputKind::Checkbox { .. }, Resolved::Checked(on)) => field_row(
-                        b,
-                        t,
-                        "",
-                        Checkbox::new(format!("render-config-{k}-checked"))
-                            .label(input.name.clone())
-                            .checked(on)
-                            .build(t),
-                    ),
-                    _ => {}
-                }
-            }
+        // A configured Part Studio's configuration: its form.
+        if let (Some((c, values)), Some(tab)) = (&m.config, m.tab) {
+            b.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                margin: UiRect::horizontal(Val::Px(10.0)),
+                ..default()
+            })
+            .with_children(|f| {
+                let values = c.complete(values);
+                f.spawn(
+                    ConfigForm::of(FORM, tab, c.clone(), values.into())
+                        .by_values()
+                        .bundle(),
+                );
+            });
         }
 
         section(
@@ -1450,8 +1441,8 @@ fn model_configuration(
     Some((el.configuration.clone(), values))
 }
 
-/// Renders tab `tab`: a configured Part Studio in `values` (its active configuration when
-/// `None`) through its copy, which the Render Studio keeps; anything else as it is.
+/// Renders tab `tab`: a configured Part Studio in `values` (when `None`, what its author has it
+/// start from) through its copy, which the Render Studio keeps; anything else as it is.
 fn set_model(
     world: &mut World,
     label: String,
@@ -1469,7 +1460,7 @@ fn set_model(
             .elements
             .iter()
             .find(|e| e.id == tab)
-            .map(|e| e.configuration.active.clone())
+            .map(|e| e.configuration.starting().values)
     });
     let config = values.and_then(|v| cadrs_core::configuration::for_studio(&doc.doc, tab, &v));
     let mut new = studio.clone();
@@ -1495,29 +1486,18 @@ fn set_model(
     }
 }
 
-/// Sets one input of the configuration the model is rendered in.
-fn set_model_value(
-    world: &mut World,
-    k: usize,
-    value: impl FnOnce(
-        &cadrs_core::configuration::ConfigInput,
-    ) -> Option<cadrs_core::configuration::InputValue>,
-) {
-    let Some(doc) = world.get_resource::<ActiveDocument>() else {
+const FORM: &str = "render-config";
+
+/// The configuration the model is rendered in, changed in its form.
+fn on_config_change(ev: On<ConfigFormChange>, q: Query<&ConfigForm>, mut commands: Commands) {
+    let Ok(f) = q.get(ev.entity) else { return };
+    if f.name != FORM {
         return;
-    };
-    let Some(source) = active_studio(doc).and_then(|(_, s)| s.source) else {
-        return;
-    };
-    let Some((c, mut values)) = model_configuration(&doc.doc, source) else {
-        return;
-    };
-    let tab = cadrs_core::configuration::tab_of(&doc.doc, source);
-    let Some(input) = c.inputs.get(k) else { return };
-    let Some(v) = value(input) else { return };
-    values.set(input.id, v);
-    let label = format!("Render in {}", c.describe(&values));
-    set_model(world, label, tab, Some(values));
+    }
+    let values = ev.choice.values.clone();
+    let label = format!("Render in {}", f.configuration.describe(&values));
+    let tab = f.studio;
+    commands.queue(move |world: &mut World| set_model(world, label, tab, Some(values)));
 }
 
 fn edit_studio(world: &mut World, label: impl Into<String>, edit: impl FnOnce(&mut RenderStudio)) {
@@ -1594,16 +1574,6 @@ fn on_select(ev: On<SelectChange>, q: Query<&Name>, mut commands: Commands) {
                 set_model(world, format!("Render {n}"), e, None);
             }
         }
-        n if n.starts_with("render-config-") => {
-            if let Ok(k) = n["render-config-".len()..].parse::<usize>() {
-                set_model_value(world, k, |input| match &input.kind {
-                    cadrs_core::configuration::InputKind::List { rows, .. } => rows
-                        .get(i)
-                        .map(|r| cadrs_core::configuration::InputValue::Row(r.id)),
-                    _ => None,
-                });
-            }
-        }
         "render-environment" => {
             let env = RenderEnvironment::ALL[i.min(3)];
             edit_studio(world, format!("Environment {}", env.label()), |s| {
@@ -1674,13 +1644,6 @@ fn on_checkbox(ev: On<CheckboxChange>, q: Query<&Name>, mut commands: Commands) 
             edit_studio(world, if on { "Denoise on" } else { "Denoise off" }, |s| {
                 s.denoise = on
             })
-        }
-        n if n.starts_with("render-config-") && n.ends_with("-checked") => {
-            if let Ok(k) = n["render-config-".len()..n.len() - "-checked".len()].parse::<usize>() {
-                set_model_value(world, k, |_| {
-                    Some(cadrs_core::configuration::InputValue::Checked(on))
-                });
-            }
         }
         _ => {}
     });

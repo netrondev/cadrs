@@ -222,7 +222,10 @@ fn cross_hole_fillet() {
 /// fit converges, not 3.3e-3, and by up to 2.3e-4 more when they were fitted to 1e-8 of it:
 /// 6e-5 from there; then by 4.6e-4 at fillet 1 and 5e-5 at 4, every width alike, when
 /// a sphere face's volume was integrated along its edges' own arcs, not their fitted p-curves:
-/// the input's volume, not the chamfers'); w²/2 of rim at 0.5 puts the rim at 312 mm at fillet 1 and 293
+/// the input's volume, not the chamfers'; then at fillet 4 by 5e-5 to 1.7e-4, the widths
+/// alike, when a loop's gap between one p-curve's end and the next's start, up to 4e-7 where
+/// the chamfers' fits meet, was closed for Green's theorem, which had integrated an open path,
+/// its value hanging on the reference u it starts from); w²/2 of rim at 0.5 puts the rim at 312 mm at fillet 1 and 293
 /// at fillet 4, two loops round the opening less its rounds' corners.
 fn shell_opening_chamfer(data: &[u8], edges: &[u64], want: [f64; 4]) {
     let mut k = NativeKernel::new();
@@ -281,10 +284,10 @@ fn shell_opening_chamfer_fillet4() {
             60, 70, 71, 99, 110, 127, 129, 134, 136, 138,
         ],
         [
-            36.632103908727004,
-            147.10322376701515,
-            334.9150875470659,
-            607.260951454271,
+            36.632049674299196,
+            147.10311902096146,
+            334.9149334344329,
+            607.2607791121409,
         ],
     );
 }
@@ -334,6 +337,7 @@ fn shell_opening_rounds() {
             .map(|e| FilletLaw {
                 edge: EdgeId(e),
                 radii: vec![(0.0, r), (1.0, r)],
+                by_length: false,
             })
             .to_vec();
         let out = blend::fillet_laws_local(&mut k, b, &laws, &[])
@@ -373,6 +377,7 @@ fn shell_opening_rounds_weld_across_the_pie() {
             .map(|e| FilletLaw {
                 edge: EdgeId(e),
                 radii: vec![(0.0, r), (1.0, r)],
+                by_length: false,
             })
             .to_vec();
         blend::fillet_laws_local(k, b, &laws, &[]).map(|r| r.bodies[0])
@@ -569,6 +574,7 @@ fn fillet_round_a_window_across_a_seam() {
         allow_overflow: true,
         profile: FilletProfile::Circular,
         propagate: true,
+        ride_rims: false,
     };
     let out = k.fillet_with(id, &window, &spec).unwrap().bodies[0];
     assert!(
@@ -699,6 +705,7 @@ fn local_fillet_matches(
         .map(|&edge| FilletLaw {
             edge,
             radii: vec![(0.0, 5.0), (1.0, 5.0)],
+            by_length: false,
         })
         .collect();
     let r = blend::fillet_laws_local(k, b, &laws, &[]).unwrap();
@@ -794,6 +801,7 @@ fn local_fillet_law(
         .map(|&edge| FilletLaw {
             edge,
             radii: radii.to_vec(),
+            by_length: false,
         })
         .collect();
     let r = blend::fillet_laws_local(k, b, &laws, &[]).unwrap();
@@ -936,6 +944,7 @@ fn fillet_set_back_corner_past_a_roll() {
         .map(|&edge| FilletLaw {
             edge,
             radii: vec![(0.0, 25.0), (1.0, 25.0)],
+            by_length: false,
         })
         .collect();
     let out = blend::fillet_laws_local(&mut k, b, &laws, &[])
@@ -986,6 +995,7 @@ fn fillet_set_back_corner_past_two_rolls() {
         .map(|&(m, r)| FilletLaw {
             edge: at(m),
             radii: vec![(0.0, r), (1.0, r)],
+            by_length: false,
         })
         .collect();
     let out = blend::fillet_laws_local(&mut k, b, &laws, &[])
@@ -1007,6 +1017,7 @@ fn local_fillet(k: &mut NativeKernel, b: BodyId, e: EdgeId, r: f64) -> BodyId {
     let laws = vec![FilletLaw {
         edge: e,
         radii: vec![(0.0, r), (1.0, r)],
+        by_length: false,
     }];
     let out = blend::fillet_laws_local(k, b, &laws, &[]).unwrap().bodies[0];
     assert!(
@@ -1307,6 +1318,7 @@ fn fillet_all_convex_edges_is_an_opening() {
         allow_overflow: true,
         profile: FilletProfile::Circular,
         propagate: false,
+        ride_rims: false,
     };
     let filleted = k.fillet_with(prism, &edges, &spec).unwrap().bodies[0];
     assert!(k.get(filleted).unwrap().check().is_empty());
@@ -1821,6 +1833,7 @@ fn fillet_round_a_window_by_a_moved_seam() {
         .map(|&e| FilletLaw {
             edge: EdgeId(e),
             radii: vec![(0.0, 4.0), (1.0, 4.0)],
+            by_length: false,
         })
         .collect();
     let out = blend::fillet_laws_local(&mut k, id, &laws, &[])
@@ -2065,6 +2078,7 @@ fn fillet_a_walls_end_from_both_sides() {
         .map(|&edge| FilletLaw {
             edge,
             radii: vec![(0.0, 1.5), (1.0, 1.5)],
+            by_length: false,
         })
         .collect();
     let out = blend::fillet_laws_local(&mut k, b, &laws, &[])
@@ -2111,6 +2125,7 @@ fn doc_cable_organizer_copy2_fillet2() {
         .map(|&edge| FilletLaw {
             edge,
             radii: vec![(0.0, 1.5), (1.0, 1.5)],
+            by_length: false,
         })
         .collect();
     let out = blend::fillet_laws_local(&mut k, id, &laws, &[])
@@ -5195,7 +5210,11 @@ fn fillet_a_pocket_floor_by_a_law_eased_to_its_corners() {
             } else {
                 vec![(0.0, rho), (1.0, rho)]
             };
-            FilletLaw { edge, radii }
+            FilletLaw {
+                edge,
+                radii,
+                by_length: false,
+            }
         })
         .collect();
     let out = k.fillet_variable(b, &laws, true).unwrap().bodies[0];

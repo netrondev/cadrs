@@ -96,3 +96,15 @@ at `5df93db8` (2026-12-09), in the formats with no reader of their own.
 `cargo test -r -p cadrs -F app-tests --test startup the_launcher` fails on main (53928d6) with
 `no type for .3mf`: the app imports 3MF, and `tools/linux/cadrs-mime.xml` and `cadrs.desktop`
 don't name it, so a file manager doesn't offer cadrs for such a file.
+
+## STEP
+
+### ☐ A 44.5 MiB STEP assembly crashes the import (issue #859)
+Importing GrabCAD's "Free Milli" CNC router (cadrs 0.2.11, Linux) ended the app with no import.
+
+- **Wanted:** the file imports, or the import says why not; the app stays up either way.
+- **Done when:** a run of that file (not in git: GrabCAD wants a login) ends with parts or a
+  message, and its peak memory is written here.
+- **Known:** the reporter's log is attached to the issue and "does not tell much". Not tried
+  here: neither the file nor the log could be downloaded from a cloud session (2026-12-15).
+- **Open:** whether it is memory (the kernel's process, or the app's meshes) or a panic.

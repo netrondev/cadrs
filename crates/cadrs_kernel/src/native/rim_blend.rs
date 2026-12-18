@@ -43,16 +43,75 @@ pub(crate) enum NotCut {
 }
 
 /// A face's cut by the half-plane through the axis, near the rim: a line through `p` or a
-/// circle about `q`, with `n` its outward normal at the rim (in (radius, height)).
+/// circle about `q`, with `n` its outward normal at the rim (in (radius, height)); or a face
+/// turned from a curve about the axis through `c` along `z` (`s`, a [`Surface::Revolution`]),
+/// read by each point's distance from the axis and height, `out` square to the axis.
 enum Meridian {
     Line { p: V2, n: V2 },
     Circle { q: V2, r: f64, out: f64 },
+    Turned { s: Surface, c: P3, z: V3, out: V3 },
+}
+
+/// The point of the turned curve `m` at `v` in the half-plane through the axis (`c`, `z`), and
+/// its derivative in `v`: the distance from the axis and the height, and theirs.
+fn turned_at(m: &Curve, c: &P3, z: &V3, v: f64) -> Option<(V2, V2)> {
+    let (p, dp) = m.d1(v);
+    let d = p - c;
+    let h = d.dot(z);
+    let off = d - z * h;
+    let rho = off.norm();
+    let out = off.try_normalize(tol::TINY)?;
+    Some((V2::new(rho, h), V2::new(dp.dot(&out), dp.dot(z))))
 }
 
 impl Meridian {
+    /// For a turned face: its curve, and the curve's parameter at the point of the face
+    /// nearest the half-plane's point `x`.
+    fn turned_param<'s>(
+        s: &'s Surface,
+        c: &P3,
+        z: &V3,
+        out: &V3,
+        x: &V2,
+    ) -> Option<(&'s Curve, f64)> {
+        let Surface::Revolution { m, .. } = s else {
+            return None;
+        };
+        Some((m, s.project(&(c + out * x.x + z * x.y), None).1))
+    }
+
+    /// For a turned face: where `g` (signed, and its gradient) is nought on its curve, by
+    /// Newton's method in the curve's parameter from the point nearest `near`.
+    fn turned_root(
+        s: &Surface,
+        c: &P3,
+        z: &V3,
+        out: &V3,
+        near: &V2,
+        g: impl Fn(&V2) -> (f64, V2),
+    ) -> Option<V2> {
+        let (m, mut v) = Self::turned_param(s, c, z, out, near)?;
+        for _ in 0..tol::CURVE_NEWTON_STEPS {
+            let (x, dx) = turned_at(m, c, z, v)?;
+            let (val, grad) = g(&x);
+            if val.abs() <= tol::ROUNDOFF * (1.0 + x.norm()) {
+                return Some(x);
+            }
+            let slope = grad.dot(&dx);
+            if slope.abs() <= tol::TINY {
+                return None;
+            }
+            v -= val / slope;
+        }
+        let (x, _) = turned_at(m, c, z, v)?;
+        (g(&x).0.abs() <= tol::point()).then_some(x)
+    }
+
     /// This moved into the solid by `k` (out of it for less than nought).
     fn moved_in(&self, k: f64) -> Option<Meridian> {
         Some(match *self {
+            // (A turned curve's offset is no turned curve of the same kind.)
+            Meridian::Turned { .. } => return None,
             Meridian::Line { p, n } => Meridian::Line { p: p - n * k, n },
             Meridian::Circle { q, r, out } => {
                 let r = r - out * k;
@@ -69,6 +128,10 @@ impl Meridian {
         Some(match *self {
             Meridian::Line { p, n } => x - n * (x - p).dot(&n),
             Meridian::Circle { q, r, .. } => q + (x - q).try_normalize(tol::TINY)? * r,
+            Meridian::Turned { ref s, c, z, out } => {
+                let (m, v) = Self::turned_param(s, &c, &z, &out, x)?;
+                turned_at(m, &c, &z, v)?.0
+            }
         })
     }
 
@@ -82,6 +145,21 @@ impl Meridian {
             }
         };
         match (self, o) {
+            (Meridian::Turned { s, c, z, out }, other)
+            | (other, Meridian::Turned { s, c, z, out }) => {
+                match *other {
+                    Meridian::Line { p, n } => {
+                        Self::turned_root(s, c, z, out, near, |x| ((x - p).dot(&n), n))
+                    }
+                    Meridian::Circle { q, r, .. } => Self::turned_root(s, c, z, out, near, |x| {
+                        let d = x - q;
+                        let l = d.norm();
+                        (l - r, d / l.max(tol::TINY))
+                    }),
+                    // (Two turned curves: not needed where one face is flat or round.)
+                    Meridian::Turned { .. } => None,
+                }
+            }
             (Meridian::Line { p, n }, Meridian::Line { p: p2, n: n2 }) => {
                 let (x, y) = super::math::solve2_any(n.x, n.y, n2.x, n2.y, p.dot(n), p2.dot(n2))?;
                 Some(V2::new(x, y))
@@ -171,6 +249,14 @@ impl Rim {
                     q,
                     r: *rmin,
                     out: (x - q).dot(&n).signum(),
+                }
+            }
+            Surface::Revolution { f: fr, .. } if along(&fr.z) && on_axis(&fr.o) => {
+                Meridian::Turned {
+                    s: f.surf.clone(),
+                    c: self.c,
+                    z: self.z,
+                    out: self.m,
                 }
             }
             _ => return None,
@@ -317,11 +403,18 @@ impl<'a> Read<'a> {
             .iter()
             .map(|&f| rim.meridian(&b.faces[f], &start))
             .collect::<Option<_>>()?;
-        let normal = |m: &Meridian| match *m {
-            Meridian::Line { n, .. } => n,
-            Meridian::Circle { q, out, .. } => (e2 - q).normalize() * out,
+        // (A turned curve's from its face's normal at the rim.)
+        let normal = |m: &Meridian, f: usize| match *m {
+            Meridian::Line { n, .. } => Some(n),
+            Meridian::Circle { q, out, .. } => Some((e2 - q).normalize() * out),
+            Meridian::Turned { .. } => {
+                let face = &b.faces[faces[f]];
+                let (u, v) = face.surf.project(&start, None);
+                let n3 = face.surf.normal(u, v) * if face.sense { 1.0 } else { -1.0 };
+                rim.flat_dir(&n3).try_normalize(tol::TINY)
+            }
         };
-        let (n0, n1) = (normal(&lines[0]), normal(&lines[1]));
+        let (n0, n1) = (normal(&lines[0], 0)?, normal(&lines[1], 1)?);
         let polys: Vec<Vec<Vec<P2>>> = faces
             .iter()
             .map(|&f| classify::face_polygons(b, &b.faces[f]))
@@ -1154,7 +1247,7 @@ pub(crate) fn rim_chamfer_through(
 /// face and a distance) from the rim in a straight line: in the half-plane through the axis,
 /// where the face's meridian meets the circle of that radius about the rim's point, on the side
 /// it runs into the face. Parasolid's equal-distance chamfer puts its new edges there ("each
-/// `width` away from the original edge"); on a face straight across the rim (a plane, a cone, a
+/// `width` away from the original edge"), and one of two distances each at its own; on a face straight across the rim (a plane, a cone, a
 /// cylinder's side) it is the point that far along the face, as the ball of [`rim_chamfer`]
 /// gives, and on one curving across it (a sphere, a torus) it is where that ball's offsets,
 /// sized on the faces' tangent planes, don't land. None as [`rim_chamfer`].
@@ -1182,7 +1275,8 @@ pub(crate) fn rim_chamfer_at(
     read.cut(input, feet)
 }
 
-/// The edges `es` of `b`, one rim or several (each the arcs of one circle), chamfered `d` from
+/// The edges `es` of `b`, one rim or several (each the arcs of one circle), chamfered the
+/// distances given with each edge (its two faces' in [`super::blend::edge_sides`] order) from
 /// each rim in a straight line as [`rim_chamfer_at`], one rim after another: a cut adds its
 /// circles and cone and leaves every other edge and face where it was, so the next rim's edges
 /// and faces keep their indices, and each face's source is followed back to the input. Not
@@ -1190,11 +1284,12 @@ pub(crate) fn rim_chamfer_at(
 pub(crate) fn rims_chamfer_at(
     b: &Body,
     input: BodyId,
-    es: &[usize],
-    d: f64,
+    es: &[(usize, [f64; 2])],
 ) -> Result<(Body, Vec<Vec<FaceSrc>>), NotCut> {
-    let mut rims: Vec<(P3, V3, f64, Vec<usize>)> = Vec::new();
-    for &e in es {
+    /// An edge and its two distances.
+    type Told = (usize, [f64; 2]);
+    let mut rims: Vec<(P3, V3, f64, Vec<Told>)> = Vec::new();
+    for &(e, d) in es {
         let Some(Curve::Circle { c, x, y, r }) = b.edges.get(e).map(|e| &e.curve) else {
             return no("an edge that isn't a circle's").ok_or(NotCut::NoRim);
         };
@@ -1204,16 +1299,28 @@ pub(crate) fn rims_chamfer_at(
                 && (g.2 - r).abs() <= tol::point()
                 && g.1.cross(&z).norm() <= tol::ANGULAR
         }) {
-            Some(g) => g.3.push(e),
-            None => rims.push((*c, z, *r, vec![e])),
+            Some(g) => g.3.push((e, d)),
+            None => rims.push((*c, z, *r, vec![(e, d)])),
         }
     }
     let mut cur: Option<(Body, Vec<Vec<FaceSrc>>)> = None;
     for (_, _, _, rim) in &rims {
         let body = cur.as_ref().map_or(b, |x| &x.0);
-        let [(f0, _), (f1, _)] =
-            super::blend::edge_sides(body, rim[0]).map_err(|_| NotCut::NoRim)?;
-        let (nb, src) = rim_chamfer_at(body, input, rim, [(f0, d), (f1, d)])?;
+        let told = |&(e, d): &Told| {
+            let [(f0, _), (f1, _)] =
+                super::blend::edge_sides(body, e).map_err(|_| NotCut::NoRim)?;
+            Ok([(f0, d[0]), (f1, d[1])])
+        };
+        let on = told(&rim[0])?;
+        // (Each arc's distances on the same faces: else the rim has no one chamfer.)
+        for arc in &rim[1..] {
+            let arc = told(arc)?;
+            if !on.iter().all(|x| arc.contains(x)) {
+                return Err(NotCut::NoRim);
+            }
+        }
+        let ids: Vec<usize> = rim.iter().map(|x| x.0).collect();
+        let (nb, src) = rim_chamfer_at(body, input, &ids, on)?;
         let src = match &cur {
             None => src,
             Some((_, prev)) => src

@@ -1,0 +1,43 @@
+{
+  "challenge_module": "ComparatorChallenges.Main",
+  "solution_module": "BRep",
+  "theorem_names": [
+    "BRep.frontier_swept_subset_shell",
+    "BRep.frontier_union_diff_common",
+    "BRep.union_kept_pieces",
+    "BRep.inter_kept_pieces",
+    "BRep.diff_kept_pieces",
+    "BRep.closure_interior_union",
+    "BRep.trim_correct",
+    "BRep.trim_regular",
+    "BRep.frontier_sweptI_subset_contactSet",
+    "BRep.trim_sweptI_smooth",
+    "BRep.closure_interior_sweep",
+    "BRep.frontier_prism",
+    "BRep.frontier_oblique_prism",
+    "BRep.volume_prism",
+    "BRep.frontier_revolve_meridian_full",
+    "BRep.frontier_revolve_meridian",
+    "BRep.frontier_sweep_faces",
+    "BRep.trim_sweep_sheets_probes",
+    "BRep.frontier_subset_closure_sdiff_of_null",
+    "BRep.Arrangement.isBRep_steps",
+    "BRep.sweep_isBRep",
+    "BRep.exists_finite_envelope_patches",
+    "BRep.measure_crossing_eq_zero",
+    "BRep.measure_tangentialOf_merged",
+    "BRep.faceAt_mem_keptFaces_iff_step",
+    "BRep.solid_isBRep_merged",
+    "BRep.boolean_isBRep",
+    "BRep.sweepSheets_subset",
+    "BRep.exists_envelope_charts",
+    "BRep.sweep_isBRep_general",
+    "BRep.probe_decided"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

@@ -33,10 +33,14 @@ impl Draft {
                 }
                 (k, v) if k.starts_with("config-") => {
                     let doc = &world.resource::<ActiveDocument>().doc;
-                    if let Some((c, values)) = super::fields::insert_configuration(doc, d)
-                        && let Some(values) = super::fields::config_value(&c, &values, k, v)
-                    {
-                        d.configuration = Some(values);
+                    let new =
+                        super::fields::insert_configuration(doc, d).and_then(|(c, values)| {
+                            super::fields::config_value(&c, &values, k, v, &doc.units)
+                        });
+                    match new {
+                        Some(Ok(values)) => d.configuration = Some(values),
+                        Some(Err(e)) => toast(world, &e),
+                        None => {}
                     }
                 }
                 ("version", Value::Index(i)) => {
@@ -68,17 +72,22 @@ impl Draft {
                 // The configuration its configured Part Studio is taken in.
                 (k, v) if k.starts_with("config-") => {
                     let doc = &world.resource::<ActiveDocument>().doc;
-                    if let Some((cfg, values)) =
-                        cadrs_app::derived_ui::source_configuration(doc, &c.derived)
-                        && let Some(values) = super::fields::config_value(&cfg, &values, k, v)
-                        && let Some(src) = c
-                            .derived
-                            .source
-                            .and_then(|r| doc.elements.iter().find(|e| e.id == r.element))
-                    {
-                        (c.derived.studio, c.derived.props) =
-                            cadrs_core::derived::source_state(src, Some(&values), &doc.units);
-                        c.derived.configuration = Some(values);
+                    let new = cadrs_app::derived_ui::source_configuration(doc, &c.derived)
+                        .and_then(|(cfg, values)| {
+                            super::fields::config_value(&cfg, &values, k, v, &doc.units)
+                        });
+                    let src = c
+                        .derived
+                        .source
+                        .and_then(|r| doc.elements.iter().find(|e| e.id == r.element));
+                    match (new, src) {
+                        (Some(Ok(values)), Some(src)) => {
+                            (c.derived.studio, c.derived.props) =
+                                cadrs_core::derived::source_state(src, Some(&values), &doc.units);
+                            c.derived.configuration = Some(values);
+                        }
+                        (Some(Err(e)), _) => toast(world, &e),
+                        _ => {}
                     }
                 }
                 _ => {}

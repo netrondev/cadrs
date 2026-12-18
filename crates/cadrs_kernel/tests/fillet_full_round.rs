@@ -61,6 +61,7 @@ fn spec() -> FilletSpec {
         allow_overflow: true,
         profile: FilletProfile::Circular,
         propagate: true,
+        ride_rims: false,
     }
 }
 

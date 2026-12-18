@@ -157,3 +157,66 @@ fn round_of_a_curve_ending_where_its_faces_turn_tangent_settles() {
         assert!(issues.is_empty(), "edge {}: {issues:?}", e.0);
     }
 }
+
+/// Two rods of one radius, the second shifted a tenth of a millimetre and turned a hair (a sketch
+/// on a face whose plane is single-precision noise off): their axes cross hundreds of metres
+/// away, so one of the ellipses they meet in is up to a hundred kilometres long. The union's
+/// curves stay within the kernel's size box, so a file of it reads back.
+#[test]
+fn rods_of_one_radius_turned_a_hair_unite_within_the_size_box() {
+    let union = |tilt: f64| {
+        let mut k = NativeKernel::new();
+        let mut rod = |base: Point3<f64>, axis: Vector3<f64>| {
+            k.primitive(&Primitive::Cylinder {
+                base,
+                axis: nalgebra::Unit::new_normalize(axis),
+                radius: 23.5,
+                height: 50.0,
+            })
+            .unwrap()
+            .bodies[0]
+        };
+        let a = rod(Point3::origin(), Vector3::y());
+        let b = rod(
+            Point3::new(0.0, 30.0, 0.0966),
+            Vector3::new(0.0, tilt.cos(), tilt.sin()),
+        );
+        let out = (k.boolean(BoolOp::Union, a, &[b]))
+            .map_err(|e| e.to_string())?
+            .bodies[0];
+        let issues = k.get(out).unwrap().check_with(topo::CheckLevel::Full);
+        if !issues.is_empty() {
+            return Err(format!("{issues:?}"));
+        }
+        let v = k.mass_properties(out).unwrap().volume;
+        Ok((k, out, v))
+    };
+    let (_, _, straight) = union(0.0).unwrap();
+    let mut wrong = Vec::new();
+    for tilt in [1e-7, 3.875e-7, -3.875e-7, 1e-6, 1e-5, 1e-4] {
+        let (mut k, out, v) = match union(tilt) {
+            Ok(made) => made,
+            Err(e) => {
+                wrong.push(format!("tilt {tilt:e}: {e}"));
+                continue;
+            }
+        };
+        if (v - straight).abs() > 1e4 * tilt.abs() + 1e-3 {
+            wrong.push(format!("tilt {tilt:e}: {v} vs {straight}"));
+        }
+        wrong.extend(
+            (k.get(out).unwrap().size_issue(tol::SIZE)).map(|why| format!("tilt {tilt:e}: {why}")),
+        );
+        let file = k.export_step(&[out]).unwrap();
+        match k.import_step(&file) {
+            Ok(back) => {
+                let w = k.mass_properties(back[0]).unwrap().volume;
+                if (w - v).abs() > 1e-8 * v {
+                    wrong.push(format!("tilt {tilt:e}: read back as {w}, not {v}"));
+                }
+            }
+            Err(e) => wrong.push(format!("tilt {tilt:e}: {e}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

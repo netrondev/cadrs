@@ -376,6 +376,7 @@ pub(crate) fn run(world: &mut World, call: &Call) -> Result<Value, String> {
         Call::ListEdges(p) => list_edges(world, p.part_studio.as_deref()),
         Call::ListVertices(p) => list_vertices(world, p.part_studio.as_deref()),
         Call::GetSelection => get_selection(world),
+        Call::GetCamera => get_camera(world),
         Call::Undo => {
             let mut d = doc_mut(world)?;
             let what = d.undo().ok_or("nothing to undo")?;
@@ -716,10 +717,7 @@ fn insert_instance(world: &mut World, p: &tools::InsertInstance) -> Result<Value
             ));
         }
         // A configured studio placed whole takes a configuration as a part of it does.
-        let configuration = match &p.configuration {
-            Some(map) => Some(crate::mcp_config::instance_configuration(world, tab, map)?),
-            None => None,
-        };
+        let configuration = crate::mcp_config::instance_configuration(world, tab, p)?;
         let source = InstanceSource::Assembly { element: tab };
         let instances = places
             .iter()
@@ -771,12 +769,7 @@ fn insert_instance(world: &mut World, p: &tools::InsertInstance) -> Result<Value
                 })
             }
         };
-        let configuration = match &p.configuration {
-            Some(map) => Some(crate::mcp_config::instance_configuration(
-                world, studio, map,
-            )?),
-            None => None,
-        };
+        let configuration = crate::mcp_config::instance_configuration(world, studio, &p)?;
         let instances = places
             .iter()
             .map(|&pose| {
@@ -1393,30 +1386,65 @@ fn turn_view(world: &mut World, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Points the view from `c.eye` at `c.target`, framed at the target.
+/// How wide the view is at the target of an orthographic camera, beside the eye's distance: as
+/// a 50 degree lens would see it.
+const ORTHO_WIDTH: f32 = 0.93;
+
+/// The 3D view's width in logical pixels.
+fn view_width(world: &World) -> f32 {
+    let rect = world.resource::<crate::viewport::ViewportRect>().0;
+    rect.size().x.max(1.0)
+}
+
+/// Where the view's camera is: `camera` as [`aim_camera`] takes it, and what it shows.
+fn get_camera(world: &mut World) -> Result<Value, String> {
+    let width = view_width(world);
+    let rect = world.resource::<crate::viewport::ViewportRect>().0;
+    let v = world.resource::<crate::viewport::ViewportView>().view;
+    let dist = if v.perspective {
+        v.eye_distance()
+    } else {
+        v.scale * width / ORTHO_WIDTH
+    };
+    let eye = v.focus + v.back() * dist;
+    Ok(json!({
+        "camera": {
+            "eye": eye.to_array(),
+            "target": v.focus.to_array(),
+            "up": v.up().to_array(),
+            "perspective": v.perspective,
+        },
+        "looks_along": (-v.back()).to_array(),
+        "mm_per_px": v.scale,
+        "azimuth_deg": v.azimuth,
+        "elevation_deg": v.elevation,
+        "roll_deg": v.roll,
+        "view_rect_px": { "x": rect.min.x, "y": rect.min.y, "w": rect.width(), "h": rect.height() },
+    }))
+}
+
+/// Points the view from `c.eye` at `c.target`, framed at the target, `c.up` up on the screen.
 fn aim_camera(world: &mut World, c: &tools::ShotCamera) -> Result<(), String> {
     let (eye, target) = (Vec3::from(c.eye), Vec3::from(c.target));
     let d = eye - target;
     let dist = d.length();
-    if !dist.is_finite() || dist < 1.0 {
-        return Err("the eye must be at least 1 mm from the target".into());
+    if !dist.is_finite() || dist < 0.01 {
+        return Err("the eye must be at least 0.01 mm from the target".into());
     }
     let back = d / dist;
-    let width = world
-        .resource::<crate::viewport::ViewportRect>()
-        .0
-        .size()
-        .x
-        .max(1.0);
+    let width = view_width(world);
+    if let Some(perspective) = c.perspective {
+        crate::view_options::set_perspective(world, perspective);
+    }
     let mut view = world.resource_mut::<crate::viewport::ViewportView>();
-    // In perspective the eye sits FOCAL_PX x scale in front of the focus; in orthographic the
+    // In perspective the eye sits focal x scale in front of the focus; in orthographic the
     // viewport spans what a 50 degree lens would see at the target.
     let scale = if view.view.perspective {
-        dist / crate::camera::FOCAL_PX
+        dist / view.target().focal
     } else {
-        dist * 0.93 / width
+        dist * ORTHO_WIDTH / width
     };
-    let to = crate::camera::ViewState {
+    let mut to = crate::camera::ViewState {
         azimuth: back.x.atan2(-back.y).to_degrees(),
         elevation: back.z.clamp(-1.0, 1.0).asin().to_degrees(),
         roll: 0.0,
@@ -1424,6 +1452,12 @@ fn aim_camera(world: &mut World, c: &tools::ShotCamera) -> Result<(), String> {
         scale,
         ..view.target()
     };
+    if let Some(up) = c.up {
+        let right = Vec3::from(up).cross(back).try_normalize();
+        let right = right.ok_or("up must not point along the line of sight")?;
+        let frame = Mat3::from_cols(right, back.cross(right), back);
+        to = to.with_rotation(Quat::from_mat3(&frame));
+    }
     view.animate_to(to);
     Ok(())
 }
@@ -1474,6 +1508,7 @@ fn capture(world: &mut World, req: cadrs_mcp::Request, max: u32, busy: Option<St
         req.reply(Err("cadrs has no window to capture".into()));
         return;
     };
+    let camera = get_camera(world).ok();
     // The observer may run more than once in principle; the request is answered once.
     let req = std::sync::Mutex::new(Some(req));
     world
@@ -1503,6 +1538,9 @@ fn capture(world: &mut World, req: cadrs_mcp::Request, max: u32, busy: Option<St
             if let Some(why) = &busy {
                 caption += &format!(" Taken while cadrs was still busy ({why}).");
             }
+            if let Some(camera) = &camera {
+                caption += &format!(" Its camera: {camera}");
+            }
             let mut png = Vec::new();
             match img
                 .to_rgb8()
@@ -1514,7 +1552,7 @@ fn capture(world: &mut World, req: cadrs_mcp::Request, max: u32, busy: Option<St
         });
 }
 
-/// Creates a stored document (Part Studio 1 and Assembly 1) and opens it, as the documents
+/// Creates a stored document (CAD Studio 1) and opens it, as the documents
 /// page's Create does; the open document is saved first.
 fn create_document(world: &mut World, name: &str) -> Result<Value, String> {
     let name = match name.trim() {
@@ -3908,6 +3946,14 @@ mod tests {
     use cadrs_core::Feature;
     use cadrs_core::plane::{PlaneEntity, PlaneFeature};
 
+    /// A new document with an Assembly tab, "Assembly 1", added.
+    fn doc_with_assembly() -> Document {
+        let mut doc = Document::new("Doc");
+        doc.elements
+            .push(cadrs_core::Element::assembly("Assembly 1"));
+        doc
+    }
+
     fn line(x: f64, y: f64) -> tools::PathSegment {
         tools::PathSegment::Line { to: [x, y] }
     }
@@ -4240,6 +4286,55 @@ mod tests {
         assert!((volume - 43206.8).abs() < 5.0, "volume {volume}");
     }
 
+    /// get_camera: what it gives, given back to screenshot's camera, is the same view: tilted,
+    /// from below, straight down, orthographic and in perspective (through a walk's lens too).
+    #[test]
+    fn the_camera_read_back_is_the_same_view() {
+        use crate::camera::{FOCAL_PX, ViewState};
+        use crate::viewport::{ViewportRect, ViewportView};
+        let mut world = World::new();
+        world.insert_resource(ViewportRect(Rect::new(215.0, 130.0, 1660.0, 930.0)));
+        for (azimuth, elevation, roll) in [
+            (30.0, 30.0, 0.0),
+            (72.0, -61.0, 38.0),
+            (-140.0, 12.0, -120.0),
+            (25.0, 90.0, 0.0),
+        ] {
+            for (perspective, focal) in [(false, FOCAL_PX), (true, FOCAL_PX), (true, 900.0)] {
+                let was = ViewState {
+                    azimuth,
+                    elevation,
+                    roll,
+                    focus: Vec3::new(120.0, 44.0, 31.0),
+                    scale: 0.07,
+                    perspective,
+                    focal,
+                    ..Default::default()
+                };
+                let mut view = ViewportView::default();
+                view.view = was;
+                view.animate_to(was);
+                world.insert_resource(view);
+                let told = get_camera(&mut world).unwrap();
+                let camera: tools::ShotCamera =
+                    serde_json::from_value(told["camera"].clone()).unwrap();
+                // (Switched to the other projection and turned away meanwhile.)
+                let mut view = ViewportView::default();
+                view.view.perspective = !perspective;
+                view.view.focal = focal;
+                world.insert_resource(view);
+                aim_camera(&mut world, &camera).unwrap();
+                let is = world.resource::<ViewportView>().target();
+                assert_eq!(is.perspective, perspective);
+                for at in [Vec3::ZERO, Vec3::X * 50.0, Vec3::Y * 50.0, Vec3::Z * 50.0] {
+                    let p = was.focus + at;
+                    let off = (is.project(p) - was.project(p)).length();
+                    assert!(off < 0.1, "{was:?}: {at} drawn {off} px away, by {is:?}");
+                }
+            }
+        }
+    }
+
     /// get_selection (issue #177): the picks in order, faces and edges with the refs list_faces
     /// and list_edges give (which a fillet then takes), a removed face stale, and nothing
     /// selected an empty list.
@@ -4265,7 +4360,7 @@ mod tests {
         .unwrap();
         let v = get_selection(&mut world).unwrap();
         assert_eq!(v["selection"], json!([]));
-        assert_eq!(v["tab"], "Part Studio 1");
+        assert_eq!(v["tab"], "CAD Studio 1");
 
         let b = cadrs_core::rebuild::build(&studio_features(&world, None).unwrap());
         let part = &b.parts[0];
@@ -4330,7 +4425,7 @@ mod tests {
     #[test]
     fn studios_and_parts_go_into_an_assembly() {
         let mut world = World::new();
-        world.insert_resource(ActiveDocument::new(Document::new("Doc")));
+        world.insert_resource(ActiveDocument::new(doc_with_assembly()));
         fn p<T: serde::de::DeserializeOwned>(v: Value) -> T {
             serde_json::from_value(v).unwrap()
         }
@@ -4350,24 +4445,24 @@ mod tests {
 
         let asm = insert_instance(
             &mut world,
-            &p(json!({ "assembly": "Assembly 1", "part_studio": "Part Studio 1", "fixed": true })),
+            &p(json!({ "assembly": "Assembly 1", "part_studio": "CAD Studio 1", "fixed": true })),
         )
         .unwrap();
         assert_eq!(asm["instances"][0]["kind"], "Part Studio (rigid)");
         assert_eq!(asm["instances"][0]["parts"], 2);
         assert_eq!(asm["instances"][0]["fixed"], true);
-        let asm = insert_instance(&mut world, &p(json!({ "assembly": "Assembly 1", "part_studio": "Part Studio 1", "part": "Part 2", "translation": [0, 0, 50] }))).unwrap();
+        let asm = insert_instance(&mut world, &p(json!({ "assembly": "Assembly 1", "part_studio": "CAD Studio 1", "part": "Part 2", "translation": [0, 0, 50] }))).unwrap();
         assert_eq!(asm["instances"][1]["name"], "Part 2 <1>");
         assert_eq!(
             asm["instances"][1]["translation_mm"],
             json!([0.0, 0.0, 50.0])
         );
-        let e = insert_instance(&mut world, &p(json!({ "assembly": "Assembly 1", "part_studio": "Part Studio 1", "part": "Part 9" }))).unwrap_err();
+        let e = insert_instance(&mut world, &p(json!({ "assembly": "Assembly 1", "part_studio": "CAD Studio 1", "part": "Part 9" }))).unwrap_err();
         assert!(e.contains("Part 1, Part 2"), "{e}");
         assert!(
             insert_instance(
                 &mut world,
-                &p(json!({ "assembly": "Part Studio 1", "part_studio": "Part Studio 1" }))
+                &p(json!({ "assembly": "CAD Studio 1", "part_studio": "CAD Studio 1" }))
             )
             .is_err()
         );
@@ -4378,12 +4473,12 @@ mod tests {
         .unwrap();
         assert_eq!(listed["instances"].as_array().unwrap().len(), 2);
 
-        let e = delete_tab(&mut world, "Part Studio 1").unwrap_err();
+        let e = delete_tab(&mut world, "CAD Studio 1").unwrap_err();
         assert!(e.contains("Assembly 1"), "{e}");
         let doc = delete_tab(&mut world, "Assembly 1").unwrap();
         assert_eq!(doc["tabs"].as_array().unwrap().len(), 1);
         assert!(
-            delete_tab(&mut world, "Part Studio 1").is_err(),
+            delete_tab(&mut world, "CAD Studio 1").is_err(),
             "the last tab stays"
         );
 
@@ -4392,7 +4487,7 @@ mod tests {
         assert_eq!(site["instances"].as_array().unwrap().len(), 0);
         let asm = insert_instance(
             &mut world,
-            &p(json!({ "assembly": "Site", "part_studio": "Part Studio 1" })),
+            &p(json!({ "assembly": "Site", "part_studio": "CAD Studio 1" })),
         )
         .unwrap();
         assert_eq!(asm["instances"].as_array().unwrap().len(), 1);
@@ -4405,7 +4500,7 @@ mod tests {
     #[test]
     fn configurations_through_the_tools() {
         let mut world = World::new();
-        world.insert_resource(ActiveDocument::new(Document::new("Doc")));
+        world.insert_resource(ActiveDocument::new(doc_with_assembly()));
         world.insert_resource(crate::WorkspaceUnits::default());
         fn p<T: serde::de::DeserializeOwned>(v: Value) -> T {
             serde_json::from_value(v).unwrap()
@@ -4526,7 +4621,7 @@ mod tests {
         for size in ["Thin", "Thick"] {
             insert_instance(
                 &mut world,
-                &p(json!({ "assembly": "Assembly 1", "part_studio": "Part Studio 1", "part": "Part 1",
+                &p(json!({ "assembly": "Assembly 1", "part_studio": "CAD Studio 1", "part": "Part 1",
                     "configuration": { "Size": size } })),
             )
             .unwrap();
@@ -4546,7 +4641,7 @@ mod tests {
             shows[0].contains("Thin") && shows[1].contains("Thick"),
             "{shows:?}"
         );
-        assert_eq!(asm["instances"][0]["source"], "Part Studio 1");
+        assert_eq!(asm["instances"][0]["source"], "CAD Studio 1");
         let d = &world.resource::<ActiveDocument>().doc;
         let vols: Vec<f64> = d.elements[1]
             .assembly
@@ -4559,9 +4654,9 @@ mod tests {
                 b.parts[0].mass.as_ref().unwrap().volume
             })
             .collect();
-        // Thin: 5 mm; Thick: twice #height, which the instance has as the studio shows it (20).
+        // Thin: 5 mm; Thick: twice #height, which the instance has at its default (5).
         assert!(
-            (vols[0] - 500.0).abs() < 1e-6 && (vols[1] - 4000.0).abs() < 1e-6,
+            (vols[0] - 500.0).abs() < 1e-6 && (vols[1] - 1000.0).abs() < 1e-6,
             "{vols:?}"
         );
     }

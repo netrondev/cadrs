@@ -77,12 +77,31 @@ The sketch toolbar's tools are grouped under buttons; a button with ▾ holds re
 | **Tangent arc** | Click the end of a line or arc, then the arc's end. |
 | **Center point arc** | The centre, then the arc's ends. |
 | **Inscribed polygon**, **Circumscribed polygon** | The centre, then the size. Move up or right for more sides, down or left for fewer. |
-| **Bézier curve** | Four clicks: the start, two control points, the end. |
+| **Bézier curve** | Click the start, then a control point per click; double-click (or press <kbd>Enter</kbd>) to place the end. Each control point raises the curve a degree, up to 15 (sixteen points). <kbd>Esc</kbd> drops the curve. |
 | **Point** (<kbd>Shift</kbd>+<kbd>S</kbd>) | A single point. |
 | **Text** | Draw a box: its lower edge is the baseline and its height the height of the capitals. Type the text in the dialog that opens. Right-click a text and choose **Edit text** to change it. |
 
-The rectangle, circle and similar tools open a small value box as soon as the shape is placed,
-so you can type its size right away; what you type becomes a dimension.
+While a shape is being drawn, you can type its size instead of clicking it. After the first
+click, its next value (a rectangle's width, a circle's diameter, a line's length) shows in a box
+by the shape: type a number and press <kbd>Enter</kbd> or <kbd>Tab</kbd>, and the shape keeps
+that size while you move the mouse to pick its side. The box moves on to the next value (the
+rectangle's height); <kbd>Enter</kbd> or <kbd>Tab</kbd> on the last value places the shape. A
+click places it at once, with the values typed so far and the mouse for the rest, and
+<kbd>Esc</kbd> in the box forgets the values typed. Each value you type becomes a dimension;
+a shape placed with clicks alone gets none.
+
+| Tool | Values |
+| --- | --- |
+| **Line** | Length (a tangent arc in the chain: its radius) |
+| **Corner rectangle**, **Center point rectangle** | Width, then height (with <kbd>Alt</kbd>, a square: its side) |
+| **Aligned rectangle** | The first side's length, then the width |
+| **Midpoint line** | Length |
+| **Center point circle** | Diameter |
+| **3 point circle** | Diameter, once two points are placed |
+| **3 point arc** | Radius, once its ends are placed |
+| **Tangent arc**, **Center point arc** | Radius |
+| **Ellipse** | The major axis, then the minor axis |
+| **Inscribed polygon**, **Circumscribed polygon** | Diameter, then the number of sides |
 
 **Insert DXF, DWG, SVG, EPS or PDF** brings a 2D drawing into the sketch. Pick a file from the
 **Current folder** or **Other folders** tabs, or **Import…**. **Units** applies to DXF and DWG

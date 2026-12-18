@@ -19,6 +19,7 @@ struct T {
 impl T {
     fn new() -> Self {
         let mut d = Document::new("Configurations");
+        d.elements.push(Element::assembly("Assembly 1"));
         let ps = d.elements[0].id;
         let asm = d.elements[1].id;
         let ext = FeatureId::new();
@@ -407,6 +408,7 @@ fn copies_follow_the_model_not_the_view() {
     let c = InstanceConfiguration {
         studio: t.ps,
         values: t.config().complete(&values),
+        preset: None,
     };
     let mut i = Instance::new(
         InstanceId::new(),

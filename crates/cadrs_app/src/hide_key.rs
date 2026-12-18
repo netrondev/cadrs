@@ -1,5 +1,5 @@
-//! **H** in a Part Studio: hides what is selected (parts, sketches, Plane features, default
-//! planes), or shows it again when all of it is hidden already, as one undo step (the default
+//! **H** in a Part Studio: hides what is selected (parts, sketches, Plane features, Mate
+//! connectors, default planes), or shows it again when all of it is hidden already, as one undo step (the default
 //! planes' visibility is view state, not the document's). With the feature list's **Select all
 //! of this type** (every sketch, say), H then hides or shows them all.
 
@@ -61,7 +61,7 @@ fn hide_key(
 #[derive(Debug, Default, PartialEq)]
 struct Targets {
     parts: Vec<PartId>,
-    /// Sketches, Plane features and curve features (shown or hidden with their eye).
+    /// Sketches, Plane features, curve features and Mate connectors (each has its own setting).
     sketches: Vec<FeatureId>,
     planes: Vec<PlaneKind>,
 }
@@ -94,7 +94,9 @@ fn targets(picks: &[Pick], el: &cadrs_core::Element, cache: &PartCache) -> Targe
                 }
             }
             Pick::Feature(f) => match el.feature(f).map(|x| &x.kind) {
-                Some(FeatureKind::Sketch(_) | FeatureKind::Plane(_)) => sketch(f, &mut t),
+                Some(
+                    FeatureKind::Sketch(_) | FeatureKind::Plane(_) | FeatureKind::MateConnector(_),
+                ) => sketch(f, &mut t),
                 Some(k) if crate::plane_display::is_curve(k) => sketch(f, &mut t),
                 Some(_) => {
                     for p in cache.parts.iter().filter(|p| p.feature == f) {
@@ -255,5 +257,55 @@ mod tests {
         assert_eq!(t.sketches, vec![sk, pl]);
         assert_eq!(t.parts, vec![part]);
         assert_eq!(t.planes, vec![PlaneKind::Top]);
+    }
+
+    /// #939: H hides a selected Mate connector and shows it again, as its row's Hide does:
+    /// hidden, it is not picked in the view.
+    #[test]
+    fn h_hides_and_shows_a_mate_connector() {
+        let mut doc = cadrs_core::Document::empty("Connector");
+        doc.elements.push(Element::part_studio("A"));
+        let a = doc.elements[0].id;
+        let mc = FeatureId::new();
+        doc.elements[0].features_mut().unwrap().push(Feature::new(
+            mc,
+            "Mate connector 1",
+            FeatureKind::MateConnector(Default::default()),
+        ));
+        let mut active = ActiveDocument::new(doc);
+        active.active = Some(a);
+        let mut cache = PartCache::default();
+        cache.connectors.insert(
+            mc,
+            cadrs_sketch::PlaneFrame {
+                origin: [0.0; 3],
+                u: [1.0, 0.0, 0.0],
+                v: [0.0, 1.0, 0.0],
+            },
+        );
+        cache.connectors_shown = true;
+        let mut app = App::new();
+        app.insert_resource(active)
+            .insert_resource(cache)
+            .insert_resource(crate::pattern::MateConnectorsShown(true))
+            .init_resource::<PlanesVisible>()
+            .init_resource::<crate::viewport::PlaneHighlight>()
+            .insert_resource(Selection(vec![Pick::Feature(mc)]))
+            .add_systems(Update, crate::pattern::sync_connectors_shown);
+        app.update();
+        let picked = |app: &App| {
+            let view = crate::camera::ViewState::default();
+            let at = view.project(Vec3::ZERO);
+            crate::pattern::pick_connector(app.world().resource::<PartCache>(), &view, at)
+        };
+        assert_eq!(picked(&app), Some(Pick::Feature(mc)));
+        toggle_selected(app.world_mut());
+        app.update();
+        assert!(!crate::feature_menu::sketch_shown(app.world(), mc));
+        assert_eq!(picked(&app), None);
+        toggle_selected(app.world_mut());
+        app.update();
+        assert!(crate::feature_menu::sketch_shown(app.world(), mc));
+        assert_eq!(picked(&app), Some(Pick::Feature(mc)));
     }
 }
