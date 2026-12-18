@@ -1597,8 +1597,32 @@ impl<'a> TopoReader<'a> {
         } else {
             self.xb.edge(c, b, a).map(|e| (e, false))
         };
+        // An edge of no length between two vertices at one point: contracted, its ends are one
+        // vertex, so the edges on either side of it in its loops meet.
+        if e.is_none()
+            && a != b
+            && (self.xb.body.verts[a].p - self.xb.body.verts[b].p).norm() < super::xbuild::JOIN
+        {
+            self.merge_vertex(b, a);
+        }
         self.edges.insert(id, e);
         Ok(e)
+    }
+
+    /// Vertex `from` made `to` everywhere: in the edges built and in the records read.
+    fn merge_vertex(&mut self, from: usize, to: usize) {
+        for e in self.xb.body.edges.iter_mut() {
+            for v in e.v.iter_mut() {
+                if *v == from {
+                    *v = to;
+                }
+            }
+        }
+        for v in self.verts.values_mut() {
+            if *v == from {
+                *v = to;
+            }
+        }
     }
 
     /// An oriented edge as (our edge, along it).

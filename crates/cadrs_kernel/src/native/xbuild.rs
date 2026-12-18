@@ -254,7 +254,7 @@ const LOOSE_SHARE: f64 = 10.0;
 
 /// The distance under which two points of a file are the same point (files are written to about
 /// 1e-7 of their size; exporters' tolerances are often 1e-6 to 1e-5 mm).
-const JOIN: f64 = 1e-5;
+pub(crate) const JOIN: f64 = 1e-5;
 
 /// The precision files are written to, as a fraction of the size it multiplies (a radius, a
 /// period).

@@ -473,3 +473,28 @@ fn a_slab_topped_by_a_spelled_out_uniform_spline_reads_closed() {
         }
     }
 }
+
+/// A box with an edge of no length at one corner, between two vertices at the same point: its
+/// two faces' loops met across the edge only once its ends were made one vertex.
+/// (brep-conformance's fixture, MIT or Apache-2.0.)
+#[test]
+fn a_box_with_a_zero_length_edge_reads_closed() {
+    let mut k = NativeKernel::new();
+    let read = k
+        .import_step(include_bytes!("data/box-zero-length-edge.stp"))
+        .unwrap();
+    assert_eq!(read.len(), 1);
+    let b = k.get(read[0]).unwrap();
+    assert!(b.check().is_empty(), "{:?}", b.check());
+    let mp = k.mass_properties(read[0]).unwrap();
+    assert!(
+        (mp.volume - 6000.0).abs() < 1e-9 * 6000.0,
+        "volume {}",
+        mp.volume
+    );
+    assert!(
+        (mp.surface_area - 2200.0).abs() < 1e-9 * 2200.0,
+        "area {}",
+        mp.surface_area
+    );
+}
