@@ -593,6 +593,11 @@ impl NurbsCurve {
         dehom(&self.hders_fixed(u, 0)[0])
     }
 
+    /// The homogeneous point at `u`: the point times its weight, and the weight.
+    pub fn hpoint(&self, u: f64) -> H {
+        self.hders_fixed(u, 0)[0]
+    }
+
     /// The weight at `u`: the denominator the point's coordinates are divided by.
     pub fn weight(&self, u: f64) -> f64 {
         self.hders_fixed(u, 0)[0].w
@@ -1777,6 +1782,52 @@ impl NurbsSurface {
         Ok(s)
     }
 
+    /// The surface over ranges reaching to `u` and `v` where they lie past its own, run on there
+    /// as its end spans do ([`NurbsCurve::extended`], each way). None when a pole's weight would
+    /// not be positive.
+    pub fn extended(&self, u: (f64, f64), v: (f64, f64)) -> Option<Self> {
+        let along = |s: Self, (a, b): (f64, f64)| -> Option<Self> {
+            let rows = s.cps.iter().map(|row| {
+                let row = NurbsCurve {
+                    degree: s.dv,
+                    knots: s.kv.clone(),
+                    cps: row.clone(),
+                };
+                row.extended(a, b)
+            });
+            let rows: Vec<NurbsCurve> = rows.collect::<Option<_>>()?;
+            Some(Self {
+                kv: rows[0].knots.clone(),
+                cps: rows.into_iter().map(|r| r.cps).collect(),
+                screw: None,
+                ..s
+            })
+        };
+        let (ru, rv) = self.range();
+        let mut out = self.clone();
+        if v != rv {
+            out = along(out, v)?;
+        }
+        if u != ru {
+            out = along(out.transposed(), u)?.transposed();
+        }
+        Some(out)
+    }
+
+    /// The same surface with u and v changed over.
+    pub fn transposed(&self) -> Self {
+        Self {
+            screw: None,
+            du: self.dv,
+            dv: self.du,
+            ku: self.kv.clone(),
+            kv: self.ku.clone(),
+            cps: (0..self.cps[0].len())
+                .map(|j| self.cps.iter().map(|row| row[j]).collect())
+                .collect(),
+        }
+    }
+
     /// The surface of a [`crate::BsplineSurface`] (its poles weighted), checked.
     ///
     /// # Errors
@@ -2242,6 +2293,41 @@ pub fn banded_solve(a: &DMatrix<f64>, b: &DMatrix<f64>, bw: usize) -> Option<DMa
         }
     }
     band.solve(b.clone())
+}
+
+/// The poles of the splines of degree `p` on `knots` (clamped) that take `rows` at the space's
+/// Greville sites, one row of poles a site, several splines side by side. None where the system
+/// can't be solved.
+pub fn spline_through<const N: usize>(
+    p: usize,
+    knots: &[f64],
+    rows: &[[H; N]],
+) -> Option<Vec<[H; N]>> {
+    let n = rows.len();
+    if p == 0 || knots.len() != n + p + 1 {
+        return None;
+    }
+    let mut band = Band::new(n, p + 1);
+    let mut rhs = DMatrix::<f64>::zeros(n, 4 * N);
+    for (i, row) in rows.iter().enumerate() {
+        let u = knots[i + 1..=i + p].iter().sum::<f64>() / p as f64;
+        let span = find_span(n - 1, p, u, knots);
+        for (j, b) in basis_ders(span, u, p, 0, knots)[0].iter().enumerate() {
+            if !band.set(i, span - p + j, *b) {
+                return None;
+            }
+        }
+        for (k, x) in row.iter().flat_map(|h| h.iter()).enumerate() {
+            rhs[(i, k)] = *x;
+        }
+    }
+    let sol = band.solve(rhs)?;
+    let pole = |i: usize, j: usize| H::from_fn(|k, _| sol[(i, 4 * j + k)]);
+    sol.iter().all(|x| x.is_finite()).then(|| {
+        (0..n)
+            .map(|i| std::array::from_fn(|j| pole(i, j)))
+            .collect()
+    })
 }
 
 /// A square matrix in band storage: row i keeps columns [i − bw, i + 2bw] (room for the
@@ -4633,5 +4719,48 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A polynomial patch run on past its sides is the same polynomial there, and its transpose
+    /// the same points with the parameters changed over.
+    #[test]
+    fn a_surface_run_on_keeps_its_polynomial() {
+        let f = |x: f64, y: f64| 1.0 + x * y * y - 2.0 * x * x + 0.5 * x * x * y;
+        // (Through enough of its points, a spline of its degree is the polynomial itself.)
+        let us = [0.0, 0.2, 0.5, 0.6, 1.0];
+        let rows: Vec<NurbsCurve> = us
+            .iter()
+            .map(|&y| {
+                let pts: Vec<P3> = us.iter().map(|&x| P3::new(x, y, f(x, y))).collect();
+                NurbsCurve::interpolate(&pts, &us, 3, None, None)
+            })
+            .collect();
+        let s = NurbsSurface::through_curves(&rows, &us, 3, None, None);
+        let on = |p: P3| (p.z - f(p.x, p.y)).abs() < tol::REL;
+        let (u, v) = ((-0.3, 1.0), (-0.1, 1.4));
+        let e = s.extended(u, v).expect("its weights are all one");
+        assert_eq!(e.range(), (u, v));
+        let t = e.transposed();
+        assert_eq!(t.range(), (v, u));
+        for i in 0..=12 {
+            for j in 0..=12 {
+                let a = u.0 + (u.1 - u.0) * i as f64 / 12.0;
+                let b = v.0 + (v.1 - v.0) * j as f64 / 12.0;
+                let p = e.point(a, b);
+                assert!(on(p), "{a} {b}");
+                assert!((p - t.point(b, a)).norm() < tol::REL);
+                if a >= 0.0 && (0.0..=1.0).contains(&b) {
+                    assert!((p - s.point(a, b)).norm() < tol::REL);
+                }
+            }
+        }
+        // (Its sides moved out to u and v themselves.)
+        let corner = e.point(u.0, v.1);
+        let (x, y) = if s.point(1.0, 0.0).x > 0.5 {
+            (u.0, v.1)
+        } else {
+            (v.1, u.0)
+        };
+        assert!((corner - P3::new(x, y, f(x, y))).norm() < tol::REL);
     }
 }

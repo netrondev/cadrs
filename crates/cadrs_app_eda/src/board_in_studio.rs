@@ -2103,6 +2103,8 @@ pub fn script(world: &mut World, arg: &str) {
                     distance: 1.0,
                     left,
                     label: (2.0, 0.0),
+                    symmetric: false,
+                    construction: false,
                 },
                 SketchOp::AddCircle {
                     center: Vec2::new(-15.0, 15.0),

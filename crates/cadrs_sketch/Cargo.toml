@@ -19,3 +19,4 @@ ttf-parser.workspace = true
 proptest.workspace = true
 ron.workspace = true
 rmp-serde.workspace = true
+serde_json.workspace = true

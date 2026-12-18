@@ -757,6 +757,8 @@ fn use_of_an_offset_ellipse_edge_projects_the_whole_offset_ellipse() {
             distance: 3.175,
             left: true,
             label: (0.0, 0.0),
+            symmetric: false,
+            construction: false,
         },
     );
     // The band between the two curves.

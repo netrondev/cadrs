@@ -351,6 +351,12 @@ pub struct Instance {
     /// an instance (the part is).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own: bool,
+    /// Features of this studio take its parts ([`placed::refresh`] keeps it so): the studio's
+    /// rebuild makes them where it places them, with the features after it applied, and they are
+    /// shown, listed and counted as the studio's own. The instance itself is left to the mates
+    /// that place it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub worked: bool,
 }
 
 impl Instance {
@@ -387,6 +393,7 @@ impl Instance {
             configuration_exprs: Vec::new(),
             suppress_by: None,
             own: false,
+            worked: false,
         }
     }
 
@@ -936,8 +943,8 @@ pub fn occurrence_parts(
     let mut parts = Vec::new();
     let mut props = Vec::new();
     for o in occurrences {
-        // (The studio's own part: its view has the part itself.)
-        if o.own {
+        // (The studio's own part, or one its features work on: the studio has the part itself.)
+        if o.own || o.worked {
             continue;
         }
         let (element, part) = (o.element, o.part);
@@ -976,7 +983,8 @@ pub fn occurrence_parts(
         }
         parts.push(Part {
             id,
-            feature: src.feature,
+            // (Its entry of the feature list: what a feature on it refers to.)
+            feature: placed::entry_id(o.top),
             name,
             kind: src.kind,
             palette: src.palette,
@@ -1042,7 +1050,7 @@ pub fn occurrence_solids(
 ) -> std::collections::HashMap<InstanceId, Arc<Solid>> {
     let mut build_of = once_per_studio(build_of);
     let mut out = std::collections::HashMap::new();
-    for o in structure::occurrences(doc, asm) {
+    for o in structure::every_occurrence(doc, asm) {
         if let Some(b) = build_of(o.element)
             && let Some(p) = b.part(o.part)
         {

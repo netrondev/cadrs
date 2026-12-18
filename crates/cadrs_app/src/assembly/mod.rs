@@ -379,6 +379,9 @@ pub struct AssemblyParts {
     groups_made: Option<(usize, Vec<usize>)>,
     /// [`Self::expanded`] as the parts were last placed for.
     placed_expanded: HashSet<PartId>,
+    /// The studio whose rebuild on screen makes the parts of some of its instances, and which
+    /// ([`Self::set_built`]); another studio's are as the document has them.
+    built: Option<(ElementId, Vec<InstanceId>)>,
 }
 
 type LayoutKey = (ElementId, cadrs_core::assembly::InstanceList, u32);
@@ -839,6 +842,22 @@ pub fn first_part_of(doc: &ActiveDocument, instance: InstanceId) -> Option<(Inst
 }
 
 impl AssemblyParts {
+    /// Whether the parts were placed for a rebuild of `element` that makes those of the
+    /// instances `built`.
+    pub fn built_is(&self, element: ElementId, built: &[InstanceId]) -> bool {
+        (self.built.as_ref()).is_some_and(|(e, b)| *e == element && b == built)
+    }
+
+    /// The rebuild of `element` on screen makes the parts of the instances `built`, which are
+    /// left out here: every one is on screen once, also while the rebuild after an edit (or a
+    /// dialog's preview of one) runs.
+    pub fn set_built(&mut self, element: ElementId, built: &[InstanceId]) {
+        if !self.built_is(element, built) {
+            self.built = Some((element, built.to_vec()));
+            self.key = None;
+        }
+    }
+
     /// Whether any source Part Studio is built.
     pub fn has_builds(&self) -> bool {
         !self.builds.is_empty()
@@ -1178,6 +1197,17 @@ pub fn update_assembly_parts(
     for (id, p) in &asm.exploded {
         if let Some(i) = view.instance_mut(*id) {
             i.pose = *p;
+        }
+    }
+    if let Some((_, built)) = asm.built.as_ref().filter(|(e, _)| *e == el.id) {
+        let off: Vec<InstanceId> = (view.instances.iter())
+            .filter(|i| i.worked != built.contains(&i.id))
+            .map(|i| i.id)
+            .collect();
+        for id in off {
+            if let Some(i) = view.instance_mut(id) {
+                i.worked = !i.worked;
+            }
         }
     }
     let poses: Vec<(InstanceId, Pose)> = asm.preview.iter().map(|(i, p)| (*i, *p)).collect();
