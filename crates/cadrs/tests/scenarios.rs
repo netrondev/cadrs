@@ -578,6 +578,13 @@ fn scenario_sketch_view_fit() {
     run_scenario("sketch_view_fit");
 }
 
+// The grid on the Front or Right plane in an orthographic view square to it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_ortho_side_grid() {
+    run_scenario("ortho_side_grid");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_line_chain() {

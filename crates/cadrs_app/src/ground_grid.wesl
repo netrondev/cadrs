@@ -1,6 +1,6 @@
-// The ground grid (`crate::ground_grid`): a faint line on every step and, by its style, a small
+// The grid on the ground, or on a side's plane (`crate::ground_grid`): a faint line on every step and, by its style, a small
 // cross on every fifth line (the schematic's, "Crossed") or a stronger line on every tenth
-// ("Lines"), with the X and Y axes in their colours. It fades with distance from the eye, at
+// ("Lines"), with the plane's axes in their colours. It fades with distance from the eye, at
 // grazing angles, and where its lines would crowd.
 
 import bevy_pbr::render::forward_io::VertexOutput;
@@ -9,14 +9,19 @@ import bevy_pbr::render::mesh_view_bindings::view;
 struct GroundGrid {
     line: vec4<f32>,
     cross: vec4<f32>,
-    x_axis: vec4<f32>,
-    y_axis: vec4<f32>,
+    u_axis: vec4<f32>,
+    v_axis: vec4<f32>,
     // x: steps per mm, y: 1 / the fade distance (mm), z: a cross every so many lines, w: a
     // cross arm's length (a share of a step).
     grid: vec4<f32>,
     // x: 1 / how quickly the grid fades at grazing angles; y: the style (0 crossed, 1 lines); z:
-    // a major line every so many lines (lines).
+    // a major line every so many lines (lines); w: how much of the grid shows.
     fade: vec4<f32>,
+    // The plane's directions (xyz).
+    u: vec4<f32>,
+    v: vec4<f32>,
+    // From the quad to the plane (xyz, mm): a side's quad is behind the model.
+    offset: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> grid: GroundGrid;
@@ -35,7 +40,8 @@ fn over(under: vec4<f32>, c: vec3<f32>, a: f32) -> vec4<f32> {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let p = in.world_position.xy;
+    let pos = in.world_position.xyz + grid.offset.xyz;
+    let p = vec2(dot(pos, grid.u.xyz), dot(pos, grid.v.xyz));
     // In steps, and steps per pixel.
     let coord = p * grid.grid.x;
     let fw = max(fwidth(coord), vec2(1e-6));
@@ -66,22 +72,22 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         mark = max(cover(o.x, 1.25), cover(o.y, 1.25)) * major_crowd;
     }
 
-    // The axes: X runs where y is 0, Y where x is 0.
+    // The axes: u's runs where v is 0, v's where u is 0.
     let axis = abs(coord) / fw;
-    let x_axis = cover(axis.y, 1.5);
-    let y_axis = cover(axis.x, 1.5);
+    let u_axis = cover(axis.y, 1.5);
+    let v_axis = cover(axis.x, 1.5);
 
     var c = vec4(0.0);
     c = over(c, grid.line.rgb, grid.line.a * line);
     c = over(c, grid.cross.rgb, grid.cross.a * mark);
-    c = over(c, grid.x_axis.rgb, grid.x_axis.a * x_axis);
-    c = over(c, grid.y_axis.rgb, grid.y_axis.a * y_axis);
+    c = over(c, grid.u_axis.rgb, grid.u_axis.a * u_axis);
+    c = over(c, grid.v_axis.rgb, grid.v_axis.a * v_axis);
 
     // Fades with the distance from the eye, and seen edge-on.
-    let pos = in.world_position.xyz;
     let depth = -(view.view_from_world * vec4(pos, 1.0)).z;
     let dist_fade = clamp(1.0 - depth * grid.grid.y, 0.0, 1.0);
-    let facing = abs(normalize(view.world_position - pos).z);
+    let normal = cross(grid.u.xyz, grid.v.xyz);
+    let facing = abs(dot(normalize(view.world_position - pos), normal));
     let fade = mix(dist_fade, 1.0, facing) * min(grid.fade.x * facing, 1.0);
-    return vec4(c.rgb, c.a * fade);
+    return vec4(c.rgb, c.a * fade * grid.fade.w);
 }

@@ -1095,19 +1095,22 @@ fn spawn_scene(
             DespawnOnExit(AppState::Document),
         ));
     }
-    commands.spawn((
-        Name::new("ground-grid"),
-        GroundGrid,
-        Mesh3d(meshes.add(Rectangle::new(2.0, 2.0))),
-        MeshMaterial3d(grid_materials.add(GroundGridMaterial {
-            params: GroundGridParams::default(),
-        })),
-        Transform::IDENTITY,
-        Visibility::Hidden,
-        bevy::light::NotShadowCaster,
-        Pickable::IGNORE,
-        DespawnOnExit(AppState::Document),
-    ));
+    let grid_quad = meshes.add(Rectangle::new(2.0, 2.0));
+    for kind in PlaneKind::ALL {
+        commands.spawn((
+            Name::new(format!("grid-{}", kind.name().to_lowercase())),
+            GroundGrid(kind),
+            Mesh3d(grid_quad.clone()),
+            MeshMaterial3d(grid_materials.add(GroundGridMaterial {
+                params: GroundGridParams::default(),
+            })),
+            Transform::IDENTITY,
+            Visibility::Hidden,
+            bevy::light::NotShadowCaster,
+            Pickable::IGNORE,
+            DespawnOnExit(AppState::Document),
+        ));
+    }
 }
 
 /// Spawns the plane labels and the origin marker inside the viewport area (so the panels clip
@@ -3102,18 +3105,24 @@ pub fn grid_fade(v: &ViewState) -> f32 {
     }
 }
 
-/// What the ground grid was last fitted to: its step, fade distance, scheme, focus and style.
-type GridKey = (f32, f32, bool, Vec3, GridStyle);
+/// What the grids were last fitted to: the view, the scheme and the style.
+type GridKey = (ViewState, bool, GridStyle);
 
 /// The ground grid's step follows the zoom (1, 2 or 5 times a power of ten mm, lines at least
 /// 28 px apart, [`crate::ground_grid::step_for`]) and it fades out past the view; its quad
 /// follows the focus. Its colours follow the scheme: in dark, the schematic's faint warm lines
 /// and crosses, its salmon and green for the axes. Lines (Preferences › Interface › Grid) draws a
-/// stronger line on every tenth instead of the crosses.
+/// stronger line on every tenth instead of the crosses. The Front and Right planes' grids, seen
+/// in an orthographic view from a side, are fitted the same ([`crate::ground_grid::strength`]).
 fn fit_grid(
     view: Res<ViewportView>,
     prefs: Res<LocalPreferences>,
-    q: Query<(&MeshMaterial3d<GroundGridMaterial>, &mut Transform), With<GroundGrid>>,
+    q: Query<(
+        &GroundGrid,
+        &MeshMaterial3d<GroundGridMaterial>,
+        &mut Transform,
+    )>,
+    q_new: Query<(), Added<GroundGrid>>,
     mut materials: ResMut<Assets<GroundGridMaterial>>,
     mut last: Local<Option<GridKey>>,
 ) {
@@ -3122,14 +3131,15 @@ fn fit_grid(
         return;
     }
     let v = &view.view;
-    let step = crate::ground_grid::step_for(v.scale);
-    let fade = grid_fade(v);
     let dark = cadrs_ui::dark_in_force();
-    let key = (step, fade, dark, v.focus, style);
-    if *last == Some(key) {
+    let key = (*v, dark, style);
+    // (Another document's grids are new, and not fitted yet.)
+    if *last == Some(key) && q_new.is_empty() {
         return;
     }
     *last = Some(key);
+    let step = crate::ground_grid::step_for(v.scale);
+    let fade = grid_fade(v);
     let rgba = |r: u8, g: u8, b: u8, a: f32| Color::srgba_u8(r, g, b, (a * 255.0) as u8);
     let (line, cross, x, y) = if dark {
         // The schematic's (`cadrs_eda::render`, Horizon's theme).
@@ -3148,44 +3158,70 @@ fn fit_grid(
         )
     };
     let lin = |c: Color| c.to_linear().to_vec4();
-    let params = GroundGridParams {
-        line: lin(line),
-        cross: lin(cross),
-        x_axis: lin(x),
-        y_axis: lin(y),
-        grid: Vec4::new(
-            1.0 / step,
-            1.0 / fade,
-            crate::ground_grid::CROSS_EVERY,
-            crate::ground_grid::CROSS_ARM,
-        ),
-        // Seen edge-on, far away, the lines would crowd into a hatch: they fade first.
-        fade: Vec4::new(
-            2.0,
-            if style == GridStyle::Lines { 1.0 } else { 0.0 },
-            crate::ground_grid::MAJOR_EVERY,
-            0.0,
-        ),
-    };
-    for (m, mut t) in q {
+    for (GroundGrid(plane), m, mut t) in q {
+        let strength = crate::ground_grid::strength(*plane, v);
+        if strength == 0.0 {
+            continue;
+        }
+        let (u_axis, v_axis) = match plane {
+            PlaneKind::Top => (lin(x), lin(y)),
+            // Z is `draw_origin_axes`' line.
+            PlaneKind::Front => (lin(x), Vec4::ZERO),
+            PlaneKind::Right => (lin(y), Vec4::ZERO),
+        };
+        // A quad as wide as the grid is seen, around the focus.
+        let (want, offset) = crate::ground_grid::placement(*plane, v, fade);
+        let params = GroundGridParams {
+            line: lin(line),
+            cross: lin(cross),
+            u_axis,
+            v_axis,
+            grid: Vec4::new(
+                1.0 / step,
+                1.0 / fade,
+                crate::ground_grid::CROSS_EVERY,
+                crate::ground_grid::CROSS_ARM,
+            ),
+            // Seen edge-on, far away, the lines would crowd into a hatch: they fade first.
+            fade: Vec4::new(
+                2.0,
+                if style == GridStyle::Lines { 1.0 } else { 0.0 },
+                crate::ground_grid::MAJOR_EVERY,
+                strength,
+            ),
+            u: plane.u().extend(0.0),
+            v: plane.v().extend(0.0),
+            offset: offset.extend(0.0),
+        };
         if let Some(mut m) = materials.get_mut(&m.0)
             && m.params != params
         {
             m.params = params;
         }
-        // A quad as wide as the grid is seen, around the focus.
-        let want =
-            Transform::from_xyz(v.focus.x, v.focus.y, 0.0).with_scale(Vec3::new(fade, fade, 1.0));
         if *t != want {
             *t = want;
         }
     }
 }
 
-/// The ground grid shows unless Preferences › Interface › Grid is Off.
-fn sync_grid(prefs: Res<LocalPreferences>, mut q: Query<&mut Visibility, With<GroundGrid>>) {
-    let shown = prefs.0.grid != GridStyle::Off;
-    for mut v in &mut q {
+/// How much (0 to 1) of the grid on `plane` shows: none while Preferences › Interface › Grid is
+/// Off, else as the view is turned ([`crate::ground_grid::strength`]).
+pub fn grid_shown(plane: PlaneKind, style: GridStyle, view: &ViewState) -> f32 {
+    if style == GridStyle::Off {
+        0.0
+    } else {
+        crate::ground_grid::strength(plane, view)
+    }
+}
+
+/// Shows the grids the view sees ([`grid_shown`]).
+fn sync_grid(
+    prefs: Res<LocalPreferences>,
+    view: Res<ViewportView>,
+    mut q: Query<(&GroundGrid, &mut Visibility)>,
+) {
+    for (GroundGrid(plane), mut v) in &mut q {
+        let shown = grid_shown(*plane, prefs.0.grid, &view.view) > 0.0;
         v.set_if_neq(if shown {
             Visibility::Inherited
         } else {
