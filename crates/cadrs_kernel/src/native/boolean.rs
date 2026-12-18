@@ -3806,6 +3806,10 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     // Disjoint boxes: nothing to intersect.
     let (ba, bb) = (a.bbox(), b.bbox());
     if !ba.grow(run_tol).overlaps(&bb.grow(run_tol)) {
+        // (A section of bodies apart is nothing: not the first body.)
+        if matches!(mode, Mode::Section) {
+            return Err(KernelError::EmptyResult("the bodies are apart".into()));
+        }
         if imprinting {
             return Ok(BoolOut {
                 body: a.clone(),

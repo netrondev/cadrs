@@ -4057,3 +4057,92 @@ fn an_elliptic_cylinder_cut_flat_is_whole_once_the_flat_is_deleted() {
         );
     }
 }
+
+/// A ball of radius r cut flat at z = c above its middle, its sphere moved in by d past the flat
+/// (r − d < c):
+/// the moved sphere no longer reaches the flat, which goes, and the ball of radius r − d is
+/// left. The corner where the sphere met the flat had no point to go to.
+#[test]
+fn a_ball_cut_flat_with_its_sphere_moved_in_past_the_flat_is_a_ball() {
+    for (r, c, d) in [(5.0f64, 4.5f64, 1.0f64), (3.0, 1.0, 2.5), (8.0, 2.0, 6.5)] {
+        let mut k = NativeKernel::new();
+        let rho = (r * r - c * c).sqrt();
+        let up = c.atan2(rho);
+        let plane = Plane {
+            origin: Point3::origin(),
+            x_dir: Unit::new_normalize(Vector3::x()),
+            normal: Unit::new_normalize(-Vector3::y()),
+        };
+        let p = Profile::of(
+            plane,
+            vec![Loop::new(vec![
+                Curve2::Arc {
+                    center: Point2::origin(),
+                    radius: r,
+                    start_angle: -PI / 2.0,
+                    sweep: up + PI / 2.0,
+                    source: None,
+                },
+                Curve2::Line {
+                    a: Point2::new(rho, c),
+                    b: Point2::new(0.0, c),
+                    source: None,
+                },
+                Curve2::Line {
+                    a: Point2::new(0.0, c),
+                    b: Point2::new(0.0, -r),
+                    source: None,
+                },
+            ])],
+        );
+        let axis = Axis {
+            origin: Point3::origin(),
+            dir: Unit::new_normalize(Vector3::z()),
+        };
+        let cut = k
+            .revolve_with(&p, &RevolveSpec::solid(axis, None))
+            .unwrap()
+            .bodies[0];
+        let sphere = k.face_at(cut, Point3::new(0.0, 0.0, -r)).unwrap();
+        let spec = OffsetSpec {
+            distance: 0.0,
+            faces: vec![(sphere, -d)],
+            sharp: true,
+        };
+        let ball = k
+            .offset(cut, &spec)
+            .unwrap_or_else(|e| panic!("r {r} cut at {c}, in {d}: {e}"))
+            .bodies[0];
+        assert!(k.get(ball).unwrap().check().is_empty());
+        let m = k.mass_properties(ball).unwrap();
+        let s = r - d;
+        let want = 4.0 / 3.0 * PI * s.powi(3);
+        assert!(
+            (m.volume - want).abs() < 1e-9 * want,
+            "r {r} cut at {c}, in {d}: {} against {want}",
+            m.volume
+        );
+        assert_eq!(k.faces(ball).unwrap().len(), 1);
+    }
+}
+
+/// A sheet that misses a body cuts nothing: their section has no edges. (The section of bodies
+/// whose boxes are apart was the first body whole, its edges taken for the cut's.)
+#[test]
+fn a_sheet_past_a_body_cuts_no_section() {
+    use cadrs_kernel::native::{boolean, ops};
+    let mut k = NativeKernel::new();
+    let b = k
+        .primitive(&Primitive::Box {
+            min: Point3::origin(),
+            max: Point3::new(1.0, 2.0, 3.0),
+        })
+        .unwrap()
+        .bodies[0];
+    let body = k.get(b).unwrap().clone();
+    let sheet = ops::plane_sheet(Point3::new(0.0, 0.0, 5.0), Vector3::z(), 10.0);
+    match boolean::section(&body, &sheet) {
+        Ok(s) => assert!(s.edges.is_empty(), "{} edges", s.edges.len()),
+        Err(e) => assert!(matches!(e, KernelError::EmptyResult(_)), "{e}"),
+    }
+}

@@ -2532,12 +2532,20 @@ fn parted_corners(b: &Body, surfs: &[Surface]) -> Option<(Body, Vec<usize>)> {
     let mut now: Vec<Surface> = surfs.to_vec();
     let mut from: Vec<usize> = (0..b.faces.len()).collect();
     let debug = crate::native::env_flag!("CADRS_OFFSET_DEBUG");
+    // The planes of faces gone because the moved faces no longer reach them (each a point on
+    // it and its outward normal): the body made must lie wholly within each.
+    let mut gone_planes: Vec<(P3, V3)> = Vec::new();
     for events in 0..2 * b.verts.len() {
         UNMET_CORNER.set(None);
         let v = match replace_surfaces(&cur, &now) {
             // (Events are read off one corner at a time: the whole body is checked.)
             Ok(out) => {
-                let sound = events > 0 && out.check_with(super::topo::CheckLevel::Full).is_empty();
+                let issues = out.check_with(super::topo::CheckLevel::Full);
+                let within = gone_planes.iter().all(|&(o, n)| within_plane(&out, o, n));
+                if debug {
+                    eprintln!("corners: closed after {events} events: {issues:?}, within {within}");
+                }
+                let sound = events > 0 && issues.is_empty() && within;
                 return sound.then_some((out, from));
             }
             Err(e) => {
@@ -2591,14 +2599,76 @@ fn parted_corners(b: &Body, surfs: &[Surface]) -> Option<(Body, Vec<usize>)> {
                 cur = next;
             }
             n => {
+                // A flat face that stays where it is, which the moved faces round it no
+                // longer reach (a ball cut flat, its sphere moved in past the flat): gone, its
+                // neighbours run on over it ([`super::defeature::delete_faces`]), so long as
+                // the body made lies within its plane.
+                let flat = vf[v].iter().copied().find(|&f| {
+                    now[f] == cur.faces[f].surf && matches!(now[f], Surface::Plane { .. })
+                });
                 if debug {
-                    eprintln!("corners: vertex {v} of {n} faces {:?} lost", vf[v]);
+                    eprintln!(
+                        "corners: vertex {v} of {n} faces {:?} lost; a flat face that stays: {flat:?}",
+                        vf[v]
+                    );
                 }
-                return None;
+                let g = flat?;
+                let Surface::Plane { f: pf } = &cur.faces[g].surf else {
+                    return None;
+                };
+                let normal = pf.x.cross(&pf.y) * if cur.faces[g].sense { 1.0 } else { -1.0 };
+                let (next, came) = match super::defeature::delete_faces(&cur, &[g]) {
+                    Ok(x) => x,
+                    Err(e) => {
+                        if debug {
+                            eprintln!("corners: face {g} not deleted: {e}");
+                        }
+                        return None;
+                    }
+                };
+                if debug {
+                    eprintln!("corners: face {g} deleted, the faces from {came:?}");
+                }
+                let mut next_now = Vec::with_capacity(came.len());
+                let mut next_from = Vec::with_capacity(came.len());
+                for c in &came {
+                    let &[f] = &c[..] else { return None };
+                    next_now.push(now[f].clone());
+                    next_from.push(from[f]);
+                }
+                gone_planes.push((pf.o, normal));
+                cur = next;
+                now = next_now;
+                from = next_from;
             }
         }
     }
     None
+}
+
+/// Whether `b` lies wholly on the inner side of the plane through `o` with outward normal `n`:
+/// the plane misses its boundary, and the middle of an edge of it is inside.
+fn within_plane(b: &Body, o: P3, n: V3) -> bool {
+    let inside = |p: &P3| (p - o).dot(&n) < 0.0;
+    let some = b
+        .edges
+        .iter()
+        .find(|e| !e.degenerate)
+        .map(|e| e.point(e.mid_t()));
+    if !some.is_some_and(|p| inside(&p)) {
+        return false;
+    }
+    let bb = b.bbox();
+    let sheet = super::ops::plane_sheet(
+        o,
+        n.normalize(),
+        bb.diagonal() * 2.0 + (bb.center() - o).norm() * 2.0 + 10.0,
+    );
+    match super::boolean::section(b, &sheet) {
+        Ok(s) => s.edges.iter().all(|e| e.degenerate),
+        Err(KernelError::EmptyResult(_)) => true,
+        Err(_) => false,
+    }
 }
 
 thread_local! {
