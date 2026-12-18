@@ -776,10 +776,20 @@ fn ray_surface_with(
             {
                 return hits;
             }
-            return match grid {
-                Some(g) => ray_parametric(s, g.get_or_init(|| RayGrid::new(s)), o, d),
-                None => ray_parametric(s, &RayGrid::new(s), o, d),
+            let made;
+            let g = match grid {
+                Some(g) => g.get_or_init(|| RayGrid::new(s)),
+                None => {
+                    made = RayGrid::new(s);
+                    &made
+                }
             };
+            if let (Surface::Nurbs(ns), Some(spans)) = (s, &g.spans)
+                && let Some(hits) = ray_spline(ns, spans, s, o, d)
+            {
+                return hits;
+            }
+            return ray_parametric(s, g, o, d);
         }
     }
     let mut out = hits;
@@ -1614,6 +1624,237 @@ pub(crate) struct RayGrid {
     /// periodic ([`super::pcurve::closed_periods`]): past its range there it only extrapolates,
     /// off the surface it closes, so a hit is followed across the seam into the range.
     seams: [Option<f64>; 2],
+    /// A B-spline's spans instead, its weights all positive: searched whole ([`ray_spline`]).
+    spans: Option<RaySpans>,
+}
+
+/// A B-spline surface's knot spans with the boxes of their poles, in blocks with theirs.
+struct RaySpans {
+    blocks: Vec<(Bbox, Vec<(Bbox, usize, usize)>)>,
+}
+
+impl RaySpans {
+    /// How many spans a block is wide, each way.
+    const BLOCK: usize = 8;
+
+    fn new(ns: &super::nurbs::NurbsSurface) -> Option<Self> {
+        let (p, q) = (ns.du, ns.dv);
+        let m = ns.cps.first()?.len();
+        if ns.cps.iter().flatten().any(|h| !(h.w > 0.0)) {
+            return None;
+        }
+        let open = |k: &[f64], d: usize, n: usize| -> Vec<usize> {
+            (d..n).filter(|&j| k[j + 1] > k[j]).collect()
+        };
+        let (us, vs) = (open(&ns.ku, p, ns.cps.len()), open(&ns.kv, q, m));
+        let mut blocks = Vec::new();
+        for a in us.chunks(Self::BLOCK) {
+            for b in vs.chunks(Self::BLOCK) {
+                let mut all = Bbox::empty();
+                let mut list = Vec::with_capacity(a.len() * b.len());
+                for &i in a {
+                    for &j in b {
+                        let mut at = Bbox::empty();
+                        for row in &ns.cps[i - p..=i] {
+                            for h in &row[j - q..=j] {
+                                let c = P3::new(h.x / h.w, h.y / h.w, h.z / h.w);
+                                at.add(&c);
+                                all.add(&c);
+                            }
+                        }
+                        list.push((at, i, j));
+                    }
+                }
+                blocks.push((all, list));
+            }
+        }
+        Some(RaySpans { blocks })
+    }
+}
+
+/// Every point where the line o + t·d meets a B-spline surface. The two coordinates of its
+/// poles square to the line (times their weights, all positive) are a patch of the plane whose
+/// zeros are the hits. A patch whose poles lie to one side of the line has none
+/// (`lean/Sweep/Ray.lean`, `no_zero_of_side`); one whose pole steps along u all turn the same way to
+/// those along v has one at most (`zero_unique`), which Newton finds; any other is halved. (A
+/// grid over the whole surface passed a strip 0.3 mm wide and 200 mm long by: its cells lay
+/// farther off the sheet than it is wide.) None where a ray runs along the sheet and the halving
+/// comes to no end.
+///
+/// Proved: those two rules, of a patch whose change between two points is a mean of its pole
+/// steps along each way. Not proved, only argued or tested: that mean itself, that Newton comes
+/// to the hit (where it does not, the patch is halved on), and the slack for rounding.
+fn ray_spline(
+    ns: &super::nurbs::NurbsSurface,
+    g: &RaySpans,
+    s: &Surface,
+    o: &P3,
+    d: &V3,
+) -> Option<Vec<(f64, f64, f64)>> {
+    /// The most patches looked at for one ray.
+    const MOST: usize = 20_000;
+    /// The most times one is halved: past this it is a point to rounding.
+    const DEEP: usize = 48;
+    let e1 = any_perpendicular(d).normalize();
+    let e2 = d.cross(&e1).normalize();
+    let (p, q) = (ns.du, ns.dv);
+    let far = |b: &Bbox| {
+        let (c, h) = (b.center() - o, (b.max - b.min) * 0.5);
+        let reach = |e: &V3| h.x * e.x.abs() + h.y * e.y.abs() + h.z * e.z.abs();
+        let slack = tol::REL_FINE * (c.norm() + h.norm());
+        c.dot(&e1).abs() > reach(&e1) + slack || c.dot(&e2).abs() > reach(&e2) + slack
+    };
+    // The pole k of the Bézier arc over span j, of the span's own d + 1 poles (by blossoms).
+    let bezier = |k: &[f64], deg: usize, j: usize, own: &[V2]| -> Vec<V2> {
+        (0..=deg)
+            .map(|c| {
+                let mut x = own.to_vec();
+                for r in 1..=deg {
+                    let at = if r <= c { k[j + 1] } else { k[j] };
+                    for i in (r..=deg).rev() {
+                        let (lo, hi) = (k[j - deg + i], k[j + 1 + i - r]);
+                        let a = (at - lo) / (hi - lo);
+                        x[i] = x[i - 1] * (1.0 - a) + x[i] * a;
+                    }
+                }
+                x[deg]
+            })
+            .collect()
+    };
+    let (wu, wv) = (p + 1, q + 1);
+    let halve = |net: &[V2], along_u: bool| -> [Vec<V2>; 2] {
+        let (mut a, mut b) = (net.to_vec(), net.to_vec());
+        let (lines, deg) = if along_u { (wv, p) } else { (wu, q) };
+        for l in 0..lines {
+            let at = |i: usize| if along_u { i * wv + l } else { l * wv + i };
+            let mut x: Vec<V2> = (0..=deg).map(|i| net[at(i)]).collect();
+            for r in 0..=deg {
+                (a[at(r)], b[at(deg - r)]) = (x[0], x[deg - r]);
+                for i in 0..deg - r {
+                    x[i] = (x[i] + x[i + 1]) * 0.5;
+                }
+            }
+        }
+        [a, b]
+    };
+    let mut out: Vec<(f64, f64, f64)> = Vec::new();
+    let mut looked = 0;
+    let spans = (g.blocks.iter())
+        .filter(|b| !far(&b.0))
+        .flat_map(|b| &b.1)
+        .filter(|b| !far(&b.0));
+    for &(_, iu, iv) in spans {
+        let seen = |h: &super::nurbs::H| {
+            let x = V3::new(h.x - o.x * h.w, h.y - o.y * h.w, h.z - o.z * h.w);
+            V2::new(x.dot(&e1), x.dot(&e2))
+        };
+        // (Along v row by row, then along u.)
+        let rows: Vec<Vec<V2>> = ns.cps[iu - p..=iu]
+            .iter()
+            .map(|row| {
+                let own: Vec<V2> = row[iv - q..=iv].iter().map(seen).collect();
+                bezier(&ns.kv, q, iv, &own)
+            })
+            .collect();
+        let mut net = vec![V2::zeros(); wu * wv];
+        for j in 0..wv {
+            let own: Vec<V2> = rows.iter().map(|r| r[j]).collect();
+            for (i, x) in bezier(&ns.ku, p, iu, &own).into_iter().enumerate() {
+                net[i * wv + j] = x;
+            }
+        }
+        let size = net.iter().map(|x| x.norm()).fold(0.0, f64::max);
+        let slack = tol::EXACT * size;
+        type Patch = (Vec<V2>, [f64; 4], usize);
+        let mut left: Vec<Patch> =
+            vec![(net, [ns.ku[iu], ns.ku[iu + 1], ns.kv[iv], ns.kv[iv + 1]], 0)];
+        while let Some((net, [u0, u1, v0, v1], deep)) = left.pop() {
+            looked += 1;
+            if looked > MOST {
+                return None;
+            }
+            // All on one side of a line through 0: of the axes, and square to their middle.
+            let mid: V2 = net.iter().sum::<V2>() / net.len() as f64;
+            let sided = [V2::x(), -V2::x(), V2::y(), -V2::y(), mid]
+                .iter()
+                .any(|n| net.iter().all(|x| n.dot(x) > slack * n.norm()));
+            if sided {
+                continue;
+            }
+            let along_u = |k: usize| net[k + wv] - net[k];
+            let along_v = |k: usize| net[k + 1] - net[k];
+            let us: Vec<V2> = (0..p * wv).map(along_u).collect();
+            let vs: Vec<V2> = (0..wu * wv).filter(|k| k % wv != q).map(along_v).collect();
+            let way = us[0].perp(&vs[0]);
+            let one = way != 0.0
+                && us
+                    .iter()
+                    .all(|a| vs.iter().all(|b| a.perp(b) * way.signum() > 0.0));
+            let (du, dv) = (u1 - u0, v1 - v0);
+            if one || deep >= DEEP {
+                let (mut u, mut v) = (0.5 * (u0 + u1), 0.5 * (v0 + v1));
+                let ((ul, uh), (vl, vh)) = ns.range();
+                for _ in 0..30 {
+                    let (x, su, sv) = s.d1(u, v);
+                    let off = x - o;
+                    let f = V2::new(off.dot(&e1), off.dot(&e2));
+                    let (a, b) = (
+                        V2::new(su.dot(&e1), su.dot(&e2)),
+                        V2::new(sv.dot(&e1), sv.dot(&e2)),
+                    );
+                    let det = a.perp(&b);
+                    if det == 0.0 {
+                        break;
+                    }
+                    let (hu, hv) = (-f.perp(&b) / det, -a.perp(&f) / det);
+                    let (nu, nv) = (u + hu, v + hv);
+                    // (Out of the patch: none of its own, or not yet told; halved on.)
+                    let pad = tol::REL_FINE;
+                    if nu < u0 - (pad + 0.5) * du
+                        || nu > u1 + (pad + 0.5) * du
+                        || nv < v0 - (pad + 0.5) * dv
+                        || nv > v1 + (pad + 0.5) * dv
+                    {
+                        break;
+                    }
+                    (u, v) = (nu, nv);
+                    let moved = (su * hu + sv * hv).norm();
+                    if moved <= tol::EXACT * (1.0 + off.norm()) {
+                        break;
+                    }
+                }
+                let held = u >= u0 - tol::REL_FINE * du
+                    && u <= u1 + tol::REL_FINE * du
+                    && v >= v0 - tol::REL_FINE * dv
+                    && v <= v1 + tol::REL_FINE * dv;
+                let (u, v) = (u.clamp(ul, uh), v.clamp(vl, vh));
+                let x = s.eval(u, v);
+                let t = (x - o).dot(d) / d.norm_squared();
+                if held && (x - (o + d * t)).norm() < tol::ROUNDOFF {
+                    if !out.iter().any(|h| (h.0 - t).abs() < tol::ROUNDOFF) {
+                        out.push((t, u, v));
+                    }
+                    continue;
+                }
+                if deep >= DEEP {
+                    continue;
+                }
+            }
+            // Halved along the longer way its poles run.
+            let long = |x: &[V2]| x.iter().map(|d| d.norm()).fold(0.0, f64::max);
+            let by_u = p as f64 * long(&us) >= q as f64 * long(&vs);
+            let [a, b] = halve(&net, by_u);
+            let (um, vm) = (0.5 * (u0 + u1), 0.5 * (v0 + v1));
+            let (ra, rb) = if by_u {
+                ([u0, um, v0, v1], [um, u1, v0, v1])
+            } else {
+                ([u0, u1, v0, vm], [u0, u1, vm, v1])
+            };
+            left.push((b, rb, deep + 1));
+            left.push((a, ra, deep + 1));
+        }
+    }
+    Some(out)
 }
 
 impl RayGrid {
@@ -1649,6 +1890,10 @@ impl RayGrid {
             seams: match s {
                 Surface::Nurbs(_) => super::pcurve::closed_periods(s),
                 _ => [None; 2],
+            },
+            spans: match s {
+                Surface::Nurbs(ns) => RaySpans::new(ns),
+                _ => None,
             },
         };
         // A long narrow face with bends in it (a chamfer or a round all along a winding rim) is
@@ -2907,6 +3152,59 @@ mod boxed_tests {
 mod ruled_ray_tests {
     use super::*;
     use crate::native::nurbs::{NurbsCurve, NurbsSurface};
+
+    /// A ribbon 0.3 mm wide, bulged 0.05 mm across, wound five turns at radius 20: 630 mm
+    /// long. Rays through known points of it meet it there, whichever way they come.
+    #[test]
+    fn rays_meet_a_thin_ribbon_wherever_they_are_aimed() {
+        let row = |x: f64, out: f64| {
+            let n = 241;
+            let ts: Vec<f64> = (0..n).map(|i| i as f64 / (n - 1) as f64).collect();
+            let pts: Vec<P3> = ts
+                .iter()
+                .map(|t| {
+                    let a = TAU * 5.0 * t;
+                    let r = 20.0 + out + 2.0 * (7.0 * t).sin();
+                    P3::new(r * a.cos(), r * a.sin(), 15.0 * t + x)
+                })
+                .collect();
+            NurbsCurve::interpolate(&pts, &ts, 3, None, None)
+        };
+        let rows = [row(0.0, 0.0), row(0.1, 0.1), row(0.2, 0.1), row(0.3, 0.0)];
+        let s = Surface::Nurbs(std::sync::Arc::new(
+            NurbsSurface::new(
+                3,
+                3,
+                vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                rows[0].knots.clone(),
+                rows.iter().map(|r| r.cps.clone()).collect(),
+            )
+            .unwrap(),
+        ));
+        for k in 0..400 {
+            let (u, v) = (
+                (k as f64 * 0.618_034).fract(),
+                (k as f64 * 0.754_878 + tol::LOOP_GAP).fract(),
+            );
+            let q = s.eval(u, v);
+            let z = 1.0 - (k as f64 + 0.5) / 200.0;
+            let a = 2.4 * k as f64;
+            let r = (1.0 - z * z).sqrt();
+            let d = V3::new(r * a.cos(), r * a.sin(), z);
+            // (Not a ray that runs along the ribbon: that one grazes it.)
+            if s.normal(u, v).dot(&d).abs() < 0.05 {
+                continue;
+            }
+            let hits = ray_surface(&s, &(q - d * 0.01), &d, -1e3, 1e3);
+            assert!(
+                hits.iter().any(|h| (h.0 - 0.01).abs() < tol::CONFUSION),
+                "ray {k} at ({u}, {v}) along {d:?}: {hits:?}"
+            );
+            for h in &hits {
+                assert!((s.eval(h.1, h.2) - (q + d * (h.0 - 0.01))).norm() < 10.0 * tol::ROUNDOFF);
+            }
+        }
+    }
 
     /// A ray meets a segment swept along a helix (ruled along u: degree 1 across, the path
     /// along v) at every turn, as it meets the same surface ruled along v: the seam of a cone

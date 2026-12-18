@@ -1,0 +1,19 @@
+{
+  "challenge_module": "ComparatorChallenges.Merge",
+  "solution_module": "BRep.Merge",
+  "theorem_names": [
+    "BRep.isClosed_overlap",
+    "BRep.merged_subset",
+    "BRep.isCompact_merged",
+    "BRep.iUnion_merged",
+    "BRep.merged_inter_overlap_subset",
+    "BRep.measure_transition_eq_zero",
+    "BRep.measure_tangentialOf_merged"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

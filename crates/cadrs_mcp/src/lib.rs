@@ -71,6 +71,7 @@ pub enum Call {
     ListEdges(PartStudio),
     ListVertices(PartStudio),
     GetSelection,
+    GetCamera,
     Undo,
     CreateVersion(CreateVersion),
     ListVersions,
@@ -1374,8 +1375,21 @@ impl Cadrs {
     }
 
     #[tool(
+        description = "Where the 3D view's camera is now (read only: it doesn't move). \"camera\" is its eye, \
+        target (the point at the middle of the view), up direction and projection, in model mm (Z up): give it to \
+        screenshot's camera to see the same view again, or with another eye or target to look closer. \
+        With it: the direction of sight, the mm a pixel shows at the \
+        target, the view's azimuth, elevation and roll in degrees, and the 3D view's rectangle in the \
+        window (logical px). In an orthographic view the eye's distance stands for the zoom."
+    )]
+    async fn get_camera(&self) -> Result<CallToolResult, ErrorData> {
+        self.call(Call::GetCamera).await
+    }
+
+    #[tool(
         description = "Take a screenshot of the whole cadrs window (toolbar, feature list, 3D view, dialogs) \
-        as it is now, scaled to fit max_size pixels. Use it to check what a change looks like."
+        as it is now, scaled to fit max_size pixels, with where its camera is (as get_camera gives it). Use \
+        it to check what a change looks like."
     )]
     async fn screenshot(
         &self,

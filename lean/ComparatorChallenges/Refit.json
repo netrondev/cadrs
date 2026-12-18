@@ -1,0 +1,13 @@
+{
+  "challenge_module": "ComparatorChallenges.Refit",
+  "solution_module": "BRep.Refit",
+  "theorem_names": [
+    "BRep.refit_le"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

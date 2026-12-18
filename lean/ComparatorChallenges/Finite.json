@@ -1,0 +1,16 @@
+{
+  "challenge_module": "ComparatorChallenges.Finite",
+  "solution_module": "BRep.Finite",
+  "theorem_names": [
+    "BRep.swept_eq_iUnion",
+    "BRep.swept_cond",
+    "BRep.continuous_uncurry_of_discrete",
+    "BRep.frontier_iUnion_sublevel_subset_shell"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

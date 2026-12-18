@@ -1,0 +1,14 @@
+{
+  "challenge_module": "ComparatorChallenges.Over",
+  "solution_module": "BRep.Over",
+  "theorem_names": [
+    "BRep.patch_norm_le",
+    "BRep.face_move_le"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "challenge_module": "ComparatorChallenges.Shared",
+  "solution_module": "BRep.Shared",
+  "theorem_names": [
+    "BRep.parted_of_parted",
+    "BRep.joined_of_clear",
+    "BRep.closed_taken"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}
