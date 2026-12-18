@@ -13664,29 +13664,98 @@ fn offsets_law(along: &[(f64, [f64; 2])], c1: bool) -> Option<(Vec<(f64, f64)>, 
 
 /// The offsets from edge e's two faces (as [`chamfer_offsets`]) at stations along it, as
 /// [`chamfer_offsets_angled_along`], of the ball whose contacts each lie their distance `d`
-/// from the edge in a straight line, in the plane square to it ([`straight_contact`]). `None`
-/// where a face doesn't reach that far.
-fn chamfer_offsets_straight(b: &Body, e: usize, d: [f64; 2]) -> Option<Vec<(f64, [f64; 2])>> {
+/// from the edge in a straight line, in the plane square to it ([`straight_contact`]). With
+/// `onto`, a contact whose face stops short of it is on the face that face runs on into
+/// smoothly, where the trace leads (the distances are straight ones, `ChamferMeasure::Straight`);
+/// else on the face's own surface carried on. `None` where a face doesn't reach that far.
+fn chamfer_offsets_straight(
+    b: &Body,
+    e: usize,
+    d: [f64; 2],
+    onto: bool,
+) -> Option<Vec<(f64, [f64; 2])>> {
     let ed = b.edges.get(e)?;
     let s = sides(b, e).ok()?;
+    // Each side's face and the faces it runs on into smoothly across its other edges, with their
+    // polygons: where the section's trace leaves the face before the distance (a wall's flat run
+    // on past where it turns into a round), the contact is on the face the trace runs onto, as
+    // the faces themselves are. (Past a sharp edge the face's own surface carries on, and the
+    // face across trims the chamfer.)
+    let smooth = |fi: usize, g: usize, x: usize| {
+        let ed = &b.edges[x];
+        let m = ed.point(ed.mid_t());
+        let n = |f: &Face| {
+            let (u, v) = f.surf.project(&m, None);
+            f.surf.normal(u, v) * if f.sense { 1.0 } else { -1.0 }
+        };
+        n(&b.faces[fi]).dot(&n(&b.faces[g])) > 1.0 - tol::ANGULAR
+    };
+    let beyond = |fi: usize| -> Vec<(usize, Vec<Vec<P2>>)> {
+        let own: std::collections::HashSet<usize> = b.faces[fi]
+            .loops
+            .iter()
+            .flatten()
+            .map(|c| c.edge)
+            .filter(|&x| x != e)
+            .collect();
+        let mut out = vec![(fi, super::classify::face_polygons(b, &b.faces[fi]))];
+        for (g, f) in b.faces.iter().enumerate() {
+            if g != s[0].0
+                && g != s[1].0
+                && f.loops
+                    .iter()
+                    .flatten()
+                    .any(|c| own.contains(&c.edge) && smooth(fi, g, c.edge))
+            {
+                out.push((g, super::classify::face_polygons(b, f)));
+            }
+        }
+        out
+    };
+    let faces = [beyond(s[0].0), beyond(s[1].0)];
     sampled_laws(|frac| {
         // Just inside the ends (an end's p-curves may stop short of its vertex).
         let frac = frac.clamp(tol::REL_POINT, 1.0 - tol::REL_POINT);
         let t = ed.t[0] + (ed.t[1] - ed.t[0]) * frac;
         let p = ed.point(t);
         let tan = ed.curve.tangent(t).normalize();
-        let side = |(fi, fwd): (usize, bool), d: f64| -> Option<(P3, V3)> {
+        let side = |k: usize, d: f64| -> Option<(P3, V3)> {
+            let (fi, fwd) = s[k];
             let f = &b.faces[fi];
             let q = coedge_of(b, fi, e)?.pc.point(t);
             let at = P2::new(q.x, q.y);
             let w = (geom::contact(f, at).n.cross(&tan) * if fwd { 1.0 } else { -1.0 })
                 .try_normalize(tol::DEGENERATE)?;
-            let c = geom::straight_contact(f, &p, &tan, &w, d, at)?;
+            let own = geom::straight_contact(f, &p, &tan, &w, d, at)?;
+            let inside = |g: &Face, polys: &[Vec<P2>], c: &Contact| {
+                super::classify::in_face(polys, &g.surf, c.uv, tol::CONFUSION)
+                    != super::classify::InFace::Outside
+            };
+            // (On its own face, or else on the first face beyond that holds it.)
+            let c = if !onto || inside(f, &faces[k][0].1, &own) {
+                own
+            } else {
+                faces[k][1..]
+                    .iter()
+                    .find_map(|(g, polys)| {
+                        let g = &b.faces[*g];
+                        let c = geom::straight_contact(
+                            g,
+                            &p,
+                            &tan,
+                            &w,
+                            d,
+                            geom::foot(g, &own.p, None),
+                        )?;
+                        inside(g, polys, &c).then_some(c)
+                    })
+                    .unwrap_or(own)
+            };
             // (The ball is a circle in the section's plane, [`chamfer_offsets_angled_at`].)
             let n = (c.n - tan * tan.dot(&c.n)).try_normalize(tol::ANGULAR_POINT)?;
             Some((c.p, n))
         };
-        let (q0, q1) = (side(s[0], d[0])?, side(s[1], d[1])?);
+        let (q0, q1) = (side(0, d[0])?, side(1, d[1])?);
         ball_offsets([q0.0, q1.0], [q0.1, q1.1], &p)
     })
 }
@@ -13906,17 +13975,21 @@ pub fn chamfer_edges_measured(
 /// ([`straight_chains`]); else the ball whose contacts on the faces' tangent planes are that far
 /// (exact between faces straight across the edge), following the faces' angle where it varies
 /// ([`chamfer_offsets_law`]); a tangent chain one way all along. `None` where an edge's angle
-/// can't be followed, or where no ball has contacts as unequal as an edge's distances.
+/// can't be followed, or where no ball has contacts as unequal as an edge's distances. With
+/// `straight`, the distances are straight ones and a contact passes onto the face its face runs
+/// on into smoothly ([`chamfer_offsets_straight`]).
 pub fn chamfer_edges_given(
     b: &Body,
     input: BodyId,
     edges: &[(usize, [f64; 2])],
+    straight: bool,
 ) -> Option<Result<(Body, Vec<Vec<FaceSrc>>)>> {
     let ids: Vec<usize> = edges.iter().map(|x| x.0).collect();
     let along = along_chains(b, &ids, |i| {
         chamfer_offsets_along(b, edges[i].0, edges[i].1)
     });
-    let straight = straight_chains(b, edges);
+    let onto = straight;
+    let straight = straight_chains(b, edges, onto);
     let mut laws = Vec::new();
     let mut ratios = Vec::new();
     for ((&(e, d), along), straight) in edges.iter().zip(along).zip(straight) {
@@ -13929,7 +14002,7 @@ pub fn chamfer_edges_given(
             (None, None)
                 if d[0] != d[1]
                     && !straight_across(b, e)
-                    && chamfer_offsets_straight(b, e, d).is_none() =>
+                    && chamfer_offsets_straight(b, e, d, onto).is_none() =>
             {
                 return None;
             }
@@ -13982,10 +14055,14 @@ fn along_chains(
 /// ([`chamfer_offsets_straight`]), for the tangent chains whose sections then meet: at every smooth vertex the two edges'
 /// offsets one pair. They aren't where a chain runs from one face onto another of a different
 /// curvature (a flat onto its round): each edge's are of its own faces run on past their ends.
-fn straight_chains(b: &Body, edges: &[(usize, [f64; 2])]) -> Vec<Option<Vec<(f64, [f64; 2])>>> {
+fn straight_chains(
+    b: &Body,
+    edges: &[(usize, [f64; 2])],
+    onto: bool,
+) -> Vec<Option<Vec<(f64, [f64; 2])>>> {
     let mut straight: Vec<_> = edges
         .iter()
-        .map(|&(e, d)| chamfer_offsets_straight(b, e, d))
+        .map(|&(e, d)| chamfer_offsets_straight(b, e, d, onto))
         .collect();
     let edges: Vec<usize> = edges.iter().map(|x| x.0).collect();
     let agree = |x: [f64; 2], y: [f64; 2]| {

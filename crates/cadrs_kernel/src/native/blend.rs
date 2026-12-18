@@ -5237,7 +5237,12 @@ pub fn chamfer(
                 Err(super::rim_blend::NotCut::NoRim) => {}
             }
         }
-        if let Some(local) = super::fillet::chamfer_edges_given(&b, body, given) {
+        if let Some(local) = super::fillet::chamfer_edges_given(
+            &b,
+            body,
+            given,
+            opts.measurement == ChamferMeasure::Straight,
+        ) {
             let local = local.and_then(|(out, src)| {
                 // (The local result's edges are merged and its tolerances fitted already.)
                 match local_problem(&b, &out) {
@@ -6612,7 +6617,7 @@ pub fn chamfer_local(
     let edges = &real_edges(&b, edges)?[..];
     let sharp = sharp_edges(&b, edges)?;
     let sharp: Vec<(usize, [f64; 2])> = sharp.iter().map(|e| (e.0 as usize, [d, d])).collect();
-    let (out, src) = super::fillet::chamfer_edges_given(&b, body, &sharp).ok_or(
+    let (out, src) = super::fillet::chamfer_edges_given(&b, body, &sharp, false).ok_or(
         KernelError::Unsupported("a chamfer whose faces' angle can't be followed along its edge"),
     )??;
     if let Some(e) = local_problem(&b, &out) {

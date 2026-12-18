@@ -1491,3 +1491,164 @@ fn a_ring_turned_from_a_bezier_cut_square_to_its_axis_has_a_circular_rim() {
         );
     }
 }
+
+/// An obround vane on a spherical crown (a disc 100 across whose top is a sphere of radius 800),
+/// its foot chamfered 1 by the straight distance: a closed tangent chain of two straight runs and
+/// two half circles, crossing the crown's seam at both ends. Every contact of the chamfer lies 1
+/// from the foot in a straight line; near each joint of a run and a half circle the section's
+/// trace on the wall runs from the half circle's cylinder onto the flat beside it, which holds
+/// the contact there. And the chamfer is one band round the closed chain, with no faces left
+/// inside it where the chain starts. Regression: each edge measured on its own face's surface,
+/// the two sides of a joint disagreed and the chain fell back to one ball for all, its contacts
+/// 1.3e-3 to 6.6e-3 short; and the blend tool's pieces left two caps face to face at the
+/// chain's start.
+#[test]
+fn a_vane_on_a_crown_chamfered_by_a_straight_distance_has_its_contacts_at_the_distance() {
+    use nalgebra::{Point2, Unit};
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let c = 3.0 - 100.0 * 63f64.sqrt();
+    let big = 800.0;
+    let up = (3.0 - c).atan2(100.0);
+    let mut k = NativeKernel::new();
+    let plane = Plane {
+        origin: Point3::origin(),
+        x_dir: Vector3::x_axis(),
+        normal: Unit::new_normalize(-Vector3::y()),
+    };
+    let edges = vec![
+        Curve2::Line {
+            a: Point2::new(0.0, 0.0),
+            b: Point2::new(100.0, 0.0),
+            source: None,
+        },
+        Curve2::Line {
+            a: Point2::new(100.0, 0.0),
+            b: Point2::new(100.0, 3.0),
+            source: None,
+        },
+        Curve2::Arc {
+            center: Point2::new(0.0, c),
+            radius: big,
+            start_angle: up,
+            sweep: FRAC_PI_2 - up,
+            source: None,
+        },
+        Curve2::Line {
+            a: Point2::new(0.0, c + big),
+            b: Point2::new(0.0, 0.0),
+            source: None,
+        },
+    ];
+    let axis = Axis {
+        origin: Point3::origin(),
+        dir: Vector3::z_axis(),
+    };
+    let disc = k
+        .revolve_with(
+            &Profile::of(plane, vec![Loop::new(edges)]),
+            &RevolveSpec::solid(axis, None),
+        )
+        .unwrap()
+        .bodies[0];
+    let obround = vec![
+        Curve2::Line {
+            a: Point2::new(22.0, -2.0),
+            b: Point2::new(88.0, -2.0),
+            source: None,
+        },
+        Curve2::Arc {
+            center: Point2::new(88.0, 0.0),
+            radius: 2.0,
+            start_angle: -FRAC_PI_2,
+            sweep: PI,
+            source: None,
+        },
+        Curve2::Line {
+            a: Point2::new(88.0, 2.0),
+            b: Point2::new(22.0, 2.0),
+            source: None,
+        },
+        Curve2::Arc {
+            center: Point2::new(22.0, 0.0),
+            radius: 2.0,
+            start_angle: FRAC_PI_2,
+            sweep: PI,
+            source: None,
+        },
+    ];
+    let vp = Profile::of(Plane::xy(1.0), vec![Loop::new(obround)]);
+    let vane = k
+        .extrude_with(&vp, &ExtrudeSpec::normal_to(&vp, 30.0))
+        .unwrap()
+        .bodies[0];
+    let base = k.boolean(BoolOp::Union, disc, &[vane]).unwrap().bodies[0];
+    let foot = k
+        .edge_at(base, Point3::new(82.42152481886237, 2.0, 5.014948906988593))
+        .unwrap();
+    let opts = ChamferOpts {
+        overflow: false,
+        propagate: true,
+        measurement: ChamferMeasure::Straight,
+        ..ChamferOpts::new(ChamferSpec::EqualDistance(1.0))
+    };
+    let out = k.chamfer_with(base, &[foot], &opts).unwrap().bodies[0];
+    let flats = |b: BodyId, k: &NativeKernel| {
+        k.faces(b)
+            .unwrap()
+            .iter()
+            .filter(|f| matches!(f.kind, SurfaceKind::Plane))
+            .count()
+    };
+    assert_eq!(
+        flats(out, &k),
+        flats(base, &k),
+        "a flat face left inside the chamfer"
+    );
+    // The foot: the base's edges on the crown under the vane.
+    let b0 = k.get(base).unwrap().clone();
+    let b1 = k.get(out).unwrap().clone();
+    let on_foot = |p: &Point3<f64>| {
+        let rho = (p.x * p.x + p.y * p.y).sqrt();
+        let crown = c + (big * big - rho * rho).sqrt();
+        (p.z - crown).abs() < 1e-6 && (p.x - 55.0).abs() < 35.5 && p.y.abs() < 2.5
+    };
+    let feet: Vec<usize> = (0..b0.edges.len())
+        .filter(|&i| {
+            let ed = &b0.edges[i];
+            !ed.degenerate && on_foot(&ed.curve.point(ed.mid_t()))
+        })
+        .collect();
+    let from_foot = |p: &Point3<f64>| {
+        feet.iter()
+            .map(|&i| {
+                let ed = &b0.edges[i];
+                (p - ed.curve.point(ed.curve.closest(p, ed.t[0], ed.t[1]))).norm()
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    let mut contacts = 0;
+    for ed in &b1.edges {
+        if ed.degenerate {
+            continue;
+        }
+        let pts: Vec<Point3<f64>> = (0..=20)
+            .map(|j| {
+                ed.curve
+                    .point(ed.t[0] + (ed.t[1] - ed.t[0]) * j as f64 / 20.0)
+            })
+            .collect();
+        let d: Vec<f64> = pts.iter().map(|p| from_foot(p)).collect();
+        // A contact edge: all of it about the distance from the foot (the cuts across the band,
+        // where its pieces meet, run from the foot out to it).
+        if d.iter().all(|&x| x > 0.9 && x < 1.1) {
+            contacts += 1;
+            for (p, x) in pts.iter().zip(&d) {
+                assert!(
+                    (x - 1.0).abs() < 1e-3,
+                    "a contact {x} from the foot at {p:?}"
+                );
+            }
+        }
+    }
+    assert!(contacts >= 4, "only {contacts} contact edges");
+}
