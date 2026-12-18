@@ -11,7 +11,7 @@
 //! - Every mate is drawn at its connector as a **gizmo of its type** ([`draw_type`]), in the
 //!   green of a sketch's constraints, red while it doesn't hold; showing a mate adds its
 //!   connector's triad and its badge. An assembly of more than [`MOST_GIZMOS`] mates draws them
-//!   for the shown mates only.
+//!   for the shown mates only, as does any assembly after the view menu's **Hide mate markers**.
 //! - Hovering a mate's row highlights its instances and its glyph (A14.2); clicking a glyph
 //!   selects its row (cross-highlight), and right-clicking it opens the mate menu, which has
 //!   Edit (A14.5).
@@ -62,7 +62,10 @@ impl Plugin for MateDisplayPlugin {
             .add_systems(
                 OnExit(AppState::Document),
                 |mut d: ResMut<MateDisplay>, mut s: ResMut<MateSelection>| {
-                    *d = MateDisplay::default();
+                    *d = MateDisplay {
+                        markers_hidden: d.markers_hidden,
+                        ..default()
+                    };
                     s.0 = None;
                 },
             );
@@ -78,6 +81,8 @@ pub struct MateDisplay {
     pub mode: bool,
     /// Instances whose mates the mode pinned (a click).
     pub pinned: HashSet<InstanceId>,
+    /// Hide mate markers: only shown mates draw their gizmo, not every mate.
+    pub markers_hidden: bool,
 }
 
 impl MateDisplay {
@@ -311,7 +316,7 @@ fn draw_mates(
         }
     }
     let ids = visible(model, &d, &h, &hover);
-    let every = model.mates.len() <= MOST_GIZMOS;
+    let every = !d.markers_hidden && model.mates.len() <= MOST_GIZMOS;
     if ids.is_empty() && !every {
         return;
     }

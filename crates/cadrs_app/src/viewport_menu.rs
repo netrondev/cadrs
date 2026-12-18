@@ -10,7 +10,8 @@
 //! - **Modeling**, on a sketch's region or curve: **Edit…**, **Rename**, **Delete**, **Edit sketch
 //!   appearance…** and, on a curve, **Edit curve appearance…** (P3.5), view normal to the sketch
 //!   plane, zoom to fit.
-//! - **Modeling**, on empty space: zoom to fit, show or hide the planes (P), and **Select →
+//! - **Modeling**, on empty space: zoom to fit, show or hide the planes (P), in an assembly with
+//!   mates **Hide / Show mate markers** (every mate's gizmo), and **Select →
 //!   Create selection…** (X12, [`crate::create_selection`]).
 //! - **Sketching**, off a glyph or dimension (those have their own menus): Confirm the sketch,
 //!   Show all constraints, Zoom to fit and **View normal to sketch plane**.
@@ -153,6 +154,13 @@ pub fn open_modeling_menu(world: &mut World, at: Vec2, pick: Option<Pick>) {
             "view-menu-section-view"
         }),
     );
+    let has_mates = world
+        .get_resource::<crate::ActiveDocument>()
+        .and_then(|d| d.active_element()?.assembly_model())
+        .is_some_and(|a| !a.mates.is_empty());
+    let mates_hidden = world
+        .resource::<crate::assembly::mate_display::MateDisplay>()
+        .markers_hidden;
     let theme = world.resource::<Theme>().clone();
     let menu = Menu::new("viewport-context-menu")
         .min_width(200.0)
@@ -372,6 +380,18 @@ pub fn open_modeling_menu(world: &mut World, at: Vec2, pick: Option<Pick>) {
             } else {
                 m
             };
+            let m = if target == MenuTarget::Empty && has_mates {
+                m.item(MenuItem::new(
+                    "viewport-toggle-mates",
+                    tr(if mates_hidden {
+                        "view-ctx-show-mate-markers"
+                    } else {
+                        "view-ctx-hide-mate-markers"
+                    }),
+                ))
+            } else {
+                m
+            };
             m.separator().item(
                 MenuItem::new("viewport-select", tr("common-select")).submenu(vec![
                     MenuItem::new("viewport-create-selection", tr("view-ctx-create-selection"))
@@ -479,6 +499,10 @@ fn act(world: &mut World, target: MenuTarget, item: &str) {
             world.resource_mut::<PlanesVisible>().set(k, false);
         }
         ("viewport-toggle-planes", _) => crate::feature_menu::toggle_all_planes(world),
+        ("viewport-toggle-mates", _) => {
+            let mut d = world.resource_mut::<crate::assembly::mate_display::MateDisplay>();
+            d.markers_hidden = !d.markers_hidden;
+        }
         ("viewport-show-all-planes", _) => crate::feature_menu::set_all_planes_visible(world, true),
         ("viewport-hide-all-planes", _) => {
             crate::feature_menu::set_all_planes_visible(world, false)
