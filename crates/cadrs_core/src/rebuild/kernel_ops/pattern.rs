@@ -715,6 +715,7 @@ impl Rebuilder {
                 scope_set: false,
                 skip: &[],
                 surface: all_surfaces(state, &x.parts),
+                keep_removed: false,
             };
             match x.pattern_type {
                 PatternType::Part => self.copy_parts(id, &x.parts, &make, &merge, state),
@@ -781,6 +782,7 @@ impl Rebuilder {
             skip: &[],
             // Surfaces' copies join them along their common edges.
             surface: x.mirror_type == PatternType::Part && all_surfaces(state, &x.parts),
+            keep_removed: false,
         };
         match x.mirror_type {
             PatternType::Part => self.copy_parts(id, &x.parts, &make, &merge, state),
@@ -1096,6 +1098,7 @@ impl Rebuilder {
                 scope_set: false,
                 skip: &[],
                 surface: merge.surface,
+                keep_removed: false,
             };
             &narrowed
         } else if merge.op == BooleanOp::Add && !merge.merge_all {
@@ -1114,6 +1117,7 @@ impl Rebuilder {
                 scope_set: false,
                 skip: &[],
                 surface: merge.surface,
+                keep_removed: false,
             };
             &narrowed
         } else {

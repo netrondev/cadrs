@@ -21,6 +21,11 @@ button, which also holds **Fill** and **Helix**.
 - **Keep tools** keeps the surfaces you thickened. Otherwise they're used up.
 - With Add, Remove or Intersect, **Merge with all** combines the result with every part it
   touches. Turn it off to pick the parts in **Merge scope**.
+- With Remove, **Keep removed material** also keeps what the cut takes out: each part it cuts
+  gives a new part of exactly the material removed from it, such as a seal cut from a housing
+  or a wear strip that fills its groove. A part the solid doesn't reach gives nothing, and the
+  parts that were cut are the same as without the option. A part the cut takes whole comes
+  back as a new part, so features that referred to it need it picked again.
 
 ## Helix
 

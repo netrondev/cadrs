@@ -1,0 +1,71 @@
+// Thicken's Keep removed material (issue #828): a 60 × 40 × 20 block (Sketch 1 on Top) and a
+// curved surface standing across it (Sketch 2: an arc on Top about (30, -30), radius 50,
+// extruded 60 mm symmetric as a surface). The surface is thickened 4 mm about its middle and
+// removed from the block.
+// 01 the Remove tab, Keep removed material off: the preview shows the material taken out.
+// 02 Keep removed material on.
+// 03 accepted: the block's two pieces and the curved insert that filled the cut, three parts
+//    whose volumes add up to the block's 48 000 mm³ (the band is gone without the option).
+// 04 from above: the insert's curve between the two pieces.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("sketch top rect 0 0 60 40"),
+        Key("Numpad0"),
+        Key("Shift+E"),
+        WaitFor("extrude-dialog"),
+        Click(xyz(30, 20, 0)),
+        Click(ui("extrude-depth-field")),
+        Key("Ctrl+A"),
+        Type("20"),
+        Key("Enter"),
+        Custom("sketch top arc 30 -30 70 0 -10 0"),
+        Key("Shift+E"),
+        WaitFor("extrude-dialog"),
+        Click(ui("extrude-body-type-1")),
+        Click(ui("feature-sketch-2")),
+        Click(ui("extrude-symmetric-checkbox")),
+        Click(ui("extrude-depth-field")),
+        Key("Ctrl+A"),
+        Type("60"),
+        Key("Enter"),
+        ExpectValue("parts", 2),
+        Key("F"),
+        Click(ui("thicken")),
+        Click(ui("surfacing-menu-thicken")),
+        WaitFor("thicken-dialog"),
+        // The surface below the block, where nothing hides it.
+        Click(xyz(-5, 5.707, -20)),
+        ExpectText("thicken-entities-field", "Face of Extrude 2"),
+        Click(ui("thicken-mid-plane-checkbox")),
+        Click(ui("thicken-thickness-field")),
+        Key("Ctrl+A"),
+        Type("4"),
+        Key("Tab"),
+        Click(ui("thicken-operation-2")),
+        Hover(world(148, -18)),
+        Wait(3),
+        Screenshot("01-remove"),
+        Click(ui("thicken-keep-removed-checkbox")),
+        Hover(world(148, -18)),
+        Wait(3),
+        Screenshot("02-keep-removed-material"),
+        Click(ui("thicken-dialog-accept")),
+        ExpectValue("errors", 0),
+        // Part 1 and Part 2: the block's pieces; Part 3: the insert, a 4 mm band 20 mm high
+        // along the arc's 73.7° inside the block (≈ 200 mm² a radian × 1.287 × 20). The
+        // surface is used up.
+        ExpectValue("parts", 3),
+        ExpectNear("volume Part 3", 5148, 30),
+        ExpectNear("volume", 48000, 1),
+        Hover(world(148, -18)),
+        Wait(3),
+        Screenshot("03-accepted"),
+        Custom("view 0 90"),
+        Key("F"),
+        Hover(world(148, -18)),
+        Wait(3),
+        Screenshot("04-from-above"),
+    ],
+)

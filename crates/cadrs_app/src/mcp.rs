@@ -5113,6 +5113,19 @@ mod tests {
     }
 
     #[test]
+    fn a_thicken_keeps_its_removed_material_from_json_params() {
+        // `keep_removed` isn't in the template's JSON (it is left out while off), so the
+        // patch adds it.
+        let params = json!({ "op": "Remove", "keep_removed": true });
+        let FeatureKind::Thicken(x) = patched(&template("thicken").unwrap(), &params).unwrap()
+        else {
+            panic!("not a thicken")
+        };
+        assert_eq!(x.op, cadrs_core::BooleanOp::Remove);
+        assert!(x.keep_removed);
+    }
+
+    #[test]
     fn sketch_ids_are_the_ids_the_sketch_serializes_with() {
         let mut s = Sketch::new();
         SketchOp::AddCircle {

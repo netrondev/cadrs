@@ -324,8 +324,8 @@ pub(crate) fn name(kind: &FeatureKind) -> Option<&'static str> {
 pub(crate) fn layout(kind: &FeatureKind) -> Option<String> {
     Some(match kind {
         FeatureKind::Thicken(x) => format!(
-            "thicken {:?} {} {} {} {}",
-            x.op, x.mid_plane, x.flip, x.keep_tools, x.merge_all
+            "thicken {:?} {} {} {} {} {}",
+            x.op, x.mid_plane, x.flip, x.keep_tools, x.merge_all, x.keep_removed
         ),
         FeatureKind::Helix(x) => format!(
             "helix {:?} {:?} {} {}",
@@ -548,6 +548,13 @@ pub(crate) fn body(
                             field == AppliedField::MergeScope,
                         );
                     }
+                }
+                if x.op == BooleanOp::Remove {
+                    b.spawn(
+                        OptionRow::new("thicken-keep-removed", tr("model-thicken-keep-removed"))
+                            .checked(x.keep_removed)
+                            .build(t),
+                    );
                 }
             });
         }
@@ -868,6 +875,7 @@ pub(crate) fn is_checkbox(name: &str) -> bool {
         "thicken-mid-plane-checkbox"
             | "thicken-keep-tools-checkbox"
             | "thicken-merge-all-checkbox"
+            | "thicken-keep-removed-checkbox"
             | "enclose-keep-tools-checkbox"
             | "enclose-merge-all-checkbox"
     ) || crate::dome_ui::is_checkbox(name)
@@ -902,6 +910,10 @@ pub(crate) fn checkbox(k: &mut FeatureKind, name: &str, on: bool) -> Option<&'st
         "thicken-merge-all-checkbox" => {
             x.merge_all = on;
             "Merge with all"
+        }
+        "thicken-keep-removed-checkbox" => {
+            x.keep_removed = on;
+            "Keep removed material"
         }
         _ => return None,
     })
