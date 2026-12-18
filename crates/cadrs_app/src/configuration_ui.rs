@@ -1074,6 +1074,22 @@ fn table_inputs(c: &Configuration) -> Vec<&ConfigInput> {
     c.inputs.iter().collect()
 }
 
+/// The inputs `target` can be configured by, with their index in [`table_inputs`]: a Value input
+/// only for a parameter with a quantity (a length, an angle, a number), never for a property
+/// such as Material or for suppression.
+fn inputs_for<'a>(
+    c: &'a Configuration,
+    target: &ParamTarget,
+    features: &[cadrs_core::Feature],
+) -> Vec<(usize, &'a ConfigInput)> {
+    let numeric = target.quantity(features).is_some();
+    table_inputs(c)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, i)| numeric || !matches!(i.kind, InputKind::Value { .. }))
+        .collect()
+}
+
 /// A parameter's label in the Configure menu ("Depth", "D3", "Value").
 fn param_label(target: &ParamTarget, el: &Element) -> String {
     let full = target.label(el.features(), &Default::default(), &|_| String::new());
@@ -1173,8 +1189,8 @@ pub fn configure_entries(
 /// Checkboxes when there are several (`feature-suppress-by-configuration-<i>`).
 pub fn suppress_entry(el: &Element, feature: FeatureId) -> MenuItem {
     let c = &el.configuration;
-    let inputs = table_inputs(c);
     let target = ParamTarget::Suppressed { feature };
+    let inputs = inputs_for(c, &target, el.features());
     let by = c.param(&target).map(|(i, _)| i.id);
     let item = MenuItem::new(
         "feature-suppress-by-configuration",
@@ -1185,7 +1201,6 @@ pub fn suppress_entry(el: &Element, feature: FeatureId) -> MenuItem {
         item.submenu(
             inputs
                 .iter()
-                .enumerate()
                 .map(|(k, i)| {
                     MenuItem::new(
                         format!("feature-suppress-by-configuration-{k}"),
@@ -1247,16 +1262,16 @@ fn configure_target(
     target: ParamTarget,
     input: Option<usize>,
 ) {
-    let named = input.and_then(|k| table_inputs(&el.configuration).get(k).map(|i| i.id));
+    let fit = inputs_for(&el.configuration, &target, el.features());
+    let named = input.and_then(|k| fit.iter().find(|(j, _)| *j == k).map(|(_, i)| i.id));
+    let first = fit.first().map(|(_, i)| i.id);
     // A Value input: the parameter reads its `#name` (or no longer does).
-    let value = named
-        .or_else(|| table_inputs(&el.configuration).first().map(|i| i.id))
-        .filter(|id| {
-            matches!(
-                el.configuration.input(*id).map(|i| &i.kind),
-                Some(InputKind::Value { .. })
-            )
-        });
+    let value = named.or(first).filter(|id| {
+        matches!(
+            el.configuration.input(*id).map(|i| &i.kind),
+            Some(InputKind::Value { .. })
+        )
+    });
     if let Some(input) = value {
         if run(
             world,
@@ -1289,7 +1304,7 @@ fn configure_target(
         for i in &mut c.inputs {
             i.params.retain(|p| p.target != target);
         }
-        let id = match named.or_else(|| table_inputs(c).first().map(|i| i.id)) {
+        let id = match named.or(first) {
             Some(id) => id,
             None => {
                 let taken: Vec<String> = c.inputs.iter().map(|i| i.name.clone()).collect();
@@ -1374,7 +1389,6 @@ pub fn configure_property_entries(
     part: cadrs_core::PartId,
 ) -> MenuItem {
     let c = &el.configuration;
-    let inputs = table_inputs(c);
     let entries: Vec<MenuEntry> = cfg::configurable_properties(part, settings)
         .iter()
         .enumerate()
@@ -1384,12 +1398,12 @@ pub fn configure_property_entries(
             };
             let label = key.label(settings);
             let by = c.param(t).map(|(i, _)| i.id);
+            let inputs = inputs_for(c, t, el.features());
             let item = MenuItem::new(format!("part-configure-{p}"), label).checked(by.is_some());
             if inputs.len() > 1 {
                 item.submenu(
                     inputs
                         .iter()
-                        .enumerate()
                         .map(|(k, i)| {
                             MenuItem::new(format!("part-configure-{p}-{k}"), i.name.clone())
                                 .checked(by == Some(i.id))
