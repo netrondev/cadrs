@@ -483,6 +483,8 @@ fn a_parent_has_no_part_of_a_suppressed_feature() {
             features: vec![wh::BENCH_BASE],
             suppressed,
             label: "Suppress".into(),
+            cascade: Default::default(),
+            parents: None,
         });
         assert_eq!(own(&b), parts, "suppressed: {suppressed}");
     }

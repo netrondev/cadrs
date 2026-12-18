@@ -236,6 +236,8 @@ fn a_checkbox_suppresses_through_its_variable() {
         features: vec![t.ext],
         suppressed: true,
         label: "Suppress".into(),
+        cascade: Default::default(),
+        parents: None,
     });
     assert_eq!(
         t.config().input(id).unwrap().params[0].values[0],

@@ -845,6 +845,8 @@ fn an_extrude_follows_its_sketch_transformed() {
             features: vec![t2],
             suppressed: true,
             label: "Suppress".into(),
+            cascade: Default::default(),
+            parents: None,
         },
     )
     .unwrap();

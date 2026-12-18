@@ -32,8 +32,8 @@ use bevy::prelude::*;
 use bevy::text::FontWeight;
 use bevy::ui_widgets::popover::PopoverSide;
 use cadrs_core::commands::{
-    AddElement, DeleteElement, DeleteFeature, NewElementKind, RenameDocument, RenameElement,
-    RenameFeature,
+    AddElement, Cascade, DeleteElement, DeleteFeature, NewElementKind, RenameDocument,
+    RenameElement, RenameFeature,
 };
 use cadrs_core::{ElementId, FeatureId};
 use cadrs_ui::Button;
@@ -6260,7 +6260,7 @@ fn on_feature_context_menu(
         ResMut<crate::tab_clipboard::TabClipboard>,
         Option<ResMut<bevy::clipboard::Clipboard>>,
     ),
-    theme: Res<Theme>,
+    (theme, selection): (Res<Theme>, Res<crate::viewport::Selection>),
     mut commands: Commands,
 ) {
     let Ok(row) = q.get(ev.entity) else {
@@ -6571,12 +6571,46 @@ fn on_feature_context_menu(
             .icon("section-view")
             .disabled(in_dialog),
         )
-        .separator()
-        .item(if suppressed {
-            MenuItem::new("feature-unsuppress", tr("common-unsuppress")).disabled(in_dialog)
-        } else {
-            MenuItem::new("feature-suppress", tr("common-suppress")).disabled(editing || in_dialog)
-        })
+        .separator();
+    // #851: suppression that takes the features depending on this one along.
+    menu = if suppressed {
+        menu.item(MenuItem::new("feature-unsuppress", tr("common-unsuppress")).disabled(in_dialog))
+            .item(
+                MenuItem::new(
+                    "feature-unsuppress-restore",
+                    tr("shell-doc-unsuppress-with-dependents"),
+                )
+                .disabled(in_dialog),
+            )
+            .item(
+                MenuItem::new(
+                    "feature-unsuppress-all",
+                    tr("shell-doc-unsuppress-with-all-dependents"),
+                )
+                .disabled(in_dialog),
+            )
+    } else {
+        let no_dependents = el.is_none_or(|el| {
+            // The dependencies as the last build knows them, as the command follows them.
+            let features = el.features();
+            let parents =
+                cadrs_core::feature_list::parent_map_with(features, &cache.parts, &cache.uses);
+            // Of what the command acts on: the selection, when the row is in it.
+            let targets = crate::feature_list::menu_targets_in(doc.as_deref(), &selection, row.0);
+            cadrs_core::feature_list::dependents(features, &parents, &targets).is_empty()
+        });
+        menu.item(
+            MenuItem::new("feature-suppress", tr("common-suppress")).disabled(editing || in_dialog),
+        )
+        .item(
+            MenuItem::new(
+                "feature-suppress-with-dependents",
+                tr("shell-doc-suppress-with-dependents"),
+            )
+            .disabled(editing || in_dialog || no_dependents),
+        )
+    };
+    menu = menu
         // Suppression driven by a variable (IR5.5) or a configuration.
         .item(
             MenuItem::new(
@@ -6848,8 +6882,12 @@ fn on_feature_menu_action(
                 world.resource_mut::<ActiveDocument>().set_active(r.element);
             }
         }),
-        "feature-suppress" => commands
-            .queue(move |world: &mut World| crate::feature_list::set_suppressed(world, id, true)),
+        "feature-suppress" => commands.queue(move |world: &mut World| {
+            crate::feature_list::set_suppressed(world, id, true, Cascade::Only)
+        }),
+        "feature-suppress-with-dependents" => commands.queue(move |world: &mut World| {
+            crate::feature_list::set_suppressed(world, id, true, Cascade::RestoreState)
+        }),
         // IR5.5: Dynamic suppression ▸ Suppress by variable.
         "feature-suppress-by-variable" => {
             commands.queue(move |world: &mut World| crate::suppress_variable::open(world, id))
@@ -6867,8 +6905,15 @@ fn on_feature_menu_action(
                 crate::configuration_ui::configure_action(world, id, &item)
             })
         }
-        "feature-unsuppress" => commands
-            .queue(move |world: &mut World| crate::feature_list::set_suppressed(world, id, false)),
+        "feature-unsuppress" => commands.queue(move |world: &mut World| {
+            crate::feature_list::set_suppressed(world, id, false, Cascade::Only)
+        }),
+        "feature-unsuppress-restore" => commands.queue(move |world: &mut World| {
+            crate::feature_list::set_suppressed(world, id, false, Cascade::RestoreState)
+        }),
+        "feature-unsuppress-all" => commands.queue(move |world: &mut World| {
+            crate::feature_list::set_suppressed(world, id, false, Cascade::AllFeatures)
+        }),
         "feature-copy" => commands.queue(move |world: &mut World| {
             let targets = crate::feature_list::menu_targets(world, id);
             crate::tab_clipboard::copy_features(world, &targets);

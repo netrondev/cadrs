@@ -170,6 +170,8 @@ impl Doc {
                     features: vec![f],
                     suppressed: on,
                     label: "Suppress".into(),
+                    cascade: Default::default(),
+                    parents: None,
                 },
             )
             .unwrap();

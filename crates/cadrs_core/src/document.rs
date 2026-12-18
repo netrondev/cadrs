@@ -205,6 +205,7 @@ impl Element {
                 curve_appearances: Vec::new(),
                 folders: Vec::new(),
                 suppressed: Vec::new(),
+                taken_along: Vec::new(),
                 rollback: None,
                 part_folders: Vec::new(),
                 node_layout: None,
@@ -446,6 +447,7 @@ impl Element {
             curve_appearances,
             folders,
             suppressed,
+            taken_along,
             rollback,
             part_folders,
             node_layout,
@@ -462,6 +464,7 @@ impl Element {
             || !curve_appearances.is_empty()
             || !folders.is_empty()
             || !suppressed.is_empty()
+            || !taken_along.is_empty()
             || rollback.is_some()
             || !part_folders.is_empty()
         {
@@ -525,6 +528,20 @@ impl Element {
             | ElementKind::Render(_)
             | ElementKind::CamStudio(_)
             | ElementKind::VariableStudio(_) => &[],
+        }
+    }
+
+    /// The dependents `feature`'s Suppress with dependents took along (#851): what unsuppressing
+    /// it with Restore state brings back. Empty if it took none. A record left behind by a
+    /// change other than Suppress (a configuration turning the feature back on) is forgotten
+    /// at the next Suppress or Unsuppress, before that reads it.
+    pub fn taken_along(&self, feature: FeatureId) -> &[FeatureId] {
+        match &self.kind {
+            ElementKind::PartStudio { taken_along, .. } => taken_along
+                .iter()
+                .find(|(f, _)| *f == feature)
+                .map_or(&[], |(_, t)| t.as_slice()),
+            _ => &[],
         }
     }
 
@@ -765,6 +782,13 @@ pub enum ElementKind {
         /// in the feature list.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         suppressed: Vec<FeatureId>,
+        /// The dependents a Suppress with dependents took along (#851), by the feature it
+        /// suppressed: the ones that were not suppressed before, so that unsuppressing that
+        /// feature (Restore state) brings back exactly these. A record whose features were
+        /// unsuppressed some other way (a configuration) is inert, and
+        /// [`crate::commands::SetSuppressed`] forgets it before reading the records.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        taken_along: Vec<(FeatureId, Vec<FeatureId>)>,
         /// Where the rollback bar sits (P3.9, PS13.1): the number of features above it; `None`
         /// at the end. The features below it are rolled back (not built).
         #[serde(default, skip_serializing_if = "Option::is_none")]

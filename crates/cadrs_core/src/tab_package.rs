@@ -181,6 +181,7 @@ pub fn features_document(
         curve_appearances,
         folders,
         suppressed,
+        taken_along,
         rollback,
         part_folders,
         node_layout,
@@ -198,6 +199,9 @@ pub fn features_document(
     appearances.retain(|(f, _)| kept.contains(f));
     curve_appearances.retain(|(f, ..)| kept.contains(f));
     suppressed.retain(|f| kept.contains(f));
+    // The copies are suppressed as the originals are; what a Suppress with dependents took
+    // along (#851) stays with the originals.
+    taken_along.clear();
     // A folder comes along when all its features do.
     folders.retain(|f| !f.features.is_empty() && f.features.iter().all(|x| kept.contains(x)));
     parts.clear();
@@ -587,6 +591,31 @@ mod tests {
         assert_eq!(renamed, text(&list[3]));
         h.undo(&mut target).unwrap();
         assert_eq!(ids(&target), picked);
+    }
+
+    /// Copied features keep their suppression, but not what a Suppress with dependents took
+    /// along (#851): that record stays with the originals.
+    #[test]
+    fn copied_features_leave_the_taken_along_record() {
+        let mut src = doc_with(&["Bracket"]);
+        let tab = src.elements[0].id;
+        let features = crate::samples::bracket_pair::bracket();
+        let picked: Vec<FeatureId> = features.iter().take(2).map(|f| f.id).collect();
+        *src.elements[0].features_mut().unwrap() = features;
+        let ElementKind::PartStudio {
+            suppressed,
+            taken_along,
+            ..
+        } = &mut src.elements[0].kind
+        else {
+            unreachable!()
+        };
+        *suppressed = picked.clone();
+        *taken_along = vec![(picked[0], vec![picked[1]])];
+        let package = features_document(&src, tab, &picked).unwrap();
+        let el = &package.elements[0];
+        assert_eq!(el.suppressed(), picked.as_slice());
+        assert!(el.taken_along(picked[0]).is_empty());
     }
 
     #[test]

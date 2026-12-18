@@ -7875,6 +7875,8 @@ mod tests {
                 features: vec![moved],
                 suppressed: true,
                 label: "Suppress".into(),
+                cascade: Default::default(),
+                parents: None,
             },
         )
         .unwrap();

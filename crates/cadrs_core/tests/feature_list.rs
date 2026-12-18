@@ -145,6 +145,8 @@ fn suppressed_features_are_not_built() {
         features: vec![gc::EXTRUDE_3],
         suppressed: true,
         label: "Suppress Extrude 3".into(),
+        cascade: Default::default(),
+        parents: None,
     });
     assert!(s.element().is_suppressed(gc::EXTRUDE_3));
     // Still in the list, not built: the bosses are gone.
@@ -157,6 +159,8 @@ fn suppressed_features_are_not_built() {
         features: vec![gc::EXTRUDE_3],
         suppressed: true,
         label: "Suppress".into(),
+        cascade: Default::default(),
+        parents: None,
     });
     assert_eq!(s.element().suppressed(), &[gc::EXTRUDE_3]);
     let back: Document = ron::from_str(&ron::to_string(&s.d).unwrap()).unwrap();
@@ -167,6 +171,8 @@ fn suppressed_features_are_not_built() {
         features: vec![gc::EXTRUDE_3],
         suppressed: false,
         label: "Unsuppress".into(),
+        cascade: Default::default(),
+        parents: None,
     });
     close(s.volume(), full, 1e-6);
     s.h.undo(&mut s.d);
@@ -377,4 +383,87 @@ fn implicit_parents_of_the_bracket() {
         children_with(f, &b.parts, &b.uses, br::SKETCH_1),
         vec![br::EXTRUDE_1]
     );
+}
+
+/// #851: suppressing the Bracket's plate sketch alone leaves the plate and its fillets in
+/// error; with dependents (as the rebuild knows them, so the bosses that join the plate too),
+/// they are suppressed with it and the rest builds cleanly. Unsuppressing with dependents
+/// (Restore state) brings back what it took, not Fillet 2, which was suppressed by itself.
+#[test]
+fn suppress_the_bracket_plate_with_dependents() {
+    use cadrs_core::commands::Cascade;
+    use cadrs_core::feature_list::parent_map_with;
+    use cadrs_core::samples::bracket as br;
+    let (mut d, el) = bracket();
+    let built = {
+        let f = d.element(el).unwrap().features();
+        let b = rebuild::build(f);
+        parent_map_with(f, &b.parts, &b.uses)
+    };
+    let mut h = History::default();
+    let mut run = |d: &mut Document, features, suppressed, cascade| {
+        h.execute(
+            d,
+            &SetSuppressed {
+                element: el,
+                features,
+                suppressed,
+                label: "Suppress".into(),
+                cascade,
+                parents: Some(built.clone()),
+            },
+        )
+        .unwrap();
+    };
+    let errors = |d: &Document| {
+        let e = d.element(el).unwrap();
+        rebuild::build(&e.active_features()).errors.len()
+    };
+    run(&mut d, vec![br::SKETCH_1], true, Cascade::Only);
+    assert!(errors(&d) > 0, "Extrude 1 has lost its sketch");
+    run(&mut d, vec![br::SKETCH_1], false, Cascade::Only);
+
+    run(&mut d, vec![br::FILLET_2], true, Cascade::Only);
+    run(&mut d, vec![br::SKETCH_1], true, Cascade::RestoreState);
+    let e = d.element(el).unwrap();
+    for f in [
+        br::EXTRUDE_1,
+        br::FILLET_1,
+        br::FILLET_2,
+        br::BOSSES[0],
+        br::BOSSES[9],
+    ] {
+        assert!(e.is_suppressed(f), "{f:?}");
+    }
+    let taken = e.taken_along(br::SKETCH_1);
+    assert!(taken.contains(&br::BOSSES[0]) && !taken.contains(&br::FILLET_2));
+    assert_eq!(taken.len() + 2, e.suppressed().len());
+    assert_eq!(errors(&d), 0);
+
+    run(&mut d, vec![br::SKETCH_1], false, Cascade::RestoreState);
+    assert_eq!(d.element(el).unwrap().suppressed(), &[br::FILLET_2]);
+    assert_eq!(errors(&d), 0);
+
+    // All features, with the map of a build that left the plate out (as the app has after
+    // the suppression): the bosses come back through the record, Fillet 2 too.
+    run(&mut d, vec![br::SKETCH_1], true, Cascade::RestoreState);
+    let partial = {
+        let e = d.element(el).unwrap();
+        let b = rebuild::build(&e.active_features());
+        parent_map_with(e.features(), &b.parts, &b.uses)
+    };
+    h.execute(
+        &mut d,
+        &SetSuppressed {
+            element: el,
+            features: vec![br::SKETCH_1],
+            suppressed: false,
+            label: "Unsuppress".into(),
+            cascade: Cascade::AllFeatures,
+            parents: Some(partial),
+        },
+    )
+    .unwrap();
+    assert!(d.element(el).unwrap().suppressed().is_empty());
+    assert_eq!(errors(&d), 0);
 }
