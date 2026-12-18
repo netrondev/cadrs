@@ -58,7 +58,9 @@ impl Plugin for ConfigTablePlugin {
             .add_observer(on_config_text)
             .add_observer(on_config_checkbox)
             .add_observer(on_context_menu)
-            .add_observer(on_menu_action);
+            .add_observer(on_menu_action)
+            .add_observer(on_cell_colour)
+            .add_systems(Update, commit_cell_colour);
     }
 }
 
@@ -93,6 +95,8 @@ pub(crate) enum ConfigRole {
     OutputName(ConfigInputId, Option<usize>),
     OutputKind(ConfigInputId, usize),
     Cell(ConfigInputId, usize, usize),
+    /// An Appearance cell's swatch: clicked, a colour editor opens for the cell.
+    Swatch(ConfigInputId, usize, usize),
     RemoveOutput(ConfigInputId, usize),
     RemoveInput(ConfigInputId),
     /// A Checkbox's own `#name` removed (what read it keeps its value); a Switch output
@@ -558,9 +562,39 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                                             ));
                                         }
                                         v => {
+                                            // An Appearance cell: its colour's swatch, then its code.
+                                            let look = matches!(
+                                                p.target,
+                                                cfg::ParamTarget::Property {
+                                                    key: cadrs_core::properties::PropertyKey::Appearance,
+                                                    ..
+                                                }
+                                            );
+                                            let field_w = if look {
+                                                let colour = v
+                                                    .as_expr()
+                                                    .and_then(cadrs_core::appearance::Appearance::from_text);
+                                                r.spawn((
+                                                    ConfigRole::Swatch(id, j, row_at),
+                                                    cadrs_ui::ColorSwatch::new(
+                                                        format!("{name}-swatch"),
+                                                        colour.map_or(Color::NONE, |a| {
+                                                            Color::srgba_u8(
+                                                                a.rgb[0], a.rgb[1], a.rgb[2], a.alpha,
+                                                            )
+                                                        }),
+                                                    )
+                                                    .size(SWATCH_W)
+                                                    .tooltip(tr("config-pick-colour"))
+                                                    .build(t),
+                                                ));
+                                                cell_w - SWATCH_W - OUT_GAP
+                                            } else {
+                                                cell_w
+                                            };
                                             let mut field = TextInput::new(name)
                                                 .value(v.as_expr().unwrap_or_default().to_string())
-                                                .width(Val::Px(cell_w))
+                                                .width(Val::Px(field_w))
                                                 .height(22.0)
                                                 .select_all_on_focus();
                                             let at = ProblemAt::Cell {
@@ -1408,6 +1442,124 @@ fn remove_output(world: &mut World, element: ElementId, input: ConfigInputId, j:
 // ---------------------------------------------------------------------------------------------
 // Observers
 
+/// An Appearance cell's swatch.
+const SWATCH_W: f32 = 18.0;
+
+/// The colour editor opened from an Appearance cell's swatch, and the cell it sets.
+#[derive(Component, Debug, Clone, Copy)]
+struct CellColour {
+    element: ElementId,
+    input: ConfigInputId,
+    param: usize,
+    row: usize,
+}
+
+/// A colour picked for a cell, written once picking pauses (a drag in the mixer is one edit).
+#[derive(Resource, Debug, Clone)]
+struct PendingCellColour {
+    cell: CellColour,
+    text: String,
+    at: f64,
+}
+
+/// Opens a colour editor at the pointer for the Appearance cell `cell`, showing its colour.
+fn open_cell_colour(world: &mut World, cell: CellColour) {
+    let now = config_of(world, cell.element)
+        .and_then(|(c, _)| {
+            let v = c
+                .input(cell.input)?
+                .params
+                .get(cell.param)?
+                .values
+                .get(cell.row)?;
+            cadrs_core::appearance::Appearance::from_text(v.as_expr()?)
+        })
+        .unwrap_or_else(|| cadrs_core::appearance::Appearance::rgb(0x9b, 0xc1, 0xd8));
+    let at = world
+        .query::<&Window>()
+        .iter(world)
+        .next()
+        .and_then(|w| w.cursor_position())
+        .unwrap_or_default();
+    let theme = world.resource::<Theme>().clone();
+    let editor = cadrs_ui::ColorEditor::new("config-colour")
+        .presets(cadrs_core::appearance::SWATCHES.iter().map(|a| a.rgb))
+        .color([now.rgb[0], now.rgb[1], now.rgb[2], now.alpha])
+        .opacity()
+        .build(&theme);
+    let mut commands = world.commands();
+    let panel = commands
+        .spawn((
+            Name::new("config-colour-popup"),
+            Node {
+                padding: UiRect::all(Val::Px(10.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(6.0)),
+                ..default()
+            },
+            BackgroundColor(theme.popover),
+            BorderColor::all(theme.separator),
+        ))
+        .with_children(|p| {
+            p.spawn((editor, cell));
+        })
+        .id();
+    let anchor = cadrs_ui::menu::open_context_menu(&mut commands, at, ());
+    commands.entity(panel).insert(ChildOf(anchor));
+    world.flush();
+}
+
+fn on_cell_colour(
+    ev: On<cadrs_ui::ColorEditorChange>,
+    q: Query<&CellColour>,
+    time: Res<Time<Real>>,
+    mut commands: Commands,
+) {
+    let Ok(cell) = q.get(ev.entity).copied() else {
+        return;
+    };
+    let [r, g, b, a] = ev.rgba;
+    let text = cadrs_core::appearance::Appearance::rgb(r, g, b)
+        .with_alpha(a)
+        .text();
+    commands.insert_resource(PendingCellColour {
+        cell,
+        text,
+        at: time.elapsed_secs_f64(),
+    });
+}
+
+/// Writes a picked colour into its cell once picking has paused for a moment.
+fn commit_cell_colour(world: &mut World) {
+    let Some(p) = world.get_resource::<PendingCellColour>().cloned() else {
+        return;
+    };
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    if now - p.at < COLOUR_PAUSE {
+        return;
+    }
+    world.remove_resource::<PendingCellColour>();
+    let c = p.cell;
+    edit_config(world, c.element, "Edit configuration table", |cfg, _| {
+        let Some(v) = cfg
+            .input_mut(c.input)
+            .and_then(|i| i.params.get_mut(c.param))
+            .and_then(|p| p.values.get_mut(c.row))
+        else {
+            return false;
+        };
+        let new = cfg::CellValue::Expr(p.text.clone());
+        if *v == new {
+            return false;
+        }
+        *v = new;
+        true
+    });
+}
+
+/// Seconds without a new pick before a colour is written into its cell.
+const COLOUR_PAUSE: f64 = 0.3;
+
 fn on_config_button(a: On<Activate>, mut commands: Commands) {
     let e = a.entity;
     commands.queue(move |world: &mut World| {
@@ -1415,6 +1567,15 @@ fn on_config_button(a: On<Activate>, mut commands: Commands) {
             return;
         };
         match role {
+            ConfigRole::Swatch(input, param, row) => open_cell_colour(
+                world,
+                CellColour {
+                    element,
+                    input,
+                    param,
+                    row,
+                },
+            ),
             ConfigRole::Show(input, k) => show_configuration(world, element, input, k),
             ConfigRole::AddRow(input) => add_row(world, element, input, None),
             ConfigRole::AddOutput(input) => {
