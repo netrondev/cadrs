@@ -4502,6 +4502,7 @@ pub fn fillet_variable_radius(k: &mut dyn Kernel) {
             &[FilletLaw {
                 edge,
                 radii: vec![(0.0, 3.0), (0.5, 3.0), (1.0, 3.0)],
+                by_length: false,
             }],
             true,
         )
@@ -4522,6 +4523,7 @@ pub fn fillet_variable_radius(k: &mut dyn Kernel) {
             &[FilletLaw {
                 edge,
                 radii: vec![(0.0, r0), (1.0, r1)],
+                by_length: false,
             }],
             true,
         )
@@ -4539,6 +4541,7 @@ pub fn fillet_variable_radius(k: &mut dyn Kernel) {
             &[FilletLaw {
                 edge,
                 radii: vec![(0.0, -1.0)],
+                by_length: false,
             }],
             true
         )
@@ -4558,6 +4561,7 @@ pub fn fillet_asymmetric(k: &mut dyn Kernel) {
         allow_overflow: true,
         profile: FilletProfile::Asymmetric { second: 4.0, flip },
         propagate: true,
+        ride_rims: false,
     };
     let a = one(k.fillet_with(b, &[edge], &spec(false)).unwrap());
     close(v0 - volume(k, a), (1.0 - PI / 4.0) * 8.0 * 30.0, 1e-4);

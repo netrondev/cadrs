@@ -184,8 +184,14 @@ pub enum SectionKind {
     Circle { r: f64 },
     /// Straight, with the contact distances on the first and second face.
     Chamfer { d1: f64, d2: f64 },
-    /// A conic with the circle's contact points for radius r and shape `rho`.
-    Conic { r: f64, rho: f64 },
+    /// A conic with the circle's contact points for radius r and shape `rho`; or, given a
+    /// `setback`, its contacts that straight distance from the edge on each face (the same
+    /// points between planes, not on a curved face).
+    Conic {
+        r: f64,
+        rho: f64,
+        setback: Option<f64>,
+    },
     /// A curvature-continuous quintic with the circle's contact points.
     /// `near` and `far`: how far its second and third poles lie from a contact point towards
     /// the corner (0 at the contact, 1 at the corner).
@@ -313,7 +319,7 @@ pub fn section_loop(c: &Corner2, kind: SectionKind, src: Src) -> Result<(Vec<Pie
 
 /// The section loop of a circular blend whose centre and contact points are known (solved on
 /// curved faces): the short arc from `c1` to `c2` about `centre`.
-fn arc_section_loop(
+pub(crate) fn arc_section_loop(
     c: &Corner2,
     centre: P2,
     c1: P2,
@@ -409,6 +415,41 @@ fn solved_section_loop(
         }
     };
     Ok(finish(section, 0.0, 1.0, c1, c2, c, src)?.0)
+}
+
+/// The section loop of a conic of shoulder `rho` from contact `k[0]` to `k[1]` (2D, the corner
+/// at the origin) where the faces' normals there are `n`: its corner where the faces' tangents
+/// through the contacts cross.
+fn conic_section_loop(
+    c: &Corner2,
+    rho: f64,
+    k: [P2; 2],
+    n: [V2; 2],
+    src: Src,
+) -> Result<Vec<Piece>> {
+    if !(rho > 0.0 && rho < 1.0) {
+        return Err(KernelError::InvalidParameter(
+            "The conic's rho must lie between 0 and 1".into(),
+        ));
+    }
+    // k₀ + s d₀ = k₁ + u d₁, the tangents' directions square to the normals.
+    let d = n.map(|m| V2::new(-m.y, m.x));
+    let det = d[0].x * (-d[1].y) - d[0].y * (-d[1].x);
+    if det.abs() < tol::ANGULAR * d[0].norm() * d[1].norm() {
+        return Err(KernelError::InvalidGeometry {
+            op: "blend",
+            why: "the faces at the blend's contacts are parallel".into(),
+        });
+    }
+    let w = k[1] - k[0];
+    let s = (w.x * (-d[1].y) - w.y * (-d[1].x)) / det;
+    let p = k[0] + d[0] * s;
+    let pt = |q: P2| P3::new(q.x, q.y, 0.0);
+    let section = Curve::Nurbs(std::sync::Arc::new(NurbsCurve::bezier(
+        &[pt(k[0]), pt(p), pt(k[1])],
+        &[1.0, rho / (1.0 - rho), 1.0],
+    )));
+    Ok(finish(section, 0.0, 1.0, k[0], k[1], c, src)?.0)
 }
 
 /// The ball's centre in the plane through `p` square to `tan` (see [`ball_in_plane`]): Newton on
@@ -782,7 +823,7 @@ pub(crate) fn edge_sides(b: &Body, e: usize) -> Result<[(usize, bool); 2]> {
 
 /// The outward normal and the unit direction into the face, square to the edge, at the edge's
 /// parameter t (the coedge's p-curve gives the face's uv there).
-fn face_dirs(b: &Body, fi: usize, e: usize, fwd: bool, t: f64) -> (V3, V3) {
+pub(crate) fn face_dirs(b: &Body, fi: usize, e: usize, fwd: bool, t: f64) -> (V3, V3) {
     let f = &b.faces[fi];
     let c = f
         .loops
@@ -913,7 +954,20 @@ pub fn edge_tool_range(
                 convex,
                 back,
             };
-            let (lp, _, _) = section_loop(&corner, section, src)?;
+            // A face narrower than the round, ending at a rim the ball rides.
+            let riding = match section {
+                SectionKind::Circle { r } => {
+                    super::blend_ride::ride(b, e, [s1, s2], &corner, (p0, x, y, t), None, r)
+                        .map(|rd| (rd, r))
+                }
+                _ => None,
+            };
+            let lp = match riding {
+                Some((rd, r)) => {
+                    arc_section_loop(&corner, rd.centre, rd.contacts[0], rd.contacts[1], r, src)?
+                }
+                None => section_loop(&corner, section, src)?.0,
+            };
             let len = (ed.t[1] - ed.t[0]) * d.norm();
             let size = lp
                 .iter()
@@ -948,8 +1002,21 @@ pub fn edge_tool_range(
             // A rim: one face a plane square to the axis, the other a coaxial surface of
             // revolution; the section is the same all round, so the tool is a revolve.
             let axis_dir = cx.cross(cy).normalize();
+            // (Any line through a sphere's centre is its axis. A round's or a chamfer's tool on a
+            // sphere's rim is the general one, lofted: its ends meet the neighbouring tools as
+            // theirs do. A profile's section there is solved on the exact surfaces, which the
+            // general tool doesn't, and revolved.)
+            let profile = matches!(
+                section,
+                SectionKind::Conic { .. }
+                    | SectionKind::Curvature { .. }
+                    | SectionKind::Thumbweight { .. }
+            );
             let coaxial = |s: &Surface| match s {
                 Surface::Plane { f } => f.x.cross(&f.y).cross(&axis_dir).norm() < tol::ANGULAR,
+                Surface::Sphere { f, .. } if profile => {
+                    (f.o - c).cross(&axis_dir).norm() < tol::CONFUSION
+                }
                 _ => s.axis().is_some_and(|(o, z)| {
                     z.cross(&axis_dir).norm() < tol::ANGULAR
                         && (o - c).cross(&axis_dir).norm() < tol::CONFUSION
@@ -981,7 +1048,24 @@ pub fn edge_tool_range(
             // A face curved in the meridian plane (a sphere, a torus): the rolling ball's centre
             // solved on the exact surfaces, not on the faces' tangent lines at the edge.
             let curved = |s: &Surface| matches!(s, Surface::Sphere { .. } | Surface::Torus { .. });
+            // A face narrower than the round, ending at a rim the ball rides.
+            let riding = match section {
+                SectionKind::Circle { r } => super::blend_ride::ride(
+                    b,
+                    e,
+                    [s1, s2],
+                    &corner,
+                    (q, radial, y, t),
+                    Some((*c, axis_dir)),
+                    r,
+                )
+                .map(|rd| (rd, r)),
+                _ => None,
+            };
             let lp = match section {
+                _ if let Some((rd, r)) = riding => {
+                    arc_section_loop(&corner, rd.centre, rd.contacts[0], rd.contacts[1], r, src)?
+                }
                 SectionKind::Chamfer { d1, d2 } if open => {
                     let Surface::Sphere { f, r } = f2 else {
                         return Err(too_wide());
@@ -989,6 +1073,34 @@ pub fn edge_tool_range(
                     let on_axis = (q - c).norm();
                     open_chamfer_loop(&corner, [d1, d2], to2(&(f.o - q)), *r, on_axis, src)
                         .ok_or_else(too_wide)?
+                }
+                // A conic of a setback: its contacts that straight distance from the edge on
+                // each face, its corner where the faces' tangents there cross.
+                SectionKind::Conic {
+                    rho,
+                    setback: Some(d),
+                    ..
+                } if curved(f1) || curved(f2) => {
+                    let (fa, fb) = (&b.faces[s1.0], &b.faces[s2.0]);
+                    let on = |f: &Face, w: &V3| {
+                        let at = super::fillet_geom::foot(f, &q, None);
+                        super::fillet_geom::straight_contact(f, &q, &t, w, d, at)
+                    };
+                    let (Some(k1), Some(k2)) = (on(fa, &w1), on(fb, &w2)) else {
+                        return Err(KernelError::TooLarge {
+                            op: "blend",
+                            why: "the blend's setback is too large for the faces at the edge"
+                                .into(),
+                        });
+                    };
+                    let p2 = |x: &P3| P2::new((x - q).dot(&radial), (x - q).dot(&y));
+                    conic_section_loop(
+                        &corner,
+                        rho,
+                        [p2(&k1.p), p2(&k2.p)],
+                        [to2(&k1.n), to2(&k2.n)],
+                        src,
+                    )?
                 }
                 // (A conic's, a curvature section's: between the same ball's contacts.)
                 SectionKind::Circle { r }
@@ -1624,6 +1736,31 @@ pub(crate) fn real_edges(b: &Body, edges: &[EdgeId]) -> Result<Vec<EdgeId>> {
             "A degenerate edge or a seam can't be blended".into(),
         ));
     }
+    // Where the solid touches itself along an edge, two edges run one along the other and four
+    // faces meet there: no two of them bound a blend.
+    for e in &kept {
+        let i = e.0 as usize;
+        let Some(ed) = b.edges.get(i) else { continue };
+        let probes: Vec<P3> = [0.25, 0.5, 0.75]
+            .iter()
+            .map(|w| ed.point(ed.t[0] + (ed.t[1] - ed.t[0]) * w))
+            .collect();
+        let along = b.edges.iter().enumerate().any(|(x, xe)| {
+            x != i && !xe.degenerate && {
+                let tol = tol::point().max(ed.tol).max(xe.tol);
+                probes
+                    .iter()
+                    .all(|p| super::fillet::edge_distance(b, x, p) <= tol)
+            }
+        });
+        if along {
+            return Err(KernelError::InvalidParameter(
+                "the solid touches itself along the edge: four faces meet there, and no two of \
+                 them bound a blend"
+                    .into(),
+            ));
+        }
+    }
     Ok(kept)
 }
 
@@ -1951,7 +2088,14 @@ fn fillet_section(spec: &FilletSpec, phi: f64) -> SectionKind {
     };
     match spec.profile {
         FilletProfile::Circular => SectionKind::Circle { r },
-        FilletProfile::Conic { rho } => SectionKind::Conic { r, rho },
+        FilletProfile::Conic { rho } => SectionKind::Conic {
+            r,
+            rho,
+            setback: match spec.size {
+                FilletSize::Setback(d) => Some(d),
+                _ => None,
+            },
+        },
         FilletProfile::Curvature { magnitude } => SectionKind::Curvature {
             r,
             near: magnitude / 2.0,
@@ -2035,7 +2179,7 @@ pub fn blend(
 
 /// Whether edge `e` has an exact tool ([`edge_tool_range`]): a line between planes, or a rim (a
 /// circle between a plane square to its axis and a surface about it, or two such surfaces).
-fn exact_tool(b: &Body, e: usize) -> bool {
+pub(crate) fn exact_tool(b: &Body, e: usize) -> bool {
     let ed = &b.edges[e];
     let Ok([s1, s2]) = edge_sides(b, e) else {
         return false;
@@ -2098,7 +2242,8 @@ fn blend_once(
             );
         }
     }
-    check_overlaps(&b, edges)?;
+    // (The tool builds no full round: strips that meet, to within the exact tolerance, overlap.)
+    check_overlaps(&b, edges, |_| tol::CONFUSION, false)?;
     // Picked edges at each vertex.
     let mut at_vertex: std::collections::HashMap<usize, Vec<usize>> = Default::default();
     for &e in &picked {
@@ -3279,6 +3424,17 @@ fn law_fits(b: &Body, law: &FilletLaw) -> Result<()> {
             }
         }
     };
+    // A closed edge's ends are one point: a law that ends at another radius than it starts
+    // steps there.
+    if b.edges.get(e).is_some_and(|ed| ed.closed()) {
+        let (r0, r1) = (radius(0.0), radius(1.0));
+        if (r0 - r1).abs() > tol::REL * (1.0 + r0.abs().max(r1.abs())) {
+            return Err(KernelError::InvalidParameter(format!(
+                "a closed edge has no end for the radius to change between: {r0} at its start, \
+                 {r1} at its end"
+            )));
+        }
+    }
     // Near each station, short of the edge's ends (where a face meeting the next at a slant
     // takes the contact off it, and the blends of the edges there meet instead); a law that
     // tapers to nothing has no ball to fit there.
@@ -3337,6 +3493,12 @@ fn fits(
     };
     // (A chamfer's line that misses the second face's tangent: the tool finds where it ends.)
     if matches!(kind(phi), SectionKind::Chamfer { .. }) && a1 > 0.0 && !(a2 > 0.0 && a2.is_finite())
+    {
+        return Ok(());
+    }
+    // (A ball that rides a rim: its contact is the rim, not a point of the narrow face.)
+    if let SectionKind::Circle { r } = kind(phi)
+        && super::blend_ride::rides(b, e, r)
     {
         return Ok(());
     }
@@ -3414,7 +3576,19 @@ fn fits(
 /// they take of it (from each edge into the face, as wide as its contact offset) may not meet.
 /// (Edges nearer than the two offsets can blend away from each other: the corners either side
 /// of a narrow hole.) Chamfers may: their wedges cut away together, meeting in a ridge.
-fn check_overlaps(b: &Body, edges: &[EdgeBlend]) -> Result<()> {
+///
+/// Strips closer than their two offsets by `margin` or less are taken to meet edge to edge (a
+/// full round, when the face is as wide as two radii within the tolerance [`full_round_band`]
+/// gives); past it they overlap. With `opposite`, only strips of parallel straight edges
+/// alongside each other, between walls that are parallel planes facing apart, are checked: their
+/// contact lines cross along the stretch they share, and no ball fits there however the blend
+/// is built (others may blend away from each other, or roll over the face onto the walls).
+fn check_overlaps(
+    b: &Body,
+    edges: &[EdgeBlend],
+    margin: impl Fn(f64) -> f64,
+    opposite: bool,
+) -> Result<()> {
     // Whether a point of the face lies inside the strip edge `e` takes of face `fi` (coedge
     // direction `fwd`), `w` wide: beside the edge, within the strip's width, short of its far
     // side by a hair (strips that only touch don't overlap).
@@ -3500,11 +3674,29 @@ fn check_overlaps(b: &Body, edges: &[EdgeBlend]) -> Result<()> {
             if a.v.iter().any(|v| c.v.contains(v)) {
                 continue;
             }
+            if opposite && !alongside(a, c, tol::point()) {
+                continue;
+            }
             for &(fi, ai, fwd_i) in &si {
                 for &(fj, aj, fwd_j) in &sj {
                     if fi != fj
                         || !matches!(b.faces[fi].surf, Surface::Plane { .. })
                         || !(ai + aj).is_finite()
+                    {
+                        continue;
+                    }
+                    // (A ball may roll clear over the face, onto the walls beyond its edges,
+                    // unless they are parallel planes facing apart: only one of half their
+                    // distance touches both.)
+                    let wall = |s: &[Side; 2]| {
+                        s.iter()
+                            .find(|x| x.0 != fi)
+                            .and_then(|x| face_plane(b, x.0))
+                    };
+                    if opposite
+                        && !wall(&si)
+                            .zip(wall(&sj))
+                            .is_some_and(|((_, m), (_, m2))| m.dot(&m2) <= -1.0 + tol::ANGULAR)
                     {
                         continue;
                     }
@@ -3514,7 +3706,7 @@ fn check_overlaps(b: &Body, edges: &[EdgeBlend]) -> Result<()> {
                         let t = c.curve.closest(&p, c.t[0], c.t[1]);
                         d = d.min((c.point(t) - p).norm());
                     }
-                    if d < ai + aj - tol::CONFUSION
+                    if d < ai + aj - margin(0.5 * (ai + aj))
                         && (strip_points(ei, fi, fwd_i, ai)
                             .iter()
                             .any(|p| in_strip(ej, fj, fwd_j, aj, p))
@@ -3691,10 +3883,34 @@ fn consumed_face(b: &Body, edges: &[EdgeId], r: f64) -> Option<f64> {
     None
 }
 
+/// Whether edges `a` and `c` are parallel straight lines running alongside each other over more
+/// than `least` of their length.
+fn alongside(a: &super::topo::Edge, c: &super::topo::Edge, least: f64) -> bool {
+    let (Curve::Line { d, .. }, Curve::Line { d: d2, .. }) = (&a.curve, &c.curve) else {
+        return false;
+    };
+    let dir = d.normalize();
+    if dir.cross(&d2.normalize()).norm() > tol::ANGULAR_POINT {
+        return false;
+    }
+    let (p, q) = (a.point(a.t[0]), a.point(a.t[1]));
+    let along = |x: P3| (x - p).dot(&dir);
+    let (lo, hi) = (along(p).min(along(q)), along(p).max(along(q)));
+    let (s, t) = (along(c.point(c.t[0])), along(c.point(c.t[1])));
+    hi.min(s.max(t)) - lo.max(s.min(t)) > least
+}
+
+/// How near a face's width must come to two radii `r` for the rounds on its opposite edges to
+/// consume it whole (a full round): the merge distance, or its share of the radius for a large
+/// one.
+fn full_round_band(r: f64) -> f64 {
+    tol::point().max(tol::REL_POINT * r)
+}
+
 /// The width of face `f` when it is flat and two of `edges` bound it on opposite sides exactly
 /// two radii `r` apart.
 fn consumed_width(b: &Body, f: usize, edges: &[EdgeId], r: f64) -> Option<f64> {
-    let close = tol::point().max(tol::REL_POINT * r);
+    let close = full_round_band(r);
     let line = |e: usize| -> Option<(P3, V3)> {
         let ed = &b.edges[e];
         let Curve::Line { .. } = ed.curve else {
@@ -3744,7 +3960,10 @@ struct RoundFace {
     n: V3,
     /// The unit direction of the round's axis.
     d: V3,
-    /// A point on the axis: halfway between the walls, a radius under the face.
+    /// Half its width between the walls: the radius of the round that touches both (within
+    /// the band of a full round of the fillet's radius, which is either answer).
+    half: f64,
+    /// A point on the axis: halfway between the walls, `half` under the face.
     c: P3,
     /// Where its two ends lie along `d` from `c`, the lower first.
     span: [f64; 2],
@@ -3768,7 +3987,7 @@ pub(super) fn on_face(b: &Body, f: usize, p: &P3) -> bool {
 /// Face `f` as a [`RoundFace`] of the `picked` edges' fillets of radius `r`, when it is one
 /// (and its walls reach a radius under it all along, so the round cuts nothing beyond them).
 fn round_face(b: &Body, f: usize, picked: &[usize], r: f64) -> Option<RoundFace> {
-    let close = tol::point().max(tol::REL_POINT * r);
+    let close = full_round_band(r);
     let (_, n) = face_plane(b, f)?;
     let [lp] = &b.faces[f].loops[..] else {
         return None;
@@ -3787,7 +4006,7 @@ fn round_face(b: &Body, f: usize, picked: &[usize], r: f64) -> Option<RoundFace>
     };
     // The picked pair of opposite edges two radii apart (one pair only: a square face of
     // side 2r with all four edges picked has no direction).
-    let pairs: Vec<(usize, usize, P3, V3, P3)> = [(0, 2), (1, 3)]
+    let pairs: Vec<(usize, usize, P3, V3, P3, f64)> = [(0, 2), (1, 3)]
         .into_iter()
         .filter_map(|(i, j)| {
             let (a, c) = (lp[i].edge, lp[j].edge);
@@ -3798,10 +4017,10 @@ fn round_face(b: &Body, f: usize, picked: &[usize], r: f64) -> Option<RoundFace>
             let w = q - p;
             let across = w - d * w.dot(&d);
             (d.cross(&d2).norm() <= tol::ANGULAR_POINT && (across.norm() - 2.0 * r).abs() <= close)
-                .then_some((i, j, p, d, p + across * 0.5))
+                .then_some((i, j, p, d, p + across * 0.5, 0.5 * across.norm()))
         })
         .collect();
-    let [(i, j, _, d, mid)] = pairs[..] else {
+    let [(i, j, _, d, mid, half)] = pairs[..] else {
         return None;
     };
     let sides = [lp[i].edge, lp[j].edge];
@@ -3814,7 +4033,7 @@ fn round_face(b: &Body, f: usize, picked: &[usize], r: f64) -> Option<RoundFace>
         (m.dot(&n).abs() < tol::ANGULAR && m.dot(&d).abs() < tol::ANGULAR).then_some((g, m))
     };
     let ((w0, m0), (w1, m1)) = (wall(sides[0])?, wall(sides[1])?);
-    let c = mid - n * r;
+    let c = mid - n * half;
     let (p0, p1) = (
         b.edges[sides[0]].point(b.edges[sides[0]].t[0]),
         b.edges[sides[1]].point(b.edges[sides[1]].t[0]),
@@ -3852,8 +4071,8 @@ fn round_face(b: &Body, f: usize, picked: &[usize], r: f64) -> Option<RoundFace>
     for (w, m) in [(w0, m0), (w1, m1)] {
         for k in 0..=4 {
             let s = span[0] + (span[1] - span[0]) * (0.01 + 0.98 * k as f64 / 4.0);
-            for h in [0.0, 0.5 * r] {
-                if !on_face(b, w, &(c + d * s + m * r + n * h)) {
+            for h in [0.0, 0.5 * half] {
+                if !on_face(b, w, &(c + d * s + m * half + n * h)) {
                     return None;
                 }
             }
@@ -3865,6 +4084,7 @@ fn round_face(b: &Body, f: usize, picked: &[usize], r: f64) -> Option<RoundFace>
         walls: [w0, w1],
         n,
         d,
+        half,
         c,
         span,
         ends,
@@ -4034,7 +4254,15 @@ fn full_round_corners(
     let rounds: Vec<RoundFace> = (0..b.faces.len())
         .filter_map(|f| round_face(&b, f, &picked, r))
         .collect();
-    let close = tol::point().max(tol::REL_POINT * r);
+    let close = full_round_band(r);
+    // The rounds touch both walls: their radius is half the faces' width, which the rounds
+    // meeting at corners (between the same walls) share.
+    let Some(r) = rounds.first().map(|rf| rf.half) else {
+        return Ok(None);
+    };
+    if rounds.iter().any(|rf| (rf.half - r).abs() > close) {
+        return Ok(None);
+    }
     // Each round's tool's range along its axis, and the corners: (round, its end, the edge
     // there, the ball centre).
     let mut ranges: Vec<[f64; 2]> = Vec::new();
@@ -4376,9 +4604,16 @@ pub fn fillet(
     spec: &FilletSpec,
 ) -> Result<OpResult> {
     let was = OVERFLOW.replace(spec.allow_overflow);
+    let _riding = super::blend_ride::Riding::set(spec.ride_rims);
     let r = fillet_or_apart(k, body, edges, spec);
     OVERFLOW.set(was);
-    r
+    // A rim crossing the round's contact on a face partway along: the ball rides it there.
+    match (r, spec.size) {
+        (Ok(out), FilletSize::Radius(radius)) if spec.ride_rims => {
+            Ok(super::blend_ride::rims_crossed(k, body, out, radius))
+        }
+        (r, _) => r,
+    }
 }
 
 /// [`fillet`] with whether a fill may overflow set.
@@ -4507,8 +4742,13 @@ fn fillet_together(
     let mut all: Vec<EdgeId> = Vec::new();
     let mut local_error: Option<KernelError> = None;
     for &e in edges {
+        // (Not on along an edge no ball of the radius touches both faces of: a round wider
+        // than two earlier ones down whose crease the chain runs. It runs on past its edge's
+        // end there, into the faces beyond.)
         let chain = if spec.propagate {
-            k.tangent_chain(body, e)?
+            let b = k.get(body)?;
+            let ball = |c: EdgeId| !super::fillet::takes_no_ball(b, c.0 as usize, r);
+            k.tangent_chain_where(body, e, &ball)?
         } else {
             vec![e]
         };
@@ -4533,6 +4773,8 @@ fn fillet_together(
                     let axis = x.cross(y).normalize();
                     let about = |s: &Surface| match s {
                         Surface::Plane { f } => f.x.cross(&f.y).cross(&axis).norm() < tol::ANGULAR,
+                        // (Any line through a sphere's centre is its axis.)
+                        Surface::Sphere { f, .. } => (f.o - c).cross(&axis).norm() < tol::CONFUSION,
                         _ => s.axis().is_some_and(|(o, z)| {
                             z.cross(&axis).norm() < tol::ANGULAR
                                 && (o - c).cross(&axis).norm() < tol::CONFUSION
@@ -4551,6 +4793,20 @@ fn fillet_together(
     // A width: the radius whose contacts lie that far apart, on each edge whose faces meet at
     // one angle (normals φ apart: r = w / (2 sin(φ/2))).
     let b = std::sync::Arc::clone(k.get(body)?);
+    // Strips of a round that overlap on a face between their edges: no ball fits there, by any
+    // of the ways below (the local trimming builds them across each other).
+    if let (FilletSize::Radius(_), FilletProfile::Circular) = (spec.size, spec.profile) {
+        let at = *spec;
+        let list: Vec<EdgeBlend> = all
+            .iter()
+            .map(|&e| {
+                let f: Box<dyn Fn(f64) -> SectionKind> =
+                    Box::new(move |phi| fillet_section(&at, phi));
+                (e, f, false)
+            })
+            .collect();
+        check_overlaps(&b, &list, full_round_band, true)?;
+    }
     // Full rounds meeting at corners: by their own exact tools, the other edges after.
     if let (FilletSize::Radius(r), FilletProfile::Circular) = (spec.size, spec.profile)
         && consumed_face(&b, &all, r).is_some()
@@ -4614,12 +4870,18 @@ fn fillet_together(
                 // (Where the faces' angle varies along the edge, a law of radii.)
                 FilletSize::Width(w) => match super::fillet::chamfer_angle(&b, e) {
                     Some(th) => w / (2.0 * ((PI - th) / 2.0).sin()),
-                    None => return Some((e, super::fillet::width_law(&b, e, w)?)),
+                    None => {
+                        return Some((
+                            e,
+                            super::fillet::width_law(&b, e, w)?,
+                            super::fillet::LawBy::Parameter,
+                        ));
+                    }
                 },
                 // (Faces whose angle varies along the edge: left to the blend tool.)
                 FilletSize::Setback(d) => d * (super::fillet::chamfer_angle(&b, e)? / 2.0).tan(),
             };
-            Some((e, vec![(0.0, r), (1.0, r)]))
+            Some((e, vec![(0.0, r), (1.0, r)], super::fillet::LawBy::Parameter))
         })
         .collect();
     // The blend tool: a tool body swept along each edge, cut from the body or joined to it.
@@ -4639,8 +4901,16 @@ fn fillet_together(
     };
     // (Its error, where it was tried already.)
     let mut tool_error: Option<KernelError> = None;
+    // A ball that rides a rim along a whole edge ([`super::blend_ride`]): the blend tool's.
+    let riding = match (spec.size, spec.profile) {
+        (FilletSize::Radius(r), FilletProfile::Circular) => all
+            .iter()
+            .any(|e| super::blend_ride::rides(&b, e.0 as usize, r)),
+        _ => false,
+    };
     if let Some(laws) = laws.filter(|_| {
         matches!(spec.profile, FilletProfile::Circular)
+            && !riding
             && std::env::var_os("CADRS_NO_LOCAL_FILLET").is_none()
     }) {
         // The result's edges merge where the trimming split them for nothing (as every blend's
@@ -4842,6 +5112,26 @@ fn check_overflow(k: &NativeKernel, body: BodyId, edges: &[EdgeId], r: &OpResult
 }
 
 /// The kernel's chamfer.
+/// Distances `d` of edge `e`'s chamfer (in [`edge_sides`] order) measured in a straight line
+/// from the edge ([`ChamferMeasure::Straight`]) as Offset measures them: the same, save on a
+/// cylinder running along a straight edge, where the chord d is the arc `2R asin(d/2R)` round it.
+fn straight_to_offset(b: &Body, e: usize, d: [f64; 2]) -> [f64; 2] {
+    let ed = &b.edges[e];
+    let (Curve::Line { d: along, .. }, Ok(sides)) = (&ed.curve, edge_sides(b, e)) else {
+        return d;
+    };
+    let mut out = d;
+    for (k, s) in sides.iter().enumerate() {
+        if let Surface::Cylinder { f, r } = &b.faces[s.0].surf
+            && f.z.cross(&along.normalize()).norm() < tol::ANGULAR
+            && d[k] <= 2.0 * r
+        {
+            out[k] = 2.0 * r * (d[k] / (2.0 * r)).asin();
+        }
+    }
+    out
+}
+
 pub fn chamfer(
     k: &mut NativeKernel,
     body: BodyId,
@@ -4860,11 +5150,28 @@ pub fn chamfer(
     let sharp = sharp_edges(&b, edges)?;
     // (Between picked edges at both its ends the chamfer fans instead: their edges on the face
     // meet short of the bend.)
-    let runs_on = |e: usize| {
-        b.edges[e].v.iter().all(|v| {
-            sharp
-                .iter()
-                .any(|x| x.0 as usize != e && b.edges[x.0 as usize].v.contains(v))
+    // (Only at a kink: where the next edge runs on smoothly the two are one curve, which may
+    // still bend tighter than the chamfer.)
+    let out_of = |e: usize, v: usize| {
+        let ed = &b.edges[e];
+        let (t, sign) = if ed.v[0] == v {
+            (ed.t[0], 1.0)
+        } else {
+            (ed.t[1], -1.0)
+        };
+        ed.curve.tangent(t).normalize() * sign
+    };
+    // `whole`: the edge folds along all its length, its edge on the face cut away whole by
+    // the neighbours' crossing short of it ([`super::fillet::chamfer_folds_whole`]), so a
+    // neighbour that runs on smoothly fans it too.
+    let runs_on = |e: usize, whole: bool| {
+        b.edges[e].v.iter().all(|&v| {
+            sharp.iter().any(|x| {
+                let x = x.0 as usize;
+                x != e
+                    && b.edges[x].v.contains(&v)
+                    && (whole || out_of(e, v).dot(&out_of(x, v)) > -1.0 + tol::ANGULAR_POINT)
+            })
         })
     };
     // The distances given outright, an edge's two in [`edge_sides`] order.
@@ -4879,12 +5186,21 @@ pub fn chamfer(
             (e.0 as usize, if flip { [d2, d1] } else { [d1, d2] })
         };
         sharp.iter().map(on).collect()
+    })
+    .map(|given: Vec<(usize, [f64; 2])>| {
+        if opts.measurement == ChamferMeasure::Straight {
+            given
+                .into_iter()
+                .map(|(e, d)| (e, straight_to_offset(&b, e, d)))
+                .collect()
+        } else {
+            given
+        }
     });
-    if given
-        .iter()
-        .flatten()
-        .any(|&(e, d)| !runs_on(e) && super::fillet::chamfer_folds(&b, e, d))
-    {
+    if given.iter().flatten().any(|&(e, d)| {
+        super::fillet::chamfer_folds(&b, e, d)
+            && !runs_on(e, super::fillet::chamfer_folds_whole(&b, e, d))
+    }) {
         return Err(KernelError::TooLarge {
             op: "chamfer",
             why: super::fillet::CHAMFER_FOLDS.into(),
@@ -4892,7 +5208,7 @@ pub fn chamfer(
     }
     // Given distances: by local trimming, their contacts that far from the edge
     // ([`super::fillet::chamfer_edges_given`]), cut straight across.
-    if let (Some(given), ChamferMeasure::Offset) = (&given, opts.measurement)
+    if let Some(given) = given.as_ref().filter(|_| opts.measurement.along_faces())
         && given.iter().all(|(_, d)| d[0] > 0.0 && d[1] > 0.0)
         && std::env::var_os("CADRS_NO_LOCAL_FILLET").is_none()
     {
@@ -4923,7 +5239,12 @@ pub fn chamfer(
                 Err(super::rim_blend::NotCut::NoRim) => {}
             }
         }
-        if let Some(local) = super::fillet::chamfer_edges_given(&b, body, given) {
+        if let Some(local) = super::fillet::chamfer_edges_given(
+            &b,
+            body,
+            given,
+            opts.measurement == ChamferMeasure::Straight,
+        ) {
             let local = local.and_then(|(out, src)| {
                 // (The local result's edges are merged and its tolerances fitted already.)
                 match local_problem(&b, &out) {
@@ -5006,7 +5327,7 @@ pub fn chamfer(
     // its two faces (tangent ones converted once the edge's rule is chosen, as below). Two
     // distances that differ only along edges whose faces run straight across them (flat ones,
     // or walls square to them); equal ones wherever the faces meet at one angle.
-    if (given.is_none() || opts.measurement != ChamferMeasure::Offset)
+    if (given.is_none() || !opts.measurement.along_faces())
         && std::env::var_os("CADRS_NO_LOCAL_FILLET").is_none()
     {
         let dists: Option<Vec<(usize, [f64; 2])>> = sharp
@@ -5643,7 +5964,13 @@ pub fn chamfer_tool(
         // Tangent measurement: a face curving across the edge (a cylinder along a straight edge,
         // a sphere) of radius R takes the arc R·atan(d/R) round it on that side (its chord
         // 2R sin(atan(d/R)/2)).
+        // Straight measurement: as along the face, save round a cylinder along a straight edge,
+        // where the chord d is the arc 2R asin(d/2R) round it ([`straight_to_offset`], as the
+        // local chamfer takes it).
         let chord = |side: usize, d: f64| -> f64 {
+            if opts.measurement == ChamferMeasure::Straight {
+                return straight_to_offset(&b, ei, [d, d])[side];
+            }
             if opts.measurement != ChamferMeasure::Tangent {
                 return d;
             }
@@ -6256,7 +6583,15 @@ pub fn fillet_laws_local(
                 .collect();
             pts.sort_by(|a, c| a.0.total_cmp(&c.0));
             (
-                (l.edge.0 as usize, pts.iter().map(|x| (x.0, x.1)).collect()),
+                (
+                    l.edge.0 as usize,
+                    pts.iter().map(|x| (x.0, x.1)).collect(),
+                    if l.by_length {
+                        super::fillet::LawBy::Length
+                    } else {
+                        super::fillet::LawBy::Parameter
+                    },
+                ),
                 smooth.then(|| pts.iter().map(|x| x.2).collect()),
             )
         })
@@ -6284,7 +6619,7 @@ pub fn chamfer_local(
     let edges = &real_edges(&b, edges)?[..];
     let sharp = sharp_edges(&b, edges)?;
     let sharp: Vec<(usize, [f64; 2])> = sharp.iter().map(|e| (e.0 as usize, [d, d])).collect();
-    let (out, src) = super::fillet::chamfer_edges_given(&b, body, &sharp).ok_or(
+    let (out, src) = super::fillet::chamfer_edges_given(&b, body, &sharp, false).ok_or(
         KernelError::Unsupported("a chamfer whose faces' angle can't be followed along its edge"),
     )??;
     if let Some(e) = local_problem(&b, &out) {
@@ -6333,6 +6668,18 @@ pub fn fillet_variable(
             e
         }
     };
+    // (The tool reads a law by its edge's parameter: one by length along an edge of uneven
+    // speed is the local fillet's alone.)
+    let uneven = laws.iter().any(|l| {
+        l.by_length
+            && !matches!(
+                b.edges.get(l.edge.0 as usize).map(|e| &e.curve),
+                Some(Curve::Line { .. } | Curve::Circle { .. })
+            )
+    });
+    if uneven {
+        return Err(first);
+    }
     if let Some(r) = eased_through(k, body, &b, laws) {
         return Ok(r);
     }

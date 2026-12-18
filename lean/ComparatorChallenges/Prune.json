@@ -1,0 +1,30 @@
+{
+  "challenge_module": "ComparatorChallenges.Prune",
+  "solution_module": "BRep.Prune",
+  "theorem_names": [
+    "BRep.buried_iff_heldDeeper",
+    "BRep.HeldDeeper.mono",
+    "BRep.HeldDeeper.of_standIn",
+    "BRep.not_heldDeeper_of_standIn",
+    "BRep.HeldDeeper.near",
+    "BRep.not_heldDeeper_near",
+    "BRep.not_heldDeeper_of_point",
+    "BRep.subset_buried_of_heldDeeper",
+    "BRep.disjoint_of_heldDeeper",
+    "BRep.ball_widest",
+    "BRep.no_hold_near",
+    "BRep.stride_longest",
+    "BRep.visits_mono",
+    "BRep.search_mono",
+    "BRep.search_of_small",
+    "BRep.search_add",
+    "BRep.foldl_skip",
+    "BRep.spread_step_skip"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

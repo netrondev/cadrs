@@ -1,0 +1,24 @@
+{
+  "challenge_module": "ComparatorChallenges.Walk",
+  "solution_module": "BRep.Walk",
+  "theorem_names": [
+    "BRep.swept_outside",
+    "BRep.pos_of_near",
+    "BRep.walk_true",
+    "BRep.walk_false",
+    "BRep.walk_ends",
+    "BRep.not_mem_swept_of_walk",
+    "BRep.mem_swept_of_walk",
+    "BRep.outside_lipschitz_time",
+    "BRep.notMem_sweptI_of_walk",
+    "BRep.mem_sweptI_of_walk",
+    "BRep.walk_ends_of_margin",
+    "BRep.probe_decided"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

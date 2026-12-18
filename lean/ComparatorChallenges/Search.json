@@ -1,0 +1,25 @@
+{
+  "challenge_module": "ComparatorChallenges.Search",
+  "solution_module": "BRep.Search",
+  "theorem_names": [
+    "BRep.not_bare_iff",
+    "BRep.closedBall_disjoint_swept",
+    "BRep.closedBall_subset_buried",
+    "BRep.search_complete",
+    "BRep.search_subset",
+    "BRep.pair_split",
+    "BRep.pair_split_left",
+    "BRep.crossings_found",
+    "BRep.disjoint_of_boxes",
+    "BRep.disjoint_of_buried",
+    "BRep.injOn_of_slope_near",
+    "BRep.twice_split",
+    "BRep.twice_eq_empty_of_injOn"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

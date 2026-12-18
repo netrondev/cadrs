@@ -250,6 +250,13 @@ pub struct ShotCamera {
     /// The point centred in the view: [x, y, z]. The view is about as wide as a 50 degree lens
     /// at the eye would see at the target (0.93 x the eye's distance).
     pub target: [f32; 3],
+    /// The direction that points up on the screen: [x, y, z] (get_camera's, for a tilted view);
+    /// omitted: Z up.
+    #[serde(default)]
+    pub up: Option<[f32; 3]>,
+    /// In perspective (true) or orthographic (false); omitted: as the view is.
+    #[serde(default)]
+    pub perspective: Option<bool>,
 }
 
 /// Renames a feature of the active (or named) Part Studio.

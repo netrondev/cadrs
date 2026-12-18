@@ -21,10 +21,11 @@ const SNAP_GRAZING: f64 = 1e-4;
 const TANGENT: f64 = tol::ANGULAR_POINT;
 
 /// How far apart two faces may lie all over and be moved onto one surface whether they cross or
-/// not, mm: twice the point tolerance, past the gaps the boolean reads one way here and the
-/// other there.
+/// not, mm: the furthest the boolean takes exact geometry as one (edges within a tolerance and a
+/// half), where it reads the gap one way here and the other there. Past it the gap is read as a
+/// gap everywhere, and the sliver between is kept (a key moved 2 µm across its pocket's side).
 fn near() -> f64 {
-    2.0 * tol::point()
+    1.5 * tol::point()
 }
 
 /// How far moving faces may move a vertex, in multiples of how far they were moved: further means

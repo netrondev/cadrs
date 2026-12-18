@@ -897,8 +897,11 @@ pub fn exact_strip(kind: Exact, b: &Ball, spine: &Spine) -> Option<Strip> {
             let rmaj = rho.norm();
             // The ball's centre on the axis (a radius as large as a cylinder's whose end is
             // rounded): every ball is the same, the strip a sphere, one rail the point where the
-            // axis meets that face (the face goes whole).
-            let sphere = rmaj <= tol::REL_POINT * (1.0 + r);
+            // axis meets that face (the face goes whole). The sphere is the torus to within its
+            // ring's radius, so only a ring within the exact tolerance is none: a hair more
+            // leaves the torus's outer side and a disc that wide of the face, and a sphere of the
+            // ball's radius would stand that far in from the wall it should touch.
+            let sphere = rmaj <= tol::CONFUSION;
             // A tube wider than its ring (a spindle torus) where the strip keeps to its outer
             // side: both rails no nearer the axis than the ball's centre, so the arc between them,
             // the ball's away from the material, never reaches the axis (a cone's narrow top
@@ -908,8 +911,7 @@ pub fn exact_strip(kind: Exact, b: &Ball, spine: &Spine) -> Option<Strip> {
                 let hq = (q - c).dot(&z);
                 (q - (c + z * hq)).norm() >= rmaj * (1.0 - tol::REL_POINT)
             };
-            let outer_side =
-                rmaj > tol::REL_POINT * (1.0 + r) && outer(&b.q[0].p) && outer(&b.q[1].p);
+            let outer_side = !sphere && outer(&b.q[0].p) && outer(&b.q[1].p);
             if rmaj <= r * (1.0 + tol::REL) && !sphere && !outer_side {
                 return None;
             }

@@ -153,6 +153,34 @@ pub const DIFF_STEP: f64 = 1e-6;
 /// round. See the module docs.
 pub const TANGENT: f64 = 1e-3;
 
+/// Newton steps that polish a root of a squared-out polynomial (a ray's quartic against a torus
+/// or a revolved conic) on the unsquared equation. Squaring leaves a root good to about the
+/// square root of the rounding near a graze; each step doubles the digits, so three take it
+/// from 1e-8 back to the rounding, and a step that does not help stops the polish sooner.
+pub const ROOT_POLISH_STEPS: usize = 3;
+
+/// Newton steps that bring a point onto a smooth curve from a guess near it: a rim chamfer's
+/// contact on a face turned from a general curve, started from the face's tangent at the rim
+/// the same distance out. Inside the root's basin each step doubles the digits, so a sixth of
+/// this takes a guess good to a tenth down to the rounding; the bound only stops a solve that
+/// wanders.
+pub const CURVE_NEWTON_STEPS: usize = 32;
+
+/// Points along a chamfered edge its curve's bend into a flat face is checked at against the
+/// chamfer's distance (`fillet::chamfer_folds`): an edge is at most a quarter turn of a conic or
+/// a span of a spline, whose curvature has one extreme inside it at most, and 32 steps put a
+/// sample within a sixty-fourth of the edge of it.
+pub const CHAMFER_FOLD_SAMPLES: usize = 32;
+
+/// Samples along v of each iso-u curve a skinned loft's surface is checked at for folding back
+/// (`loft_build::folds_along_v`): a fold between sections spans a good part of their spacing, so
+/// a sixteenth of the spacing of the most sections a single span takes (nine) finds it.
+pub const FOLD_SAMPLES_ALONG: usize = 128;
+
+/// The iso-u curves a skinned loft's surface is checked along for folding: a fold of the whole
+/// side (an overshoot of every section alike) shows on each, and eight cover a section's turn.
+pub const FOLD_SAMPLES_ACROSS: usize = 8;
+
 /// What a length that is absolute for a part of a millimetre or more is scaled by for a
 /// smaller part: 1 from a millimetre up, the part's size in mm below. A nudge of 1e-5 mm, a
 /// shortest edge of 1e-3 mm, a floor of 1e-7 are fixed for ordinary parts and shrink with a

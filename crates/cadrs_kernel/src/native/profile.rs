@@ -595,6 +595,7 @@ pub fn regions(profile: &Profile) -> Result<Vec<Region2>> {
             }
             holes.push(h);
         }
+        no_crossing(&outer, &holes, snap)?;
         let outer = outer.iter().map(along_travel).collect();
         let holes = holes
             .iter()
@@ -607,6 +608,92 @@ pub fn regions(profile: &Profile) -> Result<Vec<Region2>> {
         });
     }
     Ok(out)
+}
+
+/// How far either side of a meeting [`no_crossing`] looks, of the shorter piece's length.
+const SIDE_STEP: f64 = 0.001;
+
+/// Refuses a region whose loops cross themselves or each other, or run along one another: no
+/// face lies on one side of such a boundary. Loops may touch without crossing (a hole tangent
+/// to the outline): a meeting that leaves the other piece on one side is a touch, unless they
+/// run on together. A meeting at a piece's end is consecutive pieces' shared vertex, or a vertex
+/// touching another piece: left to the hole-inside check.
+fn no_crossing(outer: &[Piece], holes: &[Loop2], snap: f64) -> Result<()> {
+    let loops: Vec<&[Piece]> = std::iter::once(outer)
+        .chain(holes.iter().map(|h| &h[..]))
+        .collect();
+    let pieces: Vec<(&Piece, Option<Bbox>)> = loops
+        .iter()
+        .flat_map(|l| l.iter().map(|p| (p, piece_box(p).map(|b| b.grow(snap)))))
+        .collect();
+    let tol = tol::point();
+    let on = |p: &Piece, q: &P3| {
+        let (lo, hi) = (p.t0.min(p.t1), p.t0.max(p.t1));
+        (p.c.point(p.c.closest(q, lo, hi)) - q).norm() <= tol
+    };
+    let near_end = |p: &Piece, q: &P3| {
+        let q = P2::new(q.x, q.y);
+        (p.start() - q).norm() <= snap || (p.end() - q).norm() <= snap
+    };
+    let crossing = || {
+        Err(KernelError::InvalidProfile(
+            "the profile crosses itself".into(),
+        ))
+    };
+    for (i, &(a, ba)) in pieces.iter().enumerate() {
+        for &(b, bb) in &pieces[i + 1..] {
+            if let (Some(x), Some(y)) = (ba, bb)
+                && !x.overlaps(&y)
+            {
+                continue;
+            }
+            let meets = super::ssi_cci::curve_curve(&a.c, a.t0, a.t1, &b.c, b.t0, b.t1, tol);
+            // Two meetings with the stretch of `a` between them on `b`, both running the same
+            // way there: the loop covers that stretch twice over (one running back along the
+            // other, a slit, only touches).
+            for (k, &(ta, _)) in meets.iter().enumerate() {
+                for &(ua, _) in &meets[k + 1..] {
+                    let tm = (ta + ua) / 2.0;
+                    let mid = a.c.point(tm);
+                    if (a.c.point(ta) - a.c.point(ua)).norm() <= snap || !on(b, &mid) {
+                        continue;
+                    }
+                    let (lo, hi) = (b.t0.min(b.t1), b.t0.max(b.t1));
+                    let tb = b.c.closest(&mid, lo, hi);
+                    let way = |p: &Piece, t: f64| p.c.tangent(t) * if p.rev { -1.0 } else { 1.0 };
+                    if way(a, tm).dot(&way(b, tb)) > 0.0 {
+                        return crossing();
+                    }
+                }
+            }
+            for &(ta, tb) in &meets {
+                let q = a.c.point(ta);
+                if near_end(a, &q) || near_end(b, &q) {
+                    continue;
+                }
+                // Just before and just after the meeting along `b`, on either side of `a`: a
+                // crossing. (A touch leaves `b` on one side, by the square of the step.)
+                let h = SIDE_STEP * a.length().min(b.length());
+                let (blo, bhi) = (b.t0.min(b.t1), b.t0.max(b.t1));
+                let dt = h / b.c.tangent(tb).norm().max(f64::MIN_POSITIVE);
+                let side = |x: P3| {
+                    let (lo, hi) = (a.t0.min(a.t1), a.t0.max(a.t1));
+                    let t = a.c.closest(&x, lo, hi);
+                    let (o, d) = a.c.d1(t);
+                    let off = x - o;
+                    d.x * off.y - d.y * off.x
+                };
+                let (s0, s1) = (
+                    side(b.c.point((tb - dt).max(blo))),
+                    side(b.c.point((tb + dt).min(bhi))),
+                );
+                if s0 * s1 < 0.0 {
+                    return crossing();
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A line piece on a line that runs the way the loop does (so its edges do: a straight edge

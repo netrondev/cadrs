@@ -223,6 +223,8 @@ pub(crate) fn surface_surface_closed(
         || extrusion_along(b, ub, a, ua, bb).is_some()
         || plane_nurbs_extrusion(a, b, ub, bb).is_some()
         || plane_nurbs_extrusion(b, a, ua, bb).is_some()
+        || plane_revolution(a, b, ub).is_some()
+        || plane_revolution(b, a, ua).is_some()
         || ball_in_tube(a, b, super::boolean::vtol()).is_some()
         || ball_in_tube(b, a, super::boolean::vtol()).is_some()
         || analytic(a, b, bb, super::boolean::vtol()).is_some()
@@ -294,10 +296,16 @@ fn closed_forms(
     if let Some(r) = analytic(b, a, bb, tol) {
         return Some(closed(r));
     }
+    if let Some(r) = plane_revolution(a, b, ub).or_else(|| plane_revolution(b, a, ua)) {
+        return Some(closed(r));
+    }
     if let Some(r) = shared_circle(a, ua, b, bb).or_else(|| shared_circle(b, ub, a, bb)) {
         return Some(closed(r));
     }
     if let Some(r) = screw_screw(a, b, bb) {
+        return Some(closed(r));
+    }
+    if let Some(r) = plane_screw(a, ua, b).or_else(|| plane_screw(b, ub, a).map(swapped)) {
         return Some(closed(r));
     }
     if let Some(r) = screw_cylinder(a, b, bb) {
@@ -315,6 +323,104 @@ fn closed_forms(
         return Some(closed(swapped));
     }
     None
+}
+
+/// A plane square to the axis of a surface turned from a curve (`b`, its patch's parameters
+/// `ub`, v along the curve): each point where the curve crosses the plane turns about the axis
+/// in a circle of the plane, so they are the circles through the curve's crossings within the
+/// patch, centred on the axis. None where the plane leans off the axis, or the curve runs along
+/// the plane between crossings (a flat ring of the surface lies in it: a coincidence).
+fn plane_revolution(
+    a: &Surface,
+    b: &Surface,
+    ub: ((f64, f64), (f64, f64)),
+) -> Option<Vec<IntCurve>> {
+    let (Surface::Plane { f: fp }, Surface::Revolution { f, m }) = (a, b) else {
+        return None;
+    };
+    let n = plane_n(fp);
+    if 1.0 - n.dot(&f.z).abs() > tol::ANGULAR_FINE {
+        return None;
+    }
+    let (v0, v1) = ub.1;
+    let ts = curve_surface(m, v0, v1, a);
+    let off = |t: f64| (m.point(t) - fp.o).dot(&n);
+    let size = 1.0 + (m.point(v0) - f.o).norm().max((m.point(v1) - f.o).norm());
+    if ts
+        .windows(2)
+        .any(|w| off(0.5 * (w[0] + w[1])).abs() <= tol::REL * size)
+    {
+        return None;
+    }
+    let mut out: Vec<IntCurve> = Vec::new();
+    for t in ts {
+        let d = m.point(t) - f.o;
+        let h = d.dot(&f.z);
+        let r = (d - f.z * h).norm();
+        // (Where the curve meets the axis the circle is a point: no curve.)
+        if r <= tol::REL * size {
+            continue;
+        }
+        let c = f.o + f.z * h;
+        // (A crossing the curve makes twice, at a seam of a closed one, is one circle.)
+        if out.iter().any(|ic| match &ic.c {
+            Curve::Circle { c: c2, r: r2, .. } => {
+                (c2 - c).norm() <= tol::REL * size && (r2 - r).abs() <= tol::REL * size
+            }
+            _ => false,
+        }) {
+            continue;
+        }
+        out.push(IntCurve {
+            c: Curve::Circle {
+                c,
+                x: f.x,
+                y: f.y,
+                r,
+            },
+            t0: 0.0,
+            t1: TAU,
+            closed: true,
+            pcs: None,
+        });
+    }
+    Some(out)
+}
+
+/// A plane and a screw's sheet ([`super::ssi_plane_screw`]), `a` the sheet: the polylines
+/// found there fitted on both, `a`'s p-curve first.
+fn plane_screw(a: &Surface, ua: ((f64, f64), (f64, f64)), b: &Surface) -> Option<Vec<IntCurve>> {
+    if crate::native::env_flag!("CADRS_NO_PLANE_SCREW") {
+        return None;
+    }
+    let lines = super::ssi_plane_screw::plane_screw(a, ua, b)?;
+    let ((u0, u1), _) = a.param_box();
+    Some(
+        lines
+            .into_iter()
+            .map(|(pts, closed)| {
+                // (Across the sheet's seam its parameter runs past the range: no p-curve there.)
+                let past = pts.iter().any(|q| q.a.0 < u0 || q.a.0 > u1);
+                let mut c = fit_curve(a, b, pts, closed, &[]);
+                if past {
+                    c.pcs = c
+                        .pcs
+                        .and_then(|p| p[1].clone().map(|pb| Arc::new([None, Some(pb)])));
+                }
+                c
+            })
+            .collect(),
+    )
+}
+
+/// Curves found for the pair the other way round: their p-curves swapped.
+fn swapped(r: Vec<IntCurve>) -> Vec<IntCurve> {
+    r.into_iter()
+        .map(|mut c| {
+            c.pcs = c.pcs.map(|p| Arc::new([p[1].clone(), p[0].clone()]));
+            c
+        })
+        .collect()
 }
 
 /// A B-spline surface a steady screw swept ([`super::nurbs::ScrewSheet`]: v its turn) and a
@@ -1075,14 +1181,32 @@ fn plane_extrusion(
     if hi <= lo {
         return Some(vec![]);
     }
+    let mut shift = 0.0;
     let curve = match c {
         Curve::Line { o, d: dl } => {
             let o2 = aff.point(o);
             let d2 = m * dl;
             Curve::Line { o: o2, d: d2 }
         }
-        Curve::Circle { .. } | Curve::Ellipse { .. } => {
-            Curve::Nurbs(Arc::new(c.to_nurbs(lo, hi).transformed(&aff)))
+        // (An affine image of a circle or ellipse is one: its centre moved, its two
+        // semi-axes conjugate semi-diameters of the image.)
+        Curve::Circle { c: o, x, y, r } => {
+            match super::curve::conic_of_conjugates(aff.point(o), m * (x * *r), m * (y * *r)) {
+                Some((e, s)) => {
+                    shift = s;
+                    e
+                }
+                None => Curve::Nurbs(Arc::new(c.to_nurbs(lo, hi).transformed(&aff))),
+            }
+        }
+        Curve::Ellipse { c: o, x, y, a, b } => {
+            match super::curve::conic_of_conjugates(aff.point(o), m * (x * *a), m * (y * *b)) {
+                Some((e, s)) => {
+                    shift = s;
+                    e
+                }
+                None => Curve::Nurbs(Arc::new(c.to_nurbs(lo, hi).transformed(&aff))),
+            }
         }
         Curve::Nurbs(nc) => Curve::Nurbs(Arc::new(nc.transformed(&aff))),
     };
@@ -1095,8 +1219,8 @@ fn plane_extrusion(
     let closed = (c.is_periodic() && (hi - lo) >= TAU - tol::ANGULAR) || whole_spline;
     Some(vec![IntCurve {
         c: curve,
-        t0: lo,
-        t1: hi,
+        t0: lo - shift,
+        t1: hi - shift,
         closed,
         pcs: None,
     }])
@@ -2276,33 +2400,29 @@ fn analytic(a: &Surface, b: &Surface, bb: &Bbox, run_tol: f64) -> Option<Vec<Int
                         pcs: None,
                     }]);
                 }
+                // (On a spindle torus, whose tube crosses its axis, the inner circle's radius
+                // rmaj − w is the far side's: the same circle at |rmaj − w|, none where the
+                // plane meets the tube on the axis.)
                 let w = (rmin * rmin - h * h).sqrt();
-                return Some(vec![
-                    IntCurve {
-                        c: Curve::Circle {
-                            c,
-                            x: ft.x,
-                            y: ft.y,
-                            r: rmaj + w,
-                        },
-                        t0: 0.0,
-                        t1: TAU,
-                        closed: true,
-                        pcs: None,
-                    },
-                    IntCurve {
-                        c: Curve::Circle {
-                            c,
-                            x: ft.x,
-                            y: ft.y,
-                            r: rmaj - w,
-                        },
-                        t0: 0.0,
-                        t1: TAU,
-                        closed: true,
-                        pcs: None,
-                    },
-                ]);
+                return Some(
+                    [rmaj + w, rmaj - w]
+                        .into_iter()
+                        .map(f64::abs)
+                        .filter(|r| *r > tol)
+                        .map(|r| IntCurve {
+                            c: Curve::Circle {
+                                c,
+                                x: ft.x,
+                                y: ft.y,
+                                r,
+                            },
+                            t0: 0.0,
+                            t1: TAU,
+                            closed: true,
+                            pcs: None,
+                        })
+                        .collect(),
+                );
             }
             if cz.abs() < tol::ANGULAR_FINE && (ft.o - fp.o).dot(&n).abs() < tol::ROUNDOFF {
                 // A plane through the axis: two meridian circles.
@@ -2915,7 +3035,7 @@ fn numeric(
         work += w;
         if !sides.is_empty() {
             let near = on_within(10.0 * tc, bb.diagonal());
-            polys = off_sides(polys, &sides, a, b, near, &mut side_ends);
+            polys = off_sides(polys, &sides, a, b, near, &res_singular, &mut side_ends);
             side_curves = sides.into_iter().map(|s| s.curve).collect();
         }
     }
@@ -3013,9 +3133,16 @@ fn off_sides(
     a: &Surface,
     b: &Surface,
     near: f64,
+    singular: &[P3],
     ends: &mut Vec<P3>,
 ) -> Vec<(Vec<super::ssi_numeric::Pt>, bool)> {
     use super::ssi_numeric::Pt;
+    // A traced point put on a solved singular point (exactly: see `snap_through`).
+    let solved = |q: &Pt| {
+        singular
+            .iter()
+            .any(|s| (s - q.p).norm() <= tol::ROUNDOFF * (1.0 + s.coords.norm()))
+    };
     // The nearest side's point at the same parameter along it, and how far.
     let to_side = |q: &Pt| -> Option<(f64, Pt)> {
         sides
@@ -3116,13 +3243,24 @@ fn off_sides(
                         s1 -= 1;
                     }
                 }
+                // (Unless the run comes off the side at a branch point solved there: it ends
+                // on that point, where the side's point by its last one is off along the side
+                // as far as the run leaves it shallowly.)
                 let mut run: Vec<Pt> = Vec::with_capacity(s1 - s0 + 3);
                 if k > 0 {
-                    run.extend(feet[s0].or(feet[k - 1]));
+                    run.extend(if solved(&pts[k - 1]) {
+                        Some(pts[k - 1])
+                    } else {
+                        feet[s0].or(feet[k - 1])
+                    });
                 }
                 run.extend_from_slice(&pts[s0..=s1]);
                 if e + 1 < n {
-                    run.extend(feet[s1].or(feet[e + 1]));
+                    run.extend(if solved(&pts[e + 1]) {
+                        Some(pts[e + 1])
+                    } else {
+                        feet[s1].or(feet[e + 1])
+                    });
                 }
                 for (i, j) in [(k > 0, 0), (e + 1 < n, run.len() - 1)] {
                     if i {

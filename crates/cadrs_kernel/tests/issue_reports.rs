@@ -2773,6 +2773,7 @@ fn a_round_wider_than_the_face_beside_its_edge_is_refused_without_overflow() {
             allow_overflow: false,
             profile: FilletProfile::Circular,
             propagate: true,
+            ride_rims: false,
         };
         let said = k.fillet_with(b, &e, &spec).unwrap_err().to_string();
         assert!(

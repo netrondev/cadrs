@@ -1,0 +1,22 @@
+{
+  "challenge_module": "ComparatorChallenges.ExecSlide",
+  "solution_module": "BRep.Exec.Slide",
+  "theorem_names": [
+    "BRep.Exec.foldl_slide",
+    "BRep.Exec.inSlide_iff_cast",
+    "BRep.Exec.inSlide_iff",
+    "BRep.Exec.inSlide_iff_real",
+    "BRep.Exec.outOf_nonpos_iff",
+    "BRep.Exec.dotR_toReal",
+    "BRep.Exec.dotR_slide_symm",
+    "BRep.Exec.inSlide_iff_mem_swept",
+    "BRep.Exec.inSlide_iff_mem_places",
+    "BRep.Exec.inSlide_iff_mem_extrude"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}
