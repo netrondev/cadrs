@@ -387,8 +387,9 @@ On a laptop's **touchpad**:
 touchpad from a wheel where the system says which one scrolls (macOS, Wayland, and a browser by
 how the scroll moves). On Windows and X11 a touchpad scrolls as a wheel does, so the view
 zooms: choose **A touchpad** there. Choose **A mouse wheel** if the view turns when you roll the
-wheel. A pinch is reported on macOS, and by a browser and Windows as <kbd>Ctrl</kbd> with the
-swipe; where the system reports none (Linux), hold <kbd>Ctrl</kbd> and swipe.
+wheel. A pinch is reported on macOS and on Linux under Wayland, and by a browser and Windows as
+<kbd>Ctrl</kbd> with the swipe; where the system reports none (X11), hold <kbd>Ctrl</kbd> and
+swipe.
 
 On a **touch screen**:
 

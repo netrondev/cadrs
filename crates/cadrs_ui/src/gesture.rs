@@ -5,7 +5,8 @@
 //! touchpad, and a view is moved differently by each: the wheel zooms; a two-finger swipe
 //! rotates a 3D view (or pans it, [`Swipe`]), Shift with it does the other, Ctrl with it zooms.
 //! A pinch arrives as Ctrl with a scroll in a browser and on Windows, with no key pressed, so
-//! Ctrl is taken from what the window system says ([`ScrollState::ctrl`]), not from the keys.
+//! Ctrl is taken from what the window system says ([`ScrollState::ctrl`]), not from the keys;
+//! on macOS and Wayland it is an event of its own ([`PinchGesture`]), and always zooms.
 //! Which device scrolled is told by the scroll's unit where the platform gives one (lines from
 //! a wheel, pixels from a touchpad: macOS, Wayland); in a browser a wheel scrolls in pixels
 //! too, and it is guessed from the scroll's size and from what came just before it
@@ -266,8 +267,8 @@ impl Scrolls<'_> {
 }
 
 /// Fingers moving a view: two on a touch screen (a pan and a pinch at once), one where one
-/// rotates ([`SwipeRole::Navigate`]), a touchpad's pinch on macOS. The view under `at` acts on
-/// it.
+/// rotates ([`SwipeRole::Navigate`]), a touchpad's pinch on macOS and Wayland. The view under
+/// `at` acts on it.
 #[derive(Message, Debug, Clone, Copy, PartialEq)]
 pub struct ViewGesture {
     /// Where, in the window's logical pixels: what a zoom is about.
@@ -774,7 +775,8 @@ fn touches(
     if state.from_touch {
         state.from_touch = false;
     }
-    // A pinch on a touchpad (macOS gives it so): about where the pointer is.
+    // A pinch on a touchpad (macOS gives it so, and Wayland, `cadrs_app::pinch`): about where
+    // the pointer is.
     for PinchGesture(by) in pinches.read() {
         let at = q_pointer
             .iter()
@@ -1598,5 +1600,46 @@ mod tests {
         // The next frame's scrolls are whoever's they are again.
         frame(&mut app);
         assert!(!app.world().resource::<ScrollState>().from_touch);
+    }
+
+    /// A touchpad's pinch zooms about the pointer, by one more than each event says, whatever a
+    /// swipe is set to do; without a pointer on the window there is nothing to zoom about.
+    #[test]
+    fn a_touchpads_pinch_zooms_about_the_pointer() {
+        for swipe in [Swipe::Rotate, Swipe::Pan, Swipe::Zoom] {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, GesturePlugin))
+                .insert_resource(settings(swipe, ScrollDevice::Wheel));
+            let window = app
+                .world_mut()
+                .spawn((Window::default(), PrimaryWindow))
+                .id();
+            let pinched = |app: &mut App| -> Vec<ViewGesture> {
+                for by in [0.25, 0.6, -0.5] {
+                    app.world_mut().write_message(PinchGesture(by));
+                }
+                app.update();
+                app.world_mut()
+                    .resource_mut::<Messages<ViewGesture>>()
+                    .drain()
+                    .collect()
+            };
+            assert_eq!(pinched(&mut app), []);
+            let target = bevy::camera::RenderTarget::default()
+                .normalize(Some(window))
+                .unwrap();
+            app.world_mut().spawn((
+                PointerId::Mouse,
+                PointerLocation::new(Location {
+                    target,
+                    position: v(40.0, 30.0),
+                }),
+            ));
+            let zoomed = |zoom| ViewGesture {
+                zoom,
+                ..ViewGesture::at(v(40.0, 30.0))
+            };
+            assert_eq!(pinched(&mut app), [zoomed(1.25), zoomed(1.6), zoomed(0.5)]);
+        }
     }
 }
