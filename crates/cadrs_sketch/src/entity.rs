@@ -1060,6 +1060,12 @@ pub struct ChamferParts {
     pub dims: Vec<crate::DimensionId>,
 }
 
+/// The extensions of the earlier chamfer `equal_to` names, if both are still there: what a
+/// chamfer is linked to.
+pub fn chamfer_link(s: &Sketch, equal_to: Option<[CurveId; 2]>) -> Option<[CurveId; 2]> {
+    equal_to.filter(|e| e.iter().all(|k| s.curves.contains_key(*k)))
+}
+
 /// Chamfers the corner where two lines meet (S9.2): `d1` along the first line, `d2` along the
 /// second. With `equal_to` (the extensions of a chamfer made earlier in the same use), its two
 /// distances are held equal to that chamfer's instead of getting dimensions of their own.
@@ -1074,7 +1080,7 @@ pub fn chamfer(
     // A linked chamfer takes each distance along the edge running the same way as the first
     // chamfer's (the horizontal distance along a horizontal edge, T3 judge).
     let (mut d1, mut d2, mut equal_to) = (d1, d2, equal_to);
-    if let Some(e) = equal_to.filter(|e| e.iter().all(|k| s.curves.contains_key(*k))) {
+    if let Some(e) = chamfer_link(s, equal_to) {
         let dir = |k: CurveId| {
             s.curve_ends(k)
                 .map(|(a, b)| (s.pos(b) - s.pos(a)).normalize())
@@ -1113,7 +1119,7 @@ pub fn chamfer(
         ));
     }
     let ext = [ext[0], ext[1]];
-    if let Some(e) = equal_to.filter(|e| e.iter().all(|k| s.curves.contains_key(*k))) {
+    if let Some(e) = chamfer_link(s, equal_to) {
         for i in 0..2 {
             s.add_quiet_constraint(ConstraintOf::Equal(
                 CurveRef::Curve(e[i]),
@@ -2043,5 +2049,257 @@ mod tests {
         let total: f64 = region::regions(&s).iter().map(|r| r.area()).sum();
         assert_eq!(region::regions(&s).len(), 2);
         assert!((total - PI * 25.0 * 8.0).abs() < 1e-3, "{total}");
+    }
+
+    /// Two lines, as [`SketchOp::AddPolyline`] draws them: `(a, b)` each.
+    fn two_lines(s: &mut Sketch, l1: (Vec2, Vec2), l2: (Vec2, Vec2)) -> [CurveId; 2] {
+        [l1, l2].map(|(a, b)| {
+            SketchOp::AddPolyline {
+                points: vec![a, b],
+                closed: false,
+                construction: false,
+                label: "Add line",
+            }
+            .apply(s)
+            .unwrap();
+            let pa = s.point_at(a, 1e-9).unwrap();
+            s.curves_at(pa).last().unwrap()
+        })
+    }
+
+    #[test]
+    fn fillet_by_sides_brings_two_lines_to_their_corner() {
+        // An L with a gap at (50, 0): the lines are extended there and filleted.
+        let mut s = Sketch::new();
+        let lines = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(40.0, 0.0)),
+            (v(50.0, 10.0), v(50.0, 40.0)),
+        );
+        SketchOp::FilletLines {
+            lines,
+            radius: 5.0,
+            equal_to: None,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let arc = s
+            .curves
+            .iter()
+            .find(|(_, c)| matches!(c.kind, CurveKind::Arc { .. }))
+            .unwrap()
+            .0;
+        let g = s.arc_geom(arc).unwrap();
+        assert!((g.radius - 5.0).abs() < 1e-9);
+        assert!(g.center.distance(v(45.0, 5.0)) < 1e-9, "{:?}", g.center);
+        assert!((g.sweep - PI / 2.0).abs() < 1e-9);
+        // The lines run to the arc's ends, and the old corner is the virtual sharp.
+        assert_eq!(s.line_length(lines[0]), Some(45.0));
+        assert_eq!(s.line_length(lines[1]), Some(35.0));
+        let sharp = s.point_at(v(50.0, 0.0), 1e-9).unwrap();
+        assert!(s.hollow_point(sharp));
+        assert!(
+            s.dimensions
+                .values()
+                .any(|d| d.kind == DimensionKind::Radius { curve: arc })
+        );
+        assert!(solve::conflicts(&s).is_empty());
+
+        // Crossing lines: each is cut back at the crossing, losing its shorter piece.
+        let mut s = Sketch::new();
+        let lines = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(100.0, 0.0)),
+            (v(70.0, -10.0), v(70.0, 50.0)),
+        );
+        SketchOp::FilletLines {
+            lines,
+            radius: 5.0,
+            equal_to: None,
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert_eq!(s.line_length(lines[0]), Some(65.0));
+        assert_eq!(s.line_length(lines[1]), Some(45.0));
+        assert!(s.point_at(v(100.0, 0.0), 1e-9).is_none());
+        assert!(s.point_at(v(70.0, -10.0), 1e-9).is_none());
+
+        // Parallel lines are refused.
+        let mut s = Sketch::new();
+        let lines = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(40.0, 0.0)),
+            (v(0.0, 10.0), v(40.0, 10.0)),
+        );
+        let op = SketchOp::FilletLines {
+            lines,
+            radius: 2.0,
+            equal_to: None,
+        };
+        assert_eq!(op.apply(&mut s), Err("the lines are parallel".into()));
+    }
+
+    #[test]
+    fn chamfer_by_sides_takes_its_distances_in_the_lines_order() {
+        // The gap L again, the vertical line first: 4 along it, 8 along the horizontal one.
+        for order in [[1, 0], [0, 1]] {
+            let mut s = Sketch::new();
+            let l = two_lines(
+                &mut s,
+                (v(0.0, 0.0), v(40.0, 0.0)),
+                (v(50.0, 10.0), v(50.0, 40.0)),
+            );
+            let lines = order.map(|i| l[i]);
+            let (d1, d2) = (4.0, 8.0);
+            SketchOp::ChamferLines {
+                lines,
+                d1,
+                d2,
+                equal_to: None,
+            }
+            .apply(&mut s)
+            .unwrap();
+            let sharp = s.point_at(v(50.0, 0.0), 1e-9).unwrap();
+            // The first line is cut back `d1` from the corner, the second `d2`.
+            let back = |k: CurveId| {
+                let (a, b) = s.curve_ends(k).unwrap();
+                s.pos(a)
+                    .distance(s.pos(sharp))
+                    .min(s.pos(b).distance(s.pos(sharp)))
+            };
+            assert!((back(lines[0]) - d1).abs() < 1e-9, "{order:?}");
+            assert!((back(lines[1]) - d2).abs() < 1e-9, "{order:?}");
+            let line = s
+                .curves
+                .iter()
+                .find(|(k, c)| {
+                    !c.construction
+                        && !lines.contains(k)
+                        && matches!(c.kind, CurveKind::Line { .. })
+                })
+                .unwrap()
+                .0;
+            assert!((s.line_length(line).unwrap() - 80f64.sqrt()).abs() < 1e-9);
+            assert!(solve::conflicts(&s).is_empty());
+        }
+    }
+
+    #[test]
+    fn corner_by_sides_ops_come_in_as_json() {
+        // The form an assistant sends through MCP `edit_sketch`.
+        let mut s = Sketch::new();
+        let lines = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(40.0, 0.0)),
+            (v(50.0, 10.0), v(50.0, 40.0)),
+        );
+        let ids = serde_json::to_string(&lines).unwrap();
+        let mut t = s.clone();
+        let op: SketchOp = serde_json::from_str(&format!(
+            r#"{{"type": "fillet_lines", "lines": {ids}, "radius": 5.0, "equal_to": null}}"#
+        ))
+        .unwrap();
+        assert_eq!(
+            op,
+            SketchOp::FilletLines {
+                lines,
+                radius: 5.0,
+                equal_to: None
+            }
+        );
+        op.apply(&mut s).unwrap();
+        let op: SketchOp = serde_json::from_str(&format!(
+            r#"{{"type": "chamfer_lines", "lines": {ids}, "d1": 3.0, "d2": 3.0, "equal_to": null}}"#
+        ))
+        .unwrap();
+        op.apply(&mut t).unwrap();
+        assert_eq!(s.line_length(lines[0]), Some(45.0));
+        assert_eq!(t.line_length(lines[0]), Some(47.0));
+    }
+
+    #[test]
+    fn corners_by_sides_link_to_the_first_of_the_use() {
+        // Two gap Ls: the second fillet is equal to the first, with no radius of its own.
+        let mut s = Sketch::new();
+        let a = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(40.0, 0.0)),
+            (v(50.0, 10.0), v(50.0, 40.0)),
+        );
+        let b = two_lines(
+            &mut s,
+            (v(0.0, 100.0), v(40.0, 100.0)),
+            (v(50.0, 110.0), v(50.0, 140.0)),
+        );
+        let corner = crate::modify::meet_lines(&mut s, a[0], a[1]).unwrap();
+        let arc = fillet(&mut s, corner, 5.0, None).unwrap();
+        SketchOp::FilletLines {
+            lines: b,
+            radius: 5.0,
+            equal_to: Some(arc),
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert_eq!(s.dimensions.len(), 1);
+        assert!(s.constraints.values().any(|c| matches!(
+            c,
+            ConstraintOf::Equal(CurveRef::Curve(k), _) if *k == arc
+        )));
+        let rid = s.dimensions.keys().next().unwrap();
+        SketchOp::SetDimensionValue {
+            id: rid,
+            value: 8.0,
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert_eq!(
+            s.curves
+                .keys()
+                .filter_map(|k| s.arc_geom(k))
+                .filter(|g| (g.radius - 8.0).abs() < 1e-6)
+                .count(),
+            2
+        );
+
+        // A chamfer 4 along the horizontal, 8 along the vertical, then a second one by its
+        // lines given vertical first: its distances still pair by direction (4 horizontal).
+        let mut s = Sketch::new();
+        let a = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(40.0, 0.0)),
+            (v(50.0, 10.0), v(50.0, 40.0)),
+        );
+        let b = two_lines(
+            &mut s,
+            (v(0.0, 100.0), v(40.0, 100.0)),
+            (v(50.0, 110.0), v(50.0, 140.0)),
+        );
+        let corner = crate::modify::meet_lines(&mut s, a[0], a[1]).unwrap();
+        let first = corner_lines(&s, corner).unwrap()[0].0;
+        let (d1, d2) = if first == a[0] {
+            (4.0, 8.0)
+        } else {
+            (8.0, 4.0)
+        };
+        let parts = chamfer(&mut s, corner, d1, d2, None).unwrap();
+        SketchOp::ChamferLines {
+            lines: [b[1], b[0]],
+            d1: s.line_length(parts.ext[0]).unwrap(),
+            d2: s.line_length(parts.ext[1]).unwrap(),
+            equal_to: Some(parts.ext),
+        }
+        .apply(&mut s)
+        .unwrap();
+        let sharp = s.point_at(v(50.0, 100.0), 1e-9).unwrap();
+        let back = |k: CurveId| {
+            let (p, q) = s.curve_ends(k).unwrap();
+            s.pos(p)
+                .distance(s.pos(sharp))
+                .min(s.pos(q).distance(s.pos(sharp)))
+        };
+        assert!((back(b[0]) - 4.0).abs() < 1e-9);
+        assert!((back(b[1]) - 8.0).abs() < 1e-9);
+        // Linked: no dimensions of its own.
+        assert_eq!(s.dimensions.len(), 2);
     }
 }
