@@ -2276,33 +2276,29 @@ fn analytic(a: &Surface, b: &Surface, bb: &Bbox, run_tol: f64) -> Option<Vec<Int
                         pcs: None,
                     }]);
                 }
+                // (On a spindle torus, whose tube crosses its axis, the inner circle's radius
+                // rmaj − w is the far side's: the same circle at |rmaj − w|, none where the
+                // plane meets the tube on the axis.)
                 let w = (rmin * rmin - h * h).sqrt();
-                return Some(vec![
-                    IntCurve {
-                        c: Curve::Circle {
-                            c,
-                            x: ft.x,
-                            y: ft.y,
-                            r: rmaj + w,
-                        },
-                        t0: 0.0,
-                        t1: TAU,
-                        closed: true,
-                        pcs: None,
-                    },
-                    IntCurve {
-                        c: Curve::Circle {
-                            c,
-                            x: ft.x,
-                            y: ft.y,
-                            r: rmaj - w,
-                        },
-                        t0: 0.0,
-                        t1: TAU,
-                        closed: true,
-                        pcs: None,
-                    },
-                ]);
+                return Some(
+                    [rmaj + w, rmaj - w]
+                        .into_iter()
+                        .map(f64::abs)
+                        .filter(|r| *r > tol)
+                        .map(|r| IntCurve {
+                            c: Curve::Circle {
+                                c,
+                                x: ft.x,
+                                y: ft.y,
+                                r,
+                            },
+                            t0: 0.0,
+                            t1: TAU,
+                            closed: true,
+                            pcs: None,
+                        })
+                        .collect(),
+                );
             }
             if cz.abs() < tol::ANGULAR_FINE && (ft.o - fp.o).dot(&n).abs() < tol::ROUNDOFF {
                 // A plane through the axis: two meridian circles.
