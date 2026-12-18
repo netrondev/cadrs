@@ -227,20 +227,35 @@ pub fn offset(k: &mut NativeKernel, body: BodyId, spec: &OffsetSpec) -> Result<O
     let moving = spec.distance == 0.0 && spec.faces.iter().any(|(_, d)| *d != 0.0);
     let too_far =
         |why: &str| KernelError::InvalidParameter(format!("The faces can't move that far: {why}"));
-    if moving
-        && spec.faces.iter().any(|(f, d)| {
-            b.faces.get(f.0 as usize).is_some_and(|face| {
-                *d != 0.0
-                    && matches!(
-                        face.surf,
-                        Surface::Cylinder { .. }
-                            | Surface::Cone { .. }
-                            | Surface::Sphere { .. }
-                            | Surface::Torus { .. }
-                    )
-                    && sharp::offset_surface(&face.surf, face.sense, *d).is_none()
-            })
+    // (A moved round the distance takes past its own radius drops out, the faces round it
+    // meeting again: [`without_vanishing`] below, else refused. A round: a face meeting another
+    // smoothly along an edge. A hole's wall moved onto its axis is refused.)
+    let round = |fi: usize| {
+        b.faces[fi].loops.iter().flatten().any(|c| {
+            super::blend::edge_sides(&b, c.edge).is_ok()
+                && !b.edges[c.edge].degenerate
+                && super::blend::smooth_within(&b, c.edge, tol::ANGULAR)
         })
+    };
+    let shrinks = |(f, d): &(FaceId, f64)| {
+        b.faces.get(f.0 as usize).is_some_and(|face| {
+            *d != 0.0
+                && matches!(
+                    face.surf,
+                    Surface::Cylinder { .. }
+                        | Surface::Cone { .. }
+                        | Surface::Sphere { .. }
+                        | Surface::Torus { .. }
+                )
+                && sharp::offset_surface(&face.surf, face.sense, *d).is_none()
+        })
+    };
+    let vanishes = moving && spec.faces.iter().any(shrinks);
+    if vanishes
+        && spec
+            .faces
+            .iter()
+            .any(|x| shrinks(x) && !round(x.0.0 as usize))
     {
         return Err(too_far("a face would shrink to nothing"));
     }
@@ -267,6 +282,9 @@ pub fn offset(k: &mut NativeKernel, body: BodyId, spec: &OffsetSpec) -> Result<O
         return Ok(super::blend::Tracked { body: out, src }.into_result(k, body));
     }
     let first = (|| -> Result<crate::native::topo::Body> {
+        if vanishes {
+            return Err(too_far("a face would shrink to nothing"));
+        }
         Ok(if spec.sharp || dist.iter().all(|d| *d == 0.0) {
             let out = match sharp::offset_sharp(&b, &dist) {
                 Ok(out) => out,
@@ -308,7 +326,10 @@ pub fn offset(k: &mut NativeKernel, body: BodyId, spec: &OffsetSpec) -> Result<O
     let (b, dist, out, back) = match first {
         Ok(out) => (b, dist, out, None),
         Err(e) => {
-            let Some((b2, from)) = (!moving).then(|| without_vanishing(&b, &dist)).flatten() else {
+            let Some((b2, from)) = (!moving || vanishes)
+                .then(|| without_vanishing(&b, &dist))
+                .flatten()
+            else {
                 return Err(e);
             };
             let d2: Vec<f64> = from.iter().map(|s| dist[s[0]]).collect();

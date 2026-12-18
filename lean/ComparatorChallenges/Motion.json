@@ -1,0 +1,20 @@
+{
+  "challenge_module": "ComparatorChallenges.Motion",
+  "solution_module": "BRep.Motion",
+  "theorem_names": [
+    "BRep.sweep_eq_iUnion",
+    "BRep.sweep_sublevel",
+    "BRep.isClosed_sweep",
+    "BRep.frontier_sweep_subset",
+    "BRep.closure_interior_sweep",
+    "BRep.lead_eq_zero",
+    "BRep.lead_start",
+    "BRep.lead_end"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

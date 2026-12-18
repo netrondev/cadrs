@@ -1,0 +1,18 @@
+{
+  "challenge_module": "ComparatorChallenges.Solids",
+  "solution_module": "BRep.Solids",
+  "theorem_names": [
+    "BRep.isBRep_of_clean",
+    "BRep.IsProfile.volume_border",
+    "BRep.IsProfile.notMem_arc",
+    "BRep.volume_rect_border",
+    "BRep.interior_rect",
+    "BRep.prism_isBRep"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

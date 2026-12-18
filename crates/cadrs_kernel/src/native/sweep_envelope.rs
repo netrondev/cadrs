@@ -24,12 +24,16 @@ pub(crate) mod band;
 mod contact;
 #[path = "sweep_cross.rs"]
 mod cross;
+#[path = "sweep_edges.rs"]
+mod edges;
 #[path = "sweep_keep.rs"]
 pub(crate) mod keep;
 #[path = "sweep_proved.rs"]
 pub(crate) mod proved;
 #[path = "sweep_replay.rs"]
 mod replay;
+#[path = "sweep_ring.rs"]
+mod ring;
 #[path = "sweep_spans.rs"]
 mod spans;
 #[path = "sweep_trim.rs"]
@@ -1478,7 +1482,7 @@ impl<'a> Env<'a> {
     }
 
     /// [`Env::sunk`] and the instant it is deepest at.
-    fn sunk_when(&self, w: &P3, owns: &[f64]) -> (f64, Option<f64>) {
+    pub(super) fn sunk_when(&self, w: &P3, owns: &[f64]) -> (f64, Option<f64>) {
         let dt = 1.0 / SAMPLES as f64;
         let reach = 4.0 * self.defl;
         let dips = self.dips_in(w, reach, &self.scan(w, reach, None));
@@ -1511,6 +1515,17 @@ impl<'a> Env<'a> {
             }
         }
         most
+    }
+
+    /// How far out of the body w is when it is least so: below zero where an instant holds
+    /// it, and no less than a few of the mesh's errors where it comes no nearer.
+    pub(super) fn least_out(&self, w: &P3) -> f64 {
+        let reach = 4.0 * self.defl;
+        self.dips_in(w, reach, &self.scan(w, reach, None))
+            .into_iter()
+            .filter(|d| d.0 <= 2.0 * self.defl)
+            .map(|(_, t)| self.least_about(w, t, self.outside(t, w)).0)
+            .fold(self.defl, f64::min)
     }
 
     /// How far out of the body at t a point is told to be held by it, the body touching it at
@@ -3023,12 +3038,30 @@ fn junction_of_sheets(
     ((x, ms), on)
 }
 
+/// The body with its loose edges put on their faces ([`edges::on_their_faces`]): an edge
+/// 8e-4 mm off had a whole boat's sweep told no finer.
+fn tight(b: &Body) -> Body {
+    let began = web_time::Instant::now();
+    let within = tol::REL_CONFUSION * b.bbox().diagonal();
+    let mut b = b.clone();
+    let (put, left) = edges::on_their_faces(&mut b, within);
+    if crate::native::env_flag!("CADRS_SWEEP_DEBUG") && put + left > 0 {
+        eprintln!(
+            "  contact set: {put} loose edges put on their faces, {left} left as they are, in {:.1} s; the loosest edge is now {:.2e}, the loosest vertex {:.2e}",
+            began.elapsed().as_secs_f64(),
+            b.edges.iter().map(|e| e.tol).fold(0.0, f64::max),
+            b.verts.iter().map(|v| v.tol).fold(0.0, f64::max)
+        );
+    }
+    b
+}
+
 /// The body with no face closed on itself and each face's normal turning continuously in its
 /// surface's parameters: a face's contact is followed over such a face only. With each of
 /// its faces' face of `b`, and which piece of that face between its seams it is cut from.
 fn conditioned(b: &Body) -> (Body, Vec<(usize, usize)>) {
-    let mut cut = b.clone();
     let began = web_time::Instant::now();
+    let mut cut = b.clone();
     let halves = super::heal_split::split_closed(&mut cut).ok();
     let least = tol::REL_POINT * b.bbox().diagonal();
     let strips = halves
@@ -3040,14 +3073,19 @@ fn conditioned(b: &Body) -> (Body, Vec<(usize, usize)>) {
         _ => (0..b.faces.len()).map(|f| (f, f)).collect(),
     };
     super::heal_split::unit_speed(&mut cut);
+    // (The edges the cutting made, or cut: their curves in the faces are its own.)
+    let within = tol::REL_CONFUSION * b.bbox().diagonal();
+    edges::on_their_faces(&mut cut, within);
     if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
         eprintln!(
-            "  contact set: the body's {} faces and {} edges cut into {} and {} (closed faces {closed}, curvature breaks {smooth}) in {:.1} s",
+            "  contact set: the body's {} faces and {} edges cut into {} and {} (closed faces {closed}, curvature breaks {smooth}) in {:.1} s; the loosest edge {:.2e}, vertex {:.2e}",
             b.faces.len(),
             b.edges.len(),
             cut.faces.len(),
             cut.edges.len(),
-            began.elapsed().as_secs_f64()
+            began.elapsed().as_secs_f64(),
+            cut.edges.iter().map(|e| e.tol).fold(0.0, f64::max),
+            cut.verts.iter().map(|v| v.tol).fold(0.0, f64::max)
         );
         // (The faces left narrower than a cut is made.)
         for f in 0..cut.faces.len() {
@@ -3371,6 +3409,7 @@ fn swept_exact_(
     both: bool,
     told: &mut Option<keep::Counted>,
 ) -> Swept {
+    let b = &tight(b);
     let motion = Motion::Steps(steps);
     let kept = std::env::var("CADRS_SWEEP_REPLAY").ok();
     if let Some(before) = kept.as_ref().and_then(|f| replay::Before::read(f, steps)) {
@@ -3430,7 +3469,7 @@ impl Env<'_> {
         let env = self;
         let (mut solid, cells, counted) = env.cut_by_crossings(shell, own, both)?;
         *told = Some(counted);
-        let made = env.ends_whole(b, from, own, &cells, &mut solid);
+        let mut made = env.ends_whole(b, from, own, &cells, &mut solid);
         if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
             let (made, kept) = super::sweep_tube::jets_kept();
             eprintln!("  the motion's place asked of the sheets: {made} made, {kept} kept");
@@ -3444,7 +3483,15 @@ impl Env<'_> {
         {
             env.held_against_band(cell, &shell, &own, &solid);
         }
-        let fitted = splined(&mut solid);
+        // The faces on contacts fitted, not on the body's own surfaces (where it begins and ends).
+        let on_fit: Vec<bool> = (0..solid.faces.len())
+            .map(|i| {
+                cells
+                    .get(i)
+                    .is_some_and(|&c| !matches!(own[c], contact::Own::At(..)))
+            })
+            .collect();
+        let fitted = splined(&mut solid, &on_fit, &mut made);
         // (`CADRS_SWEEP_KEPT=<file>`: the kept faces as an open shell in a STEP file, checked or
         // not, to look at what does not close; less those a reader refuses for their size, as
         // two of the boat's with an edge fitted through a point that is no number.)
@@ -3733,21 +3780,274 @@ impl Env<'_> {
 /// face's own extent, on the same parameters: what a file can keep.
 /// How many of its sheet's fits a kept face's B-spline is fitted to.
 const LOOSE: f64 = 4.0;
-/// How many fits more it may move when thinned ([`super::nurbs::NurbsSurface::thinned`]).
+/// How many fits more it may move when refitted ([`super::nurbs::NurbsSurface::refitted`]).
 /// With [`LOOSE`], half the trim's vertex tolerance of sixteen fits; the edges' tolerances
 /// then cover what their curves miss the face by. (The side of the simple shapes: 19% less
 /// STEP, its volume one ten millionth more.)
 const THIN: f64 = 4.0;
 
-fn splined(solid: &mut Body) -> Result<(), String> {
+/// A face's B-spline as it is kept: one, or the face cut along lines of its parameters into
+/// tiles with one each, where those take fewer control points together. (A face with a narrow
+/// bend aslant of its parameters takes a fine grid all over; its tiles only along the bend.)
+#[derive(Clone)]
+enum Laid {
+    One(super::nurbs::NurbsSurface),
+    Cut(super::heal_split::Dir, f64, Box<[Laid; 2]>),
+}
+
+/// No tile of a face takes more control points than this.
+const TILE: usize = 400;
+/// What a cut adds to a file, in control points: an edge, its two ends and a face.
+const CUT: usize = 48;
+/// A face on this many control points or fewer is not cut: there is little to gain.
+const WHOLE: usize = 5 * CUT;
+
+/// A face's outline in its surface's (u, v), each curve in as many pieces as keep them near
+/// it, and how far it bulges past them.
+fn outline(f: &super::topo::Face, edges: &[super::topo::Edge]) -> (Vec<Vec<P2>>, V2) {
+    let ends = |c: &super::topo::Coedge| {
+        let t = edges[c.edge].t;
+        if c.fwd { (t[0], t[1]) } else { (t[1], t[0]) }
+    };
+    let at = |c: &super::topo::Coedge, t: f64| c.pc.point(t).xy();
+    let (lo, hi) = f.loops.iter().flatten().fold(
+        (
+            P2::new(f64::INFINITY, f64::INFINITY),
+            P2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+        ),
+        |(lo, hi), c| {
+            let (a, z) = ends(c);
+            (0..=8).fold((lo, hi), |(lo, hi), k| {
+                let q = at(c, a + (z - a) * k as f64 / 8.0);
+                (lo.inf(&q), hi.sup(&q))
+            })
+        },
+    );
+    // A thousandth of the face, and no curve in more than 8 · 2⁵ pieces.
+    let near = (hi - lo) * tol::TANGENT;
+    let mut bulge = V2::zeros();
+    let mut loops = Vec::with_capacity(f.loops.len());
+    for l in &f.loops {
+        let mut line: Vec<P2> = Vec::new();
+        for (i, c) in l.iter().enumerate() {
+            let (a, z) = ends(c);
+            let mut parts: Vec<(f64, f64, usize)> = (0..8)
+                .rev()
+                .map(|k| {
+                    let s = |k: usize| a + (z - a) * k as f64 / 8.0;
+                    (s(k), s(k + 1), 5)
+                })
+                .collect();
+            while let Some((s, e, deep)) = parts.pop() {
+                let (p, q) = (at(c, s), at(c, e));
+                // (At its quarters too: a piece with a turn in it may pass its own middle.)
+                let off = [0.25, 0.5, 0.75].iter().fold(V2::zeros(), |off, x| {
+                    off.sup(&(at(c, s + (e - s) * x) - (p + (q - p) * *x)).abs())
+                });
+                if deep > 0 && (off.x > near.x || off.y > near.y) {
+                    let m = 0.5 * (s + e);
+                    parts.push((m, e, deep - 1));
+                    parts.push((s, m, deep - 1));
+                } else {
+                    // (Twice what is seen at those.)
+                    bulge = bulge.sup(&(off * 2.0));
+                    line.push(p);
+                }
+            }
+            // (And how far its end is from where the next begins.)
+            let next = &l[(i + 1) % l.len()];
+            bulge = bulge.sup(&(at(c, z) - at(next, ends(next).0)).abs());
+        }
+        loops.push(line);
+    }
+    (loops, bulge)
+}
+
+/// A face's B-spline `n` on few control points, within `tol` of itself: all of it, or over
+/// the face alone, or that in tiles, whichever takes fewest.
+fn laid(
+    n: &super::nurbs::NurbsSurface,
+    f: &super::topo::Face,
+    edges: &[super::topo::Edge],
+    tol: f64,
+) -> Laid {
+    let all = n.refitted(tol);
+    let most = all.cps.len() * all.cps[0].len();
+    let (loops, bulge) = outline(f, edges);
+    tiles(n, &loops, bulge, tol, most, 0).map_or(Laid::One(all), |(_, laid)| laid)
+}
+
+/// A face of outline `loops` in the fewest control points found, under `most`, and their
+/// number: whole, or halved and each half the same again.
+fn tiles(
+    n: &super::nurbs::NurbsSurface,
+    loops: &[Vec<P2>],
+    bulge: V2,
+    tol: f64,
+    most: usize,
+    deep: u32,
+) -> Option<(usize, Laid)> {
+    use super::heal_split::Dir;
+    /// How often a face is halved: where it bends most its tiles are this much shorter.
+    const DEEP: u32 = 14;
+    let whole = n.refitted_over(loops, bulge, tol, most.min(TILE));
+    let mut found = whole.map(|one| (one.cps.len() * one.cps[0].len(), Laid::One(one)));
+    let least = found.as_ref().map_or(most, |f| f.0);
+    if least <= WHOLE || deep == DEEP {
+        return found;
+    }
+    let (lo, hi) = loops.iter().flatten().fold(
+        (
+            P2::new(f64::INFINITY, f64::INFINITY),
+            P2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+        ),
+        |(lo, hi), q| (lo.inf(q), hi.sup(q)),
+    );
+    // Halved the way its fit is the finer, or the surface itself where there is none, at the
+    // middle one of the surface's knots, which are closest where it bends; at the middle
+    // where it has none within.
+    let within = |d: usize| -> Vec<f64> {
+        let knots = if d == 0 { &n.ku } else { &n.kv };
+        let mut k: Vec<f64> = knots
+            .iter()
+            .copied()
+            .filter(|x| *x > lo[d] && *x < hi[d])
+            .collect();
+        k.dedup();
+        k
+    };
+    let knots = [within(0), within(1)];
+    let fine = match &found {
+        Some((_, Laid::One(one))) => [one.cps.len(), one.cps[0].len()],
+        _ => [knots[0].len(), knots[1].len()],
+    };
+    let part = |d: usize| {
+        let k = if d == 0 { &n.ku } else { &n.kv };
+        (hi[d] - lo[d]) / (k[k.len() - 1] - k[0])
+    };
+    let mut d = usize::from(fine[1] > fine[0] || (fine[1] == fine[0] && part(1) > part(0)));
+    if knots[d].is_empty() && !knots[1 - d].is_empty() {
+        d = 1 - d;
+    }
+    let at = match knots[d].len() {
+        0 => 0.5 * (lo[d] + hi[d]),
+        k => knots[d][k / 2],
+    };
+    let half = |low: bool| -> Vec<Vec<P2>> {
+        let on = |p: &P2| if low { p[d] <= at } else { p[d] >= at };
+        loops
+            .iter()
+            .map(|l| {
+                let mut out = Vec::with_capacity(l.len() + 2);
+                for (a, b) in l.iter().zip(l.iter().cycle().skip(1)) {
+                    if on(a) {
+                        out.push(*a);
+                    }
+                    if on(a) != on(b) {
+                        let mut q = a + (b - a) * ((at - a[d]) / (b[d] - a[d]));
+                        q[d] = at;
+                        out.push(q);
+                    }
+                }
+                out
+            })
+            .filter(|l| l.len() > 2)
+            .collect()
+    };
+    // (Each half within what the whole takes, less the cut and the half before it.)
+    let cut = (|| {
+        let low = tiles(n, &half(true), bulge, tol, least - CUT, deep + 1)?;
+        let left = least.checked_sub(CUT + low.0)?;
+        let high = tiles(n, &half(false), bulge, tol, left, deep + 1)?;
+        let dir = if d == 0 { Dir::U } else { Dir::V };
+        let size = low.0 + high.0 + CUT;
+        Some((size, Laid::Cut(dir, at, Box::new([low.1, high.1]))))
+    })();
+    if cut.as_ref().is_some_and(|c| c.0 < least) {
+        found = cut;
+    }
+    found
+}
+
+/// Face `i` cut as `laid` says, its surface the B-spline `n` until then: each face it becomes
+/// with its own, in `out`.
+fn cut_up(
+    solid: &mut Body,
+    i: usize,
+    n: &std::sync::Arc<super::nurbs::NurbsSurface>,
+    laid: Laid,
+    tol: f64,
+    out: &mut Vec<(usize, super::nurbs::NurbsSurface)>,
+) {
+    use super::heal_split::{Dir, split_face_iso};
+    let (dir, at, halves) = match laid {
+        Laid::One(one) => return out.push((i, one)),
+        Laid::Cut(dir, at, halves) => (dir, at, *halves),
+    };
+    solid.faces[i].surf = super::surface::Surface::Nurbs(n.clone());
+    let faces = split_face_iso(solid, i, dir, &[at]).unwrap_or_else(|_| vec![i]);
+    if faces.len() < 2 {
+        // (The cut made no sound division: the face whole.)
+        return out.push((i, n.refitted(tol)));
+    }
+    let d = usize::from(dir == Dir::V);
+    let [low, high] = halves;
+    let (mut lows, mut highs) = (Vec::new(), Vec::new());
+    for f in faces {
+        let (loops, _) = outline(&solid.faces[f], &solid.edges);
+        let far = loops
+            .iter()
+            .flatten()
+            .map(|q| q[d] - at)
+            .max_by(|a, b| a.abs().total_cmp(&b.abs()));
+        if far.is_some_and(|x| x < 0.0) {
+            &mut lows
+        } else {
+            &mut highs
+        }
+        .push(f);
+    }
+    for (faces, laid) in [(lows, low), (highs, high)] {
+        for f in faces {
+            cut_up(solid, f, n, laid.clone(), tol, out);
+        }
+    }
+}
+
+fn splined(solid: &mut Body, on_fit: &[bool], made: &mut Vec<usize>) -> Result<(), String> {
     use super::surface::Surface;
     use rayon::prelude::*;
     let began = web_time::Instant::now();
-    let fits: Vec<(usize, Option<Surface>)> = solid
+    // What every contact of the set is fitted within.
+    let fit = solid.faces.iter().find_map(|f| match &f.surf {
+        Surface::Swept(s) => Some(s.fit()),
+        _ => None,
+    });
+    // (A face to cut up comes with the B-spline it is cut on.)
+    type Source = Option<(std::sync::Arc<super::nurbs::NurbsSurface>, f64)>;
+    type Fit = (usize, Option<Surface>, Option<Laid>, Source);
+    let over = |i: usize, n: std::sync::Arc<super::nurbs::NurbsSurface>, f, edges, tol| -> Fit {
+        match laid(&n, f, edges, tol) {
+            Laid::One(one) => (
+                i,
+                Some(Surface::Nurbs(std::sync::Arc::new(one))),
+                None,
+                None,
+            ),
+            cut => (i, None, Some(cut), Some((n, tol))),
+        }
+    };
+    let found: Vec<Fit> = solid
         .faces
         .par_iter()
         .enumerate()
         .filter_map(|(i, f)| {
+            // (A contact kept as a B-spline is within a fit of it already: moved by what a
+            // sheet's may be off in all, less that one.)
+            if let (Surface::Nurbs(n), true, Some(fit)) = (&f.surf, on_fit[i], fit) {
+                let tol = (LOOSE + THIN - 1.0) * fit;
+                return Some(over(i, n.clone(), f, &solid.edges, tol));
+            }
             let Surface::Swept(sheet) = &f.surf else {
                 return None;
             };
@@ -3769,51 +4069,128 @@ fn splined(solid: &mut Body) -> Result<(), String> {
             // (At [`LOOSE`] fits, then thinned by [`THIN`] more: the fit adds sites by whole
             // rows and columns where any point of them misses, more than most of the face
             // needs.)
-            Some((
-                i,
-                sheet
-                    .fitted(u, v, LOOSE * sheet.fit())
-                    .map(|s| Surface::Nurbs(std::sync::Arc::new(s.thinned(THIN * sheet.fit()))))
-                    .or_else(|| sheet.first_spline().cloned()),
-            ))
+            match sheet.fitted(u, v, LOOSE * sheet.fit()) {
+                Some(n) => {
+                    let n = std::sync::Arc::new(n);
+                    Some(over(i, n, f, &solid.edges, THIN * sheet.fit()))
+                }
+                None => Some((i, sheet.first_spline().cloned(), None, None)),
+            }
         })
         .collect();
+    let told = began.elapsed().as_secs_f64();
+    let mut fits: Vec<(usize, Option<Surface>)> = Vec::with_capacity(found.len());
+    for (i, one, cut, source) in found {
+        let (Some(cut), Some((n, tol))) = (cut, source) else {
+            fits.push((i, one));
+            continue;
+        };
+        let mut tiles = Vec::new();
+        cut_up(solid, i, &n, cut, tol, &mut tiles);
+        // (A tile is of the body's face its whole was.)
+        if let Some(&of) = made.get(i) {
+            made.resize(solid.faces.len(), of);
+        }
+        let tile = |(i, n)| (i, Some(Surface::Nurbs(std::sync::Arc::new(n))));
+        fits.extend(tiles.into_iter().map(tile));
+    }
+    let cut = began.elapsed().as_secs_f64();
     let n = fits.len();
+    // Control points to the decimal step under a sixty-fourth of the fit: a surface or a curve
+    // moves no farther than they do (`net_move_le`), and a file has no digits to keep past it.
+    let steps = fit.map(|f| 10f64.powi(-(f / 64.0).log10().floor() as i32));
+    let short = |h: &mut super::nurbs::H| {
+        if let (Some(k), true) = (steps, h.w == 1.0) {
+            h.iter_mut().take(3).for_each(|x| *x = (*x * k).round() / k);
+        }
+    };
+    if let (Some(k), Some(fit)) = (steps, fit) {
+        let mut on_sheets = vec![false; solid.edges.len()];
+        for (i, _) in &fits {
+            for c in solid.faces[*i].loops.iter().flatten() {
+                on_sheets[c.edge] = true;
+            }
+        }
+        // Their edges too, on as few points as [`THIN`] fits allow, and then in few digits:
+        // rounded first, no shorter curve would follow the rounding.
+        solid
+            .edges
+            .par_iter_mut()
+            .zip(on_sheets)
+            .filter(|(e, on)| *on && !e.degenerate)
+            .for_each(|(e, _)| {
+                let super::curve::Curve::Nurbs(c) = &mut e.curve else {
+                    return;
+                };
+                if c.is_rational() {
+                    return;
+                }
+                let (mut thin, moved) = c
+                    .refitted(THIN * fit)
+                    .unwrap_or_else(|| ((**c).clone(), 0.0));
+                // (The ends are the vertices' own points.)
+                let last = thin.cps.len() - 1;
+                thin.cps[1..last].iter_mut().for_each(short);
+                *c = std::sync::Arc::new(thin);
+                // (A coordinate is rounded by half a step at most.)
+                e.tol += moved + 1.0 / k;
+            });
+    }
+    let joined = began.elapsed().as_secs_f64();
+    let mut on = vec![false; solid.faces.len()];
     for (i, fit) in fits {
         solid.faces[i].surf = fit.ok_or_else(|| format!("face {i}'s sheet has no B-spline"))?;
-        // An edge's tolerance covers its faces' curves along it, on the B-spline too.
-        for c in solid.faces[i].loops.iter().flatten() {
-            let e = &solid.edges[c.edge];
-            if !e.degenerate {
-                let surf = &solid.faces[i].surf;
-                // (How far a B-spline is off what it was fitted to rises and falls in each of
-                // its spans: looked at in each, not only about the worst of a few points.)
-                let spans = match surf {
-                    Surface::Nurbs(n) => n.ku.len() + n.kv.len(),
-                    _ => 0,
-                };
-                let stray = (0..=2 * spans)
-                    .map(|k| {
-                        let t = e.t[0] + (e.t[1] - e.t[0]) * k as f64 / (2 * spans).max(1) as f64;
-                        let q = c.pc.point(t);
-                        (surf.eval(q.x, q.y) - e.curve.point(t)).norm()
-                    })
-                    .fold(super::topo::pcurve_gap_sampled(e, &c.pc, surf), f64::max)
-                    .max(super::topo::pcurve_gap(e, &c.pc, surf));
-                let ends = super::topo::pcurve_ends(e, &c.pc, &solid.faces[i].surf);
-                let v = e.v;
-                solid.edges[c.edge].tol = e.tol.max(stray);
-                // (And its ends' tolerances what the curves miss them by.)
-                for (p, v) in ends.iter().zip(v) {
-                    let vert = &mut solid.verts[v];
-                    vert.tol = vert.tol.max((p - vert.p).norm());
-                }
-            }
+        if let Surface::Nurbs(n) = &mut solid.faces[i].surf {
+            let n = std::sync::Arc::make_mut(n);
+            n.cps.iter_mut().flatten().for_each(short);
+        }
+        on[i] = true;
+    }
+    // An edge's tolerance covers its faces' curves along it, on the B-spline too; and its
+    // ends' tolerances what the curves miss them by: the face's, and the edge's own, which
+    // along a cut is the face's and not the corner's.
+    let strays: Vec<(usize, f64, [f64; 2])> = solid
+        .faces
+        .par_iter()
+        .zip(&on)
+        .filter(|(_, on)| **on)
+        .flat_map_iter(|(f, _)| f.loops.iter().flatten().map(move |c| (f, c)))
+        .filter(|(_, c)| !solid.edges[c.edge].degenerate)
+        .map(|(f, c)| {
+            let (e, surf) = (&solid.edges[c.edge], &f.surf);
+            // (How far a B-spline is off what it was fitted to rises and falls in each of
+            // its spans: looked at in each, not only about the worst of a few points.)
+            let spans = match surf {
+                Surface::Nurbs(n) => n.ku.len() + n.kv.len(),
+                _ => 0,
+            };
+            let stray = (0..=2 * spans)
+                .map(|k| {
+                    let t = e.t[0] + (e.t[1] - e.t[0]) * k as f64 / (2 * spans).max(1) as f64;
+                    let q = c.pc.point(t);
+                    (surf.eval(q.x, q.y) - e.curve.point(t)).norm()
+                })
+                .fold(super::topo::pcurve_gap_sampled(e, &c.pc, surf), f64::max)
+                .max(super::topo::pcurve_gap(e, &c.pc, surf));
+            let ends = super::topo::pcurve_ends(e, &c.pc, surf);
+            let off = [0, 1].map(|k| {
+                let v = solid.verts[e.v[k]].p;
+                (ends[k] - v).norm().max((e.point(e.t[k]) - v).norm())
+            });
+            (c.edge, stray, off)
+        })
+        .collect();
+    for (e, stray, off) in strays {
+        let e = &mut solid.edges[e];
+        e.tol = e.tol.max(stray);
+        for (v, off) in e.v.into_iter().zip(off) {
+            let v = &mut solid.verts[v];
+            v.tol = v.tol.max(off);
         }
     }
     if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
         eprintln!(
-            "  the solid's {n} faces on sheets fitted in {:.1} s",
+            "  the solid's {n} faces on sheets fitted in {:.1} s ({told:.1} s to fit, cut up by {cut:.1} s, edges by {joined:.1} s)",
             began.elapsed().as_secs_f64()
         );
     }
@@ -3830,18 +4207,50 @@ impl Env<'_> {
         if let Some(problem) = problems.first() {
             if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
                 eprintln!("  the solid has {} problems:", problems.len());
-                for p in problems.iter().take(12) {
+                for p in problems.iter().take(40) {
                     eprintln!("    {p}");
                 }
-                // (The first problem's face, where it names one: its loops' edges.)
-                let named = problem
-                    .strip_prefix("face ")
-                    .and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next())
-                    .and_then(|n| n.parse::<usize>().ok())
-                    .filter(|&i| i < solid.faces.len());
-                if let Some(i) = named {
+                // (Every face a problem names, and those of every edge one names: its loops'
+                // edges, each with the face across it.)
+                let mut uses: std::collections::HashMap<usize, Vec<usize>> = Default::default();
+                for (i, f) in solid.faces.iter().enumerate() {
+                    for c in f.loops.iter().flatten() {
+                        uses.entry(c.edge).or_default().push(i);
+                    }
+                }
+                let number = |p: &str, of: &str| {
+                    p.strip_prefix(of)
+                        .and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next())
+                        .and_then(|n| n.parse::<usize>().ok())
+                };
+                let mut named: Vec<usize> = Vec::new();
+                for p in problems.iter().take(40) {
+                    named.extend(number(p, "face "));
+                    if let Some(e) = number(p, "edge ") {
+                        eprintln!(
+                            "      edge {e}: of faces {:?}, from {:.6?} to {:.6?}, its vertices at {:.6?} {:.6?} of tolerance {:.2e} {:.2e}, its own {:.2e}",
+                            uses.get(&e),
+                            solid.edges[e].curve.point(solid.edges[e].t[0]),
+                            solid.edges[e].curve.point(solid.edges[e].t[1]),
+                            solid.verts[solid.edges[e].v[0]].p,
+                            solid.verts[solid.edges[e].v[1]].p,
+                            solid.verts[solid.edges[e].v[0]].tol,
+                            solid.verts[solid.edges[e].v[1]].tol,
+                            solid.edges[e].tol
+                        );
+                    }
+                }
+                named.sort_unstable();
+                named.dedup();
+                for i in named.into_iter().filter(|&i| i < solid.faces.len()) {
+                    eprintln!(
+                        "      face {i}: {:?}, sense {}, over {:?}",
+                        solid.faces[i].surf.kind(),
+                        solid.faces[i].sense,
+                        solid.faces[i].surf.param_box()
+                    );
                     for (li, l) in solid.faces[i].loops.iter().enumerate() {
-                        for c in l {
+                        for (k, c) in l.iter().enumerate() {
                             let e = &solid.edges[c.edge];
                             let (a, z) = if c.fwd {
                                 (e.t[0], e.t[1])
@@ -3851,8 +4260,12 @@ impl Env<'_> {
                             let (qa, qm, qz) =
                                 (c.pc.point(a), c.pc.point(0.5 * (a + z)), c.pc.point(z));
                             eprintln!(
-                                "      face {i} loop {li}: edge {} from ({:.6}, {:.6}) by ({:.6}, {:.6}) to ({:.6}, {:.6}), {:.4?} to {:.4?}, tolerance {:.2e}",
+                                "      face {i} loop {li} {k}: edge {} with {:?} from ({:.6}, {:.6}) by ({:.6}, {:.6}) to ({:.6}, {:.6}), {:.4?} to {:.4?}, tolerance {:.2e}",
                                 c.edge,
+                                uses[&c.edge]
+                                    .iter()
+                                    .filter(|g| **g != i)
+                                    .collect::<Vec<_>>(),
                                 qa.x,
                                 qa.y,
                                 qm.x,
@@ -3983,6 +4396,7 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
     use super::topo::{Coedge, Face};
     use rayon::prelude::*;
     use std::sync::Arc;
+    let b = &tight(b);
     let motion = Motion::Steps(steps);
     let (cut, _) = conditioned(b);
     let b = &cut;

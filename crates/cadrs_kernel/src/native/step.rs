@@ -105,6 +105,20 @@ impl Param {
     }
 }
 
+/// The standard keyword for one some writers spell out: the B-spline kinds of a fixed knot
+/// pattern named with `B_SPLINE` in them (`UNIFORM_B_SPLINE_SURFACE` for `UNIFORM_SURFACE`).
+fn alias(k: &str) -> Option<&'static str> {
+    Some(match k {
+        "UNIFORM_B_SPLINE_CURVE" => "UNIFORM_CURVE",
+        "QUASI_UNIFORM_B_SPLINE_CURVE" => "QUASI_UNIFORM_CURVE",
+        "BEZIER_B_SPLINE_CURVE" => "BEZIER_CURVE",
+        "UNIFORM_B_SPLINE_SURFACE" => "UNIFORM_SURFACE",
+        "QUASI_UNIFORM_B_SPLINE_SURFACE" => "QUASI_UNIFORM_SURFACE",
+        "BEZIER_B_SPLINE_SURFACE" => "BEZIER_SURFACE",
+        _ => return None,
+    })
+}
+
 /// A record: one partial record (simple) or several (complex), each a keyword with parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Record {
@@ -511,6 +525,12 @@ pub fn parse(bytes: &[u8]) -> Result<StepFile, String> {
                     }
                 };
                 lx.eat(b';')?;
+                let mut rec = rec;
+                for (k, _) in rec.parts.iter_mut() {
+                    if let Some(a) = alias(k) {
+                        *k = a.to_string();
+                    }
+                }
                 for (k, _) in &rec.parts {
                     f.by_kind.entry(k.clone()).or_default().push(id);
                 }
@@ -749,6 +769,13 @@ impl<'a> Geo<'a> {
     /// A hyperbola or parabola (unbounded curves) as the exact quadratic arc between two of its
     /// points (an edge's vertices); None for other curves.
     fn conic_arc(&self, id: u64, p0: &P3, p1: &P3) -> R<Option<Curve>> {
+        Ok(self
+            .conic(id)?
+            .and_then(|c| c.arc(c.param(p0), c.param(p1))))
+    }
+
+    /// The hyperbola or parabola curve `id` is; None for other curves.
+    fn conic(&self, id: u64) -> R<Option<Conic>> {
         let mut r = self.rec(id)?;
         // Through SURFACE_CURVE and friends to the 3D curve.
         let mut depth = 0;
@@ -769,59 +796,16 @@ impl<'a> Geo<'a> {
             r = self.rec(self.rf(r.params(), 1)?)?;
         }
         let ps = r.params();
-        type F = Box<dyn Fn(f64) -> V3>;
-        let (t0, t1, w, pt, d1): (f64, f64, f64, F, F) = match r.kind() {
-            "HYPERBOLA" => {
-                // c + a cosh t·x + b sinh t·y
-                let f = self.axis2(self.rf(ps, 1)?)?;
-                let (a, b) = (self.num(ps, 2)? * self.ls, self.num(ps, 3)? * self.ls);
-                let t = |p: &P3| ((p - f.o).dot(&f.y) / b).asinh();
-                let (t0, t1) = (t(p0), t(p1));
-                (
-                    t0.min(t1),
-                    t0.max(t1),
-                    ((t1 - t0) / 2.0).cosh(),
-                    Box::new(move |t: f64| {
-                        f.o.coords + f.x * (a * t.cosh()) + f.y * (b * t.sinh())
-                    }),
-                    Box::new(move |t: f64| f.x * (a * t.sinh()) + f.y * (b * t.cosh())),
-                )
-            }
-            "PARABOLA" => {
-                // c + a(t²·x + 2t·y)
-                let f = self.axis2(self.rf(ps, 1)?)?;
-                let a = self.num(ps, 2)? * self.ls;
-                let t = |p: &P3| (p - f.o).dot(&f.y) / (2.0 * a);
-                let (t0, t1) = (t(p0), t(p1));
-                (
-                    t0.min(t1),
-                    t0.max(t1),
-                    1.0,
-                    Box::new(move |t: f64| f.o.coords + (f.x * (t * t) + f.y * (2.0 * t)) * a),
-                    Box::new(move |t: f64| (f.x * (2.0 * t) + f.y * 2.0) * a),
-                )
-            }
+        let b = match r.kind() {
+            "HYPERBOLA" => Some(self.num(ps, 3)? * self.ls),
+            "PARABOLA" => None,
             _ => return Ok(None),
         };
-        if t1 - t0 < tol::ROUNDOFF_FINE {
-            return Ok(None);
-        }
-        // The middle control point: where the end tangents meet (the weight makes it exact).
-        let (a, b) = (P3::from(pt(t0)), P3::from(pt(t1)));
-        let (da, db) = (d1(t0), d1(t1));
-        let n = da.cross(&db);
-        let m = if n.norm() < tol::EXACT {
-            P3::from((a.coords + b.coords) / 2.0)
-        } else {
-            let s = (b - a).cross(&db).dot(&n) / n.norm_squared();
-            a + da * s
-        };
-        let c = NurbsCurve {
-            degree: 2,
-            knots: vec![t0, t0, t0, t1, t1, t1],
-            cps: vec![hom(&a, 1.0), hom(&m, w), hom(&b, 1.0)],
-        };
-        Ok(Some(Curve::Nurbs(Arc::new(c))))
+        Ok(Some(Conic {
+            f: self.axis2(self.rf(ps, 1)?)?,
+            a: self.num(ps, 2)? * self.ls,
+            b,
+        }))
     }
 
     /// Control points (with weights) from a list of point references.
@@ -1013,11 +997,17 @@ impl<'a> Geo<'a> {
     }
 
     fn surface(&self, id: u64) -> R<Surface> {
-        self.surface_at(id, 0)
+        self.surface_at(id, &[], 0)
     }
 
-    /// [`Self::surface`] `depth` surfaces deep (a trimmed surface's basis).
-    fn surface_at(&self, id: u64, depth: usize) -> R<Surface> {
+    /// [`Self::surface`] under a face whose boundary runs through the points `near`: a swept
+    /// hyperbola or parabola, unbounded, is read as far as they need.
+    fn surface_under(&self, id: u64, near: &[P3]) -> R<Surface> {
+        self.surface_at(id, near, 0)
+    }
+
+    /// [`Self::surface_under`] `depth` surfaces deep (a trimmed surface's basis).
+    fn surface_at(&self, id: u64, near: &[P3], depth: usize) -> R<Surface> {
         if depth > MAX_DEPTH {
             return Err(format!(
                 "#{id}: surfaces nested too deep (a reference cycle?)"
@@ -1058,17 +1048,22 @@ impl<'a> Geo<'a> {
                 rmin: self.num(ps, 3)? * self.ls,
             },
             "SURFACE_OF_REVOLUTION" => {
-                let m = self.curve(self.rf(ps, 1)?)?;
                 let ax = self.rec(self.rf(ps, 2)?)?;
                 let o = self.point(self.rf(ax.params(), 1)?)?;
                 let z = match ax.params().get(2) {
                     Some(Param::Ref(d)) => self.direction(*d)?,
                     _ => V3::z(),
                 };
-                // x towards the meridian (its middle, off the axis).
+                let cid = self.rf(ps, 1)?;
+                let m = match self.conic(cid)?.and_then(|c| c.turned_past(&o, &z, near)) {
+                    Some(arc) => arc,
+                    None => self.curve(cid)?,
+                };
+                // x towards the meridian (its middle, off the axis); a whole circle or ellipse
+                // has no middle: x is towards the side of the axis the face lies on.
                 let mid = match m.nurbs_range() {
                     Some((a, b)) => m.point((a + b) / 2.0),
-                    None => m.point(0.0),
+                    None => meridian_side(&m, &o, &z, near).unwrap_or_else(|| m.point(0.0)),
                 };
                 let w = mid - o;
                 let xh = w - z * w.dot(&z);
@@ -1078,10 +1073,14 @@ impl<'a> Geo<'a> {
                 }
             }
             "SURFACE_OF_LINEAR_EXTRUSION" => {
-                let c = self.curve(self.rf(ps, 1)?)?;
                 let v = self.rec(self.rf(ps, 2)?)?;
                 let d =
                     self.direction(self.rf(v.params(), 1)?)? * self.num(v.params(), 2)? * self.ls;
+                let cid = self.rf(ps, 1)?;
+                let c = match self.conic(cid)?.and_then(|c| c.extruded_past(&d, near)) {
+                    Some(arc) => arc,
+                    None => self.curve(cid)?,
+                };
                 Surface::Extrusion { c, d }
             }
             "B_SPLINE_SURFACE_WITH_KNOTS"
@@ -1089,12 +1088,12 @@ impl<'a> Geo<'a> {
             | "UNIFORM_SURFACE"
             | "QUASI_UNIFORM_SURFACE" => Surface::Nurbs(Arc::new(self.bspline_surface(r)?)),
             "RECTANGULAR_TRIMMED_SURFACE" | "CURVE_BOUNDED_SURFACE" => {
-                self.surface_at(self.rf(ps, 1)?, depth + 1)?
+                self.surface_at(self.rf(ps, 1)?, near, depth + 1)?
             }
             // The basis moved along its own normal (the file's `self_intersect` flag says
             // nothing the offset doesn't).
             "OFFSET_SURFACE" => {
-                let basis = self.surface_at(self.rf(ps, 1)?, depth + 1)?;
+                let basis = self.surface_at(self.rf(ps, 1)?, &[], depth + 1)?;
                 let d = self.num(ps, 2)? * self.ls;
                 super::offset::sharp::offset_surface(&basis, true, d)
                     .ok_or_else(|| format!("#{id}: an offset surface past its basis's curvature"))?
@@ -1102,6 +1101,179 @@ impl<'a> Geo<'a> {
             k => return Err(format!("#{id}: unsupported surface {k}")),
         })
     }
+}
+
+/// A hyperbola, c + a cosh t·x + b sinh t·y, or (no `b`) a parabola, c + a(t²·x + 2t·y).
+struct Conic {
+    f: Frame,
+    a: f64,
+    b: Option<f64>,
+}
+
+impl Conic {
+    /// The parameter of a point on it (of any point: of the one as far along y).
+    fn param(&self, p: &P3) -> f64 {
+        let y = (p - self.f.o).dot(&self.f.y);
+        match self.b {
+            Some(b) => (y / b).asinh(),
+            None => y / (2.0 * self.a),
+        }
+    }
+
+    fn point(&self, t: f64) -> P3 {
+        let (x, y) = match self.b {
+            Some(b) => (self.a * t.cosh(), b * t.sinh()),
+            None => (self.a * t * t, self.a * 2.0 * t),
+        };
+        self.f.o + self.f.x * x + self.f.y * y
+    }
+
+    fn d1(&self, t: f64) -> V3 {
+        let (x, y) = match self.b {
+            Some(b) => (self.a * t.sinh(), b * t.cosh()),
+            None => (self.a * 2.0 * t, self.a * 2.0),
+        };
+        self.f.x * x + self.f.y * y
+    }
+
+    /// The arc between two parameters as an exact quadratic; None where they are one.
+    fn arc(&self, t0: f64, t1: f64) -> Option<Curve> {
+        let (t0, t1) = (t0.min(t1), t0.max(t1));
+        // (A NaN, of a corrupt file's numbers, too.)
+        if !(t1 - t0 >= tol::ROUNDOFF_FINE) {
+            return None;
+        }
+        // The middle control point: where the end tangents meet (the weight makes it exact).
+        let w = self.b.map_or(1.0, |_| ((t1 - t0) / 2.0).cosh());
+        let (a, b) = (self.point(t0), self.point(t1));
+        let (da, db) = (self.d1(t0), self.d1(t1));
+        let n = da.cross(&db);
+        let m = if n.norm() < tol::EXACT {
+            P3::from((a.coords + b.coords) / 2.0)
+        } else {
+            let s = (b - a).cross(&db).dot(&n) / n.norm_squared();
+            a + da * s
+        };
+        Some(Curve::Nurbs(Arc::new(NurbsCurve {
+            degree: 2,
+            knots: vec![t0, t0, t0, t1, t1, t1],
+            cps: vec![hom(&a, 1.0), hom(&m, w), hom(&b, 1.0)],
+        })))
+    }
+
+    /// The arc whose extrusion along `d` reaches `near`, points on it: each moved along `d`
+    /// into the curve's plane. None where `d` lies in that plane.
+    fn extruded_past(&self, d: &V3, near: &[P3]) -> Option<Curve> {
+        let dz = d.dot(&self.f.z);
+        if dz.abs() < tol::ANGULAR * d.norm() {
+            return None;
+        }
+        self.arc_past(
+            near.iter()
+                .map(|p| self.param(&(p - d * ((p - self.f.o).dot(&self.f.z) / dz)))),
+            [None, None],
+        )
+    }
+
+    /// The arc whose turning about the axis through `o` along the unit `z` reaches `near`,
+    /// points on it: each turned into the curve's plane. Ends on the axis where the curve
+    /// crosses it (a paraboloid's pole): run on past there, it would cover the surface twice.
+    /// None where the axis isn't in the curve's plane.
+    fn turned_past(&self, o: &P3, z: &V3, near: &[P3]) -> Option<Curve> {
+        if z.dot(&self.f.z).abs() > tol::ANGULAR
+            || (o - self.f.o).dot(&self.f.z).abs() > tol::CONFUSION
+        {
+            return None;
+        }
+        let out = z.cross(&self.f.z);
+        // Each point turned to either side of the axis: the curve runs on one, or (its own axis
+        // the one turned about) alike on both.
+        let side = |s: f64| -> (f64, Vec<f64>) {
+            let mut off = 0.0f64;
+            let ts = near
+                .iter()
+                .map(|p| {
+                    let h = (p - o).dot(z);
+                    let q = o + z * h + out * (s * (p - o - z * h).norm());
+                    let t = self.param(&q);
+                    off = off.max((self.point(t) - q).norm());
+                    t
+                })
+                .collect();
+            (off, ts)
+        };
+        let (one, other) = (side(1.0), side(-1.0));
+        // (Alike on both: the half its parameter runs away from the axis on, so that the
+        // surface's normal is as the file's sense takes it.)
+        let sum = |x: &(f64, Vec<f64>)| x.1.iter().sum::<f64>();
+        let first = if (one.0 - other.0).abs() <= tol::CONFUSION {
+            sum(&one) >= sum(&other)
+        } else {
+            one.0 < other.0
+        };
+        let ts = if first { one.1 } else { other.1 };
+        let (lo, hi) = range_of(ts.iter().copied())?;
+        let mid = 0.5 * (lo + hi);
+        let mut ends = [None, None];
+        for t in self.crossings(o, &out) {
+            if t <= mid {
+                ends[0] = Some(ends[0].map_or(t, |x: f64| x.max(t)));
+            } else {
+                ends[1] = Some(ends[1].map_or(t, |x: f64| x.min(t)));
+            }
+        }
+        self.arc_past(ts.into_iter(), ends)
+    }
+
+    /// The parameters where it crosses the line in its plane through `o` square to `out`.
+    fn crossings(&self, o: &P3, out: &V3) -> Vec<f64> {
+        let c = (self.f.o - o).dot(out);
+        let (x, y) = (self.a * self.f.x.dot(out), self.f.y.dot(out));
+        // A quadratic q₂s² + q₁s + q₀ = 0 in s = t, or in s = eᵗ.
+        let (q2, q1, q0) = match self.b {
+            Some(b) => (0.5 * (x + b * y), c, 0.5 * (x - b * y)),
+            None => (x, 2.0 * self.a * y, c),
+        };
+        let size = q2.abs().max(q1.abs()).max(q0.abs());
+        let roots = if q2.abs() <= tol::ROUNDOFF * size {
+            vec![-q0 / q1]
+        } else {
+            // (A crossing at a touch: its discriminant nothing but rounding.)
+            let disc = q1 * q1 - 4.0 * q2 * q0;
+            if disc < -tol::ROUNDOFF * size * size {
+                return Vec::new();
+            }
+            let r = disc.max(0.0).sqrt();
+            vec![(-q1 - r) / (2.0 * q2), (-q1 + r) / (2.0 * q2)]
+        };
+        roots
+            .into_iter()
+            .map(|s| if self.b.is_some() { s.ln() } else { s })
+            .filter(|t| t.is_finite())
+            .collect()
+    }
+
+    /// The arc over the parameters `ts` and an eighth of their range past each end (the points
+    /// are samples: the face may reach a little past them), or to that end's `stop`.
+    fn arc_past(&self, ts: impl Iterator<Item = f64>, stop: [Option<f64>; 2]) -> Option<Curve> {
+        let (lo, hi) = range_of(ts)?;
+        let (lo, hi) = (
+            stop[0].map_or(lo, |t| t.min(lo)),
+            stop[1].map_or(hi, |t| t.max(hi)),
+        );
+        let more = 0.125 * (hi - lo);
+        self.arc(
+            stop[0].map_or(lo - more, |t| t),
+            stop[1].map_or(hi + more, |t| t),
+        )
+    }
+}
+
+/// The least and greatest of `ts`.
+fn range_of(ts: impl Iterator<Item = f64>) -> Option<(f64, f64)> {
+    ts.fold(None, |r: Option<(f64, f64)>, t| {
+        Some(r.map_or((t, t), |(lo, hi)| (lo.min(t), hi.max(t))))
+    })
 }
 
 /// A piece of a wire read from a file: a curve from `a` to `b` (along it), or all of a closed
@@ -1426,8 +1598,32 @@ impl<'a> TopoReader<'a> {
         } else {
             self.xb.edge(c, b, a).map(|e| (e, false))
         };
+        // An edge of no length between two vertices at one point: contracted, its ends are one
+        // vertex, so the edges on either side of it in its loops meet.
+        if e.is_none()
+            && a != b
+            && (self.xb.body.verts[a].p - self.xb.body.verts[b].p).norm() < super::xbuild::JOIN
+        {
+            self.merge_vertex(b, a);
+        }
         self.edges.insert(id, e);
         Ok(e)
+    }
+
+    /// Vertex `from` made `to` everywhere: in the edges built and in the records read.
+    fn merge_vertex(&mut self, from: usize, to: usize) {
+        for e in self.xb.body.edges.iter_mut() {
+            for v in e.v.iter_mut() {
+                if *v == from {
+                    *v = to;
+                }
+            }
+        }
+        for v in self.verts.values_mut() {
+            if *v == from {
+                *v = to;
+            }
+        }
     }
 
     /// An oriented edge as (our edge, along it).
@@ -1506,21 +1702,6 @@ impl<'a> TopoReader<'a> {
                 Ok(f)
             }
             "ADVANCED_FACE" | "FACE_SURFACE" | "FACE" => {
-                let surf = match r.kind() {
-                    "FACE" => None,
-                    _ => Some(self.g.surface(self.g.rf(ps, 2)?)),
-                };
-                let surf = match surf {
-                    Some(Ok(s)) => s,
-                    Some(Err(e)) => {
-                        self.errors.push(e);
-                        return Ok(None);
-                    }
-                    None => {
-                        self.errors.push(format!("#{id}: a face without a surface"));
-                        return Ok(None);
-                    }
-                };
                 let same = ps.get(3).and_then(|p| p.as_bool()).unwrap_or(true);
                 let mut loops = Vec::new();
                 let mut outer_first = None;
@@ -1579,6 +1760,30 @@ impl<'a> TopoReader<'a> {
                     let l = loops.remove(i);
                     loops.insert(0, l);
                 }
+                // Points along its boundary: how far an unbounded surface must be read.
+                let near: Vec<P3> = loops
+                    .iter()
+                    .flatten()
+                    .flat_map(|&(e, _): &(usize, bool)| {
+                        let e = &self.xb.body.edges[e];
+                        (0..=32).map(|i| e.point(e.t[0] + (e.t[1] - e.t[0]) * i as f64 / 32.0))
+                    })
+                    .collect();
+                let surf = match r.kind() {
+                    "FACE" => None,
+                    _ => Some(self.g.surface_under(self.g.rf(ps, 2)?, &near)),
+                };
+                let surf = match surf {
+                    Some(Ok(s)) => s,
+                    Some(Err(e)) => {
+                        self.errors.push(e);
+                        return Ok(None);
+                    }
+                    None => {
+                        self.errors.push(format!("#{id}: a face without a surface"));
+                        return Ok(None);
+                    }
+                };
                 let fi = self.xb.face(XFace {
                     surf,
                     sense: same ^ flip,
@@ -3023,6 +3228,53 @@ const LIGHT_FROM: usize = 10;
 /// How near its curve a lighter one stays, as a share of the curve's extent.
 const LIGHT_WITHIN: f64 = 1e-8;
 
+/// The first and last control points that bear on each span of a B-spline.
+fn bearing(knots: &[f64], degree: usize) -> Vec<(usize, usize)> {
+    (degree..knots.len() - degree - 1)
+        .filter(|&j| knots[j] < knots[j + 1])
+        .map(|j| (j - degree, j))
+        .collect()
+}
+
+/// How far apart the control points that bear on a span of a B-spline are, for the span's part
+/// of all its knots, at most: a blend of de Boor's there has its share moved by 4e/d at most
+/// when the knots are rounded by e (`share_move_le` in lean, d the span), and after p levels
+/// the point by p·4e/d times that width (`boor_move_le`); with weights, by both its weighted
+/// point's and its weight's share of that (`proj_move_le`). `at(i, c)` is point i of row c of
+/// the points, and `across` the rows that bear on one place together.
+fn reach(
+    knots: &[f64],
+    degree: usize,
+    across: &[(usize, usize)],
+    at: impl Fn(usize, usize) -> super::nurbs::H,
+) -> f64 {
+    let whole = knots[knots.len() - 1] - knots[0];
+    let mut most: f64 = 0.0;
+    for (first, last) in bearing(knots, degree) {
+        let part = (knots[last + 1] - knots[last]) / whole;
+        for &(c0, c1) in across {
+            let from = super::nurbs::dehom(&at(first, c0));
+            let (mut wide, mut weights, mut far): (f64, f64, f64) = (0.0, 0.0, 0.0);
+            let mut light = f64::INFINITY;
+            for c in c0..=c1 {
+                let mut bb = Bbox::empty();
+                let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                for i in first..=last {
+                    let h = at(i, c);
+                    bb.add(&P3::from(h.xyz() - from.coords * h.w));
+                    (lo, hi) = (lo.min(h.w), hi.max(h.w));
+                    far = far.max((super::nurbs::dehom(&h) - from).norm());
+                }
+                wide = wide.max(bb.diagonal());
+                weights = weights.max(hi - lo);
+                light = light.min(lo);
+            }
+            most = most.max((wide + far * weights) / (light * part));
+        }
+    }
+    most
+}
+
 /// A curve of many poles (two surfaces' intersection, traced and fitted by a cubic) as a quintic
 /// through fewer: the same curve at the same parameters to [`LIGHT_WITHIN`] of its extent, its
 /// sites halved wherever it misses in between, and its two ends the curve's own. A file of
@@ -3384,6 +3636,11 @@ struct Writer {
     /// The B-spline surfaces written so far, by where they are held: faces that lie on one
     /// surface (a sheet cut into pieces) share its record, and its control points with it.
     splines: std::collections::HashMap<usize, (u64, Surface)>,
+    /// How many steps to a millimetre the body's free-form points are written in ([`Self::spot`]).
+    scale: f64,
+    /// The points written so far by [`Self::spot`], by their coordinates: a curve's ends are
+    /// its edge's vertices, and each is one record.
+    spots: std::collections::HashMap<[u64; 3], u64>,
 }
 
 impl Writer {
@@ -3400,6 +3657,19 @@ impl Writer {
             real(p.y),
             real(p.z)
         ))
+    }
+    /// A vertex's point or a B-spline's control point, to a whole number of the body's steps:
+    /// a hundredth of [`LIGHT_WITHIN`] of its extent or less, which moves what it is of no
+    /// farther. The same point is the same record.
+    fn spot(&mut self, p: &P3) -> u64 {
+        let p = p.map(|x| (x * self.scale).round() / self.scale + 0.0);
+        let key = [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+        if let Some(&id) = self.spots.get(&key) {
+            return id;
+        }
+        let id = self.point(&p);
+        self.spots.insert(key, id);
+        id
     }
     fn dir(&mut self, d: &V3) -> u64 {
         let d = d.normalize();
@@ -3444,17 +3714,46 @@ impl Writer {
             .join(",")
     }
 
-    fn bspline_curve(&mut self, n: &NurbsCurve) -> u64 {
+    /// A B-spline's distinct knots `k` on 0 to 1, in as few places as move no point of it by
+    /// more than a step of the body's ([`Self::spot`]): rounded by e, no more than 4e times the
+    /// degree times its [`reach`]. (For an edge's curve or a face's surface: no record says
+    /// where on those anything lies. A wire's curve is trimmed by its own parameters.)
+    fn knots(&self, k: &[f64], degree: usize, reach: f64) -> String {
+        let (a, z) = (k[0], k[k.len() - 1]);
+        let on: Vec<f64> = k.iter().map(|x| (x - a) / (z - a)).collect();
+        let least = on.windows(2).map(|w| w[1] - w[0]).fold(1.0, f64::min);
+        for places in 1..=15 {
+            let steps = 10f64.powi(places);
+            // (And what the division above is off by.)
+            let off = 0.5 / steps + f64::EPSILON;
+            let moved = degree as f64 * 4.0 * off * reach;
+            if 2.0 * off < least && moved * self.scale <= 1.0 {
+                let short: Vec<f64> = on.iter().map(|x| (x * steps).round() / steps).collect();
+                return Self::reals(&short);
+            }
+        }
+        Self::reals(k)
+    }
+
+    fn bspline_curve(&mut self, n: &NurbsCurve, own: bool) -> u64 {
         let lighter = lighter_curve(n);
         let n = lighter.as_ref().unwrap_or(n);
         let pts: Vec<u64> = n
             .cps
             .iter()
-            .map(|h| self.point(&super::nurbs::dehom(h)))
+            .map(|h| self.spot(&super::nurbs::dehom(h)))
             .collect();
         let (k, m) = knot_mults(&n.knots);
         let (deg, cp) = (n.degree, Self::refs(&pts));
-        let (ms, ks) = (Self::ints(&m), Self::reals(&k));
+        let (ms, ks) = (
+            Self::ints(&m),
+            if own {
+                Self::reals(&k)
+            } else {
+                let reach = reach(&n.knots, n.degree, &[(0, 0)], |i, _| n.cps[i]);
+                self.knots(&k, n.degree, reach)
+            },
+        );
         if n.is_rational() {
             let w: Vec<f64> = n.cps.iter().map(|h| h.w).collect();
             self.add(format_args!(
@@ -3468,8 +3767,9 @@ impl Writer {
 
     /// Writes an edge's curve: a B-spline only the part the edge runs along, so that the file
     /// holds no more of it than the solid has, and the curve's ends are the edge's vertices
-    /// (which a lighter curve through its points would otherwise only pass near).
-    fn edge_curve(&mut self, c: &Curve, t: [f64; 2]) -> u64 {
+    /// (which a lighter curve through its points would otherwise only pass near). `ends` are
+    /// the edge's vertices, at `t[0]` and `t[1]`.
+    fn edge_curve(&mut self, c: &Curve, t: [f64; 2], ends: [P3; 2]) -> u64 {
         if let Curve::Nurbs(n) = c {
             let (a, z) = n.range();
             let (lo, hi) = (t[0].min(t[1]), t[0].max(t[1]));
@@ -3487,8 +3787,27 @@ impl Writer {
             };
             let (lo, hi) = (at_knot(lo), at_knot(hi));
             if lo >= a && hi <= z && hi - lo > hair && (lo - a > hair || z - hi > hair) {
-                return self.bspline_curve(&n.restricted(lo, hi));
+                return self.bspline_curve(&n.restricted(lo, hi), false);
             }
+            // An end past the curve's (a blend moves a vertex along its edge's curve, issue
+            // #924): the whole curve would stop short of the vertex, so it is run on to there.
+            if (lo < a || hi > z)
+                && hi - lo > hair
+                && let Some(e) = n.extended(lo, hi)
+            {
+                let e = e.restricted(lo, hi);
+                let (v0, v1) = if t[0] <= t[1] {
+                    (ends[0], ends[1])
+                } else {
+                    (ends[1], ends[0])
+                };
+                if (e.point(lo) - v0).norm() <= tol::POINT
+                    && (e.point(hi) - v1).norm() <= tol::POINT
+                {
+                    return self.bspline_curve(&e, false);
+                }
+            }
+            return self.bspline_curve(n, false);
         }
         self.curve(c, t[0])
     }
@@ -3515,7 +3834,7 @@ impl Writer {
                 let ax = self.axis2(c, &x2.cross(&y2), &x2);
                 self.add(format_args!("ELLIPSE('',#{ax},{},{})", real(a2), real(b2)))
             }
-            Curve::Nurbs(n) => self.bspline_curve(n),
+            Curve::Nurbs(n) => self.bspline_curve(n, true),
         }
     }
 
@@ -3597,7 +3916,7 @@ impl Writer {
                     "({})",
                     Self::refs(
                         &row.iter()
-                            .map(|h| self.point(&super::nurbs::dehom(h)))
+                            .map(|h| self.spot(&super::nurbs::dehom(h)))
                             .collect::<Vec<_>>()
                     )
                 )
@@ -3613,12 +3932,16 @@ impl Writer {
                 .any(|h| (h.w - w0).abs() > tol::EXACT)
         };
         let (du, dv, net) = (n.du, n.dv, rows.join(","));
+        // (Each way, over the points the other way that bear on a span of it.)
+        let (across_u, across_v) = (bearing(&n.kv, dv), bearing(&n.ku, du));
+        let reach_u = reach(&n.ku, du, &across_u, |i, j| n.cps[i][j]);
+        let reach_v = reach(&n.kv, dv, &across_v, |j, i| n.cps[i][j]);
         let kn = format!(
             "({}),({}),({}),({})",
             Self::ints(&mu),
             Self::ints(&mv),
-            Self::reals(&ku),
-            Self::reals(&kv)
+            self.knots(&ku, du, reach_u),
+            self.knots(&kv, dv, reach_v)
         );
         if rational {
             let w: Vec<String> = n
@@ -3678,6 +4001,10 @@ impl Writer {
 
     /// Writes a body's shape items: solids, and free shells as one surface model.
     fn body(&mut self, b: &Body) -> (Vec<u64>, Vec<u64>) {
+        let extent = b.bbox().diagonal();
+        if extent > 0.0 && extent.is_finite() {
+            self.scale = 10f64.powf(-(0.01 * LIGHT_WITHIN * extent).log10().floor());
+        }
         let mut vid = vec![0u64; b.verts.len()];
         let mut used = vec![false; b.verts.len()];
         let wire_edge: HashSet<usize> = b
@@ -3696,7 +4023,7 @@ impl Writer {
         }
         for (i, v) in b.verts.iter().enumerate() {
             if used[i] {
-                let p = self.point(&v.p);
+                let p = self.spot(&v.p);
                 vid[i] = self.add(format_args!("VERTEX_POINT('',#{p})"));
             }
         }
@@ -3710,7 +4037,7 @@ impl Writer {
             if e.degenerate || in_wire.contains(&i) {
                 continue;
             }
-            let c = self.edge_curve(&e.curve, e.t);
+            let c = self.edge_curve(&e.curve, e.t, [b.verts[e.v[0]].p, b.verts[e.v[1]].p]);
             eid[i] = self.add(format_args!(
                 "EDGE_CURVE('',#{},#{},#{c},.T.)",
                 vid[e.v[0]], vid[e.v[1]]
@@ -3879,6 +4206,8 @@ pub fn write_colored(
         next: 1,
         faces: Vec::new(),
         splines: Default::default(),
+        scale: 1.0 / (0.01 * LIGHT_WITHIN),
+        spots: Default::default(),
     };
     let mut s = String::new();
     s.push_str("ISO-10303-21;\nHEADER;\n");
@@ -4103,6 +4432,43 @@ pub fn write_colored(
     s.push_str(&w.out);
     s.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
     s.into_bytes()
+}
+
+/// A point off the axis (through `o` along `z`) on the side a face turned from the whole circle
+/// or ellipse `m` lies on, for the surface's frame: the side on which the face's boundary points
+/// `near`, turned into the conic's plane, lie on the conic. A conic symmetric about the axis fits
+/// both: then its point at 0, unless that is on the axis (a spheroid's pole), and then either
+/// side. None for any other curve, a conic square to the axis, or no points.
+fn meridian_side(m: &Curve, o: &P3, z: &V3, near: &[P3]) -> Option<P3> {
+    let (x, y) = match *m {
+        Curve::Circle { x, y, .. } | Curve::Ellipse { x, y, .. } => (x, y),
+        _ => return None,
+    };
+    let out = z.cross(&x.cross(&y));
+    if near.is_empty() || out.norm() < tol::ANGULAR {
+        return None;
+    }
+    let out = out.normalize();
+    let off = |s: f64| {
+        near.iter()
+            .map(|p| {
+                let h = (p - o).dot(z);
+                let q = o + z * h + out * (s * (p - o - z * h).norm());
+                (m.point(m.closest(&q, -PI, PI)) - q).norm()
+            })
+            .fold(0.0, f64::max)
+    };
+    let (one, other) = (off(1.0), off(-1.0));
+    if (one - other).abs() > tol::point() {
+        return Some(o + out * if one < other { 1.0 } else { -1.0 });
+    }
+    let p0 = m.point(0.0);
+    let w = p0 - o;
+    Some(if (w - z * w.dot(z)).norm() > tol::point() {
+        p0
+    } else {
+        o + out
+    })
 }
 
 #[cfg(test)]

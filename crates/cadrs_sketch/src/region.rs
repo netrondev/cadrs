@@ -91,7 +91,7 @@ impl Piece {
             Piece::Line(a, _) => a,
             Piece::Arc(g) => g.start(),
             Piece::Ellipse { g, t0, .. } => g.point_at(t0),
-            Piece::Bezier(g) => g.p[0],
+            Piece::Bezier(g) => g.start(),
         }
     }
 
@@ -100,7 +100,7 @@ impl Piece {
             Piece::Line(_, b) => b,
             Piece::Arc(g) => g.end(),
             Piece::Ellipse { g, t0, sweep } => g.point_at(t0 + sweep),
-            Piece::Bezier(g) => g.p[3],
+            Piece::Bezier(g) => g.end(),
         }
     }
 
@@ -166,12 +166,16 @@ impl Piece {
                 (t.normalize(), if sweep >= 0.0 { k } else { -k })
             }
             Piece::Bezier(g) => {
-                // A handle on the end leaves along the next control point.
+                // A handle on the end leaves along the next control point off it.
                 let d = g.tangent_at(0.0);
                 let d = if d.length() > 1e-12 {
                     d
                 } else {
-                    g.p[2] - g.p[0]
+                    g.poles()
+                        .iter()
+                        .map(|q| *q - g.start())
+                        .find(|v| v.length() > 1e-12)
+                        .unwrap_or(d)
                 };
                 (d.normalize(), g.curvature_at(0.0))
             }
@@ -538,7 +542,7 @@ impl Carrier {
                 b.1.x < a.0.x || b.0.x > a.1.x || b.1.y < a.0.y || b.0.y > a.1.y
             };
             // (A curve lies within its control points' box.)
-            if apart(boxed(&g.p), boxed(&h.p)) {
+            if apart(boxed(g.poles()), boxed(h.poles())) {
                 return out;
             }
             let pa: Vec<Vec2> = (0..=N).map(|i| g.point_at(i as f64 / N as f64)).collect();
@@ -601,7 +605,7 @@ impl Carrier {
         let f = |t: f64| o.side(g.point_at(t));
         let mut prev = f(0.0);
         if prev == 0.0 {
-            out.push(g.p[0]);
+            out.push(g.start());
         }
         for i in 1..=N {
             let (ta, tb) = ((i - 1) as f64 / N as f64, i as f64 / N as f64);
@@ -870,8 +874,12 @@ fn same_carrier(k: &Carrier, c: &Carrier, tol: f64) -> bool {
                 && (g.a.distance(h.a) < tol || g.a.distance(-h.a) < tol)
         }
         (Carrier::Bezier(g), Carrier::Bezier(h)) => {
-            (0..4).all(|i| g.p[i].distance(h.p[i]) < tol)
-                || (0..4).all(|i| g.p[i].distance(h.p[3 - i]) < tol)
+            let (p, q) = (g.poles(), h.poles());
+            p.len() == q.len()
+                && (p.iter().zip(q).all(|(a, b)| a.distance(*b) < tol)
+                    || p.iter()
+                        .zip(q.iter().rev())
+                        .all(|(a, b)| a.distance(*b) < tol))
         }
         (Carrier::EllipseArc(g), Carrier::EllipseArc(h)) => {
             same_carrier(&Carrier::Ellipse(g.e), &Carrier::Ellipse(h.e), tol)
@@ -1069,7 +1077,7 @@ pub fn regions(s: &Sketch) -> Vec<Region> {
         .flat_map(|(_, c)| match *c {
             Carrier::Seg(a, b) => vec![a, b],
             Carrier::Arc(g) => vec![g.start(), g.end()],
-            Carrier::Bezier(g) => vec![g.p[0], g.p[3]],
+            Carrier::Bezier(g) => vec![g.start(), g.end()],
             Carrier::EllipseArc(g) => vec![g.start(), g.end()],
             Carrier::Circle(..) | Carrier::Ellipse(_) => vec![],
         })

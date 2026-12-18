@@ -1,9 +1,9 @@
 // T3 / S3.2: "Midpoint line: the first click is the midpoint, and the line grows symmetrically
 // in both directions." (`reference/onshape/entity_tools/midpoint-line-01.png`) Line ▾ lists
 // Midpoint line. The first click on the origin sets the middle; the preview grows both ways
-// with its whole length; the second click places it, with a Midpoint constraint at the origin,
-// and its length box: 80 typed keeps the middle on the origin. A second midpoint line, level
-// with its middle, is inferred horizontal.
+// with its whole length, in a box: 80 typed and Enter place it, its middle on the origin (a
+// Midpoint constraint). A second midpoint line, clicked into place level with its middle, is
+// inferred horizontal.
 Scenario(
     start: Some("document"),
     steps: [
@@ -20,24 +20,22 @@ Scenario(
         MoveWorld(20, 10),
         MoveWorld(35, 25),
         Wait(3),
-        Screenshot("02-grows-both-ways"),
-        ClickWorld(35, 25),
-        Screenshot("03-placed-length-box"),
+        Screenshot("02-grows-both-ways-length-box"),
         Type("80"),
         Key("Enter"),
         Hover(world(110.5, -81.8)),
         Wait(3),
-        Screenshot("04-length-80-midpoint-at-origin"),
+        Screenshot("03-length-80-midpoint-at-origin"),
         ClickWorld(-20, -40),
         MoveWorld(0, -40),
         MoveWorld(25, -40),
         Wait(3),
-        Screenshot("05-horizontal-inference"),
+        Screenshot("04-horizontal-inference"),
         ClickWorld(25, -40),
         Key("Escape"),
         Key("Escape"),
         Hover(world(110.5, -81.8)),
         Wait(3),
-        Screenshot("06-two-midpoint-lines"),
+        Screenshot("05-two-midpoint-lines"),
     ],
 )

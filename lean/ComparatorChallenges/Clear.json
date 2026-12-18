@@ -1,0 +1,15 @@
+{
+  "challenge_module": "ComparatorChallenges.Clear",
+  "solution_module": "BRep.Clear",
+  "theorem_names": [
+    "BRep.disjoint_passed",
+    "BRep.away_of_told",
+    "BRep.buried_of_alone_of_clear"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

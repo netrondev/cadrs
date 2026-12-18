@@ -1139,6 +1139,7 @@ view-drag-parts = { $count } onderdelen
 ## crates/cadrs_app/src/parts_list.rs
 view-part-show-named = { $name } weergeven
 view-part-hide-named = { $name } verbergen
+view-part-eye-alt = Alt+klik: alleen dit onderdeel weergeven, of alle
 view-part-fallback-name = onderdeel
 view-part-assign-material = Materiaal toewijzen…
 view-ctx-find-in-parts-list = Zoeken in onderdelenlijst

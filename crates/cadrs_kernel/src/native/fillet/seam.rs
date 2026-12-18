@@ -114,7 +114,7 @@ pub(super) fn turned(
         body: nb,
     };
     let nb = &out.body;
-    for (i, (e, law)) in laws.iter().enumerate() {
+    for (i, (e, law, by)) in laws.iter().enumerate() {
         let ed = &b.edges[*e];
         let mid = ed.point(ed.mid_t());
         let mut on = faces_on(b, *e);
@@ -129,7 +129,7 @@ pub(super) fn turned(
         })?;
         let slope = slopes.get(i).cloned().flatten();
         let Some(j) = out.laws.iter().position(|l| l.0 == ne) else {
-            out.laws.push((ne, law.clone()));
+            out.laws.push((ne, law.clone(), *by));
             out.slopes.push(slope);
             out.ratios.push(ratios[i].clone());
             out.from.push(*e);

@@ -791,9 +791,11 @@ fn draw_sketches(
         Res<crate::feature_menu::ShownDimensions>,
         Res<crate::sketch_tools::ExternalSnap>,
     ),
-    (section, plane_highlight): (
+    (section, plane_highlight, typed_box, mut typed_at): (
         Res<crate::section_view::SectionClip>,
         Res<crate::viewport::PlaneHighlight>,
+        Res<crate::sketch_typed::TypedBox>,
+        ResMut<crate::sketch_typed::TypedLabelAt>,
     ),
     (
         mut lines,
@@ -1275,10 +1277,17 @@ fn draw_sketches(
         }
         // A Bézier curve's handles: short dashes from each end to its control point, in the
         // curve's colour (Onshape's control polygon), the control points hollow rings below.
+        // A curve of another degree shows its whole control polygon (its inner control points
+        // join one another).
         for (id, c) in &sketch.curves {
             let cadrs_sketch::CurveKind::Bezier { a, c1, c2, b } = c.kind else {
                 continue;
             };
+            let legs: Vec<(cadrs_sketch::PointId, cadrs_sketch::PointId)> =
+                match sketch.beziers.get(id) {
+                    Some(poles) => poles.windows(2).map(|w| (w[0], w[1])).collect(),
+                    None => vec![(a, c1), (b, c2)],
+                };
             let color = if selection.contains(SketchEntity::Curve(id)) {
                 selected()
             } else {
@@ -1286,7 +1295,7 @@ fn draw_sketches(
             }
             .with_alpha(0.7);
             let px = |v: f64| v / ppm;
-            for (p, q) in [(a, c1), (b, c2)] {
+            for (p, q) in legs {
                 for d in dash_pattern(&[sketch.pos(p), sketch.pos(q)], &[px(4.0), px(3.0)]) {
                     lines.linestrip(d.into_iter().map(|p| world(&frame, p)), color);
                 }
@@ -1487,12 +1496,13 @@ fn draw_sketches(
             .iter()
             .flat_map(|(k, d)| {
                 let d = shown_dimension(sketch, k, d, draw.label_drag);
-                let text = crate::sketch_dimension::dimension_text_of(
+                let text = crate::sketch_dimension::dimension_text_shown(
                     sketch,
                     k,
                     &d,
                     &units.0,
                     settings.show_expressions,
+                    settings.show_names,
                 );
                 dimension_obstacles(sketch, &map, &d, &text)
             })
@@ -1720,12 +1730,13 @@ fn draw_sketches(
             };
             // The value being edited shows only in its box, which sits on the label (T3 judge:
             // the box must not leave half a value showing beside it).
-            let text = crate::sketch_dimension::dimension_text_of(
+            let text = crate::sketch_dimension::dimension_text_shown(
                 sketch,
                 k,
                 &d,
                 &units.0,
                 settings.show_expressions,
+                settings.show_names,
             );
             if let Some((center, half)) =
                 draw_dimension(sketch, &map, &d, text, style, &knock, &mut thin, &mut out)
@@ -1832,6 +1843,17 @@ fn draw_sketches(
                     &mut out,
                 )
             });
+        }
+        // The value being typed shows in its box (`sketch_typed`) in place of its live label,
+        // where the stage has one label per value.
+        let fields = crate::sketch_typed::fields(draw.state, draw.square);
+        let at = typed_box
+            .open
+            .map(|o| o.field())
+            .filter(|i| *i < fields.len() && out.len() - first_live_label == fields.len())
+            .map(|i| live_label_rect(&out.remove(first_live_label + i)).center());
+        if typed_at.0 != at {
+            typed_at.0 = at;
         }
         // Spline end handles (a dashed line from the end to a handle point), the one being
         // dragged with the spline it makes.
@@ -2120,7 +2142,7 @@ fn rubber_polylines(state: DrawState, cursor: SVec2, pending: &[SVec2]) -> Vec<V
             .map(|g| g.tessellate(std::f64::consts::PI / 45.0, 16))
             .into_iter()
             .collect(),
-        DrawState::Bezier { .. } => bezier_preview(state, cursor)
+        DrawState::Bezier { .. } => bezier_preview(pending, cursor)
             .map(|g| g.tessellate(std::f64::consts::PI / 45.0, 32))
             .into_iter()
             .collect(),
@@ -2152,18 +2174,17 @@ fn ellipse_preview(state: DrawState, cursor: SVec2) -> Option<cadrs_sketch::geom
     (g.major() > 1e-9 && g.minor > 1e-9).then_some(g)
 }
 
-/// The curve the Bézier tool shows: the points placed so far and the cursor as the next, the
-/// later ones at the cursor too (a line, then a quadratic-looking curve, then the cubic).
-fn bezier_preview(state: DrawState, cursor: SVec2) -> Option<cadrs_sketch::geom::BezierGeom> {
-    let DrawState::Bezier { pts, n } = state else {
-        return None;
-    };
-    let p = match n {
-        1 => [pts[0], pts[0], cursor, cursor],
-        2 => [pts[0], pts[1], cursor, cursor],
-        _ => [pts[0], pts[1], pts[2], cursor],
-    };
-    (p[0].distance(p[3]) > 1e-9).then_some(cadrs_sketch::geom::BezierGeom::new(p))
+/// The curve the Bézier tool shows: the control points placed so far (`pending`) and the
+/// cursor as the next, which is where a double click would end it (a line, then a quadratic,
+/// a cubic, and up a degree with each point).
+fn bezier_preview(pending: &[SVec2], cursor: SVec2) -> Option<cadrs_sketch::geom::BezierGeom> {
+    let mut p = pending.to_vec();
+    if p.last().is_none_or(|q| q.distance(cursor) > 1e-9) {
+        p.push(cursor);
+    }
+    p.truncate(cadrs_sketch::geom::BEZIER_MAX_POLES);
+    let g = cadrs_sketch::geom::BezierGeom::from_poles(&p)?;
+    (g.start().distance(g.end()) > 1e-9).then_some(g)
 }
 
 /// The polygon a polygon tool shows: its corners, its circle's radius, its side count.
@@ -2650,15 +2671,14 @@ fn draw_rubber(
                 None => stroke(g, &frame, &[p1, p2], color, construction, ppm as f64),
             }
         }
-        DrawState::Bezier { pts, n } => {
-            let Some(b) = bezier_preview(state, cursor) else {
+        DrawState::Bezier { .. } => {
+            let Some(b) = bezier_preview(pending, cursor) else {
                 return;
             };
             let pts_c = b.tessellate(std::f64::consts::PI / 90.0, 48);
             stroke(g, &frame, &pts_c, color, construction, ppm as f64);
             // The control polygon so far, dashed, to the cursor.
-            let mut poly: Vec<SVec2> = pts[..n as usize].to_vec();
-            poly.push(cursor);
+            let poly: Vec<SVec2> = b.poles().to_vec();
             let px = |v: f64| v / ppm as f64;
             for d in dash_pattern(&poly, &[px(4.0), px(3.0)]) {
                 g.linestrip(
@@ -2666,7 +2686,7 @@ fn draw_rubber(
                     color.with_alpha(0.7),
                 );
             }
-            for p in &pts[..n as usize] {
+            for p in pending {
                 dot_at(*p);
             }
             ring_at(cursor);
@@ -3396,10 +3416,13 @@ fn ring_points(s: &Sketch) -> std::collections::HashSet<cadrs_sketch::PointId> {
     }
     out.extend(holds.into_iter().filter(|(_, n)| *n >= 2).map(|(p, _)| p));
     // A Bézier curve's control points (S12.14).
-    for c in s.curves.values() {
-        if let cadrs_sketch::CurveKind::Bezier { c1, c2, .. } = c.kind {
-            out.insert(c1);
-            out.insert(c2);
+    for (k, c) in &s.curves {
+        if let cadrs_sketch::CurveKind::Bezier { a, b, .. } = c.kind {
+            out.extend(
+                s.kind_points(k, &c.kind)
+                    .into_iter()
+                    .filter(|p| *p != a && *p != b),
+            );
         }
     }
     out

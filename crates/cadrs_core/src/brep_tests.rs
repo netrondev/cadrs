@@ -427,3 +427,35 @@ fn profile_stages() {
         );
     }
 }
+
+/// A bar whose end runs into an arc at each corner, the arc leaving back along it (a cusp): the
+/// edges there are parallel, but neither runs on as the other. The arc's smooth end does, onto
+/// the bar's side.
+#[test]
+fn tangent_groups_stop_at_a_cusp() {
+    use std::f64::consts::FRAC_PI_2;
+    let outline = kernel::Loop::from_point([0.0, -15.0])
+        .arc_about([5.0, -15.0], -FRAC_PI_2)
+        .line_to([40.0, -10.0])
+        .line_to([40.0, 10.0])
+        .line_to([5.0, 10.0])
+        .arc_about([5.0, 15.0], -FRAC_PI_2)
+        .close();
+    let profile = kernel::Profile::with_holes(kernel::Plane::xy(0.0), outline, vec![]);
+    let mut k = DefaultKernel::new();
+    let extent = kernel::Extent::Blind(5.0);
+    let body = k.extrude(&profile, extent).unwrap().bodies[0];
+    let edges = k.edges(body).unwrap();
+    let groups = tangent_groups(&edges, &k.vertices(body).unwrap());
+    let group = |x: f64, y: f64| {
+        let p = nalgebra::Point3::new(x, y, 5.0);
+        groups[edges
+            .iter()
+            .position(|e| (e.mid - p).norm() < 1e-6)
+            .unwrap()]
+    };
+    let d = 5.0 * std::f64::consts::FRAC_1_SQRT_2;
+    let (end, arc, side) = (group(0.0, 0.0), group(5.0 - d, 15.0 - d), group(22.5, 10.0));
+    assert_eq!(arc, side);
+    assert_ne!(end, arc);
+}

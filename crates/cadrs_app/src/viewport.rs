@@ -2053,10 +2053,10 @@ fn view_shortcuts(
     rect: Res<ViewportRect>,
     session: Option<Res<crate::sketch::SketchSession>>,
     doc: Option<Res<ActiveDocument>>,
-    mut planes: ResMut<PlanesVisible>,
+    planes: Res<PlanesVisible>,
     inset: Res<DialogInset>,
     mut commands: Commands,
-    (cache, asm_parts, eda_shown, eda2d, in_sketch, over_nodes, sketch_3d): (
+    (cache, asm_parts, eda_shown, eda2d, in_sketch, over_nodes, sketch_3d, typed_box): (
         Res<crate::parts::PartCache>,
         Res<crate::assembly::AssemblyParts>,
         Res<crate::eda_area::EdaShown>,
@@ -2064,8 +2064,12 @@ fn view_shortcuts(
         Option<Res<crate::sketch_tools::SketchSelection>>,
         Option<Res<crate::node_view::PointerOverNodes>>,
         Option<Res<crate::sketch3d_mode::Mode>>,
+        Option<Res<crate::sketch_typed::TypedBox>>,
     ),
 ) {
+    // A shape being drawn takes numbers for its size (`sketch_typed`): the numpad's digits are
+    // those, not views.
+    let sizing = typed_box.is_some_and(|t| t.open.is_some());
     // (A number typed for a 3D sketch's move is not a view.)
     if kind.is_flat() || eda2d.flat() || sketch_3d.is_some_and(|m| m.typing()) {
         // No 3D views on a sheet or a render; F and Ctrl+S are handled by `crate::drawing`.
@@ -2083,6 +2087,25 @@ fn view_shortcuts(
         // Zoom to selection (issue #97): Alt+F, or the numpad's point (Blender's), framing what
         // is selected and orbiting about it (Shift+F stays Fillet, as Onshape's).
         let code = k.shortcut_code();
+        if sizing
+            && matches!(
+                code,
+                KeyCode::Numpad0
+                    | KeyCode::Numpad1
+                    | KeyCode::Numpad2
+                    | KeyCode::Numpad3
+                    | KeyCode::Numpad4
+                    | KeyCode::Numpad5
+                    | KeyCode::Numpad6
+                    | KeyCode::Numpad7
+                    | KeyCode::Numpad8
+                    | KeyCode::Numpad9
+                    | KeyCode::NumpadDecimal
+                    | KeyCode::NumpadSubtract
+            )
+        {
+            continue;
+        }
         if (alt && !ctrl && !shift && code == KeyCode::KeyF)
             || (!alt && !ctrl && code == KeyCode::NumpadDecimal)
         {
@@ -2256,7 +2279,7 @@ fn view_shortcuts(
                 view.animate_to(to);
             }
             KeyCode::KeyP if !shift && *kind == ActiveKind::PartStudio => {
-                planes.toggle_all();
+                commands.queue(crate::feature_menu::toggle_all_planes);
             }
             KeyCode::Space if !shift => selection.0.clear(),
             _ => {}
@@ -2608,6 +2631,10 @@ pub const DRAG_ZOOM_PER_PX: f32 = 1.006;
 /// active Part Studio that is shown, and `editing`, the sketch being edited, though a feature
 /// uses it (the origin for an Assembly).
 ///
+/// A part hidden, or outside an isolation, doesn't count. While one is, the parts left are what
+/// is looked at: the planes don't count either (they may be far from them), unless no part is
+/// shown.
+///
 /// The parts come from `cache` when it holds the active tab's (rebuilt on the rebuild thread);
 /// otherwise they are rebuilt here, which waits for the rebuild thread.
 pub fn scene_points(
@@ -2650,23 +2677,33 @@ pub fn scene_points(
     } else {
         planes
     };
-    {
-        for k in PlaneKind::ALL.into_iter().filter(|k| planes[k.index()]) {
-            for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                pts.push((k.u() * a + k.v() * b) * PLANE_HALF);
-            }
-        }
-    }
+    let plane_points = PlaneKind::ALL
+        .into_iter()
+        .filter(|k| planes[k.index()])
+        .flat_map(|k| {
+            [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                .map(|(a, b)| (k.u() * a + k.v() * b) * PLANE_HALF)
+        });
     let Some(el) = doc.and_then(|d| d.active_element()) else {
+        pts.extend(plane_points);
         return pts;
     };
-    match cache.filter(|c| !c.rebuilding && c.settled().map(|(id, ..)| id) == Some(el.id)) {
-        Some(c) => pts.extend(c.parts.iter().flat_map(to_vec3)),
-        None => {
-            for part in cadrs_core::parts::parts(&el.active_part_features()) {
-                pts.extend(to_vec3(&part));
-            }
+    let mut some_hidden = false;
+    let mut add = |p: &cadrs_core::Part| {
+        if cache.is_some_and(|c| c.is_out_of_sight(p.id)) {
+            some_hidden = true;
+        } else {
+            pts.extend(to_vec3(p));
         }
+    };
+    match cache.filter(|c| !c.rebuilding && c.settled().map(|(id, ..)| id) == Some(el.id)) {
+        Some(c) => c.parts.iter().for_each(&mut add),
+        None => cadrs_core::parts::parts(&el.active_part_features())
+            .iter()
+            .for_each(&mut add),
+    }
+    if !some_hidden || pts.is_empty() {
+        pts.extend(plane_points);
     }
     // Only the sketches shown (P3.8: a consumed sketch's far-off arc centre, such as the
     // Reflector's revolve profile 400 mm up, doesn't count).

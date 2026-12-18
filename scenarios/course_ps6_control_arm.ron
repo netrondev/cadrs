@@ -1,7 +1,7 @@
 // P3.3 / PS6: the course's Control Arm exercise (intro-to-part-studios.md PS6, screenshots
 // ex1-step1..6), step by step.
 // 01 (ex1-step1) the document menu with Workspace units… (millimetres); the document and its
-//    Part Studio are renamed "Control Arm" and the Assembly tab deleted (02).
+//    Part Studio are renamed "Control Arm" (02).
 // 03 (ex1-step2) Sketch 1 on Top, drawn through the tools and fully defined (black): the hub
 //    Ø70 with its Ø35 bore and the centre-point 45 × 10 keyway, the left eye Ø35 with its Ø20
 //    hole, a vertical construction centreline, the right eye and hole drawn undimensioned and
@@ -43,16 +43,13 @@ Scenario(
         Type("Control Arm"),
         Key("Enter"),
         Wait(3),
-        DoubleClick(ui("tab-part-studio-1")),
+        DoubleClick(ui("tab-cad-studio-1")),
         Key("Ctrl+A"),
         Type("Control Arm"),
         Key("Enter"),
-        RightClick(ui("tab-assembly-1")),
-        WaitFor("tab-delete"),
-        Click(ui("tab-delete")),
         Hover(world(175.1, -46.9)),
         Wait(3),
-        Screenshot("02-renamed-assembly-deleted"),
+        Screenshot("02-renamed"),
         // Step 2: the sketch on Top, drawn with the tools (planes hidden, P).
         Click(ui("sketch")),
         WaitFor("sketch-dialog"),
@@ -66,25 +63,25 @@ Scenario(
         Key("C"),
         ClickWorld(0, 0),
         KeyDown("Shift"),
-        ClickWorld(35, 0),
+        MoveWorld(35, 0),
         KeyUp("Shift"),
         Type("70"),
         Key("Enter"),
         ClickWorld(0, 0),
         KeyDown("Shift"),
-        ClickWorld(17.5, 0),
+        MoveWorld(17.5, 0),
         KeyUp("Shift"),
         Type("35"),
         Key("Enter"),
         KeyDown("Shift"),
         ClickWorld(-107.5, 0),
-        ClickWorld(-90, 0),
+        MoveWorld(-90, 0),
         KeyUp("Shift"),
         Type("35"),
         Key("Enter"),
         ClickWorld(-107.5, 0),
         KeyDown("Shift"),
-        ClickWorld(-97.5, 0),
+        MoveWorld(-97.5, 0),
         KeyUp("Shift"),
         Type("20"),
         Key("Enter"),
@@ -119,7 +116,7 @@ Scenario(
         // The keyway: a centre-point rectangle 45 × 10 on the origin.
         Key("R"),
         ClickWorld(0, 0),
-        ClickWorld(22.5, 5),
+        MoveWorld(22.5, 5),
         Type("45"),
         Key("Enter"),
         Type("10"),

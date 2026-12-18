@@ -14,7 +14,7 @@ Scenario(
         Key("N"),
         Key("G"),
         ClickWorld(0.3, 0.3),
-        ClickWorld(47, 28),
+        MoveWorld(47, 28),
         Type("50"),
         Key("Enter"),
         Type("30"),

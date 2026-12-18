@@ -140,9 +140,9 @@ pub struct InsertSession {
     /// version graph shown.
     pub current: Option<crate::linked::Opened>,
     pub current_graph: bool,
-    /// The configuration chosen for each configured Part Studio (Configurations; the studio's
-    /// active one until another is picked, [`crate::configuration_ui`]).
-    pub configs: Vec<(ElementId, cadrs_core::configuration::ConfigValues)>,
+    /// The configuration chosen for each configured studio (until one is, what its author has
+    /// it start from, [`crate::configuration_ui`]).
+    pub configs: Vec<(ElementId, cadrs_core::configuration::Choice)>,
 }
 
 impl InsertSession {
@@ -1129,6 +1129,10 @@ pub fn slug(label: &str) -> String {
 /// Inserts `item` at `pose` (one command per part, so Undo removes them one by one; a linked
 /// item's parts together with the copies they need, one step, P3G.1).
 fn insert_item(world: &mut World, item: &Item, pose: Pose) {
+    // (What is typed in its configuration and not entered yet counts.)
+    if !crate::config_form::settle(world, "insert-config") {
+        return;
+    }
     let Some(element) = world.get_resource::<InsertSession>().map(|s| s.element) else {
         return;
     };
@@ -1459,6 +1463,7 @@ fn insert_keys(
     focus: Res<bevy::input_focus::InputFocus>,
     q_fields: Query<(), With<cadrs_ui::KeyboardField>>,
     dialog: Res<cadrs_ui::DialogOpen>,
+    esc_taken: Res<cadrs_ui::EscapeTaken>,
     mut commands: Commands,
 ) {
     // The keys are a dialog's while one is open over this one (the browser's Import file…,
@@ -1484,7 +1489,7 @@ fn insert_keys(
                     f.autosize_pick = false;
                 }
             }),
-            KeyCode::Escape => commands.queue(cancel),
+            KeyCode::Escape if !esc_taken.0 => commands.queue(cancel),
             _ => {}
         }
     }
@@ -1508,7 +1513,11 @@ fn on_accept(
     mut commands: Commands,
 ) {
     if q.contains(ev.entity) {
-        commands.queue(accept);
+        commands.queue(|world: &mut World| {
+            if crate::config_form::settle(world, "insert-config") {
+                accept(world);
+            }
+        });
     }
 }
 
@@ -1542,6 +1551,10 @@ pub fn accept(world: &mut World) {
 
 /// ✕: removes this dialog's inserts and closes it.
 pub fn cancel(world: &mut World) {
+    crate::config_form::keeping_own_presets(world, take_back);
+}
+
+fn take_back(world: &mut World) {
     let Some(s) = world.get_resource::<InsertSession>().cloned() else {
         return;
     };

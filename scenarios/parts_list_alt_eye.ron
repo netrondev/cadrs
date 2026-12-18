@@ -1,0 +1,68 @@
+// Alt+click on a part's eye in the Parts list: only that part is shown, and again shows all.
+// 01 The eye's tooltip names both the click and the Alt+click.
+// 02 Alt+click on Part 2's eye: Parts 1 and 3 are hidden, their rows greyed with crossed eyes.
+// 03 Alt+click on it again: all three are shown.
+// 04 Alt+click on Part 1's eye, then on Part 3's: Part 3 alone is shown.
+// 05 One undo: Part 1 alone.
+// 06 Numpad . with nothing selected: Part 1 fills the view, the hidden parts not counted.
+// 07 Alt+click on Part 1's eye, Numpad . again: all three parts (and the planes) in view.
+// 08 Alt+click on Part 3's eye, right-click the view, Zoom to fit: Part 3 fills the view.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("sketch top rect 0 0 40 40 rect 60 0 100 40 rect 120 0 160 40"),
+        Key("Numpad0"),
+        Key("Shift+E"),
+        WaitFor("extrude-dialog"),
+        Click(xyz(20, 20, 0)),
+        Click(xyz(80, 20, 0)),
+        Click(xyz(140, 20, 0)),
+        Key("Enter"),
+        Key("F"),
+        Hover(ui("part-row-part-2-visibility")),
+        Wait(60),
+        Screenshot("01-tooltip"),
+        KeyDown("Alt"),
+        Click(ui("part-row-part-2-visibility")),
+        KeyUp("Alt"),
+        Hover(world(80, -60)),
+        Wait(5),
+        Screenshot("02-only-part-2"),
+        KeyDown("Alt"),
+        Click(ui("part-row-part-2-visibility")),
+        KeyUp("Alt"),
+        Hover(world(80, -60)),
+        Wait(5),
+        Screenshot("03-all-shown"),
+        KeyDown("Alt"),
+        Click(ui("part-row-part-1-visibility")),
+        Click(ui("part-row-part-3-visibility")),
+        KeyUp("Alt"),
+        Hover(world(80, -60)),
+        Wait(5),
+        Screenshot("04-only-part-3"),
+        Key("Ctrl+Z"),
+        Wait(5),
+        Screenshot("05-undo-only-part-1"),
+        Key("Space"),
+        Key("NumpadDecimal"),
+        Wait(40),
+        Screenshot("06-part-1-fills-the-view"),
+        KeyDown("Alt"),
+        Click(ui("part-row-part-1-visibility")),
+        KeyUp("Alt"),
+        Hover(world(80, -60)),
+        Key("NumpadDecimal"),
+        Wait(40),
+        Screenshot("07-all-fitted"),
+        KeyDown("Alt"),
+        Click(ui("part-row-part-3-visibility")),
+        KeyUp("Alt"),
+        RightClick(ui_at("viewport-area", 0.75, 0.15)),
+        WaitFor("viewport-zoom-to-fit"),
+        Click(ui("viewport-zoom-to-fit")),
+        Wait(40),
+        Screenshot("08-zoom-to-fit-part-3"),
+    ],
+)

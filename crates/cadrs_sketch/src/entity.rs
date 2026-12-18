@@ -827,6 +827,92 @@ fn move_end(s: &mut Sketch, line: CurveId, corner: PointId, with: PointId) {
     }
 }
 
+#[cfg(test)]
+mod fillet_held_tests;
+
+/// True if `curve` is a projection whose source puts its ends back when the document
+/// regenerates (a plane's line is not: its ends move along it).
+fn ends_held_by_source(s: &Sketch, curve: CurveId) -> bool {
+    s.constraints.values().any(|c| {
+        matches!(*c, ConstraintOf::Use(CurveRef::Curve(k), link) if k == curve
+            && !(matches!(link, crate::Link::Plane(_)) && s.carriers.contains_key(curve)))
+    })
+}
+
+/// The points a Symmetric constraint between two lines or two arcs pairs, less the ones on
+/// the mirror line that both share.
+fn symmetric_pairs(
+    s: &Sketch,
+    a: CurveId,
+    b: CurveId,
+    axis: CurveRef,
+) -> Option<Vec<(PointId, PointId)>> {
+    let axis = crate::dimension::line_ends(s, axis)?;
+    let ends = |x, y| crate::solve::symmetric_ends(s, x, y, axis);
+    let mut pairs = match (s.curves.get(a)?.kind, s.curves.get(b)?.kind) {
+        (CurveKind::Line { a: a1, b: b1 }, CurveKind::Line { a: a2, b: b2 }) => {
+            ends((a1, b1), (a2, b2)).to_vec()
+        }
+        (
+            CurveKind::Arc {
+                center: c1,
+                start: s1,
+                end: e1,
+            },
+            CurveKind::Arc {
+                center: c2,
+                start: s2,
+                end: e2,
+            },
+        ) => [vec![(c1, c2)], ends((s1, e1), (s2, e2)).to_vec()].concat(),
+        _ => return None,
+    };
+    pairs.retain(|(p, q)| p != q);
+    Some(pairs)
+}
+
+/// Moves Fix and Symmetric from `curve` to its points, before a fillet trims its end (issue
+/// #686). On the curve they hold the trimmed end where the corner was, which conflicts with
+/// the fillet. On the points they hold the corner, which stays as the virtual sharp.
+fn hold_by_points(s: &mut Sketch, curve: CurveId) {
+    let me = CurveRef::Curve(curve);
+    let held: Vec<_> = s
+        .constraints
+        .iter()
+        .filter(|(_, c)| match **c {
+            ConstraintOf::FixCurve(k) => k == me,
+            ConstraintOf::SymmetricCurves(a, b, _) => a == me || b == me,
+            _ => false,
+        })
+        .map(|(id, c)| (id, *c))
+        .collect();
+    for (id, c) in held {
+        let on_points: Vec<_> = match c {
+            ConstraintOf::FixCurve(_) => s
+                .curve_points(curve)
+                .into_iter()
+                .map(|p| ConstraintOf::FixPoint(PointRef::Point(p)))
+                .collect(),
+            ConstraintOf::SymmetricCurves(CurveRef::Curve(a), CurveRef::Curve(b), axis) => {
+                let Some(pairs) = symmetric_pairs(s, a, b, axis) else {
+                    continue;
+                };
+                pairs
+                    .into_iter()
+                    .map(|(p, q)| {
+                        ConstraintOf::SymmetricPoints(PointRef::Point(p), PointRef::Point(q), axis)
+                    })
+                    .collect()
+            }
+            _ => continue,
+        };
+        s.constraints.remove(id);
+        for c in on_points {
+            s.add_constraint(c);
+        }
+    }
+}
+
 /// Fillets the corner where two lines, a line and an arc, or two arcs meet (S9.1). Returns
 /// the fillet arc.
 pub fn fillet(
@@ -837,6 +923,11 @@ pub fn fillet(
 ) -> Result<CurveId, String> {
     let [(l1, _), (l2, _)] = fillet_corner(s, corner).ok_or("not a corner of two lines or arcs")?;
     let (t1, t2, center) = fillet_geometry(s, corner, radius).ok_or("the fillet does not fit")?;
+    if ends_held_by_source(s, l1) || ends_held_by_source(s, l2) {
+        return Err("a used curve cannot be trimmed: its source holds its ends".into());
+    }
+    hold_by_points(s, l1);
+    hold_by_points(s, l2);
     let construction = s.curves[l1].construction && s.curves[l2].construction;
     let (p1, p2, pc) = (s.add_point(t1), s.add_point(t2), s.add_point(center));
     s.quiet.points.extend([p1, p2]);
@@ -1809,6 +1900,55 @@ mod tests {
             max > 5.0 && fillet_geometry(&t, p, max * 1.01).is_none(),
             "{max}"
         );
+    }
+
+    /// #686: a fillet inside an arc's circle, where a line leaves the arc's end across it.
+    #[test]
+    fn fillet_inside_an_arc_where_a_line_leaves_it() {
+        for (far, centre, other) in [
+            (v(4.0, -13.0), v(30.0, -80.0), v(60.0, 0.0)),
+            (v(4.0, -13.0), v(30.0, -80.0), v(-40.0, -40.0)),
+            (v(-3.0, -20.0), v(10.0, -40.0), v(45.0, -20.0)),
+        ] {
+            for arc_starts_at_corner in [false, true] {
+                let mut s = Sketch::new();
+                let p = s.add_point(v(0.0, 0.0));
+                let a = s.add_point(far);
+                let c = s.add_point(centre);
+                // The arc's other end, on its circle.
+                let r = centre.length();
+                let e = s.add_point(centre + (other - centre).normalize() * r);
+                let line = s.curves.insert(Curve {
+                    kind: CurveKind::Line { a, b: p },
+                    construction: false,
+                });
+                let (start, end) = if arc_starts_at_corner { (p, e) } else { (e, p) };
+                let arc = s.curves.insert(Curve {
+                    kind: CurveKind::Arc {
+                        center: c,
+                        start,
+                        end,
+                    },
+                    construction: false,
+                });
+                let before = s.arc_geom(arc).unwrap();
+                let what = format!("{far:?} {centre:?} {other:?} {arc_starts_at_corner}");
+                let f = fillet(&mut s, p, 1.0, None).unwrap_or_else(|e| panic!("{e}: {what}"));
+                crate::solve::solve(&mut s);
+                assert!(crate::solve::conflicts(&s).is_empty(), "{what}");
+                let g = s.arc_geom(f).unwrap();
+                assert!((g.radius - 1.0).abs() < 1e-6, "{} {what}", g.radius);
+                assert!(g.sweep < PI, "{} {what}", g.sweep);
+                let ga = s.arc_geom(arc).unwrap();
+                assert!(
+                    (ga.radius - before.radius).abs() < 1e-6
+                        && ga.center.distance(before.center) < 1e-6,
+                    "{what}"
+                );
+                let (la, lb) = s.curve_ends(line).unwrap();
+                assert!(s.pos(la).distance(far) < 1e-6 || s.pos(lb).distance(far) < 1e-6);
+            }
+        }
     }
 
     #[test]

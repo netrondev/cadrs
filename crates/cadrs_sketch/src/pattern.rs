@@ -622,6 +622,18 @@ fn build(s: &mut Sketch, id: PatternId) {
             for q in &pts {
                 image(s, &mut map, *q);
             }
+            // (All a Bézier curve's control points are among `pts`.)
+            let bezier: Option<Vec<PointId>> = s.beziers.get(c).map(|d| {
+                d.iter()
+                    .map(|q| {
+                        if Some(*q) == fixed {
+                            *q
+                        } else {
+                            map.get(q).copied().unwrap_or(*q)
+                        }
+                    })
+                    .collect()
+            });
             if let Some(d) = spline.as_mut() {
                 d.points = d.points.iter().map(|q| image(s, &mut map, *q)).collect();
                 d.start_tangent = d.start_tangent.map(|v| t.apply_dir(v));
@@ -640,6 +652,9 @@ fn build(s: &mut Sketch, id: PatternId) {
             });
             if let Some(d) = spline {
                 s.splines.insert(copy, d);
+            }
+            if let Some(d) = bezier {
+                s.beziers.insert(copy, d);
             }
             if matches!(
                 curve.kind,

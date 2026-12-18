@@ -1842,6 +1842,8 @@ view-drag-parts = { $count } parts
 # Tooltips of a part's eye in the Parts list; { $name } is the part's name.
 view-part-show-named = Show { $name }
 view-part-hide-named = Hide { $name }
+# The second line of those tooltips: what Alt+click on the eye does (it toggles between the two).
+view-part-eye-alt = Alt+click: show only this part, or all
 # Stands in for a part's name in the menu's "Copy { $name }" when the part has none.
 view-part-fallback-name = part
 # A part's context menu.
@@ -2114,6 +2116,8 @@ sketch-connector-below = Pick a connector above the sketch in the feature list.
 sketch-disable-imprinting = Disable imprinting
 sketch-show-constraints = Show constraints
 sketch-show-expressions = Show expressions
+# A sketch option: each dimension's name before its value ("D2: 40"), the name Configure lists.
+sketch-show-names = Show dimension names
 sketch-show-errors = Show errors
 # The sketch dialog's status line: how much of the sketch the constraints and dimensions pin.
 sketch-status-fully-defined = Fully defined
@@ -3977,6 +3981,8 @@ asm-relation-pitch-label = Pitch
 asm-replace-one-mate-removed = 1 constraint removed (no matching geometry)
 # { $count } is how many mates were removed (2 or more).
 asm-replace-mates-removed = { $count } constraints removed (no matching geometry)
+asm-replace-already = Already this part: nothing changes
+asm-replace-not-in-configuration = This part isn't in the configuration it would come in
 asm-replace-choose-part = Choose the part to replace them with
 # { $count } is how many mates the replacement keeps.
 asm-replace-mates-kept = Constraints kept: { $count }
@@ -8163,6 +8169,10 @@ node-view-input-value = Input Value
 node-view-output-name = name
 node-view-output-type = type
 node-view-output-value = value
+# Under a Value input in the Configuration panel when no feature uses it yet; { $name } is the input's name.
+config-value-unused = Nothing uses #{ $name } yet: right-click a feature, pick Configure, a field and { $name }, or type #{ $name } in the field. Typing a value in that field then sets { $name }, within its limits.
+# Under a Value input: the feature fields that use it ("Extrude 1 · Depth, Sketch 1 · D2").
+config-value-read-by = Used by { $list }. A value typed in these fields sets it, within its limits.
 # Tooltip of a configuration's heading in an input node.
 node-view-show-configuration = Show this configuration (double-click to rename)
 # An input node's button: a new output (a row, a value per configuration, wired out on the right).
@@ -8208,19 +8218,21 @@ config-panel-tooltip = Configuration
 config-yes = Yes
 config-no = No
 config-add-input = Add input
-config-add-input-tooltip = Add a List or Checkbox input
+config-add-input-tooltip = Add a List, Checkbox or Value input
 # The Configuration panel's button for the assembly's own properties, and its tooltip.
 config-properties = Properties
 config-properties-tooltip = Give the assembly its own part number, description or other property in each configuration
-config-empty = No configuration inputs. A List makes a table of configurations; a Checkbox turns features on or off. Values typed in are Variables (fx), which a List can set.
+config-empty = No configuration inputs. A Value is a length, an angle or a number others can set; a List makes a table of configurations; a Checkbox turns features on or off. Or right-click a feature, pick Configure, Expose as input and a field.
 # { $name } is the input's name.
-config-input-tooltip = { $name }: right-click to rename, move or delete
+config-input-tooltip = { $name }: right-click for its limits, default and who can set it
 # The heading of a configuration table's first column (the configurations' names).
 config-configuration = Configuration
 # Marks the default configuration of a List.
 config-default-tag = default
 config-list = List
 config-checkbox = Checkbox
+# A Value input: a length, angle or number set per configuration, which can be limited.
+config-value = Value
 config-move-up = Move up
 config-move-down = Move down
 config-move-left = Move left
@@ -8234,6 +8246,83 @@ config-configure = Configure
 config-instance-configuration = Configuration
 # The Insert dialog's configuration section for the picked item; { $name } is its Part Studio.
 config-insert-title = Configuration of { $name }
+# The configuration form (Insert dialog, an instance's Configure…, Derived, drawings, render).
+config-preset = Preset
+# No preset: values of one's own.
+config-preset-custom = Custom
+# A preset whose values were changed since it was picked.
+config-preset-modified = { $name } (modified)
+# Under a modified preset, with the values' fields.
+config-preset-differs = Modified from { $name }
+# A preset the user saved, beside the author's.
+config-preset-mine = { $name } (mine)
+config-preset-reset = Back to { $name }
+config-preset-more = Save, update or delete presets
+config-preset-save-as = Save as preset…
+config-preset-update = Update { $name }
+config-preset-rename-title = Rename preset
+config-preset-save-title = Save as preset
+config-preset-edit-title = Edit preset
+# The name a preset of one's own starts with.
+config-preset-my = My preset
+config-preset-description = Description (optional)
+config-reset = Reset to defaults
+config-read-only = Set by the author: it comes with the preset, or is fixed
+config-driven = Set by an expression in this assembly
+# A value's limits, under its field.
+config-range = { $min } to { $max }
+config-range-min = At least { $min }
+config-range-max = At most { $max }
+config-range-whole = { $range }, whole numbers
+config-whole = Whole numbers
+# An instance's menu: opens the form.
+config-configure-open = Configure…
+config-configure-title = Configure { $name }
+config-configure-several = Configure { $count } instances
+config-configure-shared = Shows { $name }. A change is made to all of them.
+# The author's presets in the Configuration panel.
+config-presets = Presets
+config-presets-empty = Name a combination of values, such as "V8 5.0", for others to pick.
+config-preset-add-tooltip = Save the values shown as a preset
+config-preset-tooltip = Click to show it here; right-click to edit, duplicate or delete
+config-preset-revert = Revert
+config-preset-set = Set to the values shown
+# What those who use the component can pick.
+config-offer = Users pick
+config-offer-tooltip = What others choose from when they use this in an assembly, a drawing or a render
+config-offer-both = Presets or their own values
+config-offer-presets = Presets only
+config-offer-values = Their own values only
+config-own-presets = Users can save their own presets
+config-preview = Preview
+config-preview-tooltip = See the form others get when they use this
+config-preview-note = What others see when they use this. Try it: nothing here changes the design.
+# Configure ▸ Expose as input ▸ a field: an input others can set.
+config-expose = Expose as input
+# An input's Properties dialog.
+config-input-title = Properties of { $name }
+config-input-description-hint = What it is for, shown to those who set it
+config-input-unit = Unit
+config-input-unit-hint = Shown after the number, such as cc
+config-input-whole = Whole numbers only
+config-input-default = Default
+config-input-min = Minimum
+config-input-max = Maximum
+config-input-none = None
+config-input-allowed = Allowed values
+config-input-allowed-hint = Any; or a list: 10; 20; 40
+config-input-gone = The input was deleted
+# The value shown didn't fit the limits just set.
+config-input-moved = { $name } now shows { $value }, the nearest value its limits allow
+config-access = Who can set it
+config-access-public = Everyone
+config-access-document = This document
+config-access-read-only = Read only
+config-access-private = Private
+config-access-public-hint = Shown and set wherever this is used.
+config-access-document-hint = Set within this document, not from others.
+config-access-read-only-hint = Others see its value, which comes from the preset or the default.
+config-access-private-hint = Others don't see it. Presets can still set it.
 
 # A mate's node: its offset's fields.
 node-view-offset-x = X offset

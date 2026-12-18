@@ -1401,6 +1401,19 @@ fn run_script_commands(
             (Some("with-hole"), None) => {
                 commands.queue(with_hole);
             }
+            // The document's lengths in inches, as Workspace units sets them.
+            (Some("inches"), None) => {
+                commands.queue(|world: &mut World| {
+                    let mut doc = world.resource_mut::<ActiveDocument>();
+                    let units = cadrs_sketch::units::Units {
+                        length: cadrs_sketch::units::LengthUnit::Inch,
+                        ..doc.doc.units
+                    };
+                    if let Err(e) = doc.execute(&cadrs_core::commands::SetUnits { units }) {
+                        warn!("inches: {e}");
+                    }
+                });
+            }
             // Configurations: the plate with a Size List and an Assembly of both sizes
             // (`cadrs_core::samples::with_hole::configured_in`).
             (Some("configured-plate"), None) => {
@@ -1763,24 +1776,6 @@ fn gear_cover(world: &mut World) {
 
 /// Opens the Universal Joint Flange stand-in in the active document (the course's "Make a
 /// copy", D8.1).
-/// The stand-in documents of the drawings course open in the scenario's new document, which
-/// has Onshape's default "Assembly 1" tab (`Document::new`); the course's tab bars don't show one
-/// (`ex3-step8.png`), so an empty default assembly is deleted (through the command layer).
-fn drop_default_assembly(doc: &mut ActiveDocument, what: &str) {
-    let empty: Vec<cadrs_core::ElementId> = doc
-        .doc
-        .elements
-        .iter()
-        .filter(|e| e.name == "Assembly 1" && e.assembly_model().is_some_and(|a| a.is_empty()))
-        .map(|e| e.id)
-        .collect();
-    for id in empty {
-        if let Err(e) = doc.execute(&cadrs_core::commands::DeleteElement { id }) {
-            warn!("{what}: {e}");
-        }
-    }
-}
-
 fn ujoint_flange(world: &mut World) {
     use cadrs_core::commands::{RenameDocument, RenameElement, SetUnits};
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
@@ -1808,7 +1803,6 @@ fn ujoint_flange(world: &mut World) {
             warn!("ujoint-flange: {e}");
         }
     }
-    drop_default_assembly(&mut doc, "ujoint-flange");
     if let Err(e) = cadrs_core::samples::ujoint::build_in(&mut *doc, element) {
         warn!("ujoint-flange: {e}");
     }
@@ -1874,7 +1868,6 @@ fn bar_drawing(world: &mut World) {
             warn!("bar-drawing: {e}");
         }
     }
-    drop_default_assembly(&mut doc, "bar-drawing");
     if let Err(e) = bar::build_in(&mut *doc, element) {
         warn!("bar-drawing: {e}");
         return;
@@ -1925,7 +1918,6 @@ fn hand_brake(world: &mut World) {
             warn!("hand-brake: {e}");
         }
     }
-    drop_default_assembly(&mut doc, "hand-brake");
     if let Err(e) = hb::build_in(&mut *doc, element) {
         warn!("hand-brake: {e}");
         return;
@@ -1959,7 +1951,6 @@ fn drawing_bracket(world: &mut World) {
     let Some(element) = doc.active_element().map(|e| e.id) else {
         return;
     };
-    drop_default_assembly(&mut doc, "drawing-bracket");
     if let Err(e) = cadrs_core::samples::drawing_bracket::build_in(&mut *doc, element) {
         warn!("drawing-bracket: {e}");
     }
@@ -2392,7 +2383,6 @@ fn pcb_board(world: &mut World, spec: &str) {
             warn!("pcb-board: {e}");
         }
     }
-    drop_default_assembly(&mut doc, "pcb-board");
     if let Err(e) = cadrs_pcb::sample::build_in(&mut *doc, element, &pcb) {
         warn!("pcb-board {spec}: {e}");
     }

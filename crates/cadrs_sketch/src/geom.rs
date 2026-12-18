@@ -624,37 +624,188 @@ impl EllipseArcGeom {
     }
 }
 
-/// A cubic Bézier curve (Final, S12.14: the sketch's spline, which the Curvature constraint
-/// joins with G2 continuity): `p[0]` and `p[3]` are its ends, `p[1]` and `p[2]` its control
-/// points. The parameter runs 0..1.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// The most control points a Bézier curve has (Onshape's limit: degree 15).
+pub const BEZIER_MAX_POLES: usize = 16;
+
+/// A Bézier curve of degree 1 to 15 (Final, S12.14: the sketch's Bézier curve, which the
+/// Curvature constraint joins with G2 continuity; Onshape's *Bézier curve*, whose degree grows
+/// with each control point placed): from its first control point to its last, which are its
+/// ends. The parameter runs 0..1. Kept inline (it is `Copy`); only the first
+/// [`Self::poles`]`.len()` points of the array are the curve's.
+#[derive(Debug, Clone, Copy)]
 pub struct BezierGeom {
-    pub p: [Vec2; 4],
+    n: u8,
+    p: [Vec2; BEZIER_MAX_POLES],
+}
+
+impl PartialEq for BezierGeom {
+    fn eq(&self, other: &Self) -> bool {
+        self.poles() == other.poles()
+    }
+}
+
+/// Serialized as `(p: …)`, its control points written by [`bezier_points`]: a cubic's form is
+/// the one it always had.
+#[derive(Serialize, Deserialize)]
+struct BezierSer {
+    #[serde(with = "bezier_points")]
+    p: Vec<Vec2>,
+}
+
+impl Serialize for BezierGeom {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        BezierSer {
+            p: self.poles().to_vec(),
+        }
+        .serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for BezierGeom {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let b = BezierSer::deserialize(d)?;
+        BezierGeom::from_poles(&b.p).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "a Bézier curve has 2 to {BEZIER_MAX_POLES} control points, not {}",
+                b.p.len()
+            ))
+        })
+    }
+}
+
+/// A Bézier curve's control points, for `#[serde(with)]`. Cubics were always four points in an
+/// array, which RON writes as a tuple, `(…)`, and reads only as one; a list of any length is
+/// `[…]`. So in text a cubic stays a tuple (files that older versions read) and either is read
+/// back. Binary formats, which can't tell the two apart, always use a list.
+pub mod bezier_points {
+    use serde::de::{Deserializer, SeqAccess, Visitor};
+    use serde::{Deserialize, Serialize, Serializer};
+
+    pub fn serialize<T: Serialize + Copy, S: Serializer>(p: &[T], s: S) -> Result<S::Ok, S::Error> {
+        match p {
+            [a, b, c, d] if s.is_human_readable() => [*a, *b, *c, *d].serialize(s),
+            _ => p.serialize(s),
+        }
+    }
+
+    pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Vec<T>, D::Error> {
+        struct Points<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Points<T> {
+            type Value = Vec<T>;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a Bézier curve's control points")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Vec<T>, A::Error> {
+                let mut v = Vec::with_capacity(a.size_hint().unwrap_or(4));
+                while let Some(x) = a.next_element()? {
+                    v.push(x);
+                }
+                Ok(v)
+            }
+        }
+        let v = Points(std::marker::PhantomData);
+        if d.is_human_readable() {
+            d.deserialize_any(v)
+        } else {
+            d.deserialize_seq(v)
+        }
+    }
+}
+
+/// The binomial coefficient `n choose k`, as a float.
+fn binomial(n: usize, k: usize) -> f64 {
+    if k > n {
+        return 0.0;
+    }
+    let k = k.min(n - k);
+    (0..k).fold(1.0, |c, i| c * (n - i) as f64 / (i + 1) as f64)
+}
+
+/// De Casteljau: the point at `t` of the Bézier curve with these control points.
+fn de_casteljau(pts: &[Vec2], t: f64) -> Vec2 {
+    let mut w = [Vec2::ZERO; BEZIER_MAX_POLES];
+    let n = pts.len();
+    w[..n].copy_from_slice(pts);
+    for r in 1..n {
+        for i in 0..n - r {
+            w[i] = w[i] + (w[i + 1] - w[i]) * t;
+        }
+    }
+    w[0]
 }
 
 impl BezierGeom {
+    /// A cubic: its start, two control points and end.
     pub fn new(p: [Vec2; 4]) -> Self {
-        Self { p }
+        Self::from_poles(&p).expect("four control points")
+    }
+
+    /// The curve with these control points, first to last (2 to [`BEZIER_MAX_POLES`]).
+    pub fn from_poles(poles: &[Vec2]) -> Option<Self> {
+        if !(2..=BEZIER_MAX_POLES).contains(&poles.len()) {
+            return None;
+        }
+        let mut p = [Vec2::ZERO; BEZIER_MAX_POLES];
+        p[..poles.len()].copy_from_slice(poles);
+        Some(Self {
+            n: poles.len() as u8,
+            p,
+        })
+    }
+
+    /// Its control points, from its start to its end.
+    pub fn poles(&self) -> &[Vec2] {
+        &self.p[..self.n as usize]
+    }
+
+    /// Its degree: one less than its control points.
+    pub fn degree(&self) -> usize {
+        self.n as usize - 1
+    }
+
+    /// Where it starts (its first control point).
+    pub fn start(&self) -> Vec2 {
+        self.p[0]
+    }
+
+    /// Where it ends (its last control point).
+    pub fn end(&self) -> Vec2 {
+        self.p[self.n as usize - 1]
+    }
+
+    /// Its four control points, if it is a cubic.
+    pub fn cubic(&self) -> Option<[Vec2; 4]> {
+        (self.n == 4).then(|| [self.p[0], self.p[1], self.p[2], self.p[3]])
     }
 
     /// The point at `t`.
     pub fn point_at(&self, t: f64) -> Vec2 {
-        let u = 1.0 - t;
-        let [a, b, c, d] = self.p;
-        a * (u * u * u) + b * (3.0 * u * u * t) + c * (3.0 * u * t * t) + d * (t * t * t)
+        de_casteljau(self.poles(), t)
     }
 
-    /// The first derivative at `t`.
+    /// The first derivative at `t`: `n` times the curve of the control points' differences.
     pub fn tangent_at(&self, t: f64) -> Vec2 {
-        let u = 1.0 - t;
-        let [a, b, c, d] = self.p;
-        (b - a) * (3.0 * u * u) + (c - b) * (6.0 * u * t) + (d - c) * (3.0 * t * t)
+        let n = self.degree();
+        let mut d = [Vec2::ZERO; BEZIER_MAX_POLES];
+        for i in 0..n {
+            d[i] = self.p[i + 1] - self.p[i];
+        }
+        de_casteljau(&d[..n], t) * n as f64
     }
 
     /// The second derivative at `t`.
     pub fn second_at(&self, t: f64) -> Vec2 {
-        let [a, b, c, d] = self.p;
-        (c - b * 2.0 + a) * (6.0 * (1.0 - t)) + (d - c * 2.0 + b) * (6.0 * t)
+        let n = self.degree();
+        if n < 2 {
+            return Vec2::ZERO;
+        }
+        let mut d = [Vec2::ZERO; BEZIER_MAX_POLES];
+        for i in 0..n - 1 {
+            d[i] = self.p[i + 2] - self.p[i + 1] * 2.0 + self.p[i];
+        }
+        de_casteljau(&d[..n - 1], t) * (n * (n - 1)) as f64
     }
 
     /// The signed curvature at `t` (positive turning left as `t` grows).
@@ -670,51 +821,52 @@ impl BezierGeom {
 
     /// The same curve, run the other way.
     pub fn reversed(&self) -> Self {
-        let [a, b, c, d] = self.p;
-        Self { p: [d, c, b, a] }
+        let mut r = *self;
+        r.p[..self.n as usize].reverse();
+        r
     }
 
-    /// The part from `t0` to `t1` (either order), exactly (a cubic again).
+    /// The part from `t0` to `t1` (either order), exactly (a curve of the same degree).
     pub fn sub(&self, t0: f64, t1: f64) -> Self {
-        // Blossom: the control points of the piece are f(t0,t0,t0), f(t0,t0,t1), f(t0,t1,t1),
-        // f(t1,t1,t1).
-        let blossom = |x: f64, y: f64, z: f64| {
-            let lerp = |p: Vec2, q: Vec2, t: f64| p + (q - p) * t;
-            let [a, b, c, d] = self.p;
-            let (ab, bc, cd) = (lerp(a, b, x), lerp(b, c, x), lerp(c, d, x));
-            let (abc, bcd) = (lerp(ab, bc, y), lerp(bc, cd, y));
-            lerp(abc, bcd, z)
+        // Blossom: control point `i` of the piece is the blossom at `n − i` copies of `t0` and
+        // `i` of `t1`.
+        let n = self.degree();
+        let blossom = |i: usize| {
+            let mut w = self.p;
+            for r in 0..n {
+                let t = if r < n - i { t0 } else { t1 };
+                for k in 0..n - r {
+                    w[k] = w[k] + (w[k + 1] - w[k]) * t;
+                }
+            }
+            w[0]
         };
-        Self {
-            p: [
-                blossom(t0, t0, t0),
-                blossom(t0, t0, t1),
-                blossom(t0, t1, t1),
-                blossom(t1, t1, t1),
-            ],
+        let mut out = *self;
+        for i in 0..=n {
+            out.p[i] = blossom(i);
         }
+        out
     }
 
-    /// `½∫ p × p' dt` over the curve: exact (the integrand is a quintic, and three-point
-    /// Gauss–Legendre integrates quintics exactly).
+    /// `½∫ p × p' dt` over the curve, exactly: with `p' = n Σⱼ (pⱼ₊₁ − pⱼ) Bⱼⁿ⁻¹`, each term
+    /// integrates `Bᵢⁿ Bⱼⁿ⁻¹`, which is `C(n,i) C(n−1,j) / (2n · C(2n−1, i+j))`.
     pub fn area_term(&self) -> f64 {
-        let x = (0.6_f64).sqrt() / 2.0;
-        [
-            (0.5 - x, 5.0 / 18.0),
-            (0.5, 8.0 / 18.0),
-            (0.5 + x, 5.0 / 18.0),
-        ]
-        .iter()
-        .map(|(t, w)| w * self.point_at(*t).cross(self.tangent_at(*t)))
-        .sum::<f64>()
-            / 2.0
+        let n = self.degree();
+        let mut sum = 0.0;
+        for i in 0..=n {
+            for j in 0..n {
+                let w = binomial(n, i) * binomial(n - 1, j)
+                    / (2.0 * n as f64 * binomial(2 * n - 1, i + j));
+                sum += w * self.p[i].cross(self.p[j + 1] - self.p[j]);
+            }
+        }
+        sum * n as f64 / 2.0
     }
 
     /// Points along the curve, both ends included, at least `min_segments` and about one per
     /// `max_angle` of turning.
     pub fn tessellate(&self, max_angle: f64, min_segments: usize) -> Vec<Vec2> {
         // The control polygon's total turn bounds the curve's.
-        let [a, b, c, d] = self.p;
         let turn = |u: Vec2, v: Vec2| {
             if u.length() < 1e-12 || v.length() < 1e-12 {
                 0.0
@@ -722,7 +874,8 @@ impl BezierGeom {
                 u.cross(v).atan2(u.dot(v)).abs()
             }
         };
-        let total = turn(b - a, c - b) + turn(c - b, d - c);
+        let p = self.poles();
+        let total: f64 = p.windows(3).map(|w| turn(w[1] - w[0], w[2] - w[1])).sum();
         let n = ((total / max_angle).ceil() as usize)
             .max(min_segments)
             .max(8);
@@ -733,7 +886,7 @@ impl BezierGeom {
 
     /// The parameter of the point nearest `p` (0..1): the best of a sampling, refined by Newton.
     pub fn nearest_t(&self, p: Vec2) -> f64 {
-        let n = 64;
+        let n = 64 * self.degree().div_ceil(3);
         let mut best = (0.0, f64::INFINITY);
         for i in 0..=n {
             let t = i as f64 / n as f64;
@@ -765,10 +918,10 @@ impl BezierGeom {
         self.point_at(self.nearest_t(p)).distance(p)
     }
 
-    /// The curve's length (Gauss–Legendre on 16 pieces).
+    /// The curve's length (Gauss–Legendre on 16 pieces per three degrees).
     pub fn length(&self) -> f64 {
         let x = (0.6_f64).sqrt() / 2.0;
-        let n = 16;
+        let n = 16 * self.degree().div_ceil(3);
         (0..n)
             .map(|k| {
                 let (t0, h) = (k as f64 / n as f64, 1.0 / n as f64);
@@ -1013,11 +1166,80 @@ mod tests {
         assert!((b.curvature_at(0.0) - 1.0).abs() < 0.2);
         assert!((b.length() - std::f64::consts::FRAC_PI_2).abs() < 1e-3);
         let (l, r) = (b.sub(0.0, 0.4), b.sub(0.4, 1.0));
-        assert!(l.p[3].distance(b.point_at(0.4)) < 1e-12);
+        assert!(l.end().distance(b.point_at(0.4)) < 1e-12);
         assert!(r.point_at(0.5).distance(b.point_at(0.7)) < 1e-12);
         assert!((l.area_term() + r.area_term() - b.area_term()).abs() < 1e-12);
         assert!((b.nearest_t(b.point_at(0.3) * 1.1) - 0.3).abs() < 1e-3);
         assert!(b.reversed().point_at(0.25).distance(b.point_at(0.75)) < 1e-12);
+    }
+
+    /// The same curve raised in degree (`qᵢ = i/(n+1) pᵢ₋₁ + (1 − i/(n+1)) pᵢ`).
+    fn elevated(b: &BezierGeom) -> BezierGeom {
+        let (p, n) = (b.poles(), b.degree());
+        let mut q = vec![p[0]];
+        for i in 1..=n {
+            let a = i as f64 / (n + 1) as f64;
+            q.push(p[i - 1] * a + p[i] * (1.0 - a));
+        }
+        q.push(p[n]);
+        BezierGeom::from_poles(&q).unwrap()
+    }
+
+    /// A curve of any degree (Onshape's Bézier curve grows a degree with each control point):
+    /// the cubic raised to degree 4 and on to 9 is the same curve, so every measure agrees.
+    #[test]
+    fn bezier_of_any_degree() {
+        let cubic = BezierGeom::new([
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 3.0),
+            Vec2::new(4.0, -1.0),
+            Vec2::new(5.0, 2.0),
+        ]);
+        let mut b = cubic;
+        for _ in 0..6 {
+            b = elevated(&b);
+            for t in [0.0, 0.2, 0.55, 1.0] {
+                assert!(b.point_at(t).distance(cubic.point_at(t)) < 1e-9);
+                assert!(b.tangent_at(t).distance(cubic.tangent_at(t)) < 1e-9);
+                assert!(b.second_at(t).distance(cubic.second_at(t)) < 1e-8);
+            }
+            assert!((b.area_term() - cubic.area_term()).abs() < 1e-9);
+            assert!((b.length() - cubic.length()).abs() < 1e-6);
+            let (l, r) = (b.sub(0.0, 0.3), b.sub(0.3, 1.0));
+            assert_eq!(l.degree(), b.degree());
+            assert!(l.end().distance(cubic.point_at(0.3)) < 1e-9);
+            assert!(r.point_at(0.5).distance(cubic.point_at(0.65)) < 1e-9);
+            assert!((l.area_term() + r.area_term() - b.area_term()).abs() < 1e-9);
+            assert!((b.nearest_t(cubic.point_at(0.4)) - 0.4).abs() < 1e-6);
+        }
+        assert_eq!(b.degree(), 9);
+        assert!(b.cubic().is_none() && cubic.cubic().is_some());
+        // A quadratic: its middle point pulls it halfway.
+        let q = BezierGeom::from_poles(&[Vec2::ZERO, Vec2::new(1.0, 2.0), Vec2::new(2.0, 0.0)])
+            .unwrap();
+        assert!(q.point_at(0.5).distance(Vec2::new(1.0, 1.0)) < 1e-12);
+        // Closed by the chord back along y = 0 (which adds nothing): ⅔ of 2 × 1, clockwise.
+        assert!(
+            (q.area_term() + 4.0 / 3.0).abs() < 1e-12,
+            "{}",
+            q.area_term()
+        );
+        // Serialized as its control points: a cubic as it always was (a four-point array, a RON
+        // tuple), any other as a list; both read back.
+        #[derive(Serialize, Deserialize)]
+        struct Old {
+            p: [Vec2; 4],
+        }
+        let text = ron::to_string(&cubic).unwrap();
+        let old: Old = ron::from_str(&text).unwrap();
+        assert_eq!(BezierGeom::new(old.p), cubic);
+        let old_text = ron::to_string(&Old { p: old.p }).unwrap();
+        assert_eq!(text, old_text);
+        assert_eq!(ron::from_str::<BezierGeom>(&old_text).unwrap(), cubic);
+        let text = ron::to_string(&b).unwrap();
+        assert!(text.starts_with("(p:["), "{text}");
+        assert_eq!(ron::from_str::<BezierGeom>(&text).unwrap(), b);
+        assert!(BezierGeom::from_poles(&[Vec2::ZERO; 17]).is_none());
     }
 
     #[test]

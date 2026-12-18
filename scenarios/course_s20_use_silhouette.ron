@@ -16,7 +16,7 @@ Scenario(
         Key("N"),
         Key("C"),
         ClickWorld(0, 30),
-        ClickWorld(10, 30),
+        MoveWorld(10, 30),
         Type("20"),
         Key("Enter"),
         Key("Escape"),

@@ -2,7 +2,7 @@
 // ex2-step2, ex2-step4, ex2-step6, screenshots ex2-step1..10), step by step, in inches.
 // 01 (ex2-step1) Workspace units: Length units Inch, Mass units Pound (P3.5: the course works in
 //    inches and pounds); the document and its Part Studio renamed
-//    "Reducer Coupling", the Assembly tab deleted (02).
+//    "Reducer Coupling" (02).
 // 03 (ex2-step2) Sketch 1 on Right: Ø6 and the Ø2 bore on the origin, a Ø4.75 construction
 //    bolt circle with 4 × Ø0.625 holes at the quadrants (Equal, Horizontal and Vertical with the
 //    origin). The planes are hidden (P).
@@ -45,16 +45,13 @@ Scenario(
         Type("Reducer Coupling"),
         Key("Enter"),
         Wait(3),
-        DoubleClick(ui("tab-part-studio-1")),
+        DoubleClick(ui("tab-cad-studio-1")),
         Key("Ctrl+A"),
         Type("Reducer Coupling"),
         Key("Enter"),
-        RightClick(ui("tab-assembly-1")),
-        WaitFor("tab-delete"),
-        Click(ui("tab-delete")),
         Hover(world(175.1, -46.9)),
         Wait(3),
-        Screenshot("02-renamed-assembly-deleted"),
+        Screenshot("02-renamed"),
         // Step 2: the flange sketch on Right (ex2-step2).
         Click(ui("sketch")),
         WaitFor("sketch-dialog"),
@@ -67,13 +64,13 @@ Scenario(
         Key("C"),
         ClickWorld(0, 0),
         KeyDown("Shift"),
-        ClickWorld(53.882, 53.882),
+        MoveWorld(53.882, 53.882),
         KeyUp("Shift"),
         Type("6"),
         Key("Enter"),
         ClickWorld(0, 0),
         KeyDown("Shift"),
-        ClickWorld(17.961, 17.961),
+        MoveWorld(17.961, 17.961),
         KeyUp("Shift"),
         Type("2"),
         Key("Enter"),
@@ -81,7 +78,7 @@ Scenario(
         Key("Q"),
         ClickWorld(0, 0),
         KeyDown("Shift"),
-        ClickWorld(-42.656, 42.656),
+        MoveWorld(-42.656, 42.656),
         KeyUp("Shift"),
         Type("4.75"),
         Key("Enter"),
@@ -93,7 +90,7 @@ Scenario(
         // Four holes centred on it at the quadrants; the top one dimensioned.
         ClickWorld(0, 60.325),
         KeyDown("Shift"),
-        ClickWorld(0, 68.2625),
+        MoveWorld(0, 68.2625),
         KeyUp("Shift"),
         Type("0.625"),
         Key("Enter"),
@@ -246,14 +243,14 @@ Scenario(
         Key("C"),
         ClickWorld(0, 0),
         KeyDown("Shift"),
-        ClickWorld(67.352, 67.352),
+        MoveWorld(67.352, 67.352),
         KeyUp("Shift"),
         Type("7.5"),
         Key("Enter"),
         Key("Q"),
         ClickWorld(0, 0),
         KeyDown("Shift"),
-        ClickWorld(-53.882, 53.882),
+        MoveWorld(-53.882, 53.882),
         KeyUp("Shift"),
         Type("6"),
         Key("Enter"),
@@ -264,7 +261,7 @@ Scenario(
         Key("C"),
         ClickWorld(0, 76.2),
         KeyDown("Shift"),
-        ClickWorld(0, 85.725),
+        MoveWorld(0, 85.725),
         KeyUp("Shift"),
         Type("0.75"),
         Key("Enter"),

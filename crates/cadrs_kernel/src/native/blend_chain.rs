@@ -684,6 +684,29 @@ pub fn chain_tool(
             _ => groups.last_mut().unwrap().push(st),
         }
     }
+    // A closed chain blended all round: its first and last pieces meet at the chain's start,
+    // where an open tool would leave two caps face to face; on the same faces they are one
+    // piece, the last's stations (less its end, the start's twin) run on into the first's.
+    let end_vertex = |(e, fwd): (usize, bool), last: bool| b.edges[e].v[usize::from(fwd == last)];
+    let closed = chain.len() > 1
+        && end_vertex(chain[0], false) == end_vertex(chain[chain.len() - 1], true)
+        && ra <= tol::ROUNDOFF
+        && rb >= len - tol::ROUNDOFF
+        && !extend.0
+        && !extend.1;
+    if closed
+        && groups.len() > 1
+        && groups[0].first().map(|x| x.faces)
+            == groups.last().and_then(|g| g.last()).map(|x| x.faces)
+    {
+        let mut last = groups.pop().unwrap_or_default();
+        last.pop();
+        for st in &mut last {
+            st.s -= len;
+        }
+        last.append(&mut groups[0]);
+        groups[0] = last;
+    }
     // Loft each piece (its sections as they are) and glue them.
     let mut tk = super::kernel::NativeKernel::new();
     let mut acc: Option<Tagged> = None;
