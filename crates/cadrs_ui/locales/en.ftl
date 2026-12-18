@@ -8305,6 +8305,8 @@ config-preview-tooltip = See the form others get when they use this
 config-preview-note = What others see when they use this. Try it: nothing here changes the design.
 # Configure ▸ Expose as input ▸ a field: an input others can set.
 config-expose = Expose as input
+config-expose-configured = A column of { $input } already: pick it under Configure to remove the column, then expose it. For per-row limits, use a Value input and a rule such as: if Size = Small then Width: 600 mm .. 900 mm
+config-expose-not-plain = Its value is an expression, not a plain number: type a number in it first
 # An input's Properties dialog.
 config-input-title = Properties of { $name }
 config-input-description-hint = What it is for, shown to those who set it

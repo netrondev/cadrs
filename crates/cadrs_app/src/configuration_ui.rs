@@ -1133,11 +1133,26 @@ pub fn configure_entries(
         return None;
     }
     // **Expose as input ▸**: a Value input of its own, at the value the field has.
+    // Fields that can't be exposed are shown greyed with why: a List column already, or an
+    // expression rather than a plain value.
     let expose: Vec<MenuEntry> = cfg::configurable(f)
         .iter()
         .enumerate()
-        .filter(|(_, t)| cfg::exposable(el, t, units))
-        .map(|(p, t)| MenuItem::new(format!("feature-expose-{p}"), param_label(t, el)).into())
+        .filter(|(_, t)| t.quantity(el.features()).is_some())
+        .map(|(p, t)| {
+            let item = MenuItem::new(format!("feature-expose-{p}"), param_label(t, el));
+            if cfg::exposable(el, t, units) {
+                item
+            } else if let Some((i, _)) = c.param(t) {
+                item.disabled(true).tooltip(tr_with(
+                    "config-expose-configured",
+                    &[("input", i.name.as_str())],
+                ))
+            } else {
+                item.disabled(true).tooltip(tr("config-expose-not-plain"))
+            }
+            .into()
+        })
         .collect();
     if !expose.is_empty() {
         entries.push(MenuEntry::Separator);
