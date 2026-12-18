@@ -858,15 +858,33 @@ pub(crate) fn sweep_law_tagged(
                 "a sweep that twists or scales round a corner of its path",
             ));
         }
-        let (mut b, _) = super::frames::sweep_seg_law(
-            &faces,
-            &chains,
-            plane,
-            spine,
-            Frames::Control(spec.control),
-            solid,
-            *law,
-        )?;
+        // A straight path with an even twist and no scale: a screw about it, its sides the
+        // screw's sheets (exact to their sections' fit), not a skin through sections a twist apart.
+        let screwed = match (spine.as_slice(), spec.control) {
+            ([seg], SweepControl::None)
+                if law.scale == 1.0
+                    && law.twist.abs() > tol::ANGULAR
+                    && matches!(seg.c, Curve::Line { .. })
+                    && !crate::native::env_flag!("CADRS_NO_TWIST_SCREW") =>
+            {
+                Some(super::frames::sweep_line_twisted(
+                    &faces, &chains, plane, seg, solid, law.twist,
+                )?)
+            }
+            _ => None,
+        };
+        let (mut b, _) = match screwed {
+            Some(made) => made,
+            None => super::frames::sweep_seg_law(
+                &faces,
+                &chains,
+                plane,
+                spine,
+                Frames::Control(spec.control),
+                solid,
+                *law,
+            )?,
+        };
         if let ([seg], 1.0) = (spine.as_slice(), law.scale)
             && let Curve::Line { o, d } = &seg.c
             && !crate::native::env_flag!("CADRS_NO_TWIST_CYLINDERS")

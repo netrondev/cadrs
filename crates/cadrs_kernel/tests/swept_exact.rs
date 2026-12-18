@@ -1335,3 +1335,47 @@ fn a_second_roughing_level_on_the_first_ones_walls_is_cut_exactly() {
     assert!(removed[0] > 50.0 && removed[0] < 80.0, "{removed:?}");
     assert!(removed[1] > 0.9 * removed[0], "{removed:?}");
 }
+
+/// A disc of radius 0.5 centred 1.5 off a straight path of 10, twisted 4 to 128 whole turns
+/// along it: each section square to the path is the disc turned, so the volume is the disc's
+/// area times the length whatever the twist. Swept as a screw about the path, its side the
+/// screw's sheet (it was a skin through at most 1024 sections, 9e-3 off at 128 turns).
+#[test]
+fn a_disc_twisted_along_a_straight_path_keeps_its_volume() {
+    use cadrs_kernel::*;
+    use nalgebra::{Point2, Point3};
+    for turns in [4.0, 16.0, 64.0, 128.0] {
+        let mut k = DefaultKernel::new();
+        let p = Profile::of(
+            Plane::xy(0.0),
+            vec![Loop::new(vec![Curve2::Circle {
+                center: Point2::new(1.5, 0.0),
+                radius: 0.5,
+                source: None,
+            }])],
+        );
+        let path = PathCurve::Bspline(Bspline3 {
+            degree: 3,
+            knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            poles: (0..4)
+                .map(|i| Point3::new(0.0, 0.0, 10.0 * i as f64 / 3.0))
+                .collect(),
+            weights: vec![],
+        });
+        let spec = SweepSpec {
+            body: BodyKind::Solid,
+            path: vec![path],
+            control: SweepControl::None,
+            faces: vec![],
+            corners: SweepCorners::Mitre,
+        };
+        let law = SweepLaw {
+            twist: std::f64::consts::TAU * turns,
+            ..SweepLaw::default()
+        };
+        let b = k.sweep_with_law(&p, &spec, &law).unwrap().bodies[0];
+        let v = k.mass_properties(b).unwrap().volume;
+        let want = std::f64::consts::PI * 0.25 * 10.0;
+        assert!((v - want).abs() < 1e-7, "{turns} turns: {v} against {want}");
+    }
+}
