@@ -375,8 +375,8 @@ pub(crate) fn column_labels(world: &World, element: ElementId, input: &ConfigInp
         .collect()
 }
 
-/// Each column's choices: an instance's Value input with allowed values offers them, as typed
-/// ("100 mm"); empty, any value.
+/// Each column's choices: an instance's List input offers its rows, its Value input with allowed
+/// values offers them, as typed ("100 mm"); a Material column the materials; empty, any value.
 pub(crate) fn column_choices(
     world: &World,
     element: ElementId,
@@ -408,6 +408,8 @@ pub(crate) fn column_choices(
                     .iter()
                     .filter_map(|a| Some(child.input(of)?.show(*a, Some(&doc.units))))
                     .collect(),
+                // A List's rows by name, as the cell takes them.
+                Some(InputKind::List { rows, .. }) => rows.iter().map(|r| r.name.clone()).collect(),
                 _ => Vec::new(),
             }
         })
