@@ -445,3 +445,31 @@ fn imported_loose_shell_of_several_lumps_becomes_a_solid_each() {
         }
     }
 }
+
+/// A slab whose top is a B-spline surface of a fixed knot pattern, the kind spelled out
+/// (`UNIFORM_B_SPLINE_SURFACE`, `QUASI_UNIFORM_B_SPLINE_SURFACE`) as some writers do, for Part
+/// 42's `UNIFORM_SURFACE` and `QUASI_UNIFORM_SURFACE`: the face was dropped and its edges left
+/// used once. (The files are brep-conformance's fixtures, MIT or Apache-2.0.)
+#[test]
+fn a_slab_topped_by_a_spelled_out_uniform_spline_reads_closed() {
+    for (name, bytes) in [
+        ("uniform", &include_bytes!("data/slab-top-uniform.stp")[..]),
+        (
+            "quasi-uniform",
+            &include_bytes!("data/slab-top-quasi-uniform.stp")[..],
+        ),
+    ] {
+        let mut k = NativeKernel::new();
+        let read = k.import_step(bytes).unwrap();
+        assert_eq!(read.len(), 1, "{name}");
+        let b = k.get(read[0]).unwrap();
+        assert!(b.check().is_empty(), "{name}: {:?}", b.check());
+        assert_eq!(b.faces.len(), 6, "{name}");
+        let v = k.mass_properties(read[0]).unwrap().volume;
+        assert!(v > 0.0, "{name}: volume {v}");
+        // (The uniform top is the plane z = 5 + x/10 + y/20 over 20 × 20.)
+        if name == "uniform" {
+            assert!((v - 2600.0).abs() < 1e-9 * 2600.0, "volume {v}");
+        }
+    }
+}

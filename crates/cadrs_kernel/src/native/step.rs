@@ -105,6 +105,20 @@ impl Param {
     }
 }
 
+/// The standard keyword for one some writers spell out: the B-spline kinds of a fixed knot
+/// pattern named with `B_SPLINE` in them (`UNIFORM_B_SPLINE_SURFACE` for `UNIFORM_SURFACE`).
+fn alias(k: &str) -> Option<&'static str> {
+    Some(match k {
+        "UNIFORM_B_SPLINE_CURVE" => "UNIFORM_CURVE",
+        "QUASI_UNIFORM_B_SPLINE_CURVE" => "QUASI_UNIFORM_CURVE",
+        "BEZIER_B_SPLINE_CURVE" => "BEZIER_CURVE",
+        "UNIFORM_B_SPLINE_SURFACE" => "UNIFORM_SURFACE",
+        "QUASI_UNIFORM_B_SPLINE_SURFACE" => "QUASI_UNIFORM_SURFACE",
+        "BEZIER_B_SPLINE_SURFACE" => "BEZIER_SURFACE",
+        _ => return None,
+    })
+}
+
 /// A record: one partial record (simple) or several (complex), each a keyword with parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Record {
@@ -511,6 +525,12 @@ pub fn parse(bytes: &[u8]) -> Result<StepFile, String> {
                     }
                 };
                 lx.eat(b';')?;
+                let mut rec = rec;
+                for (k, _) in rec.parts.iter_mut() {
+                    if let Some(a) = alias(k) {
+                        *k = a.to_string();
+                    }
+                }
                 for (k, _) in &rec.parts {
                     f.by_kind.entry(k.clone()).or_default().push(id);
                 }
