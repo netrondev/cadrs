@@ -51,8 +51,8 @@
 8 src/native/mesh_distance.rs
 9 src/native/meshsolid.rs
 42 src/native/nurbs.rs
-11 src/native/offset/round.rs
-3 src/native/offset/sharp.rs
+10 src/native/offset/round.rs
+2 src/native/offset/sharp.rs
 2 src/native/offset/slab.rs
 24 src/native/offset/wire.rs
 4 src/native/par.rs

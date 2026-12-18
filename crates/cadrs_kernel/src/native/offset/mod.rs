@@ -12,7 +12,9 @@
 //!
 //! [`offset`] is `Kernel::offset`: sharp or rounded by the spec, with the faces' history.
 
+mod canal;
 pub mod prism;
+mod reach;
 pub mod round;
 pub mod sharp;
 pub mod slab;

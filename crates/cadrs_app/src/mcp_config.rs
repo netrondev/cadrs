@@ -1237,13 +1237,13 @@ mod tests {
         closed[0]["access"] = json!("private");
         let e = set(
             &mut w,
-            json!({ "part_studio": "Part Studio 1", "inputs": closed }),
+            json!({ "part_studio": "CAD Studio 1", "inputs": closed }),
         )
         .unwrap_err();
         assert!(e.contains("Size is set by Assembly 1"), "{e}");
         let c = set(
             &mut w,
-            json!({ "part_studio": "Part Studio 1", "inputs": inputs(50), "presets": [
+            json!({ "part_studio": "CAD Studio 1", "inputs": inputs(50), "presets": [
                 { "name": "Wide", "values": { "Width": 40, "Size": "Large" } },
             ], "default_preset": "wide" }),
         )
@@ -1260,7 +1260,7 @@ mod tests {
         }
         let c = set(
             &mut w,
-            json!({ "part_studio": "Part Studio 1", "inputs": plain }),
+            json!({ "part_studio": "CAD Studio 1", "inputs": plain }),
         )
         .unwrap();
         assert_eq!(c["presets"][0]["values"]["Width"], 40.0, "{c}");
@@ -1271,7 +1271,7 @@ mod tests {
         assert_eq!(c["inputs"][2]["access"], "private");
         let e = set(
             &mut w,
-            json!({ "part_studio": "Part Studio 1", "inputs": inputs(30) }),
+            json!({ "part_studio": "CAD Studio 1", "inputs": inputs(30) }),
         )
         .unwrap_err();
         assert!(e.contains("preset Wide"), "{e}");
@@ -1305,7 +1305,7 @@ mod tests {
         let a = call(
             &mut w,
             Call::InsertInstance(p(json!({
-                "assembly": "Assembly 1", "part_studio": "Part Studio 1", "part": "Part 1",
+                "assembly": "Assembly 1", "part_studio": "CAD Studio 1", "part": "Part 1",
             }))),
         );
         assert_eq!(

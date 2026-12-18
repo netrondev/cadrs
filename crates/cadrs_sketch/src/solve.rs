@@ -1371,6 +1371,7 @@ impl System {
                         angle,
                         equal_spacing,
                         rotate,
+                        ..
                     } => {
                         if let PointRef::Point(c) = center
                             && !s.points.contains_key(c)
@@ -2094,9 +2095,12 @@ pub fn solve(s: &mut Sketch) -> SolveReport {
 /// Keeps every offset ellipse ([`CurveKind::EllipseOffset`]) made by the Offset tool in step
 /// with its source (P3.7): its minor radius is the source ellipse's, and its distance the
 /// source's plus (or minus, the side it lies on) the Offset dimension's value. They are not
-/// solver unknowns: the offset curve is fully defined by its source and the dimension.
+/// solver unknowns: the offset curve is fully defined by its source and the dimension. A copy
+/// held to a dimension's pair by [`ConstraintOf::EqualOffset`] (the other side of a
+/// symmetric offset, #802, or another chain sharing the distance) follows the same value: the
+/// solver can't read an offset ellipse's distance, so it can't hold that tie itself.
 pub fn sync_offsets(s: &mut Sketch) {
-    let dims: Vec<(CurveId, CurveId, f64, bool)> = s
+    let mut dims: Vec<(CurveId, CurveId, f64, bool)> = s
         .dimensions
         .values()
         .filter_map(|d| match d.kind {
@@ -2104,6 +2108,23 @@ pub fn sync_offsets(s: &mut Sketch) {
             _ => None,
         })
         .collect();
+    let ties: Vec<(CurveId, CurveId, f64, bool)> = s
+        .constraints
+        .values()
+        .filter_map(|c| match *c {
+            ConstraintOf::EqualOffset(
+                CurveRef::Curve(a),
+                CurveRef::Curve(b),
+                CurveRef::Curve(c),
+                CurveRef::Curve(d),
+            ) => dims
+                .iter()
+                .find(|(source, target, ..)| (*source, *target) == (a, b))
+                .map(|&(_, _, value, driven)| (c, d, value, driven)),
+            _ => None,
+        })
+        .collect();
+    dims.extend(ties);
     // Offsets of offsets: pass the changes along the chain (a few rounds at most).
     for _ in 0..4 {
         let mut changed = false;
