@@ -3,6 +3,7 @@
 
 use super::curve::Curve;
 use super::math::*;
+use super::nurbs::NurbsCurve;
 use super::pcurve;
 use super::surface::Surface;
 use super::tol;
@@ -1732,8 +1733,46 @@ fn merge_group(b: &mut Body, g: &[usize]) -> Option<Face> {
     Some(Face { surf, sense, loops })
 }
 
+/// The B-spline `n` of edge `a` run on past its end at vertex `v` over edge `c` from there, where
+/// `c` is the sliver between where a cut crosses a curve it only touches and where it should: no
+/// longer than the two stay the merge distance ε together, a chord √(8εL) of an arc as round as
+/// `a` is long. The curve, its parameter at `c`'s far end, and how far `c` strays from it; None
+/// where it doesn't run on over `c` within the merge distance.
+fn runs_on(n: &NurbsCurve, a: &Edge, c: &Edge, v: usize) -> Option<(NurbsCurve, f64, f64)> {
+    let ends = |e: &Edge| {
+        if e.v[0] == v {
+            (e.t[0], e.t[1])
+        } else {
+            (e.t[1], e.t[0])
+        }
+    };
+    let ((ta, from), (tc, far)) = (ends(a), ends(c));
+    let onward = (ta - from).signum();
+    let speed = n.ders1(ta).1.norm();
+    let len = c.curve.length(c.t[0], c.t[1]);
+    let touching = (8.0 * tol::point() * a.curve.length(a.t[0], a.t[1])).sqrt();
+    if !(speed > tol::DEGENERATE) || len > touching {
+        return None;
+    }
+    let reach = ta + onward * tol::SLIDE_REACH * len / speed;
+    let on = n.extended(ta.min(reach), ta.max(reach))?;
+    let on_c = Curve::nurbs(on.clone());
+    let foot = |p: &P3| on_c.closest(p, ta.min(reach), ta.max(reach));
+    let stray = (1..=tol::JOIN_STEPS)
+        .map(|i| {
+            let p = c
+                .curve
+                .point(tc + (far - tc) * i as f64 / tol::JOIN_STEPS as f64);
+            (on_c.point(foot(&p)) - p).norm()
+        })
+        .fold(0.0, f64::max);
+    let t = foot(&c.curve.point(far));
+    ((t - ta) * onward > 0.0 && stray <= tol::point()).then_some((on, t, stray))
+}
+
 /// Merges pairs of edges meeting at a vertex used by no other edge when they lie on one
-/// line or circle and bound the same faces.
+/// line or circle, or one is a sliver a B-spline edge runs on over ([`runs_on`]), and bound the
+/// same faces.
 pub fn merge_edges(b: &mut Body) {
     loop {
         let mut vedges: Vec<Vec<usize>> = vec![Vec::new(); b.verts.len()];
@@ -1753,7 +1792,18 @@ pub fn merge_edges(b: &mut Body) {
             if es.len() != 2 || es[0] == es[1] || es.contains(&usize::MAX) {
                 continue;
             }
-            let (e1, e2) = (es[0], es[1]);
+            let (mut e1, mut e2) = (es[0], es[1]);
+            // (Of two edges one a B-spline, the longer B-spline the one to run on.)
+            let spline = |e: usize| {
+                let e = &b.edges[e];
+                match &e.curve {
+                    Curve::Nurbs(_) => e.curve.length(e.t[0], e.t[1]),
+                    _ => 0.0,
+                }
+            };
+            if spline(e2) > spline(e1) {
+                std::mem::swap(&mut e1, &mut e2);
+            }
             let (a, c) = (b.edges[e1].clone(), b.edges[e2].clone());
             if a.v[0] == a.v[1] || c.v[0] == c.v[1] {
                 continue;
@@ -1766,6 +1816,7 @@ pub fn merge_edges(b: &mut Body) {
                 continue;
             }
             // Same carrier, within the merge distance: how far c's carrier lies from a's over c.
+            let mut run_on = None;
             let dev = match (&a.curve, &c.curve) {
                 (Curve::Line { o: o1, d: d1 }, Curve::Line { d: d2, .. }) => {
                     let u = d1.normalize();
@@ -1797,6 +1848,10 @@ pub fn merge_edges(b: &mut Body) {
                             .norm()
                             * r1.max(*r2),
                 ),
+                (Curve::Nurbs(n1), _) => runs_on(n1, &a, &c, v).map(|(n, t, dev)| {
+                    run_on = Some((Curve::nurbs(n), t));
+                    dev
+                }),
                 _ => None,
             };
             let Some(dev) = dev.filter(|&d| d <= tol::point()) else {
@@ -1805,13 +1860,17 @@ pub fn merge_edges(b: &mut Body) {
             // The merged edge on a's curve: from a's far end to c's far end through v.
             let far_a = if a.v[0] == v { a.v[1] } else { a.v[0] };
             let far_c = if c.v[0] == v { c.v[1] } else { c.v[0] };
-            let curve = a.curve.clone();
+            let (curve, far_t) = match run_on {
+                Some((curve, t)) => (curve, Some(t)),
+                None => (a.curve.clone(), None),
+            };
             let pc_ = b.verts[far_c].p;
             // Parameters on a's curve, continuous through v.
             let tv = if a.v[0] == v { a.t[0] } else { a.t[1] };
             let ta = if a.v[0] == v { a.t[1] } else { a.t[0] };
             let tc = match &curve {
                 Curve::Line { o, d } => (pc_ - o).dot(d) / d.norm_squared(),
+                _ if let Some(t) = far_t => t,
                 _ => {
                     // Angle on the circle unwrapped away from ta through tv.
                     let raw = curve.closest(&pc_, tv - PI, tv + PI);
