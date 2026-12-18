@@ -271,11 +271,17 @@ Once placed, the value box opens: type the value and press <kbd>Enter</kbd>, and
 moves to match. <kbd>Esc</kbd> keeps the measured value. Double-click a dimension's value to edit
 it later, drag the value to move its label, or select it and press <kbd>Delete</kbd>.
 
-Values are in mm unless you say otherwise. They can carry units (`25`, `2.5 cm`, `1 in`,
-`30 deg`) and arithmetic (`2*10+5`, `(50)/2`), the functions `sqrt`, `sin`, `cos`, `tan`, `min`,
-`max` and `abs`, and `pi`. Type `#` and a variable's name to use a variable, as in
-`#width / 2`; the variable must be defined above the sketch in the feature list, or come from
-one of the document's Variable Studios. A value that can't be used turns red with a message, and isn't applied.
+Values are in mm unless you say otherwise. They can carry units (`25`, `2.5 cm`, `1 in` or
+`1"`, `2 ft` or `2'`, `25 um`, `10 mil`, `0.5 km`, `30 deg`, `0.5 rad`) and arithmetic
+(`2*10+5`, `(50)/2`, `7 % 3`, comparisons and `cond ? a : b`), and `pi`. The functions are
+`sqrt`, `cbrt`, `abs`, `sign`, `min`, `max`, `hypot`; `sin`, `cos`, `tan` (exact at multiples of
+90°), `asin`, `acos`, `atan`, `atan2`; `floor`, `ceil`, `round`, `trunc` (of a number, or of a
+value to a step: `round(1.26 in, 0.1 in)`); `mod` (a remainder that is never negative); `log`
+and `ln` (natural), `log10`, `exp`; and `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`.
+Feet and inches are written as a sum (`5' + 3"`). Type `#` and a variable's name to use a
+variable, as in `#width / 2`; the variable must be defined above the sketch in the feature list,
+or come from one of the document's Variable Studios. A value that can't be used turns red with
+a message, and isn't applied.
 
 The first length you type into a sketch scales the whole sketch to match, so its shape is kept.
 
