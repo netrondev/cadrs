@@ -22,9 +22,20 @@
 //! *Set z-height to zero and normals to positive* holds always (the writer writes 2D entities
 //! with z 0 and the default +Z normal). The file's layer table lists only the layers it uses.
 //!
+//! **Cut order** (#838): each part's cut-outs and tear slits are written before its outline, so
+//! a cutting program that follows file order cuts inside-out and the part does not drop out of
+//! the sheet before its holes are cut. Bend, form, counterbore and sketch lines (marks, not
+//! cuts) follow the outline. The order goes by kind of line, not by nesting: a piece that lies
+//! in another piece's cut-out (an island) has its outline written after that cut-out.
+//!
+//! **Units and layers** (#838, [`FlatExportOptions::dxf`]): millimetres or inches
+//! ([`DxfWriteUnits`]: every length converted, the header set to match), and one layer per role or
+//! every entity on layer `0` ([`FlatExportOptions::single_layer`]).
+//!
 //! Several parts (scope *All flat pattern parts in the current model* or *in the Part Studio*)
 //! are laid out side by side in one file, [`GAP`] apart, or written as one file each.
 
+use cadrs_drawing::dxf::{DxfOptions, DxfVersion, DxfWriteUnits};
 use cadrs_drawing::export::{Item, Layer, Page, Pen, Shape};
 use cadrs_sheetmetal::flat::FlatPart;
 use cadrs_sheetmetal::poly::{P2, Seg2};
@@ -52,6 +63,21 @@ pub struct FlatExportOptions {
     pub form_outlines: bool,
     pub form_centermarks: bool,
     pub sketches: bool,
+    /// The file's unit (#838; millimetres by default).
+    pub units: DxfWriteUnits,
+    /// Every entity on layer `0` instead of one layer per role (#838).
+    pub single_layer: bool,
+}
+
+impl FlatExportOptions {
+    /// How the writer writes the pages: `version`, with these options' unit and layers.
+    pub fn dxf(&self, version: DxfVersion) -> DxfOptions {
+        DxfOptions {
+            version,
+            units: self.units,
+            single_layer: self.single_layer,
+        }
+    }
 }
 
 impl Default for FlatExportOptions {
@@ -65,6 +91,8 @@ impl Default for FlatExportOptions {
             form_outlines: false,
             form_centermarks: false,
             sketches: true,
+            units: DxfWriteUnits::Millimetres,
+            single_layer: false,
         }
     }
 }
@@ -339,10 +367,8 @@ pub fn flat_page_with(
         ..Page::default()
     };
     let mut push = |s: Shape, l: Layer| page.items.push(Item::Stroke(s, pen(l)));
+    // Inside-out: the cut-outs and slits, then the outlines.
     for poly in &part.outline {
-        for sh in loop_shapes(&poly.outer) {
-            push(sh, Layer::FlatOutline);
-        }
         for h in &poly.holes {
             for sh in loop_shapes(h) {
                 push(sh, Layer::FlatCutout);
@@ -351,6 +377,11 @@ pub fn flat_page_with(
     }
     for s in part.slits() {
         push(line(&s), Layer::FlatSlit);
+    }
+    for poly in &part.outline {
+        for sh in loop_shapes(&poly.outer) {
+            push(sh, Layer::FlatOutline);
+        }
     }
     for b in &part.bends {
         if o.centerlines {
@@ -473,7 +504,7 @@ fn shift(s: &Shape, d: [f64; 2]) -> Shape {
 }
 
 /// Pages laid out side by side in one: the first where it is, each next one to its right,
-/// [`GAP`] apart, their bottoms in line.
+/// [`GAP`] apart, their bottoms in line. Each page's strokes and texts keep their order.
 pub fn side_by_side(pages: &[Page], name: &str) -> Page {
     let mut out = Page {
         name: name.to_string(),
@@ -492,8 +523,14 @@ pub fn side_by_side(pages: &[Page], name: &str) -> Page {
         };
         x = Some(hi[0] + d[0] + GAP);
         for it in &p.items {
-            if let Item::Stroke(s, pen) = it {
-                out.items.push(Item::Stroke(shift(s, d), pen.clone()));
+            match it {
+                Item::Stroke(s, pen) => out.items.push(Item::Stroke(shift(s, d), pen.clone())),
+                Item::Text(t) => {
+                    let mut t = t.clone();
+                    t.pos = [t.pos[0] + d[0], t.pos[1] + d[1]];
+                    out.items.push(Item::Text(t));
+                }
+                _ => {}
             }
         }
     }
@@ -832,6 +869,129 @@ mod tests {
         );
         let back = read_dxf(&cadrs_drawing::dxf::write_dxf(&bare)).unwrap();
         assert!(!back.layers.iter().any(|l| l.starts_with("BEND")));
+    }
+
+    /// The open box's flat with a round hole in its base (a cut-out on the `CUTOUTS` layer).
+    fn box_with_hole() -> FlatPart {
+        let mut m = samples::open_box(Params::default(), Default::default()).unwrap();
+        let flat = flatten(&m);
+        let (lo, hi) = flat.parts[0].bounds().unwrap();
+        let mid = P2::from((lo.coords + hi.coords) / 2.0);
+        cadrs_sheetmetal::flat_edit::remove(&mut m, &flat, 0, &[circle(mid, 5.0, 64)]).unwrap();
+        flatten(&m).parts.remove(0)
+    }
+
+    #[test]
+    fn cut_outs_come_before_the_outline() {
+        let p = Params::default();
+        let a = flat_page(&box_with_hole(), &[], &Default::default(), "A");
+        let b = flat_page(
+            &flatten(&samples::l_bracket(p, true).unwrap()).parts[0],
+            &[],
+            &Default::default(),
+            "B",
+        );
+        // A flange part way along an edge with Tear reliefs: two slits, no cut-outs.
+        let tear = Params {
+            bend_relief: cadrs_sheetmetal::BendRelief {
+                kind: cadrs_sheetmetal::BendReliefKind::Tear,
+                ..Default::default()
+            },
+            ..p
+        };
+        let t = flat_page(
+            &flatten(&samples::partial_flange(tear).unwrap()).parts[0],
+            &[],
+            &Default::default(),
+            "T",
+        );
+        let slits = read_dxf(&cadrs_drawing::dxf::write_dxf(&t)).unwrap();
+        assert_eq!(
+            slits.layers[..2],
+            ["TEAR_SLITS", "TEAR_SLITS"],
+            "{:?}",
+            slits.layers
+        );
+        // In file order, per part (also side by side: torn, two with a hole, one with neither):
+        // no cut-out or slit after an outline entity of the same part, and the bend lines after
+        // both.
+        for (page, parts) in [
+            (a.clone(), 1),
+            (t.clone(), 1),
+            (side_by_side(&[t, a.clone(), a.clone(), b], "TAAB"), 4),
+        ] {
+            let back = read_dxf(&cadrs_drawing::dxf::write_dxf(&page)).unwrap();
+            let rank = |l: &str| match l {
+                "CUTOUTS" | "TEAR_SLITS" => 0,
+                "OUTLINE" => 1,
+                _ => 2,
+            };
+            let ranks: Vec<u8> = back.layers.iter().map(|l| rank(l)).collect();
+            assert!(ranks.contains(&0) && ranks.contains(&1));
+            // Rank goes down only where the next part starts.
+            let restarts = ranks.windows(2).filter(|w| w[1] < w[0]).count();
+            assert_eq!(restarts, parts - 1, "{:?}", back.layers);
+            assert_eq!(rank(&back.layers[0]), 0);
+        }
+    }
+
+    #[test]
+    fn inches_and_a_single_layer_round_trip() {
+        let part = box_with_hole();
+        let mm = flat_page(&part, &[], &Default::default(), "Box");
+        let o = FlatExportOptions {
+            units: DxfWriteUnits::Inches,
+            single_layer: true,
+            ..Default::default()
+        };
+        let page = flat_page(&part, &[], &o, "Box");
+        // The page is the same: units and layers are the writer's.
+        assert_eq!(page, mm);
+        for v in DxfVersion::WRITTEN {
+            let back = read_dxf(&cadrs_drawing::dxf::write_dxf_with(&page, &o.dxf(v))).unwrap();
+            let mm_back = read_dxf(&cadrs_drawing::dxf::write_dxf_version(&mm, v)).unwrap();
+            assert_eq!(back.unit_mm, 25.4);
+            assert!(back.layers.iter().all(|l| l == "0"));
+            assert_eq!(back.entities.len(), mm_back.entities.len());
+            // The 10 mm hole: a CIRCLE of radius 5 / 25.4 in.
+            assert!(back.entities.iter().any(
+                |e| matches!(e, Entity::Circle { radius, .. } if (radius * 25.4 - 5.0).abs() < 1e-9)
+            ));
+            // Every entity, back in mm, where the millimetre file has it: line ends, arcs'
+            // and circles' centres and radii (the arcs' angles as they are).
+            let near = |x: f64, y: f64| (x * 25.4 - y).abs() < 1e-9;
+            let at = |p: &[f64; 2], q: &[f64; 2]| near(p[0], q[0]) && near(p[1], q[1]);
+            for (e, f) in back.entities.iter().zip(&mm_back.entities) {
+                let same = match (e, f) {
+                    (Entity::Line { a, b }, Entity::Line { a: fa, b: fb }) => {
+                        at(a, fa) && at(b, fb)
+                    }
+                    (
+                        Entity::Arc {
+                            center,
+                            radius,
+                            start,
+                            end,
+                        },
+                        Entity::Arc {
+                            center: fc,
+                            radius: fr,
+                            start: fs,
+                            end: fe,
+                        },
+                    ) => at(center, fc) && near(*radius, *fr) && start == fs && end == fe,
+                    (
+                        Entity::Circle { center, radius },
+                        Entity::Circle {
+                            center: fc,
+                            radius: fr,
+                        },
+                    ) => at(center, fc) && near(*radius, *fr),
+                    _ => false,
+                };
+                assert!(same, "{e:?} vs {f:?}");
+            }
+        }
     }
 
     #[test]

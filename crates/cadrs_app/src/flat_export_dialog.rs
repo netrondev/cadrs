@@ -7,6 +7,10 @@
 //! - **Format** DXF / DWG (DWG through the external converter, disabled without one);
 //!   **Version** Release 11-12 to 14 (disabled), 2000 (the default) to 2018, the current one
 //!   marked in the open list;
+//! - **Units** Millimetres (the default) / Inches, and **Layers** One layer per kind of line
+//!   (the default) / Single layer (0) (#838, [`FlatExportOptions::units`] and
+//!   [`FlatExportOptions::single_layer`]; like the checkboxes, back to the defaults each time
+//!   the dialog opens);
 //! - **Scope**: Single flat pattern part only / All flat pattern parts in the current model /
 //!   All flat pattern parts in the Part Studio; several parts go side by side in one file, or
 //!   one file each with *Export each part as its own file*;
@@ -19,7 +23,8 @@
 //! document, so it is not an undo step.
 //!
 //! Names: `flat-export-dialog`, `flat-export-help`, `flat-export-name-field`,
-//! `flat-export-format`, `flat-export-version`, `flat-export-scope`, `flat-export-separate`,
+//! `flat-export-format`, `flat-export-version`, `flat-export-units`, `flat-export-layers`,
+//! `flat-export-scope`, `flat-export-separate`,
 //! `flat-export-options`, `flat-export-folder-field`, `flat-export-browse`, the checkboxes
 //! `flat-export-splines`, `-z-zero`, `-centerlines`, `-tangents`, `-cbore`, `-form-outlines`,
 //! `-form-centermarks`, `-sketches`, and `flat-export-ok` / `flat-export-cancel`.
@@ -34,7 +39,7 @@ use cadrs_core::flat_export::{
     side_by_side,
 };
 use cadrs_core::{FeatureId, PartId};
-use cadrs_drawing::dxf::DxfVersion;
+use cadrs_drawing::dxf::{DxfVersion, DxfWriteUnits};
 use cadrs_ui::i18n::{Translated, tr, tr_with};
 use cadrs_ui::prelude::*;
 use cadrs_ui::{
@@ -76,6 +81,14 @@ fn versions() -> Vec<(&'static str, Option<DxfVersion>)> {
     ];
     v.extend(DxfVersion::WRITTEN.into_iter().map(|d| (d.year(), Some(d))));
     v
+}
+
+/// A unit's name in the Units list (its catalog key).
+fn units_key(u: DxfWriteUnits) -> &'static str {
+    match u {
+        DxfWriteUnits::Millimetres => "io-flat-export-units-mm",
+        DxfWriteUnits::Inches => "io-flat-export-units-in",
+    }
 }
 
 /// The checkboxes: name, label (its catalog key), default.
@@ -253,6 +266,25 @@ pub fn open(world: &mut World, part: PartId) {
                         .position(|(_, v)| *v == Some(DxfVersion::R2000))
                         .unwrap_or(0);
                     g.spawn(s.selected(default).build(t));
+                });
+                b.spawn(row("flat-export-units-row")).with_children(|g| {
+                    label(g, t, "common-units");
+                    let mut s = Select::new("flat-export-units").bordered().width(full());
+                    for u in DxfWriteUnits::ALL {
+                        s = s.option(tr(units_key(u)), true);
+                    }
+                    g.spawn(s.build(t));
+                });
+                b.spawn(row("flat-export-layers-row")).with_children(|g| {
+                    label(g, t, "io-flat-export-layers");
+                    g.spawn(
+                        Select::new("flat-export-layers")
+                            .bordered()
+                            .width(full())
+                            .option(tr("io-flat-export-layers-by-role"), true)
+                            .option(tr("io-flat-export-layers-single"), true)
+                            .build(t),
+                    );
                 });
                 b.spawn(row("flat-export-scope-row")).with_children(|g| {
                     label(g, t, "io-flat-export-scope");
@@ -474,6 +506,9 @@ fn start_export(world: &mut World) {
         form_outlines: checked(world, "flat-export-form-outlines"),
         form_centermarks: checked(world, "flat-export-form-centermarks"),
         sketches: checked(world, "flat-export-sketches"),
+        units: DxfWriteUnits::ALL
+            [select(world, "flat-export-units").min(DxfWriteUnits::ALL.len() - 1)],
+        single_layer: select(world, "flat-export-layers") == 1,
     };
     world.trigger(DialogClose { entity: dialog });
     if folder.is_empty() {
@@ -525,7 +560,7 @@ fn start_export(world: &mut World) {
     for (stem, page) in &files {
         match cadrs_core::dxf_export::write_file(
             page,
-            version,
+            &o.dxf(version),
             dwg,
             &dir,
             &cadrs_core::export::sanitize(stem),

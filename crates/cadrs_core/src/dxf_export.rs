@@ -238,10 +238,10 @@ pub fn write_dxf(page: &Page, version: DxfVersion) -> String {
 }
 
 /// Writes `page` into `dir` as `<stem>.dxf`, or as `<stem>.dwg` through the DWG converter
-/// (`dwg`); the path written.
+/// (`dwg`), with `opts` (version, unit, layers); the path written.
 pub fn write_file(
     page: &Page,
-    version: DxfVersion,
+    opts: &cadrs_drawing::dxf::DxfOptions,
     dwg: bool,
     dir: &std::path::Path,
     stem: &str,
@@ -249,12 +249,12 @@ pub fn write_file(
     cadrs_fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let ext = if dwg { "dwg" } else { "dxf" };
     let path = crate::export::unique_path_ext(dir, stem, ext);
-    let text = write_dxf(page, version);
+    let text = cadrs_drawing::dxf::write_dxf_with(page, opts);
     if dwg {
         let conv = cadrs_drawing::dwg::find_converter()
             .filter(|c| c.can_write())
             .ok_or(cadrs_drawing::dwg::INSTALL_HINT)?;
-        cadrs_drawing::dwg::dxf_to_dwg(&conv, &text, &path, version)?;
+        cadrs_drawing::dwg::dxf_to_dwg(&conv, &text, &path, opts.version)?;
     } else {
         cadrs_fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
     }
