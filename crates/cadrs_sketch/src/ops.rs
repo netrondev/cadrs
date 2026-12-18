@@ -254,6 +254,29 @@ pub enum SketchOp {
         /// The extensions of a chamfer made earlier in the same use: linked to it.
         equal_to: Option<[CurveId; 2]>,
     },
+    /// A sketch fillet given by its two sides (#801): two lines that need not share an end are
+    /// first brought to where they meet (see [`crate::modify::meet_lines`]), then filleted
+    /// there as [`SketchOp::Fillet`] does, in one step.
+    FilletLines {
+        /// The two lines (in either order).
+        lines: [CurveId; 2],
+        radius: f64,
+        /// The arc of a fillet made earlier in the same use: equal to it, with no radius
+        /// dimension of its own.
+        equal_to: Option<CurveId>,
+    },
+    /// A sketch chamfer given by its two sides (#801), brought to where they meet as for
+    /// [`SketchOp::FilletLines`], then chamfered as [`SketchOp::Chamfer`] does.
+    ChamferLines {
+        /// The two lines: `d1` runs along the first from where they meet, `d2` along the
+        /// second. Linked to an earlier chamfer (`equal_to`), each distance goes along the edge
+        /// running the same way as that chamfer's instead, as for [`SketchOp::Chamfer`].
+        lines: [CurveId; 2],
+        d1: f64,
+        d2: f64,
+        /// The extensions of a chamfer made earlier in the same use: linked to it.
+        equal_to: Option<[CurveId; 2]>,
+    },
     /// Trims curves at points on them (S17.1: one pick, or every curve a drag crossed, as one
     /// step) and deletes standalone points (see [`crate::modify::trim_all`]).
     Trim {
@@ -385,9 +408,9 @@ impl SketchOp {
             SketchOp::AddBezier { .. } => "Add Bézier curve".into(),
             SketchOp::AddPolygon { .. } => "Add polygon".into(),
             SketchOp::Slot { .. } => "Slot".into(),
-            SketchOp::Fillet { .. } => "Sketch fillet".into(),
+            SketchOp::Fillet { .. } | SketchOp::FilletLines { .. } => "Sketch fillet".into(),
             SketchOp::FilletCurvature { .. } => "Sketch fillet".into(),
-            SketchOp::Chamfer { .. } => "Sketch chamfer".into(),
+            SketchOp::Chamfer { .. } | SketchOp::ChamferLines { .. } => "Sketch chamfer".into(),
             SketchOp::Trim { .. } => "Trim".into(),
             SketchOp::Extend { .. } => "Extend".into(),
             SketchOp::Split { .. } => "Split".into(),
@@ -1196,6 +1219,30 @@ impl SketchOp {
                 d2,
                 equal_to,
             } => crate::entity::chamfer(s, *corner, *d1, *d2, *equal_to).map(|_| ()),
+            SketchOp::FilletLines {
+                lines: [l1, l2],
+                radius,
+                equal_to,
+            } => {
+                let corner = crate::modify::meet_lines(s, *l1, *l2)?;
+                crate::entity::fillet(s, corner, *radius, *equal_to).map(|_| ())
+            }
+            SketchOp::ChamferLines {
+                lines: [l1, l2],
+                d1,
+                d2,
+                equal_to,
+            } => {
+                let corner = crate::modify::meet_lines(s, *l1, *l2)?;
+                // The chamfer takes its distances in its own order of the corner's lines (a
+                // linked one pairs them with the first chamfer's edges itself).
+                let linked = crate::entity::chamfer_link(s, *equal_to).is_some();
+                let swapped = !linked
+                    && crate::entity::corner_lines(s, corner)
+                        .is_some_and(|[(first, _), _]| first == *l2);
+                let (d1, d2) = if swapped { (*d2, *d1) } else { (*d1, *d2) };
+                crate::entity::chamfer(s, corner, d1, d2, *equal_to).map(|_| ())
+            }
             SketchOp::Trim { picks, points } => crate::modify::trim_all(s, picks, points),
             SketchOp::AddText {
                 origin,
@@ -1398,6 +1445,8 @@ impl SketchOp {
             SketchOp::Delete { .. }
             | SketchOp::SplitPoint { .. }
             | SketchOp::Trim { .. }
+            | SketchOp::FilletLines { .. }
+            | SketchOp::ChamferLines { .. }
             | SketchOp::DeletePattern { .. } => true,
             SketchOp::Batch(ops) => ops.iter().any(SketchOp::removes),
             _ => false,

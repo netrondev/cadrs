@@ -1115,6 +1115,12 @@ fn scenario_sketch_pattern_rotate() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_pattern_circular_centered() {
+    run_scenario("sketch_pattern_circular_centered");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_pattern_marker() {
     run_scenario("sketch_pattern_marker");
 }

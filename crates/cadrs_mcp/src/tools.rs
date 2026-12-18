@@ -488,7 +488,9 @@ pub struct EditSketch {
     ///
     /// Editing: fillet {corner (a point id), radius, equal_to?}; fillet_curvature {corner, d1, d2?}
     /// (a curvature-continuous corner leaving its two lines d1 and d2 from the corner); chamfer
-    /// {corner, d1, d2, equal_to?};
+    /// {corner, d1, d2, equal_to?}; fillet_lines {lines: [2 line ids], radius, equal_to?} and
+    /// chamfer_lines {lines, d1, d2, equal_to?} (a corner given by its two lines, which need not
+    /// touch: each is extended or cut back to where they meet first);
     /// trim {picks: [[curve, pos]], points}; extend {curve, end (a point id), to, by?}; split {curve,
     /// at: [pos]}; mirror {axis (a curve id), curves}; scale {center, factor}; offset {chain: [[curve,
     /// runs_backwards]], distance, left, label: [x, y], symmetric?, construction?} (symmetric: to

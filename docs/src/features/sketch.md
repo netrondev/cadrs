@@ -145,8 +145,8 @@ dimensions hold while you drag.
 
 | Tool | What it does |
 | --- | --- |
-| **Sketch fillet** (<kbd>Shift</kbd>+<kbd>F</kbd>) | Click a corner where two lines meet (or the two lines) and type the radius, or drag from the corner to size it. Further corners in the same use get fillets equal to the first. |
-| **Sketch chamfer** | The same picks; two equal distances by default. |
+| **Sketch fillet** (<kbd>Shift</kbd>+<kbd>F</kbd>) | Click a corner where two lines meet (or the two lines) and type the radius, or drag from the corner to size it. Further corners in the same use get fillets equal to the first. Two lines that don't touch can be picked too: a line that stops short of where they would meet is extended there, and a line that runs past it is cut there, losing its shorter piece (whichever side you clicked), in the same undo step. Parallel lines are refused, and so is a line that would have to grow from an end joined to another curve or held by a constraint or dimension, and a crossing where another curve already ends. |
+| **Sketch chamfer** | The same picks, two lines that don't touch included; two equal distances by default. |
 | **Trim** (<kbd>M</kbd>) | Click a curve to remove the piece between its nearest crossings, or the whole curve if nothing crosses it. Drag a trail across curves to trim every piece it crosses. |
 | **Extend** (<kbd>X</kbd>) | Click a line or arc near the end to grow, then click where it should end; it stops at the first curve in the way. |
 | **Split** | Click a curve to cut it in two there. A circle takes two clicks. |
@@ -154,7 +154,7 @@ dimensions hold while you drag.
 | **Slot** | Click a line or arc (usually construction) to make it the centre line of a slot, then type the width. Further picks make slots of the same width. |
 | **Mirror** | Pick the mirror line first, then each curve to mirror (or drag a box around several). Each copy is held to its original by a Symmetric constraint. <kbd>Enter</kbd> or <kbd>Esc</kbd> ends the tool. |
 | **Linear pattern** (Pattern ▾) | Select what to pattern (click, or drag a box), then choose the tool. Set the instance count and the distance along the direction (the sketch X axis; click the field, then a line or axis, for another, or a part's straight edge: it is used as a construction line, linked to the edge, which ✓ keeps and undoes with the pattern), and a second direction's count above 1 for a grid. **Centered** puts the original in the middle of its row instead of at the start (with an even count, one more on the far side); each direction has its own. The copies are previewed; ✓ makes them as one undo step. |
-| **Circular pattern** (Pattern ▾) | The same, round a centre point (the origin; click the field, then a point, a circle or arc for its centre, or a part's corner, which is used as a point held where the corner is) with the instance count and the angle they span (360° spaces them evenly). Clear **Equal spacing** to give the angle from one instance to the next instead; the angle shown changes to match, so the pattern stays as it is. Each copy is the original turned round the centre; clear **Rotate instances** for copies that keep the original's orientation (slots that must all stay upright, say): each only moves, as far as the original's first point (a circle's or arc's centre) goes round (with this cleared, the original can't touch the centre point). |
+| **Circular pattern** (Pattern ▾) | The same, round a centre point (the origin; click the field, then a point, a circle or arc for its centre, or a part's corner, which is used as a point held where the corner is) with the instance count and the angle they span (360° spaces them evenly). Clear **Equal spacing** to give the angle from one instance to the next instead; the angle shown changes to match, so the pattern stays as it is. Each copy is the original turned round the centre; clear **Rotate instances** for copies that keep the original's orientation (slots that must all stay upright, say): each only moves, as far as the original's first point (a circle's or arc's centre) goes round (with this cleared, the original can't touch the centre point). **Centered** keeps the original where it is and puts the copies on both sides of it instead of on from it: 6 over 90° stand 18° apart, two before the original and three after (a negative angle puts the odd one on the other side); the angle's arc then spans them all, from the first copy to the last. |
 
 The Offset tool has two options, each switched on and off with a key while the tool is on, and
 kept until the sketch closes; a prompt at the top shows which are on:
@@ -277,7 +277,8 @@ pointer; click to place it. What it measures depends on the picks:
 A **Sketch fillet** or **Sketch chamfer** keeps the corner it took away as a small hollow point,
 the virtual sharp, where the two lines would still meet: pick it as a point to dimension to the
 corner. For two lines that never met, place a **Point** and make it **Coincident** with each
-line.
+line. Two lines filleted or chamfered by picking both, without touching, get one too, where they
+now meet.
 
 Once placed, the value box opens: type the value and press <kbd>Enter</kbd>, and the geometry
 moves to match. <kbd>Esc</kbd> keeps the measured value. Double-click a dimension's value to edit

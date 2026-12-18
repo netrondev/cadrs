@@ -45,11 +45,18 @@ pub struct Direction {
 impl Direction {
     /// Which of its instances (from 0) is the seed's own.
     pub fn seed_index(&self) -> u16 {
-        if self.centered {
-            (self.count.saturating_sub(1) / 2).min(u16::MAX as u32) as u16
-        } else {
-            0
-        }
+        seed_index(self.count, self.centered)
+    }
+}
+
+/// Which of `count` instances in a row (from 0) is the seed's own: the first, or centered the
+/// middle one (with an even count, the one before the middle, so the odd one is on the far
+/// side).
+fn seed_index(count: u32, centered: bool) -> u16 {
+    if centered {
+        (count.saturating_sub(1) / 2).min(u16::MAX as u32) as u16
+    } else {
+        0
     }
 }
 
@@ -77,7 +84,10 @@ pub enum PatternKind {
     /// last one at `angle`. Without it `angle` is the turn from one instance to the next, as
     /// the part Pattern's Equal spacing. With `rotate` (the usual) each copy is the seed turned;
     /// without it the copy keeps the seed's orientation and only moves, as far as the seed's
-    /// [`anchor`] goes round the centre.
+    /// [`anchor`] goes round the centre. With `centered` the seed stays in the middle and the
+    /// copies go round both ways from it, as a linear [`Direction::centered`]: 6 over 90° are
+    /// 18° apart, at -36°, -18°, +18°, +36° and +54° (a negative angle puts the odd one on the
+    /// clockwise side, with an even count).
     Circular {
         center: PointRef,
         count: u32,
@@ -86,6 +96,8 @@ pub enum PatternKind {
         equal_spacing: bool,
         #[serde(default = "yes", skip_serializing_if = "is_true")]
         rotate: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        centered: bool,
     },
 }
 
@@ -258,7 +270,9 @@ impl PatternKind {
             PatternKind::Linear { first, second } => {
                 (first.seed_index(), second.map_or(0, |d| d.seed_index()))
             }
-            PatternKind::Circular { .. } => (0, 0),
+            PatternKind::Circular {
+                count, centered, ..
+            } => (seed_index(count, centered), 0),
         }
     }
 
@@ -320,6 +334,7 @@ impl PatternKind {
                 angle,
                 equal_spacing,
                 rotate,
+                ..
             } => {
                 let c = match center {
                     PointRef::Origin => Vec2::ZERO,
@@ -1018,6 +1033,9 @@ struct Turn {
     center: Vec2,
     start: f64,
     seed_radius: f64,
+    /// Where the angle label's arc starts, as a turn from the seed (radians, signed): nothing,
+    /// or with Equal spacing and Centered back to the first instance, so the arc spans them all.
+    first: f64,
     sweep: f64,
     radius: f64,
     /// The arc is outside the ring of instances (there is no room inside it).
@@ -1036,6 +1054,12 @@ fn turn(s: &Sketch, kind: &PatternKind, seed: &Seed, px: f64) -> Option<Turn> {
         return None;
     };
     let center = crate::dimension::point_pos(s, center)?;
+    // (Instance 0 is the first; `offset` gives its steps from the seed, none or fewer.)
+    let first = if equal_spacing {
+        kind.offset(0, 0).0 * PatternKind::angle_step(count, angle, true)
+    } else {
+        0.0
+    };
     let seed_radius = seed.at.distance(center);
     let start = if seed_radius > 1e-9 {
         (seed.at - center).angle()
@@ -1060,6 +1084,7 @@ fn turn(s: &Sketch, kind: &PatternKind, seed: &Seed, px: f64) -> Option<Turn> {
         center,
         start,
         seed_radius,
+        first,
         sweep,
         radius,
         outside,
@@ -1076,7 +1101,11 @@ fn count_place(s: &Sketch, kind: &PatternKind, seed: &Seed, second: bool, px: f6
         PatternKind::Circular { .. } => {
             let t = turn(s, kind, seed, px)?;
             let out = Vec2::from_angle(t.start);
-            let back = out.perp() * if t.sweep < 0.0 { 1.0 } else { -1.0 };
+            let back = if both_sides(kind) {
+                Vec2::ZERO
+            } else {
+                out.perp() * if t.sweep < 0.0 { 1.0 } else { -1.0 }
+            };
             let off = if t.outside {
                 LABEL_OFF + COUNT_OFF
             } else {
@@ -1133,7 +1162,14 @@ pub fn field_layout(
             } else {
                 0.0
             };
-            Some(sweep_layout(t.center, t.start, t.sweep, t.radius, from, st))
+            Some(sweep_layout(
+                t.center,
+                t.start + t.first,
+                t.sweep,
+                t.radius,
+                from,
+                st,
+            ))
         }
     }
 }
@@ -1174,11 +1210,37 @@ pub fn handle(
         PatternField::Angle => {
             let t = turn(s, kind, seed, px)?;
             let on = if t.sweep < 0.0 { -1.0 } else { 1.0 };
-            let at = t.center + rotate(seed.at - t.center, t.sweep);
-            let along = Vec2::from_angle(t.start + t.sweep).perp() * on;
+            let reach = t.sweep * angle_drag_share(kind);
+            let at = t.center + rotate(seed.at - t.center, reach);
+            let along = Vec2::from_angle(t.start + reach).perp() * on;
             Some((at + along * gap, along))
         }
     }
+}
+
+/// How far round a circular pattern's angle handle ([`handle`]) stands, as a share of the
+/// angle, and so the share of a change of the angle it turns by: all of it, except with Equal
+/// spacing and Centered, where the span is shared out on both sides of the seed and the handle
+/// stands at the last instance, only its part of the way on (with 5 over 90°, 2 of the 4 steps,
+/// so a half). Round a whole turn, where the instances are a step closer together, it is the
+/// share just short of one, so the handle does not jump when a drag starts there. A drag of the
+/// handle divides the pointer's turn by it, so the handle stays under the pointer.
+pub fn angle_drag_share(kind: &PatternKind) -> f64 {
+    match *kind {
+        PatternKind::Circular {
+            count,
+            equal_spacing: true,
+            centered: true,
+            ..
+        } if count > 1 => 1.0 - kind.seed().0 as f64 / (count - 1) as f64,
+        _ => 1.0,
+    }
+}
+
+/// True if a circular pattern has instances on both sides of the seed (Centered, with more than
+/// two): its count label and marker then stand straight out from the centre, not to one side.
+fn both_sides(kind: &PatternKind) -> bool {
+    matches!(kind, PatternKind::Circular { .. }) && kind.seed().0 > 0
 }
 
 /// The way a linear direction's spacing is measured: along its line from its first point to
@@ -1283,11 +1345,16 @@ pub fn marker_place(s: &Sketch, p: &SketchPattern) -> Option<(Vec2, f64, Vec2)> 
             }
         }
         PatternKind::Circular { .. } => {
-            // Out from the centre and on round, the other way from the count label.
+            // Out from the centre and on round, the other way from the count label; with
+            // instances on both sides, in towards the centre (the count label is out).
             let t = turn(s, &p.kind, &seed, 0.0)?;
             let out = Vec2::from_angle(t.start);
-            let on = out.perp() * if t.sweep < 0.0 { -1.0 } else { 1.0 };
-            (out + on).normalize()
+            if both_sides(&p.kind) {
+                -out
+            } else {
+                let on = out.perp() * if t.sweep < 0.0 { -1.0 } else { 1.0 };
+                (out + on).normalize()
+            }
         }
     };
     Some((seed.at, seed.reach, way))
@@ -1386,6 +1453,7 @@ mod tests {
             angle: 360.0,
             equal_spacing: true,
             rotate: true,
+            centered: false,
         };
         add(&mut s, kind, &[seed], &[]).unwrap();
         s.remove_curve(bolt);
@@ -1414,6 +1482,7 @@ mod tests {
             angle: 0.0,
             equal_spacing: true,
             rotate: true,
+            centered: false,
         };
         assert!(add(&mut s, circular, &[seed], &[]).is_err());
     }
@@ -1593,6 +1662,7 @@ mod tests {
             angle: 30.0,
             equal_spacing,
             rotate: true,
+            centered: false,
         };
         let id = add(&mut s, kind(false), &[seed], &[]).unwrap();
         assert_eq!(angles(&s), [0, 30, 60, 90]);
@@ -1609,6 +1679,7 @@ mod tests {
                 angle,
                 equal_spacing,
                 rotate: true,
+                centered: false,
             };
             assert!(stacked.validate(&s).is_err(), "{stacked:?}");
         }
@@ -1619,6 +1690,7 @@ mod tests {
             angle: 120.0,
             equal_spacing: false,
             rotate: true,
+            centered: false,
         };
         assert!(thirds.validate(&s).is_ok());
         // The options are not written while they are the usual, and read as the usual.
@@ -1649,6 +1721,7 @@ mod tests {
             angle: 360.0,
             equal_spacing: true,
             rotate,
+            centered: false,
         };
         // (dx, dy) of each line, and where its first end is, rounded.
         let lines = |s: &Sketch| -> Vec<((i64, i64), (i64, i64))> {
@@ -1759,6 +1832,7 @@ mod tests {
             angle: 360.0,
             equal_spacing: true,
             rotate,
+            centered: false,
         };
         assert!(add(&mut t, about(false), &[spoke], &[]).is_err());
         assert!(add(&mut t, about(true), &[spoke], &[]).is_ok());
@@ -1820,6 +1894,7 @@ mod tests {
             angle: 360.0,
             equal_spacing: true,
             rotate: true,
+            centered: false,
         };
         assert_eq!(round.fields(), [Count { second: false }, Angle]);
         assert_eq!(round.value(Angle), Some(360.0));
@@ -1881,6 +1956,7 @@ mod tests {
             angle: 360.0,
             equal_spacing: true,
             rotate: true,
+            centered: false,
         };
         let id = add(&mut s, round, &[bolt], &[]).unwrap();
         set_field(&s, id, Angle, 90.0)
@@ -1956,6 +2032,7 @@ mod tests {
             angle: 90.0,
             equal_spacing: true,
             rotate: true,
+            centered: false,
         };
         let sweep = |k: &PatternKind| -> f64 {
             let lay = field_layout(&s, k, &sd, Angle, st).unwrap();
@@ -2072,6 +2149,7 @@ mod tests {
             angle: 90.0,
             equal_spacing: false,
             rotate: true,
+            centered: false,
         };
         let bolt = hole(&mut s, 30.0, 0.0);
         let sd = Seed::of(&s, &[bolt], &[]).unwrap();
@@ -2203,6 +2281,201 @@ mod tests {
             "a length is no count"
         );
         assert!(eval_field(across, "#nowhere", &vars).is_err());
+    }
+
+    /// The angles (degrees, from -180 to 180) of every circle's centre round the origin, in
+    /// order.
+    fn hole_angles(s: &Sketch) -> Vec<f64> {
+        let mut out: Vec<f64> = s
+            .curves
+            .values()
+            .filter_map(|c| match c.kind {
+                CurveKind::Circle { center, .. } => Some(s.pos(center).angle().to_degrees()),
+                _ => None,
+            })
+            .map(|a| (a * 1e6).round() / 1e6)
+            .collect();
+        out.sort_by(f64::total_cmp);
+        out
+    }
+
+    /// #803: a centered circular pattern keeps the seed where it is and puts the copies on both
+    /// sides of it: 6 over 90° are 18° apart, two before the seed and three after; a negative
+    /// angle puts the odd one on the other side. Round a whole turn it makes the same ring as
+    /// without, and the copies follow the seed when it moves.
+    #[test]
+    fn a_centered_circular_pattern_goes_both_ways_from_the_seed() {
+        let mut s = Sketch::new();
+        let seed = hole(&mut s, 30.0, 0.0);
+        let round = |count, angle, centered| PatternKind::Circular {
+            center: PointRef::Origin,
+            count,
+            angle,
+            equal_spacing: true,
+            rotate: true,
+            centered,
+        };
+        assert_eq!(round(6, 90.0, true).seed(), (2, 0));
+        assert_eq!(round(6, 90.0, false).seed(), (0, 0));
+        let id = add(&mut s, round(6, 90.0, true), &[seed], &[]).unwrap();
+        assert_eq!(hole_angles(&s), [-36.0, -18.0, 0.0, 18.0, 36.0, 54.0]);
+        edit(&mut s, id, round(6, -90.0, true)).unwrap();
+        assert_eq!(hole_angles(&s), [-54.0, -36.0, -18.0, 0.0, 18.0, 36.0]);
+        // An odd count: as many each side.
+        edit(&mut s, id, round(5, 90.0, true)).unwrap();
+        assert_eq!(hole_angles(&s), [-45.0, -22.5, 0.0, 22.5, 45.0]);
+        // A whole turn: the same ring either way.
+        edit(&mut s, id, round(6, 360.0, true)).unwrap();
+        let ring = hole_angles(&s);
+        edit(&mut s, id, round(6, 360.0, false)).unwrap();
+        assert_eq!(hole_angles(&s), ring);
+        // Without Equal spacing the angle is the step, centered or not.
+        let mut stepped = round(4, 30.0, true);
+        if let PatternKind::Circular { equal_spacing, .. } = &mut stepped {
+            *equal_spacing = false;
+        }
+        edit(&mut s, id, stepped).unwrap();
+        assert_eq!(hole_angles(&s), [-30.0, 0.0, 30.0, 60.0]);
+
+        // The seed moved round the centre: the copies go with it, still both sides of it.
+        edit(&mut s, id, round(5, 90.0, true)).unwrap();
+        let CurveKind::Circle { center, .. } = s.curves[seed].kind else {
+            unreachable!()
+        };
+        SketchOp::MovePoints {
+            moves: vec![(center, Vec2::new(0.0, 30.0))],
+        }
+        .apply(&mut s)
+        .unwrap();
+        let at = s.pos(center).angle().to_degrees();
+        assert!(at > 1.0, "the seed did not move: {at}");
+        for (k, a) in hole_angles(&s).iter().enumerate() {
+            let want = at + (k as f64 - 2.0) * 22.5;
+            assert!((a - want).abs() < 1e-5, "{:?} round {at}", hole_angles(&s));
+        }
+    }
+
+    /// #803: Centered on a circular pattern is kept only when on, so an older sketch's pattern
+    /// reads as before (not centered) and one saved without it is written as before.
+    #[test]
+    fn a_circular_pattern_is_centered_only_when_set() {
+        let old = "(type:\"circular\",center:Origin,count:4,angle:360.0)";
+        let kind: PatternKind = ron::from_str(old).unwrap();
+        assert!(matches!(
+            kind,
+            PatternKind::Circular {
+                centered: false,
+                ..
+            }
+        ));
+        assert!(!ron::to_string(&kind).unwrap().contains("centered"));
+        let PatternKind::Circular {
+            center,
+            count,
+            angle,
+            ..
+        } = kind
+        else {
+            unreachable!()
+        };
+        let centered = PatternKind::Circular {
+            center,
+            count,
+            angle,
+            equal_spacing: true,
+            rotate: true,
+            centered: true,
+        };
+        let text = ron::to_string(&centered).unwrap();
+        assert!(text.contains("centered:true"), "{text}");
+        assert_eq!(ron::from_str::<PatternKind>(&text).unwrap(), centered);
+    }
+
+    /// #803: with Equal spacing and Centered the angle's arc spans every instance, from the
+    /// first (before the seed) to the last, and the drag arrow stands beyond the last; a drag
+    /// of it is scaled by the share of the angle the last instance turns by, so it stays under
+    /// the pointer.
+    #[test]
+    fn a_centered_circular_angle_spans_both_sides() {
+        use PatternField::*;
+        let mut s = Sketch::new();
+        let bolt = hole(&mut s, 30.0, 0.0);
+        let sd = Seed::of(&s, &[bolt], &[]).unwrap();
+        let st = crate::dimension::LayoutStyle::new(10.0, (15.0, 6.5));
+        let round = |angle, equal_spacing, centered| PatternKind::Circular {
+            center: PointRef::Origin,
+            count: 6,
+            angle,
+            equal_spacing,
+            rotate: true,
+            centered,
+        };
+        let span = |k: &PatternKind| -> (f64, f64) {
+            let lay = field_layout(&s, k, &sd, Angle, st).unwrap();
+            let a = lay.arcs.first().unwrap();
+            let b = lay.arcs.last().unwrap();
+            let deg = |r: f64| (r.to_degrees() * 1e6).round() / 1e6;
+            (deg(a.start_angle), deg(b.start_angle + b.sweep))
+        };
+        assert_eq!(span(&round(90.0, true, false)), (0.0, 90.0));
+        assert_eq!(span(&round(90.0, true, true)), (-36.0, 54.0));
+        // Without Equal spacing it is one step on from the seed, as before.
+        assert_eq!(span(&round(18.0, false, true)), (0.0, 18.0));
+        // The arrow: beyond the last instance (54°), along the turn, the seed's reach and a gap
+        // (2 + 8 px of 0.1 mm) on.
+        let (base, dir) = handle(&s, &round(90.0, true, true), &sd, Angle, 0.1).unwrap();
+        let along = Vec2::from_angle(54f64.to_radians()).perp();
+        let last = Vec2::from_angle(54f64.to_radians()) * 30.0;
+        assert!(base.distance(last + along * 2.8) < 1e-9, "{base:?}");
+        assert!(dir.distance(along) < 1e-9);
+        // The last instance is 3 of the 5 steps on from the seed; else it turns by all of it.
+        assert!((angle_drag_share(&round(90.0, true, true)) - 0.6).abs() < 1e-12);
+        assert!((angle_drag_share(&round(-90.0, true, true)) - 0.6).abs() < 1e-12);
+        assert_eq!(angle_drag_share(&round(90.0, true, false)), 1.0);
+        assert_eq!(angle_drag_share(&round(18.0, false, true)), 1.0);
+        // Round a whole turn the share is the same, and the arrow stands where it does just
+        // short of one (216°), so a drag that starts there does not jump.
+        assert!((angle_drag_share(&round(360.0, true, true)) - 0.6).abs() < 1e-12);
+        let arrow = |angle| {
+            handle(&s, &round(angle, true, true), &sd, Angle, 0.1)
+                .unwrap()
+                .0
+        };
+        assert!(arrow(360.0).distance(arrow(359.9)) < 0.1);
+        // The whole turn's arc is a full circle from the first instance (-120°).
+        let (a, b) = span(&round(360.0, true, true));
+        assert!(
+            (a + 120.0).abs() < 1e-6 && (b - 240.0).abs() < 1e-6,
+            "{a} {b}"
+        );
+
+        // Copies both sides: the count label straight out from the seed and the marker in
+        // towards the centre, clear of the copies. Two instances (the seed first): as before.
+        let c = field_layout(
+            &s,
+            &round(90.0, true, true),
+            &sd,
+            Count { second: false },
+            st,
+        );
+        let c = c.unwrap();
+        assert!(c.label.x > 32.0 && c.label.y.abs() < 1e-9, "{:?}", c.label);
+        let id = add(&mut s, round(90.0, true, true), &[bolt], &[]).unwrap();
+        let (_, _, way) = marker_place(&s, &s.patterns[id]).unwrap();
+        assert!(way.distance(Vec2::new(-1.0, 0.0)) < 1e-9, "{way:?}");
+        let two = PatternKind::Circular {
+            center: PointRef::Origin,
+            count: 2,
+            angle: 90.0,
+            equal_spacing: true,
+            rotate: true,
+            centered: true,
+        };
+        edit(&mut s, id, two).unwrap();
+        let (_, _, way) = marker_place(&s, &s.patterns[id]).unwrap();
+        assert!(way.x > 0.0 && way.y > 0.0, "{way:?}");
+        let c = field_layout(&s, &two, &sd, Count { second: false }, st).unwrap();
+        assert!(c.label.y < 0.0, "{:?}", c.label);
     }
 }
 
