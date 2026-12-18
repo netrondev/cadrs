@@ -153,6 +153,12 @@ pub const DIFF_STEP: f64 = 1e-6;
 /// round. See the module docs.
 pub const TANGENT: f64 = 1e-3;
 
+/// Newton steps that polish a root of a squared-out polynomial (a ray's quartic against a torus
+/// or a revolved conic) on the unsquared equation. Squaring leaves a root good to about the
+/// square root of the rounding near a graze; each step doubles the digits, so three take it
+/// from 1e-8 back to the rounding, and a step that does not help stops the polish sooner.
+pub const ROOT_POLISH_STEPS: usize = 3;
+
 /// What a length that is absolute for a part of a millimetre or more is scaled by for a
 /// smaller part: 1 from a millimetre up, the part's size in mm below. A nudge of 1e-5 mm, a
 /// shortest edge of 1e-3 mm, a floor of 1e-7 are fixed for ordinary parts and shrink with a

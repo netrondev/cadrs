@@ -587,3 +587,89 @@ fn a_round_on_a_spline_topped_slab_reads_back_as_written() {
         "read back {got} against {exact}"
     );
 }
+
+/// A spheroid turned from two rational quarter arcs (taken for the ellipse they are), with a slab
+/// across one pole united to it, written to STEP and read back: the same solid, by the volume
+/// (the spheroid's (4/3)π a² c, the slab's, less the cap between them). The ellipse's first axis
+/// lies along the axis turned about (the writer puts the longer one first), so its point at 0 is
+/// the pole. Regression: the reader set the surface's frame towards that point, on the axis, so
+/// its x fell anywhere off the conic's plane, and the faces whose loops wrap round were dropped.
+#[test]
+fn a_spheroid_with_a_slab_across_its_pole_reads_back_whole() {
+    use nalgebra::{Point3, Rotation3, Unit, Vector3};
+    use std::f64::consts::{FRAC_1_SQRT_2, PI};
+    let rot = Rotation3::from_euler_angles(-0.3, 1.1, 0.4);
+    let (fx, fy, fz) = (rot * Vector3::x(), rot * Vector3::y(), rot * Vector3::z());
+    let at = Point3::new(-2.1, -1.0, 4.0);
+    let quarter = |p: [(f64, f64); 3]| Curve2::Spline {
+        degree: 2,
+        knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        poles: p.iter().map(|q| Point2::new(q.0, q.1)).collect(),
+        weights: vec![1.0, FRAC_1_SQRT_2, 1.0],
+        source: None,
+    };
+    // (a out from the axis, c along it, the slab's depth into the spheroid past its pole)
+    for (a, c, depth) in [(3.0, 6.0, 6e-6), (3.0, 6.0, 0.6), (5.0, 2.0, 0.5)] {
+        let mut k = NativeKernel::new();
+        let edges = vec![
+            quarter([(0.0, -c), (a, -c), (a, 0.0)]),
+            quarter([(a, 0.0), (a, c), (0.0, c)]),
+            Curve2::Line {
+                a: Point2::new(0.0, c),
+                b: Point2::new(0.0, -c),
+                source: None,
+            },
+        ];
+        let plane = Plane {
+            origin: at,
+            x_dir: Unit::new_normalize(fx),
+            normal: Unit::new_normalize(-fy),
+        };
+        let axis = Axis {
+            origin: at,
+            dir: Unit::new_normalize(fz),
+        };
+        let s = k
+            .revolve_with(
+                &Profile::of(plane, vec![Loop::new(edges)]),
+                &RevolveSpec::solid(axis, None),
+            )
+            .unwrap()
+            .bodies[0];
+        let (half, thick) = (2.0 * a, 2.0);
+        let slab = k
+            .primitive(&Primitive::Box {
+                min: Point3::new(-half, -half, 0.0),
+                max: Point3::new(half, half, thick),
+            })
+            .unwrap()
+            .bodies[0];
+        let base = (at + fz * (c - depth)).coords;
+        let slab = k
+            .transform_affine(slab, nalgebra::Matrix3::from_columns(&[fx, fy, fz]), base)
+            .unwrap()
+            .bodies[0];
+        let u = k.boolean(BoolOp::Union, s, &[slab]).unwrap().bodies[0];
+        // The cap past the plane at depth δ below the pole: π a² (δ² c − δ³/3) / c².
+        let cap = PI * a * a * (depth * depth * c - depth.powi(3) / 3.0) / (c * c);
+        let want = 4.0 / 3.0 * PI * a * a * c + (2.0 * half).powi(2) * thick - cap;
+        let got = k.mass_properties(u).unwrap().volume;
+        assert!(
+            (got - want).abs() < 1e-9 * want,
+            "({a}, {c}, {depth}): united {got}, not {want}"
+        );
+        let bytes = k.export_step(&[u]).unwrap();
+        let back = k.import_step(&bytes).unwrap();
+        assert_eq!(
+            back.len(),
+            1,
+            "({a}, {c}, {depth}): {} bodies read",
+            back.len()
+        );
+        let read = k.mass_properties(back[0]).unwrap().volume;
+        assert!(
+            (read - want).abs() < 1e-9 * want,
+            "({a}, {c}, {depth}): read back {read}, not {want}"
+        );
+    }
+}

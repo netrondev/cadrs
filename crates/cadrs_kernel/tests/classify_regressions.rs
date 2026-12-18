@@ -293,3 +293,103 @@ fn under_a_round_on_a_slant_cut_rim() {
         assert_eq!(*c, want, "at {p:?}");
     }
 }
+
+/// Solids turned from a profile of conic arcs (rational quadratic quarters, weight 1/√2), in a
+/// frame turned off the axes: the arcs are taken for the ellipses they are, so the faces are
+/// surfaces of revolution with an ellipse for their meridian. A spheroid with its axis along
+/// the turn (oblate and prolate) and a ring of elliptic section about it (an elliptic torus):
+/// each point of a grid through the solid is classified as the implicit equation has it, and the
+/// volume is the closed form ((4/3)π a² c; Pappus, 2πR · πab). Regression: rays found no hit
+/// on a meridian with no parameter range (a grid over ±1000 of a periodic curve's parameter),
+/// and a spheroid's ray equation, squared out, has only double roots.
+#[test]
+fn points_in_solids_turned_from_elliptic_arcs() {
+    use cadrs_kernel::{Axis, Curve2, DefaultKernel, Kernel, Loop, Plane, Profile, RevolveSpec};
+    use nalgebra::{Point2, Point3, Rotation3, Unit, Vector3};
+    use std::f64::consts::{FRAC_1_SQRT_2, PI};
+    let rot = Rotation3::from_euler_angles(0.7, -0.4, 1.9);
+    let (fx, fy, fz) = (rot * Vector3::x(), rot * Vector3::y(), rot * Vector3::z());
+    let at = Point3::new(-4.9, -1.6, 4.7);
+    let quarter = |c: (f64, f64), from: (f64, f64), corner: (f64, f64), to: (f64, f64)| {
+        let p = |q: (f64, f64)| Point2::new(c.0 + q.0, c.1 + q.1);
+        Curve2::Spline {
+            degree: 2,
+            knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            poles: vec![p(from), p(corner), p(to)],
+            weights: vec![1.0, FRAC_1_SQRT_2, 1.0],
+            source: None,
+        }
+    };
+    // (ring radius R, semi-axis a out from the axis, semi-axis c along it): R = 0 is a spheroid,
+    // its profile the half ellipse right of the axis closed by the axis.
+    for (big, a, c) in [(0.0, 6.0, 3.0), (0.0, 3.0, 6.0), (8.0, 2.0, 3.0)] {
+        let mut k = DefaultKernel::new();
+        let o = (big, 0.0);
+        let mut edges = vec![
+            quarter(o, (0.0, -c), (a, -c), (a, 0.0)),
+            quarter(o, (a, 0.0), (a, c), (0.0, c)),
+        ];
+        if big > 0.0 {
+            edges.push(quarter(o, (0.0, c), (-a, c), (-a, 0.0)));
+            edges.push(quarter(o, (-a, 0.0), (-a, -c), (0.0, -c)));
+        } else {
+            edges.push(Curve2::Line {
+                a: Point2::new(0.0, c),
+                b: Point2::new(0.0, -c),
+                source: None,
+            });
+        }
+        let plane = Plane {
+            origin: at,
+            x_dir: Unit::new_normalize(fx),
+            normal: Unit::new_normalize(-fy),
+        };
+        let axis = Axis {
+            origin: at,
+            dir: Unit::new_normalize(fz),
+        };
+        let profile = Profile::of(plane, vec![Loop::new(edges)]);
+        let b = k
+            .revolve_with(&profile, &RevolveSpec::solid(axis, None))
+            .unwrap()
+            .bodies[0];
+        let want = if big > 0.0 {
+            2.0 * PI * big * PI * a * c
+        } else {
+            4.0 / 3.0 * PI * a * a * c
+        };
+        let got = k.mass_properties(b).unwrap().volume;
+        assert!(
+            (got - want).abs() < 1e-9 * want,
+            "({big}, {a}, {c}): volume {got}, not {want}"
+        );
+        let reach = big + a;
+        let steps = 11;
+        let mut wrong = Vec::new();
+        for i in 0..=steps {
+            for j in 0..=steps {
+                for l in 0..=steps {
+                    let s = |n: usize, h: f64| -1.1 * h + 2.2 * h * n as f64 / steps as f64;
+                    let (x, y, z) = (s(i, reach), s(j, reach), s(l, c));
+                    let rho = (x * x + y * y).sqrt();
+                    let f = ((rho - big) / a).powi(2) + (z / c).powi(2) - 1.0;
+                    // (Points on the surface, to the grid's rounding, go either way.)
+                    if f.abs() < 1e-6 {
+                        continue;
+                    }
+                    let p = at + fx * x + fy * y + fz * z;
+                    let inside = k.classify(b, p, 1e-7).unwrap() == PointClass::Inside;
+                    if inside != (f < 0.0) {
+                        wrong.push((x, y, z));
+                    }
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "({big}, {a}, {c}): {} points wrong, as {:?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(3)]
+        );
+    }
+}

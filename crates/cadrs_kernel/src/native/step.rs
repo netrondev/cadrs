@@ -1059,10 +1059,22 @@ impl<'a> Geo<'a> {
                     Some(arc) => arc,
                     None => self.curve(cid)?,
                 };
-                // x towards the meridian (its middle, off the axis).
+                // x towards the meridian (its middle, off the axis). A whole circle or ellipse
+                // has no middle: x is towards whichever end of its axes lies farthest from the
+                // axis turned about, so that the conic lies in the plane of x and z (its point at
+                // 0 may lie on that axis, a spheroid's pole, leaving x anywhere).
+                let off_axis = |p: &P3| {
+                    let w = p - o;
+                    (w - z * w.dot(&z)).norm()
+                };
                 let mid = match m.nurbs_range() {
                     Some((a, b)) => m.point((a + b) / 2.0),
-                    None => m.point(0.0),
+                    None => [0.0, 0.5, 1.0, 1.5]
+                        .map(|q| q * std::f64::consts::PI)
+                        .map(|t| m.point(t))
+                        .into_iter()
+                        .max_by(|p, q| off_axis(p).total_cmp(&off_axis(q)))
+                        .unwrap_or_else(|| m.point(0.0)),
                 };
                 let w = mid - o;
                 let xh = w - z * w.dot(&z);

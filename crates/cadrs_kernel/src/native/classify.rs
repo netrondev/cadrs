@@ -761,6 +761,17 @@ fn ray_surface_with(
             {
                 return hits;
             }
+            if let Surface::Revolution { f, m } = s
+                && let Some(ts) = ray_revolved_conic(f, m, o, d, tmin, tmax)
+            {
+                return ts
+                    .into_iter()
+                    .map(|t| {
+                        let (u, v) = s.project(&(o + d * t), None);
+                        (t, u, v)
+                    })
+                    .collect();
+            }
             return match grid {
                 Some(g) => ray_parametric(s, g.get_or_init(|| RayGrid::new(s)), o, d),
                 None => ray_parametric(s, &RayGrid::new(s), o, d),
@@ -1310,7 +1321,7 @@ fn ray_torus(
         // (The quartic's root holds only to the square root of its rounding where the line
         // nearly grazes the torus: a few Newton steps on the distance, taken while they help.)
         if let Some(mut g) = dist(t) {
-            for _ in 0..3 {
+            for _ in 0..tol::ROOT_POLISH_STEPS {
                 // (The distance's slope along the line: its gradient, the torus's normal at
                 // the foot, along the line's direction.)
                 let Some(slope) = s.signed_distance_gradient(&(o + d * t)).map(|n| n.dot(d)) else {
@@ -1374,6 +1385,132 @@ fn ray_revolved_line(f: &Frame, lo: &P3, ld: &V3, o: &P3, d: &V3) -> Option<Vec<
         out.push((t, if u < TAU { u } else { 0.0 }, v));
     }
     Some(out)
+}
+
+/// Ray parameters in [tmin, tmax] where `o + t·d` meets the surface a circle or an ellipse
+/// sweeps turning about the z axis of `f` (a spheroid, a torus, a lemon or an apple: none of them
+/// with a parameter range a grid could cover, the meridian being periodic). None for any other
+/// meridian, and for a conic off the plane of the frame's x and z.
+///
+/// In that plane the conic is the points (r, h) with ξ²/a² + η²/b² = 1, ξ and η the point's
+/// offsets from the centre along the conic's axes; in r that is G = α r² + P r + Q = 0, with P
+/// linear and Q quadratic in the height. A point of the ray at distance ρ from the axis lies on
+/// the surface when (ρ, h) or (−ρ, h) is on the conic (the turn carries both there), so where
+/// (α ρ² + Q)² = P² ρ², and ρ² and h are quadratic and linear in t: a quartic in t. Its roots,
+/// good to the square root of the rounding where the ray grazes, are polished by Newton steps on
+/// G itself, on the side of the axis whose sign of r solves it.
+fn ray_revolved_conic(
+    f: &Frame,
+    m: &super::curve::Curve,
+    o: &P3,
+    d: &V3,
+    tmin: f64,
+    tmax: f64,
+) -> Option<Vec<f64>> {
+    use super::curve::Curve;
+    let (c, x, y, a, b) = match *m {
+        Curve::Circle { c, x, y, r } => (c, x, y, r, r),
+        Curve::Ellipse { c, x, y, a, b } => (c, x, y, a, b),
+        _ => return None,
+    };
+    if super::surface::meridian_off_plane(f, m) || !(a > 0.0 && b > 0.0) {
+        return None;
+    }
+    let e = V3::new(d.dot(&f.x), d.dot(&f.y), d.dot(&f.z));
+    let ee = e.norm_squared();
+    if !(ee > 0.0) {
+        return None;
+    }
+    // (t measured from the ray's point nearest the frame's origin, for the quartic's conditioning.)
+    let q0 = f.local(o);
+    let t0 = -q0.dot(&e) / ee;
+    let q = q0 + e * t0;
+    let cl = f.local(&c);
+    let (xr, xh) = (x.dot(&f.x), x.dot(&f.z));
+    let (yr, yh) = (y.dot(&f.x), y.dot(&f.z));
+    let (a2, b2) = (a * a, b * b);
+    let al = xr * xr / a2 + yr * yr / b2;
+    let be = 2.0 * (xr * xh / a2 + yr * yh / b2);
+    let ga = xh * xh / a2 + yh * yh / b2;
+    // Polynomials in t, lowest power first: H = h − c_h, ρ², P and Q.
+    let hh = [q.z - cl.z, e.z];
+    let rho2 = [
+        q.x * q.x + q.y * q.y,
+        2.0 * (q.x * e.x + q.y * e.y),
+        e.x * e.x + e.y * e.y,
+    ];
+    let p = [be * hh[0] - 2.0 * al * cl.x, be * hh[1]];
+    let qq = [
+        al * cl.x * cl.x - be * cl.x * hh[0] + ga * hh[0] * hh[0] - 1.0,
+        -be * cl.x * hh[1] + 2.0 * ga * hh[0] * hh[1],
+        ga * hh[1] * hh[1],
+    ];
+    // (α ρ² + Q)² − P² ρ²
+    let s: [f64; 3] = std::array::from_fn(|i| al * rho2[i] + qq[i]);
+    let p2 = [p[0] * p[0], 2.0 * p[0] * p[1], p[1] * p[1]];
+    let mut quartic = [0.0; 5];
+    for i in 0..3 {
+        for j in 0..3 {
+            quartic[i + j] += s[i] * s[j] - p2[i] * rho2[j];
+        }
+    }
+    let poly = |c: &[f64], t: f64| c.iter().rev().fold(0.0, |acc, &k| acc * t + k);
+    // On the surface: the point turned into the meridian plane, on either side of the axis, within
+    // the tolerance of the conic.
+    let on_meridian = |pt: &P3| {
+        let l = f.local(pt);
+        let rho = (l.x * l.x + l.y * l.y).sqrt();
+        [rho, -rho].into_iter().any(|r| {
+            let q = f.world_point(&V3::new(r, 0.0, l.z));
+            (m.point(m.closest(&q, -PI, PI)) - q).norm() < tol::point()
+        })
+    };
+    // G on the side of the axis whose r solves it best, and its slope along the ray.
+    let g = |t: f64| {
+        let r2 = poly(&rho2, t).max(0.0);
+        let rho = r2.sqrt();
+        let (pt, st) = (poly(&p, t), poly(&s, t));
+        let r = if pt * st > 0.0 { -rho } else { rho };
+        let gv = st + pt * r;
+        // dG/dt = S' + P' r + P r', r' = ±(ρ²)'/(2ρ)
+        let ds = s[1] + 2.0 * s[2] * t;
+        let dr = if rho > 0.0 {
+            r.signum() * (rho2[1] + 2.0 * rho2[2] * t) / (2.0 * rho)
+        } else {
+            0.0
+        };
+        (gv, ds + p[1] * r + pt * dr)
+    };
+    // A root of even multiplicity has no change of sign to find it by, and every root is one
+    // where the conic is symmetric about the axis (a spheroid: P ≡ 0, the quartic S²): those
+    // are roots of the slope too, kept where they lie on the surface.
+    let slope: [f64; 4] = std::array::from_fn(|i| (i + 1) as f64 * quartic[i + 1]);
+    let mut roots = poly_roots(&quartic, tmin - t0, tmax - t0);
+    roots.extend(poly_roots(&slope, tmin - t0, tmax - t0));
+    let mut ts: Vec<f64> = Vec::with_capacity(4);
+    for root in roots {
+        let mut t = root;
+        let (mut gv, mut slope) = g(t);
+        for _ in 0..tol::ROOT_POLISH_STEPS {
+            if !(slope.abs() > tol::TINY) {
+                break;
+            }
+            let nt = t - gv / slope;
+            let (ng, ns) = g(nt);
+            if !(ng.abs() < gv.abs()) {
+                break;
+            }
+            (t, gv, slope) = (nt, ng, ns);
+        }
+        let t = t + t0;
+        if (tmin..=tmax).contains(&t)
+            && !ts.iter().any(|u| (u - t).abs() < tol::ROUNDOFF)
+            && on_meridian(&(o + d * t))
+        {
+            ts.push(t);
+        }
+    }
+    Some(ts)
 }
 
 /// A parametric surface's points over a grid of its parameter box, for rays against it
