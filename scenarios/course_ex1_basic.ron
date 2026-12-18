@@ -42,7 +42,6 @@ Scenario(
         Key("C"),
         ClickWorld(0, 0),
         ClickWorld(60, 0),
-        Key("Escape"),
         ClickWorld(0, 0),
         ClickWorld(28, 0),
         Key("Escape"),
@@ -132,7 +131,7 @@ Scenario(
         // midpoints; Ø25 and 35.
         Key("C"),
         ClickWorld(165, 50),
-        ClickWorld(175, 50),
+        MoveWorld(175, 50),
         Type("25"),
         Key("Enter"),
         ClickWorld(165, -50),

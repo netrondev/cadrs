@@ -63,9 +63,8 @@ impl Command for InsertInstance {
         // A configured instance: checked against its Part Studio; its source names the
         // configured copy, made after the command ([`crate::configuration::refresh_copies`]).
         let mut completed = None;
-        // An instance of a configured Part Studio (a part, or the whole studio) takes the
-        // studio's active configuration when it isn't given one: it then keeps it, whatever
-        // the studio shows later.
+        // An instance of a configured Part Studio (a part, or the whole studio) that isn't given
+        // a configuration takes the one it starts from: its default preset, else its defaults.
         let mut defaulted = None;
         if self.instance.configuration.is_none()
             && let super::InstanceSource::Part { element, .. }
@@ -76,10 +75,10 @@ impl Command for InsertInstance {
             && let Some(e) = doc.elements.iter().find(|e| e.id == element)
             && !e.configuration.is_empty()
         {
-            defaulted = Some(crate::configuration::InstanceConfiguration {
-                studio: element,
-                values: e.configuration.active.clone(),
-            });
+            defaulted = Some(crate::configuration::InstanceConfiguration::chosen(
+                element,
+                e.configuration.starting(),
+            ));
         }
         let given = self.instance.configuration.clone().or(defaulted);
         let src = match &given {
@@ -91,15 +90,22 @@ impl Command for InsertInstance {
                     .ok_or_else(|| {
                         CommandError::Invalid("the configured Part Studio is not a tab".into())
                     })?;
-                for (input, v) in &c.values.0 {
-                    studio
-                        .configuration
-                        .input(*input)
-                        .ok_or_else(|| CommandError::Invalid("no such configuration input".into()))?
-                        .check_value(v)
-                        .map_err(CommandError::Invalid)?;
-                }
-                completed = Some(studio.configuration.complete(&c.values));
+                // (What another instance has may be copied, though its studio is closed since.)
+                let kept: Vec<&crate::configuration::ConfigValues> = doc
+                    .elements
+                    .iter()
+                    .filter_map(|e| e.assembly_model())
+                    .flat_map(|a| &a.instances)
+                    .filter_map(|i| i.configuration.as_ref())
+                    .filter(|x| x.studio == c.studio)
+                    .map(|x| &x.values)
+                    .collect();
+                let own = crate::configuration::own_presets(doc, c.studio);
+                let values = studio
+                    .configuration
+                    .check_choice(&own, &kept, &c.values, &doc.units)
+                    .map_err(CommandError::Invalid)?;
+                completed = Some(values);
                 c.studio
             }
             None => self.instance.source.element(),

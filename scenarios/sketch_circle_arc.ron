@@ -1,10 +1,10 @@
 // M4: circles and arcs (compare reference/onshape/circle_arc.md and its images). C: center, then a
-// point on the circle, with the rubber-band circle and a live "Ø" value along the radius; the
-// diameter box opens (Esc skips it). A: start, end (the chord previews), then the bulge, with a
-// live "R" value. From a line chain, Shift+A turns the next piece into a tangent arc, after which
-// the tool goes back to Line. The Arc ▾ menu offers the tangent arc tool, which starts at the end
-// of a line, and the center-point arc (center, start, then the sweep). Q then makes new geometry
-// construction: a dashed circle.
+// point on the circle, with the rubber-band circle and a live "Ø" value along the radius (a box
+// a size could be typed in); the click places it. A: start, end (the chord previews), then the
+// bulge, with a live "R" value. From a line chain, Shift+A turns the next piece into a tangent
+// arc, after which the tool goes back to Line. The Arc ▾ menu offers the tangent arc tool, which
+// starts at the end of a line, and the center-point arc (center, start, then the sweep). Q then
+// makes new geometry construction: a dashed circle.
 Scenario(
     start: Some("document"),
     steps: [
@@ -21,7 +21,7 @@ Scenario(
         ClickWorld(-27, 45),
         MoveWorld(0, 67.5),
         Wait(2),
-        Screenshot("02-circle-placed-diameter-box"),
+        Screenshot("02-circle-placed"),
         Key("Escape"),
         Key("A"),
         ClickWorld(7.5, 22.5),

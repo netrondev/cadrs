@@ -18,7 +18,6 @@ Scenario(
         Key("G"),
         ClickWorld(0, 0),
         ClickWorld(50, 30),
-        Key("G"),
         ClickWorld(70, 0),
         ClickWorld(90, 20),
         Key("Escape"),

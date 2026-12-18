@@ -1,0 +1,24 @@
+{
+  "challenge_module": "ComparatorChallenges.ExecAbout",
+  "solution_module": "BRep.Exec.About",
+  "theorem_names": [
+    "BRep.Exec.foldl_about",
+    "BRep.Exec.lowsFrom_spec",
+    "BRep.Exec.about_spec",
+    "BRep.Exec.about_count",
+    "BRep.Exec.Spread.Keeps.refl",
+    "BRep.Exec.Spread.Keeps.trans",
+    "BRep.Exec.tell_agrees",
+    "BRep.Exec.tell_keeps",
+    "BRep.Exec.spreadLoop_agrees",
+    "BRep.Exec.spreadLoop_keeps",
+    "BRep.Exec.spread_sound",
+    "BRep.Exec.spread_seeds"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

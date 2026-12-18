@@ -1,7 +1,7 @@
 // P3C.1 / D2.5, D2.7, D2.8, D2.10, D14.2, X4, X5, X12: sheets, sheet and drawing properties.
-// 01 The Part Studio tab's menu: "Create Drawing of Part Studio 1…" and "Copy to clipboard"
+// 01 The Part Studio tab's menu: "Create Drawing of CAD Studio 1…" and "Copy to clipboard"
 //    enabled (ex1-step6.png's tab menu).
-// 02 The drawing references Part Studio 1: its title block shows the name. Ctrl+S opens the
+// 02 The drawing references CAD Studio 1: its title block shows the name. Ctrl+S opens the
 //    Sheets flyout: Sheets(1), Sheet1 with its referenced Part Studio under it
 //    (lesson-drawing-properties-sheets-flyout.png, ex3-step2.png).
 // 03 Insert sheet: Sheet2 is added and active (title block "2 OF 2").
@@ -28,7 +28,7 @@ Scenario(
     start: Some("document"),
     steps: [
         WaitFor("document-shell"),
-        RightClick(ui("tab-part-studio-1")),
+        RightClick(ui("tab-cad-studio-1")),
         Hover(ui("tab-create-drawing")),
         Wait(5),
         Screenshot("01-tab-menu-create-drawing-of"),

@@ -185,7 +185,7 @@ pub fn configured_in(s: &mut dyn Studio, el: ElementId) -> Result<ElementId, Com
             },
             Pose::translation([x, 0.0, 0.0]),
         );
-        i.configuration = Some(InstanceConfiguration { studio: el, values });
+        i.configuration = Some(InstanceConfiguration::new(el, values));
         s.run(&InsertInstance {
             element: asm,
             instance: i,
@@ -313,7 +313,7 @@ pub fn bench_in(s: &mut dyn Studio, el: ElementId) -> Result<ElementId, CommandE
             },
             pose,
         );
-        i.configuration = Some(InstanceConfiguration { studio: el, values });
+        i.configuration = Some(InstanceConfiguration::new(el, values));
         s.run(&InsertInstance {
             element: bench,
             instance: i,

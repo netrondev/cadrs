@@ -1,0 +1,43 @@
+{
+  "challenge_module": "ComparatorChallenges.Sheet",
+  "solution_module": "BRep.Sheet",
+  "theorem_names": [
+    "BRep.TwoSided.symm",
+    "BRep.TwoSided.pos_subset",
+    "BRep.TwoSided.side_inside_or_outside",
+    "BRep.TwoSided.subset_of_inside",
+    "BRep.TwoSided.disjoint_of_outside",
+    "BRep.TwoSided.subset_frontier_of_mixed",
+    "BRep.TwoSided.mem_frontier_iff",
+    "BRep.TwoSided.subset_frontier",
+    "BRep.TwoSided.sides_of_mem_frontier",
+    "BRep.piece_subset_frontier_or_disjoint_of_shown",
+    "BRep.piece_subset_frontier_or_disjoint",
+    "BRep.trim_sheets_shown",
+    "BRep.trim_sheets",
+    "BRep.frontier_eq_closure_kept",
+    "BRep.piece_trim_two_probes",
+    "BRep.twoSided_of_chart",
+    "BRep.isSheetAt_of_chart",
+    "BRep.trim_sheets_probes",
+    "BRep.IsSheetAt.image",
+    "BRep.isSheetAt_of_graph",
+    "BRep.isSheetAt_abs_graph",
+    "BRep.trim_sweep_sheets",
+    "BRep.trim_sweep_sheets_probes",
+    "BRep.union_trim_sheets",
+    "BRep.diff_trim_sheets",
+    "BRep.frontier_regularized_inter_subset",
+    "BRep.inter_trim_sheets",
+    "BRep.exists_twoSided_of_regular_patch",
+    "BRep.isSheetAt_of_regular_patch",
+    "BRep.exists_twoSided_of_patches",
+    "BRep.isSheetAt_of_patches"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

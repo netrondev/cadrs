@@ -909,6 +909,202 @@ fn straight(a: P3, z: P3) -> (Curve, f64) {
     )
 }
 
+/// A convex polyhedron with every face moved in ([`inset_convex`]), the polyhedron's faces and
+/// edges keeping their numbers.
+pub(crate) struct Inset {
+    /// The moved body: the polyhedron's edges, then the ridges its corners opened into.
+    pub body: Body,
+    /// The polyhedron's corner each ridge came from.
+    pub ridges: Vec<usize>,
+    /// The polyhedron's corner each vertex came from.
+    pub corners: Vec<usize>,
+}
+
+/// Convex polyhedron `b` (planes of one loop each, straight edges) with every face moved in by
+/// `d`: the points at least `d` inside it, where the balls of radius `d` in it have their
+/// centres. Four or more planes through a corner needn't meet in one point once moved: there
+/// the corner opens into ridges (a pyramid on a rectangle into a hip roof's). About each
+/// corner, the line where two moved planes meet is cut to what lies inside the others: an edge
+/// of `b` runs on from its one end, a ridge has two. None where a face or an edge of `b`
+/// doesn't last.
+pub(crate) fn inset_convex(b: &Body, d: f64) -> Option<Inset> {
+    use crate::native::pcurve::pcurve;
+    use crate::native::topo::{Coedge, Edge, Vertex};
+    let mut normal = Vec::with_capacity(b.faces.len());
+    let mut depth = Vec::with_capacity(b.faces.len());
+    for f in &b.faces {
+        let (Surface::Plane { f: fr }, 1) = (&f.surf, f.loops.len()) else {
+            return None;
+        };
+        let n = fr.x.cross(&fr.y).normalize() * if f.sense { 1.0 } else { -1.0 };
+        normal.push(n);
+        depth.push(n.dot(&fr.o.coords) - d);
+    }
+    let ef = b.edge_faces();
+    let mut at: Vec<Vec<(usize, usize)>> = vec![Vec::new(); b.verts.len()];
+    for (e, ed) in b.edges.iter().enumerate() {
+        if ed.degenerate || !matches!(ed.curve, Curve::Line { .. }) || ef[e].len() != 2 {
+            return None;
+        }
+        for (end, &w) in ed.v.iter().enumerate() {
+            at[w].push((e, end));
+        }
+    }
+    let mut body = b.clone();
+    let mut corners: Vec<usize> = (0..b.verts.len()).collect();
+    let mut ridges = Vec::new();
+    let mut ridge_faces: Vec<[usize; 2]> = Vec::new();
+    for (w, edges) in at.iter().enumerate().filter(|(_, edges)| !edges.is_empty()) {
+        let pw = b.verts[w].p;
+        let mut faces: Vec<usize> = edges
+            .iter()
+            .flat_map(|&(e, _)| [ef[e][0], ef[e][1]])
+            .collect();
+        faces.sort_unstable();
+        faces.dedup();
+        // The corner's places so far, as vertices of the moved body (the first keeps its number).
+        let mut places: Vec<usize> = Vec::new();
+        let mut place = |body: &mut Body, p: P3| -> usize {
+            if let Some(&v) = places
+                .iter()
+                .find(|&&v| (body.verts[v].p - p).norm() <= tol::CONFUSION)
+            {
+                return v;
+            }
+            let v = if places.is_empty() {
+                body.verts[w].p = p;
+                w
+            } else {
+                body.verts.push(Vertex { p, ..b.verts[w] });
+                corners.push(w);
+                body.verts.len() - 1
+            };
+            places.push(v);
+            v
+        };
+        let mut left = edges.clone();
+        for (i, &f) in faces.iter().enumerate() {
+            for &g in &faces[i + 1..] {
+                let (nf, ng) = (normal[f], normal[g]);
+                let Some(dir) = nf.cross(&ng).try_normalize(tol::ANGULAR) else {
+                    continue;
+                };
+                let o = pw - (nf + ng) * (d / (1.0 + nf.dot(&ng)));
+                let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+                for &h in faces.iter().filter(|&&h| h != f && h != g) {
+                    let room = depth[h] - normal[h].dot(&o.coords);
+                    let slope = normal[h].dot(&dir);
+                    if slope.abs() <= tol::ANGULAR {
+                        if room < -tol::CONFUSION {
+                            hi = f64::NEG_INFINITY;
+                        }
+                    } else if slope > 0.0 {
+                        hi = hi.min(room / slope);
+                    } else {
+                        lo = lo.max(room / slope);
+                    }
+                }
+                if hi - lo <= tol::CONFUSION {
+                    continue;
+                }
+                match (lo.is_finite(), hi.is_finite()) {
+                    (true, true) => {
+                        let v = [lo, hi].map(|t| place(&mut body, o + dir * t));
+                        if v[0] == v[1] {
+                            continue;
+                        }
+                        body.edges.push(Edge {
+                            v,
+                            ..b.edges[edges[0].0].clone()
+                        });
+                        ridges.push(w);
+                        ridge_faces.push([f, g]);
+                    }
+                    (false, false) => return None,
+                    (near, _) => {
+                        let k = left
+                            .iter()
+                            .position(|&(e, _)| ef[e].contains(&f) && ef[e].contains(&g))?;
+                        let (e, end) = left.swap_remove(k);
+                        body.edges[e].v[end] =
+                            place(&mut body, o + dir * if near { lo } else { hi });
+                    }
+                }
+            }
+        }
+        if !left.is_empty() {
+            return None;
+        }
+    }
+    // Every edge still runs its way, and nothing reaches past a face moved from elsewhere.
+    for (e, ed) in body.edges.iter_mut().enumerate() {
+        let (a, z) = (body.verts[ed.v[0]].p, body.verts[ed.v[1]].p);
+        if let Some(was) = b.edges.get(e)
+            && (z - a).dot(&was.curve.tangent(was.mid_t())) <= 0.0
+        {
+            return None;
+        }
+        let (c, h) = straight(a, z);
+        (ed.curve, ed.t) = (c, [-h, h]);
+    }
+    let used = at.iter().enumerate().filter(|(_, edges)| !edges.is_empty());
+    let moved = used.map(|(w, _)| w).chain(b.verts.len()..body.verts.len());
+    for v in moved {
+        let p = body.verts[v].p.coords;
+        if normal
+            .iter()
+            .zip(&depth)
+            .any(|(n, c)| n.dot(&p) > c + tol::CONFUSION)
+        {
+            return None;
+        }
+    }
+    // Each face's loop, through the ridges its corners opened into.
+    let edges = &body.edges;
+    for (f, face) in body.faces.iter_mut().enumerate() {
+        if let Surface::Plane { f: fr } = &mut face.surf {
+            fr.o -= normal[f] * d;
+        }
+        let was = &b.faces[f].loops[0];
+        let mut lp: Vec<(usize, bool)> = Vec::with_capacity(was.len());
+        for (i, c) in was.iter().enumerate() {
+            lp.push((c.edge, c.fwd));
+            let next = &was[(i + 1) % was.len()];
+            let mut v = edges[c.edge].v[usize::from(c.fwd)];
+            let to = edges[next.edge].v[usize::from(!next.fwd)];
+            while v != to {
+                let (e, fwd) = (b.edges.len()..edges.len())
+                    .filter(|&e| ridge_faces[e - b.edges.len()].contains(&f))
+                    .filter(|&e| !lp.iter().any(|x| x.0 == e))
+                    .find_map(|e| {
+                        let k = edges[e].v.iter().position(|&x| x == v)?;
+                        Some((e, k == 0))
+                    })?;
+                lp.push((e, fwd));
+                v = edges[e].v[usize::from(fwd)];
+            }
+        }
+        let (u, v) = face.surf.project(&body.verts[edges[lp[0].0].v[0]].p, None);
+        face.loops = vec![
+            lp.into_iter()
+                .map(|(edge, fwd)| {
+                    let e = &edges[edge];
+                    Coedge {
+                        edge,
+                        fwd,
+                        pc: pcurve(&face.surf, &e.curve, e.t[0], e.t[1], Some(P2::new(u, v))),
+                    }
+                })
+                .collect(),
+        ];
+    }
+    body.check().is_empty().then_some(Inset {
+        body,
+        ridges,
+        corners,
+    })
+}
+
 /// A convex polyhedron grown by a ball of radius `d`, built face by face: each face moved out
 /// by `d`, a cylinder of radius `d` along each edge between its faces' moved copies, and a ball
 /// patch at each corner bounded by its edges' end arcs. The same solid the slabs', tubes' and

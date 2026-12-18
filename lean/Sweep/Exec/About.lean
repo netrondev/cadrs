@@ -100,6 +100,14 @@ theorem about_spec {ups : List Bool} {w : ℕ → ℤ}
       refine ⟨hlows.1, fun i hi => ?_⟩
       rw [hlows.2 i hi, zero_add]
 
+/-- **One piece, one count.** Where every entry about an edge is its piece's own count above
+the edge's base, two entries of one piece are equal. An edge with a piece at two counts is
+therefore not told truly, and says nothing of the pieces about it. -/
+theorem one_piece_one_low {l : List (ℕ × ℤ)} {low : ℕ → ℤ} {base : ℤ}
+    (h : ∀ r ∈ l, r.2 = low r.1 - base) {a z : ℕ × ℤ} (ha : a ∈ l) (hz : z ∈ l)
+    (hk : a.1 = z.1) : a.2 = z.2 := by
+  rw [h a ha, h z hz, hk]
+
 /-! ### From piece to piece -/
 
 /-- The spread's state: each piece's count on its low side where it has been told, the

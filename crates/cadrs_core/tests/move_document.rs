@@ -339,10 +339,7 @@ fn moving_to_an_existing_document_creates_a_version_there() {
     assert!(!olog.versions()[1].auto(), "named in the dialog");
     assert!(olog.versions()[1].description().contains("Topplate"));
     let target = store.load(other.id).unwrap().document;
-    assert_eq!(
-        tab_names(&target),
-        ["Part Studio 1", "Assembly 1", "Topplate"]
-    );
+    assert_eq!(tab_names(&target), ["CAD Studio 1", "Topplate"]);
     let poses0 = poses(&doc, ps::HEXAPOD);
     let mut h = History::default();
     h.execute(&mut doc, &out.command).unwrap();

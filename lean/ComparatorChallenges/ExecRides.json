@@ -1,0 +1,15 @@
+{
+  "challenge_module": "ComparatorChallenges.ExecRides",
+  "solution_module": "BRep.Exec.Rides",
+  "theorem_names": [
+    "BRep.Exec.spansFrom_patient",
+    "BRep.Exec.spans_patient",
+    "BRep.Exec.spans_agree"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}
