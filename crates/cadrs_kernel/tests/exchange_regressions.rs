@@ -498,3 +498,23 @@ fn a_box_with_a_zero_length_edge_reads_closed() {
         mp.surface_area
     );
 }
+
+/// A box whose void, a box of the same size, lies 30 clear of it: its shells bound no solid.
+/// The checker asked whether a void lies inside its outer shell only at its full level, so the
+/// file read as a valid solid. (brep-conformance's fixture, MIT or Apache-2.0.)
+#[test]
+fn a_void_outside_its_shell_is_found_invalid() {
+    let mut k = NativeKernel::new();
+    let read = k
+        .import_step(include_bytes!("data/void-outside-its-shell.stp"))
+        .unwrap();
+    assert_eq!(read.len(), 1);
+    let b = k.get(read[0]).unwrap();
+    assert_eq!(b.solids[0].shells.len(), 2, "the void kept in the solid");
+    let errs = b.check();
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("lies outside the outer shell")),
+        "{errs:?}"
+    );
+}
