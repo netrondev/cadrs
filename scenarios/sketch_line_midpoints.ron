@@ -1,5 +1,5 @@
-// #798: constraints that use the middle of a line. A fixed slanted line from (-40, -10) to
-// (0, 20), so its middle is at (-20, 5), a loose point below it and a second line.
+// #798: constraints that use the middle of a line. A fixed slanted line from (-44, -10) to
+// (-4, 20), so its middle is at (-24, 5), a loose point below it and a second line.
 // 01 Horizontal (H), the point, then the line: the point is level with the line's middle, where
 //    a point now stands with the midpoint glyph.
 // 02 Midpoint (Shift+M), the fixed line, then the second: the second moves so that the two
@@ -13,12 +13,12 @@ Scenario(
         Click(ui("feature-top")),
         Key("N"),
         Key("L"),
-        ClickWorld(-40, -10),
-        ClickWorld(0, 20),
+        ClickWorld(-44, -10),
+        ClickWorld(-4, 20),
         Key("Escape"),
         Key("Escape"),
         Key("Shift+J"),
-        Click(world(-28, -1)),
+        Click(world(-28, 2)),
         Key("Escape"),
         ExpectValue("sketch-constraints", 1),
         Key("Shift+S"),
@@ -28,7 +28,7 @@ Scenario(
         // Level with the middle of the line, picked away from its middle.
         Key("H"),
         Click(world(50, -30)),
-        Click(world(-28, -1)),
+        Click(world(-28, 2)),
         Key("Escape"),
         ExpectValue("sketch-constraints", 3),
         // (The line's lower end is the lowest point left.)
@@ -44,7 +44,7 @@ Scenario(
         ExpectValue("sketch-constraints", 3),
         ExpectNear("sketch-max-y", 49, 1e-6),
         Key("Shift+M"),
-        Click(world(-28, -1)),
+        Click(world(-28, 2)),
         Click(world(47, 44.5)),
         Key("Escape"),
         // The point in the middle serves both.
