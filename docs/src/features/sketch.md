@@ -37,13 +37,14 @@ is, turn off **View normal to the sketch plane** in
 
 ## The sketch dialog
 
-Besides the plane, the dialog has six options:
+Besides the plane, the dialog has these options:
 
 - **Disable imprinting:** on a part face, the face's edges normally become part of the sketch, so
   what you draw splits the face into regions. Tick this to keep the face's edges out.
 - **Show constraints:** shows the constraint glyphs beside the geometry.
 - **Show expressions:** shows a dimension's expression (such as `#width / 2`) instead of its
   value.
+- **Show dimension names:** puts each dimension's name before its value (`D2: 40`).
 - **Show errors:** highlights constraints that are in conflict.
 - **Show points:** shows the point markers. Turn it off to read a sketch with many points, such
   as an inserted drawing. A point still shows while the pointer is over it or it is selected, so
