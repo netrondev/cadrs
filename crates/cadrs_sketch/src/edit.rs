@@ -1716,14 +1716,13 @@ fn already_equal(s: &Sketch, a: CurveId, b: CurveId) -> bool {
 /// The Equal constraints between the curves of `src` a copy takes ([`copyable`]'s of `curves`)
 /// and those it leaves behind, as (copied, left behind): [`extract`] drops them, and a paste
 /// into the same sketch keeps them ([`paste`]'s `equal_to`), so a copied hole keeps the size of
-/// the hole it was made equal to (#804). Without those a slot or polygon holds between its own
-/// pieces ([`Sketch::quiet`]): part of one is pasted as free geometry.
+/// the hole it was made equal to (#804), and a copied fillet the radius of the first fillet made
+/// with it. The quiet ones ([`Sketch::quiet`]) too, such as that fillet's: the paste shows them.
 pub fn left_behind_equals(src: &Sketch, curves: &[CurveId]) -> Vec<(CurveId, CurveId)> {
     let copied: HashSet<CurveId> = copyable(src, curves, &[]).0.into_iter().collect();
     src.constraints
-        .iter()
-        .filter(|(k, _)| !src.quiet.constraints.contains(k))
-        .filter_map(|(_, c)| match *c {
+        .values()
+        .filter_map(|c| match *c {
             ConstraintOf::Equal(CurveRef::Curve(a), CurveRef::Curve(b)) => {
                 match (copied.contains(&a), copied.contains(&b)) {
                     (true, false) => Some((a, b)),
@@ -2331,33 +2330,48 @@ mod paste_tests {
         for c in cut.curves.keys() {
             assert!((radius(&cut, c) - 6.0).abs() < 1e-9);
         }
+    }
 
+    /// #804: the second fillet of one use of the tool is Equal to the first without a glyph.
+    /// Copied alone it stays so, and its Equal shows: the first one's radius drives all three.
+    #[test]
+    fn a_pasted_fillet_stays_equal_to_the_first() {
         let mut s = Sketch::new();
-        let (a, b) = (
-            s.add_point(Vec2::new(0.0, 0.0)),
-            s.add_point(Vec2::new(20.0, 0.0)),
-        );
-        s.curves.insert(Curve {
-            kind: CurveKind::Line { a, b },
+        SketchOp::AddPolyline {
+            points: [(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0)]
+                .map(|(x, y)| Vec2::new(x, y))
+                .to_vec(),
+            closed: true,
             construction: false,
-        });
-        let side = |s: &Sketch| -> Vec<CurveId> { s.curves.keys().collect() };
-        let before = side(&s);
-        SketchOp::AddPolygon {
-            center: Vec2::new(0.0, 40.0),
-            radius: 10.0,
-            angle: 0.0,
-            sides: 6,
-            inscribed: true,
-            construction: false,
+            label: "Add lines",
         }
         .apply(&mut s)
         .unwrap();
-        let first_side = side(&s)
-            .into_iter()
-            .find(|c| !before.contains(c) && matches!(s.curves[*c].kind, CurveKind::Line { .. }))
+        let corner = |s: &Sketch, x, y| s.point_at(Vec2::new(x, y), 1e-9).unwrap();
+        let at = corner(&s, 0.0, 0.0);
+        let first = crate::entity::fillet(&mut s, at, 5.0, None).unwrap();
+        let at = corner(&s, 40.0, 30.0);
+        let second = crate::entity::fillet(&mut s, at, 5.0, Some(first)).unwrap();
+        let ties = left_behind_equals(&s, &[second]);
+        assert_eq!(ties, vec![(second, first)]);
+        let mut t = s.clone();
+        let pasted = copy_paste(&s, &mut t, &[second], ties);
+        let shown = t.constraints.iter().any(|(k, c)| {
+            !t.quiet.constraints.contains(&k)
+                && c.same_as(&ConstraintOf::Equal(
+                    CurveRef::Curve(first),
+                    CurveRef::Curve(pasted[0]),
+                ))
+        });
+        assert!(shown);
+        let (id, _) = t.dimensions.iter().next().unwrap();
+        SketchOp::SetDimensionValue { id, value: 8.0 }
+            .apply(&mut t)
             .unwrap();
-        assert!(left_behind_equals(&s, &[first_side]).is_empty());
+        for c in [first, second, pasted[0]] {
+            assert!((t.arc_geom(c).unwrap().radius - 8.0).abs() < 1e-9);
+        }
+        assert!(crate::solve::conflicts(&t).is_empty());
     }
 
     /// #804: what lies wholly among the copied curves comes along: an Equal between two
