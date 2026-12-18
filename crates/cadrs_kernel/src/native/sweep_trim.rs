@@ -1406,6 +1406,28 @@ impl Env<'_> {
                     c.pc.point(m).xy(),
                     c.pc.point(z).xy()
                 );
+                // (The body's own edge it is of, at its middle's instant.)
+                if let Some(t) = instant(fi, &P2::from(c.pc.point(m).xy().coords)) {
+                    let w = Self::seat(&self.motion.place(t.clamp(0.0, 1.0)), &e.curve.point(m));
+                    let near = (0..self.b.edges.len())
+                        .filter(|&k| !self.b.edges[k].degenerate)
+                        .map(|k| {
+                            let b = &self.b.edges[k];
+                            let at = b.curve.closest(&w, b.t[0], b.t[1]);
+                            ((b.curve.point(at) - w).norm(), k)
+                        })
+                        .min_by(|a, z| a.0.total_cmp(&z.0));
+                    if let Some((off, k)) = near {
+                        eprintln!(
+                            "        at {t:.6} {off:.1e} from the body's edge {k}, of its faces {:?}: hollow {}, sharp {}, bent over {:e} {}",
+                            &self.edge_faces[k],
+                            self.hollow(k),
+                            self.sharp(k),
+                            tol::TANGENT,
+                            self.bent_over(k, tol::TANGENT)
+                        );
+                    }
+                }
             }
             eprintln!("    cell {fi}'s sheet: {}", &kind[..kind.len().min(400)]);
             for j in 0..=N {
@@ -1504,10 +1526,13 @@ impl Env<'_> {
         // The nodes: where they are and on what.
         let mut nodes: Vec<(P3, At)> = Vec::new();
         // Where along an edge that two cells share and touch along a crossing of theirs comes
-        // to it, nearest p: where one folds back under the other (a face's contact and that
-        // face at the motion's end, at the point its contact stops being touched and starts
-        // being entered) or stops bending away from it.
-        let parting = |x: usize, y: usize, c: &Coedge, p: &P3| -> Option<f64> {
+        // to it: where one folds back under the other (a face's contact and that face at the
+        // motion's end, at the point its contact stops being touched and starts being entered)
+        // or stops bending away from it. Of several within a step of p, the one it is headed
+        // for: two faces that join smoothly but bend differently fold at two points of their
+        // edge, and a crossing that stopped 0.15 mm short of its own was sent to the other,
+        // 0.01 mm off and 0.3 rad aside, and found again from another start was a second one.
+        let parting = |x: usize, y: usize, c: &Coedge, p: &P3, dir: &V3| -> Option<f64> {
             let e = &shell.edges[c.edge];
             let cy = shell.faces[y]
                 .loops
@@ -1561,11 +1586,21 @@ impl Env<'_> {
                     }
                     Some(0.5 * (lo + hi))
                 })
-                .min_by(|a, z| {
-                    (e.curve.point(*a) - p)
-                        .norm()
-                        .total_cmp(&(e.curve.point(*z) - p).norm())
+                .map(|s| {
+                    let to = e.curve.point(s) - p;
+                    let far = to.norm();
+                    // (Past a step the nearest; at p itself no direction tells.)
+                    let aside = if far <= 4.0 * vtol {
+                        0.0
+                    } else if far <= h {
+                        1.0 - to.dot(dir) / far
+                    } else {
+                        2.0
+                    };
+                    (aside, far, s)
                 })
+                .min_by(|a, z| a.0.total_cmp(&z.0).then(a.1.total_cmp(&z.1)))
+                .map(|b| b.2)
         };
         // A cell's corner at a vertex, in its parameters.
         let corner_of = |y: usize, v: usize| -> Option<(f64, f64)> {
@@ -1583,7 +1618,16 @@ impl Env<'_> {
             let corner = corner_of(y, v)?;
             let (sy, p) = (&shell.faces[y].surf, shell.verts[v].p);
             let (u, w) = sy.project(&p, Some((q.x, q.y)));
-            ((sy.eval(u, w) - p).norm() <= vtol).then_some(corner)
+            // (And at the corner, not only at the same point: where the sheet folds between the
+            // two it passes the vertex twice, and 0.05 mm of it lay between the crossing's
+            // place and the corner it was ended at.)
+            let between = |k: usize| {
+                let s = k as f64 / 8.0;
+                sy.eval(u + (corner.0 - u) * s, w + (corner.1 - w) * s)
+            };
+            (0..8)
+                .all(|k| (between(k) - p).norm() <= vtol)
+                .then_some(corner)
         };
         // A crossing's end where it leaves face x (y the other): on x's boundary.
         let leave = |x: usize,
@@ -1609,7 +1653,7 @@ impl Env<'_> {
             let reach = near.first()?.0.max(h) * 4.0;
             // (In a narrow face the nearest edge may be one it runs beside: of the edges
             // near, the one the other surface meets nearest.)
-            let met = near
+            let found: Vec<_> = near
                 .iter()
                 .take_while(|n| n.0 <= reach)
                 .filter_map(|&(d, c, mut s)| {
@@ -1624,7 +1668,7 @@ impl Env<'_> {
                         let at = if d <= 4.0 * vtol {
                             Some((d, s))
                         } else {
-                            parting(x, y, c, p).map(|s| ((e.curve.point(s) - p).norm(), s))
+                            parting(x, y, c, p, dir).map(|s| ((e.curve.point(s) - p).norm(), s))
                         };
                         if let Some((d, s)) = at {
                             // (By the other cell's own curve along the edge: where its
@@ -1701,12 +1745,52 @@ impl Env<'_> {
                             )
                             .0 <= vtol
                     };
+                    if shown == Some(x) || shown == Some(y) {
+                        let (py, ..) = sy.d1(q.x, q.y);
+                        eprintln!(
+                            "        edge {} of {x}: met {met} at {s:.6} of {:.6?}, {:.2e} off cell {y} at ({:.6} {:.6}) from ({:.6} {:.6}), box {:.5?}, {far:.2e} on",
+                            c.edge,
+                            e.t,
+                            (out - py).norm(),
+                            q.x,
+                            q.y,
+                            qy.x,
+                            qy.y,
+                            sy.param_box()
+                        );
+                    }
                     (met && s >= e.t[0] - 0.001 * span
                         && s <= e.t[1] + 0.001 * span
                         && (far <= reach || comes()))
                     .then_some((far, c, s, q))
                 })
-                .min_by(|a, z| a.0.total_cmp(&z.0));
+                .collect();
+            // (An edge met past its own end is not met there: of two as near as the vertices
+            // are told, the one met within its extent is the one left by. At a corner a cell's
+            // two edges were met 3e-6 mm apart, the nearer 7e-3 mm past its end.)
+            let nearest = |of: &dyn Fn(&&(f64, &Coedge, f64, P2)) -> bool| {
+                (found.iter())
+                    .filter(of)
+                    .min_by(|a, z| a.0.total_cmp(&z.0))
+                    .copied()
+            };
+            let met = nearest(&|_| true).map(|first| {
+                nearest(&|m| {
+                    let t = shell.edges[m.1.edge].t;
+                    m.0 <= first.0 + vtol && m.2 >= t[0] && m.2 <= t[1]
+                })
+                .unwrap_or(first)
+            });
+            if shown == Some(x) || shown == Some(y) {
+                eprintln!(
+                    "      out of cell {x} by {y} at {p:.4?}: its edges near {:.6?}, met {:.6?}",
+                    near.iter()
+                        .take(4)
+                        .map(|n| (n.0, n.1.edge, face_edges[y].contains(&n.1.edge)))
+                        .collect::<Vec<_>>(),
+                    met.as_ref().map(|m| (m.0, m.1.edge, m.2, m.3))
+                );
+            }
             let Some((_, c, s, q)) = met else {
                 // (Where the two surfaces touch at a corner of both cells no edge meets
                 // the other surface by the solve: the crossing ends at that corner.)
@@ -1733,29 +1817,65 @@ impl Env<'_> {
             let angle = dir
                 .cross(&edge_dir.try_normalize(tol::TINY).unwrap_or(*dir))
                 .norm();
-            let mut reach = (4.0 * vtol / angle.max(tol::TINY)).min(0.25 * h);
+            // (That error and no more: at 8e-4 of a turn a crossing was ended at a vertex it
+            // passed 6e-5 mm off, 0.07 mm before the edge the next cell's takes it up at.)
+            let mut reach = (2.0 * (fit + close) / angle.max(tol::TINY))
+                .max(4.0 * vtol)
+                .min(0.25 * h);
             // (Where the two surfaces touch the crossing has no place of its own: it ends
             // at the vertex they touch at.)
             let on = c.pc.point(s);
             if along(&shell.faces[x].surf, sy, &P2::new(on.x, on.y), &q).is_none() {
                 reach = 0.25 * h;
             }
+            // (An edge the two cells share has both its ends for corners of both: that says
+            // nothing of where on it they come together, and the crossing ends where it does.)
+            let shared = x != y && face_edges[y].contains(&c.edge);
+            if shared {
+                reach = 4.0 * vtol;
+            }
             for k in 0..2 {
                 let past = if k == 0 { s <= e.t[0] } else { s >= e.t[1] };
                 // (A corner of the other cell too is a point of both surfaces: the
                 // crossing that leaves beside it runs through it.)
-                let both = corner_on(y, e.v[k], &q).is_some();
+                let both = !shared && corner_on(y, e.v[k], &q).is_some();
                 let reach = if both { 0.25 * h } else { reach };
                 // (From as far as a step where the crossing is headed for it.)
                 let to = shell.verts[e.v[k]].p - at;
-                let headed = both && to.norm() <= h && to.dot(dir).abs() >= 0.98 * to.norm();
-                if past || headed || to.norm() <= reach {
+                // (As nearly as a step counts for straight: 7° off it a crossing was sent
+                // 0.29 mm past the edge it went on over.)
+                let headed = both && to.norm() <= h && to.cross(dir).norm() <= 0.02 * to.norm();
+                // (Not to a corner off the other cell's sheet, nor, from a point within that
+                // cell, to one outside it: the crossing goes on there, over an edge of that
+                // cell's it would have missed.)
+                let held = || {
+                    let p = shell.verts[e.v[k]].p;
+                    let (u, v) = sy.project(&p, Some((q.x, q.y)));
+                    let outside = || {
+                        !face_edges[y].iter().any(|&o| {
+                            let o = &shell.edges[o];
+                            !o.degenerate
+                                && (o.curve.point(o.curve.closest(&p, o.t[0], o.t[1])) - p).norm()
+                                    <= vtol
+                        })
+                    };
+                    x == y
+                        || (sy.eval(u, v) - p).norm() <= vtol
+                            && (!within(&polys[y], &q)
+                                || within(&polys[y], &P2::new(u, v))
+                                || !outside())
+                };
+                if past || headed || (to.norm() <= reach && (to.norm() <= vtol || held())) {
                     let on = c.pc.point(e.t[k]);
                     let p = shell.verts[e.v[k]].p;
                     // (The other cell's own corner there, where it has one: beside a fold
                     // of its sheet the nearest point of it may be on the other layer.)
-                    let (u, v) = corner_on(y, e.v[k], &q)
-                        .unwrap_or_else(|| sy.project(&p, Some((q.x, q.y))));
+                    // (Once it ends there, whichever layer its own place was on: its cut is
+                    // joined to the cell's boundary at that corner.)
+                    let foot = sy.project(&p, Some((q.x, q.y)));
+                    let (u, v) = corner_of(y, e.v[k])
+                        .filter(|_| (sy.eval(foot.0, foot.1) - p).norm() <= vtol)
+                        .unwrap_or(foot);
                     return Some((p, At::Vertex(e.v[k]), P2::new(on.x, on.y), P2::new(u, v)));
                 }
             }
@@ -1786,6 +1906,136 @@ impl Env<'_> {
             let on = c.pc.point(s);
             Some((at, At::Edge(c.edge, s), P2::new(on.x, on.y), q))
         };
+        // Where the crossing of cells f and g that sets out from `p` (at `q` in each) the way
+        // `dir` ends, where it is shorter than a step: the nearest other point within a step
+        // at which an edge of either meets the other within it, the straight way there in f's
+        // parameters within the slack of both sheets (`lean/Sweep/Fold.lean`, `bridge_near`:
+        // as near the crossing as the body is told). True where the edge is f's.
+        type Exit = (P3, At, P2, P2);
+        let short_way = |f: usize,
+                         g: usize,
+                         p: &P3,
+                         q: [P2; 2],
+                         dir: &V3|
+         -> Option<(bool, Exit)> {
+            let mut best: Option<(f64, bool, Exit)> = None;
+            for (x, y, qx, qy, on_f) in [(f, g, q[0], q[1], true), (g, f, q[1], q[0], false)] {
+                let (sx, sy) = (&shell.faces[x].surf, &shell.faces[y].surf);
+                for c in shell.faces[x].loops.iter().flatten() {
+                    let e = &shell.edges[c.edge];
+                    if e.degenerate || face_edges[y].contains(&c.edge) {
+                        continue;
+                    }
+                    let (mut s, mut to) = (e.curve.closest(p, e.t[0], e.t[1]), qy);
+                    if (e.curve.point(s) - p).norm() > h {
+                        continue;
+                    }
+                    let mut met = false;
+                    for _ in 0..24 {
+                        let (pc, dc) = e.curve.d1(s);
+                        let (py, yu, yv) = sy.d1(to.x, to.y);
+                        let r = pc - py;
+                        if r.norm() <= close {
+                            met = true;
+                            break;
+                        }
+                        let j = nalgebra::Matrix3::from_columns(&[dc, -yu, -yv]);
+                        let Some(j) = j.try_inverse() else { break };
+                        let step = j * r;
+                        s -= step[0];
+                        to -= V2::new(step[1], step[2]);
+                    }
+                    let at = e.curve.point(s);
+                    let far = (at - p).norm();
+                    if !met
+                        || s < e.t[0]
+                        || s > e.t[1]
+                        || far <= vtol
+                        || far > h
+                        || (at - p).dot(dir) <= 0.0
+                        || !within(&polys[y], &to)
+                        || best.as_ref().is_some_and(|b| b.0 <= far)
+                    {
+                        continue;
+                    }
+                    let on = c.pc.point(s);
+                    let on = P2::new(on.x, on.y);
+                    let straight = (0..=8).all(|k| {
+                        let w = k as f64 / 8.0;
+                        let (a, z) = (qx + (on - qx) * w, qy + (to - qy) * w);
+                        let a = sx.eval(a.x, a.y);
+                        let (u, v) = sy.project(&a, Some((z.x, z.y)));
+                        let inner = (1..8).contains(&k);
+                        (sy.eval(u, v) - a).norm() <= self.slack
+                            && (!inner
+                                || within(&polys[x], &(qx + (on - qx) * w))
+                                    && within(&polys[y], &P2::new(u, v)))
+                    });
+                    if shown == Some(f) || shown == Some(g) {
+                        eprintln!(
+                            "      cells {f} and {g}: from {p:.5?} no step on, and edge {} of {x} meets {y} {far:.2e} on at {at:.5?}; straight there {straight}",
+                            c.edge
+                        );
+                    }
+                    if straight {
+                        best = Some((far, on_f, (at, At::Edge(c.edge, s), on, to)));
+                    }
+                }
+            }
+            best.map(|b| (b.1, b.2))
+        };
+        // (`CADRS_SWEEP_DEBUG`: the cells whose outline is open at a corner, one edge's end
+        // another vertex than the next one's start.)
+        if debug {
+            let mut open: Vec<(f64, usize, usize, usize)> = Vec::new();
+            for (fi, f) in shell.faces.iter().enumerate() {
+                for l in &f.loops {
+                    for (k, c) in l.iter().enumerate() {
+                        let z = &l[(k + 1) % l.len()];
+                        let a = shell.edges[c.edge].v[c.fwd as usize];
+                        let b = shell.edges[z.edge].v[!z.fwd as usize];
+                        if a != b {
+                            let far = (shell.verts[a].p - shell.verts[b].p).norm();
+                            open.push((far, fi, c.edge, z.edge));
+                        }
+                    }
+                }
+            }
+            open.sort_by(|a, z| z.0.total_cmp(&a.0));
+            eprintln!("  contact set: {} corners of cells open", open.len());
+            for &(far, fi, e, z) in &open {
+                let made = match &own[fi] {
+                    contact::Own::Edge(e) => format!("the sweep of edge {e}"),
+                    contact::Own::At(t, f) => format!("face {f} at {t}"),
+                    contact::Own::Face(f)
+                    | contact::Own::Solved { face: f, .. }
+                    | contact::Own::Chord { face: f, .. } => format!("face {f}'s contact"),
+                    contact::Own::Tilt(t) => format!("face {}'s contact over a plane", t.face),
+                };
+                let with = |e: usize| -> Vec<usize> {
+                    (0..nf)
+                        .filter(|&g| {
+                            g != fi && shell.faces[g].loops.iter().flatten().any(|c| c.edge == e)
+                        })
+                        .collect()
+                };
+                let end = |e: usize, last: bool| {
+                    let c = shell.faces[fi].loops.iter().flatten().find(|c| c.edge == e);
+                    c.map(|c| {
+                        let x = &shell.edges[e];
+                        let t = x.t[(c.fwd == last) as usize];
+                        (x.curve.point(t), c.pc.point(t).xy())
+                    })
+                };
+                eprintln!(
+                    "    cell {fi} ({made}): {far:.2e} from the end of edge {e} with {:?}, {:.5?}, to the start of edge {z} with {:?}, {:.5?}",
+                    with(e),
+                    end(e, true),
+                    with(z),
+                    end(z, false)
+                );
+            }
+        }
         let edge_faces = shell.edge_faces();
         // Each vertex's cells, with the coedge and the end of it that is there.
         let mut vert_faces: HashMap<usize, Vec<(usize, &Coedge, usize)>> = HashMap::new();
@@ -1805,6 +2055,25 @@ impl Env<'_> {
                 vert_edges.entry(v).or_default().push(e);
             }
         }
+        // Whether p, at q in a cell, is at its edge e: within the vertices' tolerance of it in
+        // space, and on the layer of the cell's sheet that the edge is on. (A sheet that crosses
+        // itself at its own edge has another layer there: the crossing with that one goes on
+        // into the cell beyond the edge, and passed for the edge the two cells share.)
+        let at_edge = |face: usize, e: usize, q: &P2, p: &P3| {
+            let ed = &shell.edges[e];
+            if ed.degenerate {
+                return false;
+            }
+            let s = ed.curve.closest(p, ed.t[0], ed.t[1]);
+            (ed.curve.point(s) - p).norm() <= 4.0 * vtol
+                && (shell.faces[face].loops.iter().flatten())
+                    .filter(|c| c.edge == e)
+                    .any(|c| {
+                        let on = c.pc.point(s);
+                        let on = P2::new(on.x, on.y);
+                        one(&shell.faces[face].surf, q, &on, p, 8.0 * vtol)
+                    })
+        };
         // The edges already taken for a cut of a cell they lie in.
         let mut laid: std::collections::HashSet<(usize, usize)> = Default::default();
         let mut traces: Vec<Trace> = Vec::new();
@@ -1816,6 +2085,80 @@ impl Env<'_> {
         let (mut seeds, mut lost, mut open, mut sunken) = (0, 0, 0, 0);
         let mut hugging = 0;
         let mut jobs_why: std::collections::BTreeMap<&str, usize> = Default::default();
+        // An edge from a corner a crossing ends at that lies in the other cell is a cut of it: a
+        // contact folded back over its neighbour lies in it, and the cell beyond the fold
+        // starts along that edge.
+        type Taken = std::collections::HashSet<(usize, usize)>;
+        let lay = |&(v, y, qy): &(usize, usize, P2),
+                   laid: &mut Taken,
+                   nodes: &mut Vec<(P3, At)>,
+                   on_face: &mut Vec<Vec<(usize, usize)>>,
+                   traces: &mut Vec<Trace>| {
+            let sy = &shell.faces[y].surf;
+            for &e in vert_edges.get(&v).into_iter().flatten() {
+                let ed = &shell.edges[e];
+                if face_edges[y].contains(&e) || !laid.insert((e, y)) {
+                    continue;
+                }
+                let Some((n, c)) = edge_faces[e].iter().find_map(|&n| {
+                    let c = shell.faces[n]
+                        .loops
+                        .iter()
+                        .flatten()
+                        .find(|c| c.edge == e)?;
+                    (n != y).then_some((n, c))
+                }) else {
+                    continue;
+                };
+                let from_start = ed.v[0] == v;
+                let mut hint = (qy.x, qy.y);
+                let run: Vec<(P2, P2, P3)> = (0..=16)
+                    .map(|k| {
+                        let k = if from_start { k } else { 16 - k };
+                        let t = ed.t[0] + (ed.t[1] - ed.t[0]) * k as f64 / 16.0;
+                        let (p, on) = (ed.curve.point(t), c.pc.point(t));
+                        hint = sy.project(&p, Some(hint));
+                        (P2::new(on.x, on.y), P2::new(hint.0, hint.1), p)
+                    })
+                    .collect();
+                let lies = run
+                    .iter()
+                    .all(|r| (sy.eval(r.1.x, r.1.y) - r.2).norm() <= 4.0 * vtol)
+                    && run[1..3].iter().all(|r| within(&polys[y], &r.1));
+                if !lies {
+                    continue;
+                }
+                let ends = [
+                    node_at(nodes, vtol, run[0].2, At::Vertex(v)),
+                    node_at(
+                        nodes,
+                        vtol,
+                        run[16].2,
+                        At::Vertex(ed.v[from_start as usize]),
+                    ),
+                ];
+                if shown == Some(n) || shown == Some(y) {
+                    eprintln!(
+                        "    edge {e} of cell {n} lies in cell {y} from vertex {v}: a cut of it"
+                    );
+                }
+                on_face[n].push((traces.len(), 0));
+                on_face[y].push((traces.len(), 1));
+                traces.push(Trace {
+                    f: [n, y],
+                    q: [
+                        run.iter().map(|r| r.0).collect(),
+                        run.iter().map(|r| r.1).collect(),
+                    ],
+                    p: run.iter().map(|r| r.2).collect(),
+                    ends,
+                    cuts: Vec::new(),
+                    dead: false,
+                });
+            }
+        };
+        // The corners a crossing ends at that the body holds.
+        let mut held_corners: Vec<(usize, usize, P2)> = Vec::new();
         let mut short = 0;
         let mut folds_seen = 0;
         let why = std::cell::RefCell::new(std::collections::BTreeMap::<&str, usize>::new());
@@ -1948,11 +2291,7 @@ impl Env<'_> {
                         false => face_edges[fa]
                             .iter()
                             .filter(|e| face_edges[g].contains(e))
-                            .any(|&e| {
-                                let e = &shell.edges[e];
-                                let s = e.curve.closest(&p0, e.t[0], e.t[1]);
-                                (e.curve.point(s) - p0).norm() <= 4.0 * vtol
-                            }),
+                            .any(|&e| at_edge(fa, e, &qf0, &p0) && at_edge(g, e, &qg0, &p0)),
                     };
                     if shown == Some(fa) || shown == Some(g) {
                         eprintln!(
@@ -2081,6 +2420,15 @@ impl Env<'_> {
                             (None, Some(d)) if way > 0.0 && !crossing => d,
                             _ => continue,
                         };
+                        // (Which way along the two normals' cross product it goes. That is
+                        // nowhere zero on it but where the two sheets touch, so it keeps to
+                        // one side of the way (`lean/Sweep/Follow.lean`, `way_kept`), however
+                        // sharply the crossing turns: by the nearer to the last step's it
+                        // was sent back from a turn of 108° within 0.02 mm. A sheet with
+                        // itself has its two layers in either order, and goes by that.)
+                        let mut side = along(sf, sg, &qf, &qg)
+                            .filter(|_| fa != g)
+                            .map(|t| t.dot(&dir).signum());
                         let mut end = None;
                         let mut touching = 0;
                         let mut left = false;
@@ -2095,11 +2443,43 @@ impl Env<'_> {
                             // (Of two edges' sweeps only a corner straight ahead, as nearly
                             // as a step counts for straight: the band's crossing left a
                             // rim 6° off its line to the corner 0.34 mm along that rim.)
+                            // (Nor one the crossing passes outside the cells: followed on
+                            // towards it, it is past an edge of one of them before. Two
+                            // sheets no two ways apart there cross along one curve, and
+                            // that cell was cut by it twice, to the corner and to the edge.)
+                            let past = |to: &V3| {
+                                (1..4).any(|k| {
+                                    let len = to.norm() * 0.25 * k as f64;
+                                    let on = step_of(sf, &qf, &dir).zip(step_of(sg, &qg, &dir));
+                                    on.and_then(|(df, dg)| {
+                                        let (mut nq, mut ng) = (qf + df * len, qg + dg * len);
+                                        let np = onto(sf, sg, &mut nq, &mut ng, close)?;
+                                        ((np - (p + dir * len)).norm() <= 0.25 * len)
+                                            .then_some((nq, ng, np))
+                                    })
+                                    .is_some_and(
+                                        |(nq, ng, np)| {
+                                            [(fa, nq), (g, ng)].into_iter().any(|(x, q)| {
+                                                !within(&polys[x], &q)
+                                                    && face_edges[x].iter().all(|&e| {
+                                                        let e = &shell.edges[e];
+                                                        let s =
+                                                            e.curve.closest(&np, e.t[0], e.t[1]);
+                                                        e.degenerate
+                                                            || (e.curve.point(s) - np).norm()
+                                                                > 4.0 * vtol
+                                                    })
+                                            })
+                                        },
+                                    )
+                                })
+                            };
                             pinch = touch.iter().copied().find(|t| {
                                 let to = shell.verts[t.0].p - p;
                                 to.norm() <= 1.5 * h
                                     && to.dot(&dir) > 0.0
                                     && (one_edge || to.cross(&dir).norm() <= 0.02 * to.norm())
+                                    && !past(&to)
                             });
                             if pinch.is_some() {
                                 break;
@@ -2125,7 +2505,9 @@ impl Env<'_> {
                             // (A sheet's crossing with itself by steps as short as its two
                             // layers are near: a longer one is brought onto one point of
                             // the sheet, twice.)
-                            let least = if fa == g { 0.125 * vtol } else { 0.03 * h };
+                            // (And any crossing by steps as short as it turns in: to a few of the
+                            // vertices' tolerance, nearer than which two points are one.)
+                            let least = if fa == g { 0.125 * vtol } else { 4.0 * vtol };
                             for _ in 0..24 {
                                 if len < least {
                                     break;
@@ -2153,8 +2535,10 @@ impl Env<'_> {
                                     && (np - p).norm() <= 2.0 * len
                                     && (np - p).dot(&dir) > 0.0
                                     && aimed.is_none_or(|a| (np - a).norm() <= 0.25 * len)
-                                    && along(sf, sg, &nf_, &ng)
-                                        .is_none_or(|t| t.dot(&dir).abs() >= 0.5)
+                                    && along(sf, sg, &nf_, &ng).is_none_or(|t| match side {
+                                        Some(side) => side * t.dot(&dir) >= 0.5,
+                                        None => t.dot(&dir).abs() >= 0.5,
+                                    })
                                     // (Nor onto one point of a sheet, twice.)
                                     && !(fa == g && same(sf, &nf_, &ng, close))
                                     // (Nor onto a layer that has folded in: its crossing
@@ -2304,14 +2688,33 @@ impl Env<'_> {
                                 } else {
                                     (g, fa, ng, nq)
                                 };
-                                end = leave(x, y, &np, qx, qy, &dir).map(|(mut p, mut at, mut qx, mut qy)| {
+                                // (With no point of both a step on, only an edge within that
+                                // step is one it has come to: else it has come to a fold, and
+                                // ends there. One was sent back to the edge it came in by.)
+                                let come =
+                                    |e: &(P3, At, P2, P2)| fell.is_none() || (e.0 - np).norm() <= h;
+                                // (Straight back where it set out from: the crossing is shorter
+                                // than a step, and ends where either's boundary next meets
+                                // the other.)
+                                let mut gone = leave(x, y, &np, qx, qy, &dir).filter(come);
+                                let (mut first, mut x, mut y) = (first, x, y);
+                                let stuck = run.is_empty() && fa != g;
+                                if stuck
+                                    && gone.as_ref().is_some_and(|e| (e.0 - p0).norm() <= vtol)
+                                    && let Some((on_f, e)) = short_way(fa, g, &p0, [qf0, qg0], &dir)
+                                {
+                                    first = on_f;
+                                    (x, y) = if on_f { (fa, g) } else { (g, fa) };
+                                    gone = Some(e);
+                                }
+                                end = gone.map(|(mut p, mut at, mut qx, mut qy)| {
                                             // A crossing passes an edge at one point. Where
                                             // the cell beyond's crossing with the other cell
                                             // already ends on this edge, no farther off than
                                             // the two cells' fits leave open (a fit over the
                                             // sine of the angle the sheets cross at), this
                                             // one ends at that node.
-                                            if let At::Edge(e, _) = at
+                                            if let At::Edge(e, s) = at
                                                 && let Some(&beyond) =
                                                     edge_faces[e].iter().find(|&&f| f != x)
                                                 && let Some(c) = shell.faces[x]
@@ -2330,7 +2733,23 @@ impl Env<'_> {
                                                 let slack = (vtol
                                                     + 2.0 * (fit + close) / sin.max(tol::TINY))
                                                 .min(0.25 * h);
-                                                let met = on_face[beyond]
+                                                // (An edge the two share is come to from as far off as it
+                                                // is told from: the place along it is as much less sure as
+                                                // the crossing runs along it, and the crossing that ends
+                                                // there is the two cells' own, found from another start.)
+                                                let shared = beyond == y && x != y;
+                                                let slack = if shared {
+                                                    let to = shell.edges[e].curve.d1(s).1;
+                                                    let sin = to
+                                                        .try_normalize(tol::TINY)
+                                                        .map_or(1.0, |t| t.cross(&dir).norm());
+                                                    slack
+                                                        .max(4.0 * vtol / sin.max(tol::TINY))
+                                                        .min(0.25 * h)
+                                                } else {
+                                                    slack
+                                                };
+                                                let met = on_face[if shared { x } else { beyond }]
                                                     .iter()
                                                     .filter(|&&(t, slot)| {
                                                         traces[t].f[1 - slot] == y
@@ -2410,6 +2829,11 @@ impl Env<'_> {
                                             // (On past a corner: any of the cells round it
                                             // that the other cell crosses there.)
                                             if let At::Vertex(v) = at
+                                                && !crease
+                                            {
+                                                held_corners.push((v, y, qy));
+                                            }
+                                            if let At::Vertex(v) = at
                                                 && crease
                                             {
                                                 corners.push((v, y, qy));
@@ -2456,7 +2880,14 @@ impl Env<'_> {
                             // (Where the faces touch the crossing has no direction of
                             // its own: the one it came by carries it a few steps.)
                             if let Some(t) = along(sf, sg, &nq, &ng) {
-                                let next = if t.dot(&dir) < 0.0 { -t } else { t };
+                                let next = match side {
+                                    Some(side) => t * side,
+                                    None if t.dot(&dir) < 0.0 => -t,
+                                    None => t,
+                                };
+                                if fa != g {
+                                    side = Some(next.dot(&t).signum());
+                                }
                                 let turn = next.cross(&dir).norm();
                                 stride = if turn <= 0.02 {
                                     (1.5 * len).min(longest)
@@ -2470,6 +2901,7 @@ impl Env<'_> {
                             } else {
                                 stride = h;
                                 dir = (np - p).normalize();
+                                side = None;
                                 touching += 1;
                                 if touching > TOUCHING {
                                     break;
@@ -2608,7 +3040,15 @@ impl Env<'_> {
                                     // (Its last points, each a vertex tolerance on.)
                                     let mut by: Vec<(f64, f64, P2)> =
                                         vec![(0.0, gap(&qf, &qg), nalgebra::center(&qf, &qg))];
-                                    for l in run.iter().rev().take(4).chain([&before]) {
+                                    let start = (qf0, qg0, p0);
+                                    for l in [&before]
+                                        .into_iter()
+                                        .chain(run.iter().rev())
+                                        .chain([&start])
+                                    {
+                                        if by.len() > 4 {
+                                            break;
+                                        }
                                         let at = (l.2 - p).dot(&dir);
                                         if by.iter().all(|b| (b.0 - at).abs() > vtol) {
                                             by.push((
@@ -2739,72 +3179,8 @@ impl Env<'_> {
                         }
                         ways.push((run, at));
                     }
-                    // An edge from such a corner that lies in the other cell is a cut of it: a
-                    // contact folded back over its neighbour lies in it, and the cell beyond
-                    // the fold starts along that edge.
-                    for (v, y, qy) in corners {
-                        let sy = &shell.faces[y].surf;
-                        for &e in vert_edges.get(&v).into_iter().flatten() {
-                            let ed = &shell.edges[e];
-                            if face_edges[y].contains(&e) || !laid.insert((e, y)) {
-                                continue;
-                            }
-                            let Some((n, c)) = edge_faces[e].iter().find_map(|&n| {
-                                let c = shell.faces[n]
-                                    .loops
-                                    .iter()
-                                    .flatten()
-                                    .find(|c| c.edge == e)?;
-                                (n != y).then_some((n, c))
-                            }) else {
-                                continue;
-                            };
-                            let from_start = ed.v[0] == v;
-                            let mut hint = (qy.x, qy.y);
-                            let run: Vec<(P2, P2, P3)> = (0..=16)
-                                .map(|k| {
-                                    let k = if from_start { k } else { 16 - k };
-                                    let t = ed.t[0] + (ed.t[1] - ed.t[0]) * k as f64 / 16.0;
-                                    let (p, on) = (ed.curve.point(t), c.pc.point(t));
-                                    hint = sy.project(&p, Some(hint));
-                                    (P2::new(on.x, on.y), P2::new(hint.0, hint.1), p)
-                                })
-                                .collect();
-                            let lies = run
-                                .iter()
-                                .all(|r| (sy.eval(r.1.x, r.1.y) - r.2).norm() <= 4.0 * vtol)
-                                && run[1..3].iter().all(|r| within(&polys[y], &r.1));
-                            if !lies {
-                                continue;
-                            }
-                            let ends = [
-                                node_at(&mut nodes, vtol, run[0].2, At::Vertex(v)),
-                                node_at(
-                                    &mut nodes,
-                                    vtol,
-                                    run[16].2,
-                                    At::Vertex(ed.v[from_start as usize]),
-                                ),
-                            ];
-                            if shown == Some(n) || shown == Some(y) {
-                                eprintln!(
-                                    "    edge {e} of cell {n} lies in cell {y} from vertex {v}: a cut of it"
-                                );
-                            }
-                            on_face[n].push((traces.len(), 0));
-                            on_face[y].push((traces.len(), 1));
-                            traces.push(Trace {
-                                f: [n, y],
-                                q: [
-                                    run.iter().map(|r| r.0).collect(),
-                                    run.iter().map(|r| r.1).collect(),
-                                ],
-                                p: run.iter().map(|r| r.2).collect(),
-                                ends,
-                                cuts: Vec::new(),
-                                dead: false,
-                            });
-                        }
+                    for at in corners {
+                        lay(&at, &mut laid, &mut nodes, &mut on_face, &mut traces);
                     }
                     if ways.is_empty() {
                         *jobs_why.entry("touching at the start").or_default() += 1;
@@ -2820,6 +3196,37 @@ impl Env<'_> {
                         all.extend(ways[1].0.iter().rev().copied());
                         all.push((qf0, qg0, p0));
                         all.extend(ways[0].0.iter().copied());
+                        // A way that comes at once to an edge behind its start, where the
+                        // other way goes: the start lies past that edge, within the cell's
+                        // polygon of chords only, and the crossing begins at the edge. (Kept,
+                        // the start had it run out of the cell and back.)
+                        for back in [false, true] {
+                            let (one, other) = (&ways[back as usize].0, &ways[!back as usize].0);
+                            let ([e], Some(to)) = (one.as_slice(), other.first()) else {
+                                continue;
+                            };
+                            if (e.2 - p0).dot(&(to.2 - p0)) <= 0.0 || (e.2 - p0).norm() <= vtol {
+                                continue;
+                            }
+                            // (The points from the start on that lie before the edge.)
+                            let before = other[..other.len() - 1]
+                                .windows(1)
+                                .zip(&other[1..])
+                                .take_while(|(a, z)| (e.2 - a[0].2).dot(&(z.2 - a[0].2)) > 0.0)
+                                .count();
+                            // (Both ways' ends on one side: the nearer is the one behind.)
+                            let single = other.len() == 1;
+                            if single && (e.2 - p0).norm() > (to.2 - p0).norm() {
+                                continue;
+                            }
+                            all = std::iter::once(*e)
+                                .chain(other[before..].iter().copied())
+                                .collect();
+                            if !back {
+                                all.reverse();
+                            }
+                            break;
+                        }
                         [ways[1].1, ways[0].1]
                     } else {
                         all.push((qf0, qg0, p0));
@@ -2870,31 +3277,26 @@ impl Env<'_> {
                     // edges run together, no crossing.)
                     // (Counting no point at an end: a crossing of 0.004 mm from one
                     // cell's edge to the other's had its start for its one point between.)
-                    let hugs = |face: usize| {
+                    let hugs = |face: usize, q: &dyn Fn(&(P2, P2, P3)) -> P2| {
                         let ends = [all[0].2, all[all.len() - 1].2];
                         let inner: Vec<_> = all[1..all.len() - 1]
                             .iter()
                             .filter(|a| ends.iter().all(|e| (e - a.2).norm() > 4.0 * vtol))
                             .collect();
-                        let on = inner
-                            .iter()
-                            .filter(|a| {
-                                face_edges[face].iter().any(|&e| {
-                                    let e = &shell.edges[e];
-                                    !e.degenerate && {
-                                        let s = e.curve.closest(&a.2, e.t[0], e.t[1]);
-                                        (e.curve.point(s) - a.2).norm() <= 4.0 * vtol
-                                    }
-                                })
+                        // (All of it, its ends too: one that came in from 0.02 mm within a
+                        // cell and then ran along the edge the two share was none by most
+                        // of its points, and the cell was not parted there.)
+                        !inner.is_empty()
+                            && all.iter().all(|a| {
+                                let mut edges = face_edges[face].iter();
+                                edges.any(|&e| at_edge(face, e, &q(a), &a.2))
                             })
-                            .count();
-                        2 * on > inner.len()
                     };
                     // (Kept either way, so that it is not traced again.) Not of a sheet with
                     // itself: in space one layer's track by its own edge says nothing of the
                     // other's, and where the sheet is all but folded a track far from the
                     // cell's edge in its parameters lies within the tolerance of it.
-                    let mut dead = fa != g && hugs(fa) && hugs(g);
+                    let mut dead = fa != g && hugs(fa, &|a| a.0) && hugs(g, &|a| a.1);
                     if dead {
                         hugging += 1;
                     }
@@ -2933,37 +3335,59 @@ impl Env<'_> {
                     // sheet's crossing with itself ends where its two layers come
                     // together, a point each trace finds for itself.
                     let tip = |n: usize| fa == g && matches!(nodes[n].1, At::Free);
-                    let again = !closed
-                        && on_face[fa].iter().any(|&(t, slot)| {
-                            let tr = &traces[t];
-                            let alike = |a: usize, z: usize| a == z || (tip(a) && tip(z));
-                            let ends_alike = [(0, 1), (1, 0)].iter().any(|&(x, y)| {
-                                alike(tr.ends[0], ends[x])
-                                    && alike(tr.ends[1], ends[y])
-                                    && (tr.ends[0] == ends[x] || tr.ends[1] == ends[y])
-                            });
-                            tr.f[1 - slot] == g
-                                && tr.p.len() > 1
-                                && ends_alike
-                                && all.iter().all(|a| {
-                                    tr.p.windows(2).any(|w| {
-                                        let d = w[1] - w[0];
-                                        let at = ((a.2 - w[0]).dot(&d)
-                                            / d.norm_squared().max(tol::TINY))
-                                        .clamp(0.0, 1.0);
-                                        (w[0] + d * at - a.2).norm() <= d.norm() + vtol
+                    // (One that stopped short of its tip, its two sides apart there, gives way
+                    // to one that came to it.)
+                    let short_of_tip = |q: [&[P2]; 2], ends: [usize; 2]| {
+                        [(0, 0), (1, q[0].len() - 1)]
+                            .iter()
+                            .any(|&(x, k)| tip(ends[x]) && q[0][k] != q[1][k])
+                    };
+                    let again = (!closed)
+                        .then(|| {
+                            on_face[fa].iter().find(|&&(t, slot)| {
+                                let tr = &traces[t];
+                                let alike = |a: usize, z: usize| a == z || (tip(a) && tip(z));
+                                let ends_alike = [(0, 1), (1, 0)].iter().any(|&(x, y)| {
+                                    alike(tr.ends[0], ends[x])
+                                        && alike(tr.ends[1], ends[y])
+                                        && (tr.ends[0] == ends[x] || tr.ends[1] == ends[y])
+                                });
+                                tr.f[1 - slot] == g
+                                    && tr.p.len() > 1
+                                    && ends_alike
+                                    && all.iter().all(|a| {
+                                        tr.p.windows(2).any(|w| {
+                                            let d = w[1] - w[0];
+                                            let at = ((a.2 - w[0]).dot(&d)
+                                                / d.norm_squared().max(tol::TINY))
+                                            .clamp(0.0, 1.0);
+                                            (w[0] + d * at - a.2).norm() <= d.norm() + vtol
+                                        })
                                     })
-                                })
-                        });
+                            })
+                        })
+                        .flatten()
+                        .map(|on| on.0);
                     if shown == Some(fa) || shown == Some(g) {
                         eprintln!(
-                            "      trace {} of cells {fa} and {g}: {} points, ends {ends:?}, dead {dead}, again {again}",
+                            "      trace {} of cells {fa} and {g}: {} points, ends {ends:?}, dead {dead}, again {again:?}",
                             traces.len(),
                             all.len()
                         );
                     }
-                    if again {
+                    if let Some(t) = again {
                         *jobs_why.entry("traced already").or_default() += 1;
+                        let q = [0, 1]
+                            .map(|k| -> Vec<P2> { all.iter().map(|a| [a.0, a.1][k]).collect() });
+                        let was = &mut traces[t];
+                        if fa == g
+                            && !dead
+                            && short_of_tip([&was.q[0], &was.q[1]], was.ends)
+                            && !short_of_tip([&q[0], &q[1]], ends)
+                        {
+                            (was.q, was.ends) = (q, ends);
+                            was.p = all.iter().map(|a| a.2).collect();
+                        }
                         continue;
                     }
                     on_face[fa].push((traces.len(), 0));
@@ -2988,6 +3412,28 @@ impl Env<'_> {
                     );
                 }
             }
+        }
+        // From a corner the body holds too: each stretch of a cut is asked whether the body holds
+        // it, and one held by a thousandth has its edge bare beyond. After all the crossings,
+        // and of no cell whose own with the other ends there: that runs beside its edge.
+        held_corners.sort_by_key(|c| (c.0, c.1));
+        held_corners.dedup_by_key(|c| (c.0, c.1));
+        for at in &held_corners {
+            let p = shell.verts[at.0].p;
+            for &e in vert_edges.get(&at.0).into_iter().flatten() {
+                let crossed = edge_faces[e].iter().any(|&n| {
+                    on_face[n].iter().any(|&(t, slot)| {
+                        let tr: &Trace = &traces[t];
+                        tr.f[1 - slot] == at.1
+                            && !tr.dead
+                            && tr.ends.iter().any(|&z| (nodes[z].0 - p).norm() <= vtol)
+                    })
+                });
+                if crossed {
+                    laid.insert((e, at.1));
+                }
+            }
+            lay(at, &mut laid, &mut nodes, &mut on_face, &mut traces);
         }
         if debug {
             eprintln!(
@@ -3287,6 +3733,22 @@ impl Env<'_> {
                             }
                             None => node_at(&mut nodes, vtol, p, At::Free),
                         };
+                        if [fi, g, hh].iter().any(|&f| shown == Some(f)) {
+                            eprintln!(
+                                "      cells {:?} at a point: found {p:.5?} ({:.2e} from where their chords cross), taken to node {id} {:?} {:.5?}, {:.2e} off; crossings {ta} {:?} {:.6?} and {tz} {:?} {:.6?}, ends {:?} {:?}",
+                                [fi, g, hh],
+                                (p - about).norm(),
+                                nodes[id].1,
+                                nodes[id].0,
+                                (nodes[id].0 - p).norm(),
+                                traces[ta].f,
+                                [traces[ta].q[sa][i], traces[ta].q[sa][i + 1]],
+                                traces[tz].f,
+                                [traces[tz].q[sz][j], traces[tz].q[sz][j + 1]],
+                                traces[ta].ends,
+                                traces[tz].ends
+                            );
+                        }
                         let p = nodes[id].0;
                         triples += 1;
                         let mut put = |t: usize, k: usize, s: f64, qs: [P2; 2]| {
@@ -3410,9 +3872,11 @@ impl Env<'_> {
                         if off > 0.5 * h {
                             continue;
                         }
-                        // (A node a quarter step from the crossing's end is that end.)
+                        // (A node at the crossing's end is that end: within a vertex's reach,
+                        // as the crossing is told to pass it as nearly. By a quarter step one
+                        // 0.07 mm long was cut nowhere.)
                         let ended =
-                            (t.p[0] - n).norm().min((t.p[t.p.len() - 1] - n).norm()) <= 0.25 * h;
+                            (t.p[0] - n).norm().min((t.p[t.p.len() - 1] - n).norm()) <= 4.0 * vtol;
                         if debug {
                             eprintln!(
                                 "    crossing of cells {:?} passes node {id} on edge {e} where that of {pair:?} ends: {:.3e} and {:.3e} from its ends, {off:.3e} off its chord, {left:.3e} off it (h {h:.3e}, vtol {vtol:.3e})",
@@ -3487,26 +3951,28 @@ impl Env<'_> {
                 continue;
             }
             for n in tr.ends.map(|n| merged[n]) {
-                let At::Edge(e, _) = nodes[n].1 else {
-                    continue;
-                };
+                let at = nodes[n].1;
                 let p = nodes[n].0;
                 for g in tr.f {
+                    // (Whatever it is of the other cell's, an edge's point or a corner.)
+                    let of_g = match at {
+                        At::Edge(e, _) => face_edges[g].contains(&e),
+                        At::Vertex(v) => {
+                            face_edges[g].iter().any(|&e| shell.edges[e].v.contains(&v))
+                        }
+                        At::Free => false,
+                    };
                     let comes = |t: &Trace| {
                         !t.dead
                             && t.f.contains(&g)
                             && (t.ends.iter().any(|&z| merged[z] == n)
                                 || t.cuts.iter().any(|c| merged[c.2] == n))
                     };
-                    if face_edges[g].contains(&e)
+                    if of_g
                         || also
                             .iter()
                             .any(|x| x.0 == n && face_edges[g].contains(&x.1))
                         || on_both.iter().any(|x| x.0 == n && x.3 == g)
-                        || traces
-                            .iter()
-                            .enumerate()
-                            .any(|(tz, t)| tz != ti && comes(t))
                     {
                         continue;
                     }
@@ -3522,11 +3988,40 @@ impl Env<'_> {
                     let Some((x, s, _)) = near.filter(|a| a.2 <= vtol) else {
                         continue;
                     };
+                    // (Another crossing that goes on from there has it in the cell, unless
+                    // that one only runs on along the edge: to a node of it, nowhere farther
+                    // off it than a vertex reaches. Left so, the cell's outline went past the
+                    // edge to the node and came back along it.)
+                    let along = |t: &Trace| {
+                        let ed = &shell.edges[x];
+                        t.ends.iter().any(|&z| merged[z] == n)
+                            && t.ends.iter().all(|&z| {
+                                merged[z] == n
+                                    || matches!(nodes[merged[z]].1, At::Edge(e, _) if e == x)
+                            })
+                            && t.p.iter().all(|p| {
+                                let s = ed.curve.closest(p, ed.t[0], ed.t[1]);
+                                (ed.curve.point(s) - p).norm() <= vtol
+                            })
+                    };
+                    let same = |t: &Trace| t.f.iter().all(|f| tr.f.contains(f));
+                    let others = || {
+                        let all = traces.iter().enumerate();
+                        all.filter(|&(tz, t)| tz != ti && comes(t)).map(|(_, t)| t)
+                    };
+                    let free = others().next().is_none()
+                        || (!along(tr) && others().all(|t| same(t) || along(t)));
+                    if !free {
+                        continue;
+                    }
                     let corner = |v: usize| (shell.verts[v].p - p).norm() <= vtol;
                     if shell.edges[x].v.into_iter().any(corner) {
                         continue;
                     }
                     on_both.push((n, x, s, g));
+                    let At::Edge(e, _) = at else {
+                        continue;
+                    };
                     for &beyond in edge_faces[x].iter().filter(|&&d| d != g) {
                         if face_edges[beyond].contains(&e) {
                             continue;
@@ -3681,6 +4176,13 @@ impl Env<'_> {
         }
         // The crossings' stretches the body holds within itself: no cuts.
         let mut drowned = 0;
+        // The edges of stretches held by a third cell: they part their cells and tell nothing.
+        let mut held_edges: std::collections::HashSet<usize> = Default::default();
+        // The parts of the cells' edges that are a crossing's stretch.
+        let mut laid_parts: std::collections::HashSet<usize> = Default::default();
+        // The parts that are one edge with another edge's: whether they run the same way, and
+        // the range of that other's.
+        let mut one_with: HashMap<(usize, usize), (bool, [f64; 2])> = HashMap::new();
         // Each crossing's stretches between its nodes, with how deep the body holds each at its
         // middle: of one crossing nothing another's has to wait for.
         type Stretch = (Vec<(P2, P2, P3)>, [usize; 2], Option<f64>);
@@ -3817,6 +4319,102 @@ impl Env<'_> {
             known.push(this);
             false
         };
+        // A stretch held by less than the vertices' tolerance still parts a cell where, left
+        // out, the cuts at both its ends would stop in the open: each piece is kept or dropped
+        // by its own count. (0.07 mm of a crossing 3 mm long, 1.5e-5 deep by a third cell beside
+        // it: without it nothing of the crossing parted the sheet.)
+        let bears: std::collections::HashSet<(usize, [usize; 2])> = {
+            let mut meets: HashMap<(usize, usize), usize> = HashMap::new();
+            for (ti, list) in &all {
+                for (_, ends, sunk) in list {
+                    if sunk.is_none_or(|d| d <= 0.0) {
+                        for cell in traces[*ti].f {
+                            for n in ends {
+                                *meets.entry((cell, *n)).or_default() += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            let on_rim = |cell: usize, n: usize| match nodes[n].1 {
+                At::Edge(e, _) => face_edges[cell].contains(&e),
+                At::Vertex(v) => (face_edges[cell].iter()).any(|&e| shell.edges[e].v.contains(&v)),
+                At::Free => false,
+            };
+            let mut list = std::collections::HashSet::new();
+            let mut faint: Vec<(usize, [usize; 2])> = Vec::new();
+            for (ti, stretches) in &all {
+                let f = traces[*ti].f;
+                for (run, ends, sunk) in stretches {
+                    let shallow = sunk.is_some_and(|d| d > 0.0 && d <= vtol)
+                        && run
+                            .iter()
+                            .all(|r| sunk_at(f[0], f[1], &r.0, &r.1, &r.2) <= vtol);
+                    let loose = |cell: usize| {
+                        ends[0] != ends[1]
+                            && ends
+                                .iter()
+                                .all(|&n| !on_rim(cell, n) && meets.get(&(cell, n)) == Some(&1))
+                    };
+                    if shallow && f.iter().any(|&cell| loose(cell)) {
+                        list.insert((*ti, *ends));
+                    } else if shallow {
+                        faint.push((*ti, *ends));
+                    }
+                }
+            }
+            // And one that goes on with a crossing no cell holds: where a cell's crossing
+            // with another comes to that one's edge and goes on over it as its crossing with
+            // the cell beside, and no other crossing comes there, nothing changes whether the
+            // body holds it (`lean/Sweep/Stretch.lean`, `bare_goes_on`). (One 0.2 mm long was
+            // held 2.9e-5 deep, and the sheets' edges about it were left a ring.)
+            let mut at_node: HashMap<usize, Vec<(usize, [usize; 2], bool)>> = HashMap::new();
+            for (ti, stretches) in &all {
+                for (_, ends, sunk) in stretches {
+                    let bare = sunk.is_none_or(|d| d <= 0.0) || list.contains(&(*ti, *ends));
+                    for n in ends {
+                        at_node.entry(*n).or_default().push((*ti, *ends, bare));
+                    }
+                }
+            }
+            loop {
+                let goes_on = |ti: usize, n: usize| -> bool {
+                    let At::Edge(e, _) = nodes[n].1 else {
+                        return false;
+                    };
+                    let mut others = at_node[&n].iter().filter(|x| {
+                        x.0 != ti && {
+                            let (mut a, mut z) = (traces[x.0].f, traces[ti].f);
+                            a.sort_unstable();
+                            z.sort_unstable();
+                            a != z
+                        }
+                    });
+                    let (Some(x), None) = (others.next(), others.next()) else {
+                        return false;
+                    };
+                    let (f, g) = (traces[ti].f, traces[x.0].f);
+                    (x.2 || list.contains(&(x.0, x.1)))
+                        && (0..2).any(|i| {
+                            (0..2).any(|j| {
+                                f[i] == g[j]
+                                    && face_edges[f[1 - i]].contains(&e)
+                                    && face_edges[g[1 - j]].contains(&e)
+                            })
+                        })
+                };
+                let more: Vec<(usize, [usize; 2])> = faint
+                    .iter()
+                    .filter(|x| !list.contains(*x) && x.1.iter().any(|&n| goes_on(x.0, n)))
+                    .copied()
+                    .collect();
+                if more.is_empty() {
+                    break;
+                }
+                list.extend(more);
+            }
+            list
+        };
         for (ti, stretches) in all {
             let tr = &traces[ti];
             for (mut run, ends, sunk) in stretches {
@@ -3847,7 +4445,8 @@ impl Env<'_> {
                         }
                     }
                 }
-                if sunk.is_some_and(|d| d > 0.0) {
+                let held = sunk.is_some_and(|d| d > 0.0);
+                if held && !bears.contains(&(ti, ends)) {
                     drowned += 1;
                     continue;
                 }
@@ -3897,8 +4496,22 @@ impl Env<'_> {
                 }
                 // A crossing along an edge of one of its faces is that edge, a cut of the
                 // other face only.
+                // (From corner to corner of it: a node beside one is it only where no other
+                // crossing goes on from there, which would be left loose.)
+                let alone = |n: usize| {
+                    let others = traces.iter().enumerate().filter(|&(tz, t)| {
+                        tz != ti
+                            && !t.dead
+                            && (t.ends.iter().any(|&z| merged[z] == n)
+                                || t.cuts.iter().any(|c| merged[c.2] == n))
+                    });
+                    others.count() == 0
+                };
                 let lies_on = (0..2).find_map(|slot| {
-                    let (pa, pz) = (nodes[ends[0]].0, nodes[ends[1]].0);
+                    let near = |n: usize, v: usize| {
+                        matches!(nodes[n].1, At::Vertex(x) if x == v)
+                            || ((nodes[n].0 - shell.verts[v].p).norm() <= 4.0 * vtol && alone(n))
+                    };
                     let mid = run[run.len() / 2].2;
                     face_edges[tr.f[slot]]
                         .iter()
@@ -3907,9 +4520,8 @@ impl Env<'_> {
                             let ed = &shell.edges[e];
                             !ed.degenerate
                                 && {
-                                    let (va, vz) = (shell.verts[ed.v[0]].p, shell.verts[ed.v[1]].p);
-                                    let near = |p: P3, q: P3| (p - q).norm() <= 4.0 * vtol;
-                                    (near(pa, va) && near(pz, vz)) || (near(pa, vz) && near(pz, va))
+                                    let ([a, z], [va, vz]) = (ends, ed.v);
+                                    (near(a, va) && near(z, vz)) || (near(a, vz) && near(z, va))
                                 }
                                 && on_edge[e].is_empty()
                                 && {
@@ -3956,6 +4568,9 @@ impl Env<'_> {
                         });
                         out.edges.len() - 1
                     });
+                    if held {
+                        held_edges.insert(edge);
+                    }
                     let on_nodes = if (nodes[ends[0]].0 - shell.verts[ed.v[0]].p).norm()
                         <= (nodes[ends[1]].0 - shell.verts[ed.v[0]].p).norm()
                     {
@@ -3982,6 +4597,108 @@ impl Env<'_> {
                         .flatten()
                         .find(|c| c.edge == e)
                     {
+                        laid_on.insert(edge, (tr.f[slot], c.pc.clone(), c.fwd));
+                    }
+                    along_edges += 1;
+                    continue;
+                }
+                // And one between two nodes next to each other on such an edge, that part of it.
+                let part_on = |slot: usize| {
+                    face_edges[tr.f[slot]].iter().copied().find_map(|e| {
+                        let ed = &shell.edges[e];
+                        if ed.degenerate || face_edges[tr.f[1 - slot]].contains(&e) {
+                            return None;
+                        }
+                        let at = ends.map(|n| on_edge[e].iter().position(|x| x.1 == n));
+                        let ([Some(a), Some(z)], true) = (at, ends[0] != ends[1]) else {
+                            return None;
+                        };
+                        let beside = |p: &P3| {
+                            let s = ed.curve.closest(p, ed.t[0], ed.t[1]);
+                            (ed.curve.point(s) - p).norm() <= vtol
+                        };
+                        let t = [on_edge[e][a.min(z)].0, on_edge[e][a.max(z)].0];
+                        (a.abs_diff(z) == 1
+                            && t[0] < t[1]
+                            && run.iter().all(|r| beside(&r.2))
+                            && run
+                                .windows(2)
+                                .all(|w| beside(&nalgebra::center(&w[0].2, &w[1].2))))
+                        .then_some((slot, e, a.max(z), t, a < z))
+                    })
+                };
+                let on = [part_on(0), part_on(1)];
+                if let Some((slot, e, k, t, fwd)) = on[0].or(on[1]) {
+                    let ed = &shell.edges[e];
+                    let other = tr.f[1 - slot];
+                    let so = &shell.faces[other].surf;
+                    let ts: Vec<f64> = (0..=16)
+                        .map(|i| t[0] + (t[1] - t[0]) * i as f64 / 16.0)
+                        .collect();
+                    let there = |r: &(P2, P2, P3)| if slot == 0 { r.1 } else { r.0 };
+                    let mut hint: Option<(f64, f64)> = None;
+                    let mut uv: Vec<P3> = ts
+                        .iter()
+                        .map(|&t| {
+                            let p = ed.curve.point(t);
+                            let near = run
+                                .iter()
+                                .min_by(|a, z| (a.2 - p).norm().total_cmp(&(z.2 - p).norm()))
+                                .map(there);
+                            let from = hint.or(near.map(|q| (q.x, q.y)));
+                            let (u, v) = so.project(&p, from);
+                            hint = Some((u, v));
+                            P3::new(u, v, 0.0)
+                        })
+                        .collect();
+                    // (Its ends where the crossing's own are in that cell.)
+                    let of = [there(&run[0]), there(&run[run.len() - 1])];
+                    let on_nodes = if fwd { ends } else { [ends[1], ends[0]] };
+                    let (a, z) = if fwd { (of[0], of[1]) } else { (of[1], of[0]) };
+                    uv[0] = P3::new(a.x, a.y, 0.0);
+                    uv[16] = P3::new(z.x, z.y, 0.0);
+                    let v = on_nodes.map(|n| verts.node(&mut out, shell, &nodes, n, vtol));
+                    let edge = *parts.entry((e, k)).or_insert_with(|| {
+                        out.edges.push(Edge {
+                            curve: ed.curve.clone(),
+                            t,
+                            v,
+                            degenerate: false,
+                            tol: ed.tol.max(vtol),
+                        });
+                        out.edges.len() - 1
+                    });
+                    if held {
+                        held_edges.insert(edge);
+                    }
+                    laid_parts.insert(edge);
+                    // And on an edge of either, the two parts and the stretch are one edge, the
+                    // boundary of all the cells at either: no cut of these two. (A cut of the
+                    // one along the other's edge left that cell's own a second edge there.)
+                    if let (Some(_), Some((_, e2, k2, _, fwd2))) = (on[0], on[1])
+                        && !parts.contains_key(&(e2, k2))
+                    {
+                        parts.insert((e2, k2), edge);
+                        one_with.insert((e2, k2), (fwd == fwd2, t));
+                        if debug {
+                            eprintln!(
+                                "    crossing of cells {:?} between nodes {ends:?} lies along edges {e} and {e2}: those parts one edge",
+                                tr.f
+                            );
+                        }
+                        along_edges += 1;
+                        continue;
+                    }
+                    if debug {
+                        eprintln!(
+                            "    crossing of cells {:?} between nodes {ends:?} lies along edge {e}: that part of it",
+                            tr.f
+                        );
+                    }
+                    let pc = contact::curve_on(so, &ed.curve, &ts, uv, 0.25 * vtol, true);
+                    cuts_on[other].push((edge, Curve::Nurbs(Rc::new(pc)), on_nodes, t));
+                    let mut own = shell.faces[tr.f[slot]].loops.iter().flatten();
+                    if let Some(c) = own.find(|c| c.edge == e) {
                         laid_on.insert(edge, (tr.f[slot], c.pc.clone(), c.fwd));
                     }
                     along_edges += 1;
@@ -4057,6 +4774,9 @@ impl Env<'_> {
                     });
                 if let Some((edge, on_nodes, ps, ats)) = one {
                     shared += 1;
+                    if !held {
+                        held_edges.remove(edge);
+                    }
                     if debug {
                         eprintln!(
                             "    trace {ti} of cells {:?}: its stretch {ends:?} is edge {edge}, of other cells",
@@ -4098,6 +4818,9 @@ impl Env<'_> {
                     continue;
                 }
                 let v = ends.map(|n| verts.node(&mut out, shell, &nodes, n, vtol));
+                if held {
+                    held_edges.insert(out.edges.len());
+                }
                 laid.entry(key)
                     .or_default()
                     .push((out.edges.len(), ends, pts.clone(), at.clone()));
@@ -4183,7 +4906,7 @@ impl Env<'_> {
                 }
             }
         }
-        let (mut pieces, mut kept, mut whole) = (0, 0, 0);
+        let (mut pieces, mut kept, mut whole, mut parted) = (0, 0, 0, 0);
         let mut turned_over = 0;
         let mut made_from: Vec<usize> = Vec::new();
         // A point within each kept piece, in its sheet's parameters.
@@ -4253,6 +4976,37 @@ impl Env<'_> {
                             });
                             out.edges.len() - 1
                         });
+                        // (Another cell's edge, the same part as this: its curve in this one.)
+                        if let Some(&(same, range)) = one_with.get(&(c.edge, k)) {
+                            let share = |i: usize| i as f64 / 16.0;
+                            let ats: Vec<f64> = (0..=16)
+                                .map(|i| range[0] + (range[1] - range[0]) * share(i))
+                                .collect();
+                            let uv: Vec<P3> = (0..=16)
+                                .map(|i| {
+                                    let w = if same { share(i) } else { 1.0 - share(i) };
+                                    let own = c.pc.point(t[0] + (t[1] - t[0]) * w);
+                                    if i == 0 || i == 16 {
+                                        return own;
+                                    }
+                                    let p = out.edges[edge].curve.point(ats[i]);
+                                    let (u, v) = f.surf.project(&p, Some((own.x, own.y)));
+                                    P3::new(u, v, 0.0)
+                                })
+                                .collect();
+                            let curve = &out.edges[edge].curve;
+                            let pc = contact::curve_on(&f.surf, curve, &ats, uv, 0.25 * vtol, true);
+                            of.push(Piece {
+                                edge,
+                                fwd: c.fwd == same,
+                                pc: Curve::Nurbs(Rc::new(pc)),
+                                t: range,
+                                v: if c.fwd { v } else { [v[1], v[0]] },
+                                cut: false,
+                                deg: false,
+                            });
+                            continue;
+                        }
                         of.push(Piece {
                             edge,
                             fwd: c.fwd,
@@ -4294,10 +5048,30 @@ impl Env<'_> {
                     for k in 0..2 {
                         if !anchored.contains(&c.v[k]) && uses[&c.v[k]] == 1 {
                             let n = from.2[k];
+                            let by = (face_edges[fi].iter())
+                                .filter(|&&e| !shell.edges[e].degenerate)
+                                .map(|&e| {
+                                    let x = &shell.edges[e];
+                                    let s = x.curve.closest(&nodes[n].0, x.t[0], x.t[1]);
+                                    (e, (x.curve.point(s) - nodes[n].0).norm())
+                                })
+                                .min_by(|a, z| a.1.total_cmp(&z.1))
+                                .unwrap_or((usize::MAX, f64::INFINITY));
                             eprintln!(
-                                "    cell {fi}: a cut of {:.3} ends loose at node {n} {:?}{}",
+                                "    cell {fi}: a cut of {:.3} with cells {:?} ends loose at node {n} {:?}, {:.2e} from the cell's edge {:?}{}",
                                 from.3[1] - from.3[0],
+                                traces
+                                    .iter()
+                                    .filter(|t| {
+                                        t.f.contains(&fi)
+                                            && (t.ends.contains(&n)
+                                                || t.cuts.iter().any(|c| merged[c.2] == n))
+                                    })
+                                    .map(|t| t.f[usize::from(t.f[0] == fi)])
+                                    .collect::<Vec<_>>(),
                                 nodes[n].1,
+                                by.1,
+                                by.0,
                                 match nodes[n].1 {
                                     At::Edge(e, _) => format!(
                                         ", {:.2e} and {:.2e} from its ends (h {h:.2e}, vtol {vtol:.2e}), an edge of cells {:?}",
@@ -4420,8 +5194,17 @@ impl Env<'_> {
                 }
             }
             if cuts.is_empty() {
-                whole += 1;
-                made.push((fi, boundary, polys[fi].clone(), true));
+                let mut parts = pinched(&f.surf, boundary, &out.verts, vtol);
+                if parts.len() == 1 {
+                    whole += 1;
+                    made.push((fi, parts.remove(0), polys[fi].clone(), true));
+                    continue;
+                }
+                parted += 1;
+                for loops in parts {
+                    let polys = outlines(&loops);
+                    made.push((fi, loops, polys, false));
+                }
                 continue;
             }
             if shown == Some(fi) {
@@ -4484,16 +5267,13 @@ impl Env<'_> {
                     );
                 }
             }
-            for loops in split {
-                let polys: Vec<Vec<P2>> = loops
-                    .iter()
-                    .map(|l| {
-                        l.iter()
-                            .flat_map(|a| (0..8).map(move |k| a.uv_at(k as f64 / 8.0)))
-                            .collect()
-                    })
-                    .collect();
-                made.push((fi, loops, polys, false));
+            for piece in split {
+                let parts = pinched(&f.surf, piece, &out.verts, vtol);
+                parted += parts.len() - 1;
+                for loops in parts {
+                    let polys = outlines(&loops);
+                    made.push((fi, loops, polys, false));
+                }
             }
         }
         // (`CADRS_SWEEP_CELL=<n>`: that cell's pieces over its box, a letter each.)
@@ -4519,10 +5299,61 @@ impl Env<'_> {
                     .collect();
                 eprintln!("    piece {v:8.4} |{line}|");
             }
+            // (And how deep the body holds it there: a dot where it is bare, else the depth's
+            // first place after the point.)
+            use rayon::prelude::*;
+            let deep: Vec<String> = (0..=24)
+                .into_par_iter()
+                .map(|j| {
+                    let v = v0 + (v1 - v0) * j as f64 / 24.0;
+                    (0..=64)
+                        .map(|i| {
+                            let q = P2::new(u0 + (u1 - u0) * i as f64 / 64.0, v);
+                            if !of.iter().any(|polys| within(polys, &q)) {
+                                return ' ';
+                            }
+                            let p = shell.faces[fi].surf.eval(q.x, q.y);
+                            let own = instant(fi, &q).map_or(0.5, |t| t.clamp(0.0, 1.0));
+                            let sunk = self.sunk(&p, &[own]);
+                            if sunk > 0.0 {
+                                (b'0' + (-sunk.log10()).ceil().clamp(0.0, 9.0) as u8) as char
+                            } else {
+                                '.'
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            for (j, line) in deep.iter().enumerate() {
+                let v = v0 + (v1 - v0) * j as f64 / 24.0;
+                eprintln!("    depth {v:8.5} |{line}|");
+            }
+            // (At the middle of every other row: when it is held deepest, and by which face
+            // it is nearest to then.)
+            for j in (1..24).step_by(2) {
+                let v = v0 + (v1 - v0) * j as f64 / 24.0;
+                let at = |i: usize| P2::new(u0 + (u1 - u0) * i as f64 / 64.0, v);
+                let on: Vec<usize> = (0..=64)
+                    .filter(|&i| of.iter().any(|polys| within(polys, &at(i))))
+                    .collect();
+                let Some(&i) = on.get(on.len() / 2) else {
+                    continue;
+                };
+                let q = at(i);
+                let p = shell.faces[fi].surf.eval(q.x, q.y);
+                let own = instant(fi, &q).map_or(0.5, |t| t.clamp(0.0, 1.0));
+                let (deep, when) = self.sunk_when(&p, &[own]);
+                let by = when.map(|t| self.md.nearest(&Self::seat(&self.motion.place(t), &p)));
+                eprintln!(
+                    "    held ({:.5}, {v:.5}) at {:.4?}, its own t {own:.5}: {deep:.2e} deep at {when:.5?}, nearest {by:?}",
+                    q.x,
+                    p.coords.as_slice()
+                );
+            }
         }
         if debug {
             eprintln!(
-                "  crossings: {} pieces cut by {:.1} s",
+                "  crossings: {} pieces cut, {parted} of them at a pinch, by {:.1} s",
                 made.len(),
                 t0.elapsed().as_secs_f64()
             );
@@ -4606,7 +5437,16 @@ impl Env<'_> {
             eprintln!("  crossings: {n} pieces alone beside contacts left out, within the sweep");
         }
         let counted = self.counted(
-            shell, &out.edges, &made, &facing, &instant, &open_at, &alone, both,
+            shell,
+            &out.edges,
+            &held_edges,
+            &laid_parts,
+            &made,
+            &facing,
+            &instant,
+            &open_at,
+            &alone,
+            both,
         );
         let keep: Vec<bool> = counted.low.iter().map(|l| *l == Some(0)).collect();
         if debug {
@@ -5019,6 +5859,31 @@ impl Env<'_> {
         if debug {
             eprintln!("  crossings: the kept faces' cells, before those are out: {made_from:?}");
         }
+        // And such a layer with an edge of its own that no other face has, where the contact
+        // beyond was left out as within the sweep: it lies against every face it meets, so
+        // no shell has it, and what is open about it runs one way round without it: a ring.
+        // (The roof's edge swept 0.04 mm: the four edges about the contact left out beside it
+        // were walked round by none of them, its own running back.)
+        let against: Vec<usize> = (0..out.faces.len())
+            .filter(|&k| {
+                let of = |c: &Coedge| &ways[&c.edge];
+                let beside = |c: &Coedge| of(c).iter().any(|w| w.0 != k && w.1 == c.fwd);
+                let all = || out.faces[k].loops.iter().flatten();
+                !unfolded.contains(&k)
+                    && all().any(|c| of(c).len() == 1)
+                    && all().any(|c| of(c).len() == 2)
+                    && all().all(|c| of(c).len() == 1 || of(c).len() == 2 && beside(c))
+            })
+            .collect();
+        if debug && !against.is_empty() {
+            eprintln!(
+                "  crossings: {} layers that lie against every face they meet left out, of cells {:?}",
+                against.len(),
+                against.iter().map(|&k| made_from[k]).collect::<Vec<_>>()
+            );
+        }
+        unfolded.extend(against);
+        unfolded.sort_unstable();
         for &k in unfolded.iter().rev() {
             out.faces.remove(k);
             made_from.remove(k);
@@ -5041,6 +5906,73 @@ impl Env<'_> {
         if debug {
             eprintln!("  crossings: {handed} corners past a crossing handed to the face beyond");
         }
+        // (`CADRS_SWEEP_NEAR=<x>,<y>,<z>,<r>`: the kept faces with an edge that passes there,
+        // each with its cell and the cells each edge was cut by.)
+        if let Some(&[x, y, z, r]) = std::env::var("CADRS_SWEEP_NEAR")
+            .ok()
+            .map(|v| v.split(',').filter_map(|n| n.trim().parse().ok()).collect())
+            .as_ref()
+            .map(Vec::as_slice)
+        {
+            let place = P3::new(x, y, z);
+            let off = |e: usize| {
+                let e = &out.edges[e];
+                let t = e.curve.closest(&place, e.t[0], e.t[1]);
+                (e.curve.point(t) - place).norm()
+            };
+            for (k, f) in out.faces.iter().enumerate() {
+                if !f.loops.iter().flatten().any(|c| off(c.edge) <= r) {
+                    continue;
+                }
+                let fi = made_from[k];
+                let of = match &own[fi] {
+                    contact::Own::Edge(e) => format!("edge {e}'s sweep"),
+                    contact::Own::Face(f) => format!("face {f}'s contact"),
+                    contact::Own::Chord { face, .. } => format!("face {face}'s contact, along"),
+                    contact::Own::Solved { face, .. } => format!("face {face}'s contact, solved"),
+                    contact::Own::At(t, f) => format!("face {f} at {t}"),
+                    contact::Own::Tilt(t) => format!("face {}'s contact, tilted", t.face),
+                };
+                eprintln!(
+                    "  near: kept face {k} of cell {fi}, {of}, sense {}",
+                    f.sense
+                );
+                for c in f.loops.iter().flatten() {
+                    let e = &out.edges[c.edge];
+                    let cut: Vec<usize> = (0..nf)
+                        .filter(|&g| cuts_on[g].iter().any(|x| x.0 == c.edge))
+                        .collect();
+                    let t = if c.fwd { e.t } else { [e.t[1], e.t[0]] };
+                    let q = t.map(|t| c.pc.point(t));
+                    eprintln!(
+                        "    edge {} ({}) {:.6?} to {:.6?}, at ({:.6}, {:.6}) to ({:.6}, {:.6}), tolerance {:.2e}, {:.1e} off the place",
+                        c.edge,
+                        if cut.is_empty() {
+                            "a cell's".to_string()
+                        } else {
+                            format!("cells {cut:?} cross")
+                        },
+                        e.curve.point(t[0]),
+                        e.curve.point(t[1]),
+                        q[0].x,
+                        q[0].y,
+                        q[1].x,
+                        q[1].y,
+                        e.tol,
+                        off(c.edge)
+                    );
+                }
+            }
+        }
+        super::ring::uncross_rings(&mut out, vtol);
+        super::ring::zip_rings(&mut out, vtol);
+        for (face, beside) in self.across_rings(&out, vtol) {
+            out.faces.push(face);
+            made_from.push(made_from[beside]);
+            cells.push(cells[beside]);
+            kept += 1;
+        }
+        self.zip_overlaps(&mut out, vtol);
         if debug {
             let cut_edges: std::collections::HashSet<usize> =
                 cuts_on.iter().flatten().map(|c| c.0).collect();
@@ -5241,6 +6173,17 @@ impl Env<'_> {
                 e.tol = e.tol.max(stray);
             }
         }
+        // (And a vertex's its edges' ends: two found within `vtol` of one another are one
+        // vertex, at the one's place.)
+        let ends: Vec<(usize, f64)> = (out.edges.iter().filter(|e| !e.degenerate))
+            .flat_map(|e| {
+                [0, 1].map(|k| (e.v[k], (e.curve.point(e.t[k]) - out.verts[e.v[k]].p).norm()))
+            })
+            .filter(|end| end.1 <= vtol)
+            .collect();
+        for (v, off) in ends {
+            out.verts[v].tol = out.verts[v].tol.max(off);
+        }
         let mut used = vec![0usize; out.edges.len()];
         for c in out.faces.iter().flat_map(|f| f.loops.iter().flatten()) {
             used[c.edge] += 1;
@@ -5277,6 +6220,82 @@ impl Env<'_> {
         }
         Ok((out, cells, counted))
     }
+}
+
+/// Loops drawn in their sheet's parameters.
+fn outlines(loops: &[Vec<Piece>]) -> Vec<Vec<P2>> {
+    loops
+        .iter()
+        .map(|l| {
+            l.iter()
+                .flat_map(|a| (0..8).map(move |k| a.uv_at(k as f64 / 8.0)))
+                .collect()
+        })
+        .collect()
+}
+
+/// A piece parted where its outline passes one vertex twice: a crossing there is shorter than
+/// the vertices' tolerance and no edge of its own, but the piece on its one side is the
+/// sweep's boundary and that on its other is not. (A strip 0.3 mm long at the end of an edge's
+/// sweep, 1e-4 mm wide where the body covers it from, was kept with the bare rest.) Together
+/// they have the boundary the one had (`lean/Sweep/Fold.lean`, `boundary_merge`). Not at a
+/// seam, where the two are one point in space and not on the sheet.
+fn pinched(
+    surf: &Surface,
+    mut loops: Vec<Vec<Piece>>,
+    verts: &[super::super::topo::Vertex],
+    near: f64,
+) -> Vec<Vec<Vec<Piece>>> {
+    let area = |l: &[Piece]| -> f64 {
+        let q: Vec<P2> = l
+            .iter()
+            .flat_map(|a| (0..8).map(move |k| a.uv_at(k as f64 / 8.0)))
+            .collect();
+        (q.iter().zip(q.iter().cycle().skip(1)))
+            .map(|(a, b)| (a - q[0]).perp(&(b - q[0])))
+            .sum()
+    };
+    if loops.is_empty() || loops[0].iter().any(|a| a.deg) {
+        return vec![loops];
+    }
+    let way = area(&loops[0]) > 0.0;
+    let mut outer = vec![std::mem::take(&mut loops[0])];
+    let mut k = 0;
+    while k < outer.len() {
+        let l = &outer[k];
+        let n = l.len();
+        let cut = (0..n).find_map(|i| {
+            (i + 1..n)
+                .find(|&j| {
+                    l[i].v[0] == l[j].v[0] && {
+                        let (a, z) = (l[i].uv_at(0.0), l[j].uv_at(0.0));
+                        let m = nalgebra::center(&a, &z);
+                        (surf.eval(m.x, m.y) - verts[l[i].v[0]].p).norm() <= near
+                            && (area(&l[i..j]) > 0.0) == way
+                            && (area(&[&l[j..], &l[..i]].concat()) > 0.0) == way
+                    }
+                })
+                .map(|j| (i, j))
+        });
+        let Some((i, j)) = cut else {
+            k += 1;
+            continue;
+        };
+        let l = std::mem::take(&mut outer[k]);
+        outer[k] = [&l[j..], &l[..i]].concat();
+        outer.push(l[i..j].to_vec());
+    }
+    let mut out: Vec<Vec<Vec<Piece>>> = outer.into_iter().map(|l| vec![l]).collect();
+    // (Each hole in the part it lies in.)
+    for hole in loops.into_iter().skip(1) {
+        let at = hole[0].uv_at(0.5);
+        let part = out
+            .iter()
+            .position(|p| within(&outlines(&p[..1]), &at))
+            .unwrap_or(0);
+        out[part].push(hole);
+    }
+    out
 }
 
 /// The trimmed body's vertices: of the contact set's kept vertices and of the nodes.

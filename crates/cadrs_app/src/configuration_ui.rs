@@ -2,9 +2,12 @@
 //! [`cadrs_core::configuration`]).
 //!
 //! - **The Configuration panel** (the tab bar's `panel-configuration`, icon `configurations`;
-//!   Part Studios only) docks beside the viewport. **Add input** adds a **List** or a
-//!   **Checkbox**, its name open for editing. Each input has its title (a menu: **Rename**,
-//!   **Move up**, **Move down**, **Delete**, and for a Checkbox **Checked by default**) and its
+//!   studios only) docks beside the viewport. **Add input** adds a **List**, a **Value** or a
+//!   **Checkbox**, its name open for editing. The **Presets** come first, and **Preview** shows
+//!   what those who use the studio see ([`crate::config_presets`]). Each input has its title (a
+//!   menu: **Properties…**, its limits, default and who sets it
+//!   ([`crate::config_input_dialog`]), **Rename**, **Move up**, **Move down**, **Delete**, and
+//!   for a Checkbox **Checked by default**) and its
 //!   configuration table, the same one the node view's input nodes show
 //!   ([`crate::config_table`]): a column per configuration (click one to show it: its ✓ and
 //!   its column tinted), a row per configured parameter, + Output.
@@ -17,7 +20,8 @@
 //!   dimensions or a Variable's value, each adding a column to a List or Checkbox (a ✓ on the
 //!   configured ones: picking one again removes its column). Dynamic suppression ▸
 //!   **Suppress by configuration** configures whether it is suppressed. With no List or
-//!   Checkbox yet, a List named "Configuration" is made, with the row "Default".
+//!   Checkbox yet, a List named "Configuration" is made, with the row "Default". **Expose as
+//!   input ▸** makes a Value input of a field, at the value it has.
 //! - **Configure ▸** on a part's menu in the Parts list ([`configure_property_entries`]): its
 //!   Name, Part number, Description, Revision, Vendor, Category and custom properties (not
 //!   Mass, Unit of measure, Material or Appearance), each a text column "Part 1 · Part number"
@@ -27,15 +31,16 @@
 //!   as an assembly, each a text column "Gearbox · Part number": what its row in a parent's
 //!   BOM reads in each configuration.
 //! - **Assembly instances**: the instance menu's **Configuration ▸** ([`instance_menu_item`])
-//!   picks each input's value for the selected instances of the same Part Studio (a List's
-//!   rows, a Checkbox). Instances inserted from a
-//!   configured Part Studio take its configuration then.
+//!   opens **Configure…** ([`crate::assembly::instance_config`]) for the selected instances of
+//!   the same studio, or picks a preset, a List's row or a Checkbox at once.
+//! - **The Insert dialog** shows the configuration form of the picked studio
+//!   ([`crate::config_form`]); instances take what is chosen in it.
 //! - **A value a feature can't take** ([`reveal_problem`]): a sketch dimension typed as
 //!   `#testcircle` while that output is 0 mm in the configuration shown opens the panel and the
 //!   node view at its cell, outlined red in both, the panel's focused to be typed in.
 //!
 //! Names: the panel `configuration-panel` (`configuration-panel-close`), `configuration-add-input`
-//! (its menu's `configuration-add-list`, `-checkbox`), `configuration-properties` (its menu's
+//! (its menu's `configuration-add-list`, `-checkbox`, `-value`), `configuration-properties` (its menu's
 //! `configuration-property-configure-<p>`), the scrolled tables
 //! `configuration-scroll`, each input's title `configuration-input-<k>`, its table's controls
 //! `configuration-config-<input>-…` and `configuration-output-<name>-…`
@@ -47,16 +52,17 @@ use bevy::text::FontWeight;
 use cadrs_core::ElementId;
 use cadrs_core::assembly::InstanceSource;
 use cadrs_core::configuration::{
-    self as cfg, ConfigInput, ConfigValues, Configuration, EditConfiguration, InputKind,
-    InputValue, ParamTarget, SetInstanceConfiguration, UnconfigureParameter,
+    self as cfg, Choice, ConfigChange, ConfigInput, Configuration, EditConfiguration, InputKind,
+    InputValue, ParamTarget, UnconfigureParameter,
 };
 use cadrs_core::document::Element;
 use cadrs_core::{ConfigInputId, FeatureId};
 use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::menu::{ContextMenuAnchor, MenuEntry};
 use cadrs_ui::prelude::*;
-use cadrs_ui::{CheckboxChange, InlineEditOptions, TextInputField, begin_inline_edit};
+use cadrs_ui::{InlineEditOptions, TextInputField, begin_inline_edit};
 
+use crate::config_form::{ConfigForm, ConfigFormChange};
 use crate::config_table::{self, ConfigElement, ConfigRole};
 use crate::side_panel::{SidePanel, side_panel_header, side_panel_node};
 use crate::viewport::ActiveKind;
@@ -79,9 +85,7 @@ impl Plugin for ConfigurationPlugin {
         .add_observer(on_rename)
         .add_observer(on_context_menu)
         .add_observer(on_menu_action)
-        .add_observer(on_insert_button)
-        .add_observer(on_insert_menu)
-        .add_observer(on_insert_check);
+        .add_observer(on_insert_change);
     }
 }
 
@@ -94,7 +98,7 @@ struct PanelKey(String);
 
 /// An input's title row.
 #[derive(Component, Debug, Clone, Copy)]
-struct InputTitle(ConfigInputId);
+pub(crate) struct InputTitle(pub ConfigInputId);
 
 /// What an open menu of the panel is for.
 #[derive(Component, Debug, Clone, Copy)]
@@ -226,14 +230,14 @@ fn on_panel_resized(
 const INSET: f32 = 10.0;
 
 /// The active Part Studio, if it is one.
-fn studio(world: &World) -> Option<(ElementId, Element)> {
+pub(crate) fn studio(world: &World) -> Option<(ElementId, Element)> {
     let d = world.get_resource::<ActiveDocument>()?;
     let el = d.active_element()?;
     el.is_studio().then(|| (el.id, el.clone()))
 }
 
 /// Runs a command; an error shows as a toast. Whether it was applied.
-fn run(world: &mut World, cmd: &dyn cadrs_core::Command) -> bool {
+pub(crate) fn run(world: &mut World, cmd: &dyn cadrs_core::Command) -> bool {
     match world.resource_mut::<ActiveDocument>().execute(cmd) {
         Ok(()) => true,
         Err(e) => {
@@ -244,7 +248,11 @@ fn run(world: &mut World, cmd: &dyn cadrs_core::Command) -> bool {
 }
 
 /// Edits the active Part Studio's configuration as one undo step (`f` false: nothing to do).
-fn edit(world: &mut World, label: &str, f: impl FnOnce(&mut Configuration, &Element) -> bool) {
+pub(crate) fn edit(
+    world: &mut World,
+    label: &str,
+    f: impl FnOnce(&mut Configuration, &Element) -> bool,
+) {
     let Some((element, el)) = studio(world) else {
         return;
     };
@@ -252,14 +260,24 @@ fn edit(world: &mut World, label: &str, f: impl FnOnce(&mut Configuration, &Elem
     if !f(&mut c, &el) {
         return;
     }
-    run(
-        world,
-        &EditConfiguration {
-            element,
-            configuration: c,
-            label: label.into(),
-        },
-    );
+    let cmd = EditConfiguration {
+        element,
+        configuration: c,
+        label: label.into(),
+    };
+    if !run(world, &cmd) {
+        refused(world);
+    }
+}
+
+/// Builds the panel again after an edit was refused: its controls say what is, not what was
+/// picked.
+pub(crate) fn refused(world: &mut World) {
+    let mut q = world.query::<&mut PanelKey>();
+    for mut k in q.iter_mut(world) {
+        k.0.clear();
+    }
+    world.resource_mut::<ActiveDocument>().set_changed();
 }
 
 // ---- The panel ---------------------------------------------------------------------------
@@ -357,6 +375,45 @@ pub(crate) fn column_labels(world: &World, element: ElementId, input: &ConfigInp
         .collect()
 }
 
+/// Each column's choices: an instance's Value input with allowed values offers them, as typed
+/// ("100 mm"); empty, any value.
+pub(crate) fn column_choices(
+    world: &World,
+    element: ElementId,
+    input: &ConfigInput,
+) -> Vec<Vec<String>> {
+    let doc = &world.resource::<ActiveDocument>().doc;
+    let el = doc.element(element);
+    input
+        .params
+        .iter()
+        .map(|p| {
+            let ParamTarget::InstanceInput {
+                instance,
+                input: of,
+                ..
+            } = p.target
+            else {
+                return Vec::new();
+            };
+            let Some(child) = el
+                .and_then(|e| e.assembly.instance(instance))
+                .and_then(|i| cfg::assembly_targets::source_configuration(doc, i))
+            else {
+                return Vec::new();
+            };
+            match child.input(of).map(|i| &i.kind) {
+                Some(InputKind::Value { limits, .. }) => limits
+                    .allowed
+                    .iter()
+                    .filter_map(|a| Some(child.input(of)?.show(*a, Some(&doc.units))))
+                    .collect(),
+                _ => Vec::new(),
+            }
+        })
+        .collect()
+}
+
 fn rebuild(world: &mut World) {
     let Some((element, el)) = studio(world) else {
         return;
@@ -373,6 +430,11 @@ fn rebuild(world: &mut World) {
         .iter()
         .map(|i| column_labels(world, element, i))
         .collect();
+    let choices: Vec<Vec<Vec<String>>> = c
+        .inputs
+        .iter()
+        .map(|i| column_choices(world, element, i))
+        .collect();
     // (An output's kind and label follow the feature it configures.)
     let outputs: Vec<(cfg::ColumnKind, &String)> = c
         .inputs
@@ -382,8 +444,19 @@ fn rebuild(world: &mut World) {
         .map(|(p, label)| (p.kind(el.features()), label))
         .collect();
     let own = cfg::assembly_targets::configurable_own(&el, &settings);
+    // (What reads a Value is listed under it.)
+    let readers: Vec<Vec<String>> = c
+        .inputs
+        .iter()
+        .map(|i| {
+            cfg::readers_of(el.features(), &i.name)
+                .iter()
+                .map(|p| p.label(el.features(), &settings, &|_| String::new()))
+                .collect()
+        })
+        .collect();
     let key = PanelKey(format!(
-        "{c:?}{units:?}{problem:?}{theme_key}{outputs:?}{}",
+        "{readers:?}{c:?}{units:?}{problem:?}{theme_key}{outputs:?}{choices:?}{}",
         own.len()
     ));
     let mut q = world.query_filtered::<(Entity, &PanelKey), With<ConfigurationPanel>>();
@@ -460,6 +533,16 @@ fn rebuild(world: &mut World) {
                 )
                 .insert(Tooltip::new(tr("config-properties-tooltip")));
             }
+            if !c.inputs.is_empty() {
+                r.spawn(
+                    cadrs_ui::Button::new("configuration-preview")
+                        .label(tr("config-preview"))
+                        .icon("visible")
+                        .small()
+                        .build(&t),
+                )
+                .insert(Tooltip::new(tr("config-preview-tooltip")));
+            }
         });
         if c.inputs.is_empty() {
             p.spawn((
@@ -474,7 +557,8 @@ fn rebuild(world: &mut World) {
                     margin: UiRect::all(Val::Px(10.0)),
                     ..default()
                 },
-            ));
+            ))
+            .insert(TextLayout::default());
             return;
         }
         body = Some(
@@ -497,6 +581,7 @@ fn rebuild(world: &mut World) {
     if let Some(body) = body {
         let features = el.features().to_vec();
         world.entity_mut(body).with_children(|b| {
+            crate::config_presets::section(b, &t, &c);
             for (k, (input, r)) in c.inputs.iter().zip(&resolved).enumerate() {
                 title(b, &t, k, input);
                 config_table::spawn_table(
@@ -509,6 +594,7 @@ fn rebuild(world: &mut World) {
                         features: &features,
                         settings: &settings,
                         labels: &labels[k],
+                        choices: &choices[k],
                         units,
                         problem,
                         link: config_table::ColumnsLink {
@@ -541,6 +627,18 @@ fn title(b: &mut ChildSpawner, t: &Theme, k: usize, input: &ConfigInput) {
         InputKind::Checkbox { .. } => "check",
         InputKind::Value { .. } => "variables",
     };
+    let kind = input.kind.label().to_string();
+    let trailing = if input.access.is_public() {
+        kind
+    } else {
+        let access = crate::config_input_dialog::access_label(input.access);
+        format!("{kind} · {access}")
+    };
+    let tip = if input.description.is_empty() {
+        tr_with("config-input-tooltip", &[("name", &input.name)])
+    } else {
+        input.description.clone()
+    };
     let mut title = b.spawn((
         TreeItem::new(format!("configuration-input-{}", k + 1), input.name.clone())
             .icon(icon, 15.0)
@@ -548,11 +646,11 @@ fn title(b: &mut ChildSpawner, t: &Theme, k: usize, input: &ConfigInput) {
             .left(0.0)
             .weight(FontWeight::MEDIUM)
             .editable()
-            .trailing(Some(input.kind.label().to_string()), t.muted_foreground)
+            .trailing(Some(trailing), t.muted_foreground)
             .build(t),
         InputTitle(input.id),
         ContextMenuTarget,
-        Tooltip::new(tr_with("config-input-tooltip", &[("name", &input.name)])),
+        Tooltip::new(tip),
     ));
     if let Some(mut n) = title.get_mut::<Node>() {
         n.height = Val::Px(28.0);
@@ -659,7 +757,7 @@ fn open_pending(world: &mut World) {
     let Some(PendingName(id)) = world.get_resource::<PendingName>().copied() else {
         return;
     };
-    let Some(e) = find_entity::<InputTitle>(world, |t| t.0 == id) else {
+    let Some(e) = panel_title(world, id) else {
         return;
     };
     world.remove_resource::<PendingName>();
@@ -706,6 +804,7 @@ pub fn add_input(world: &mut World, kind: &str) -> Option<ConfigInputId> {
         .collect();
     let input = match kind {
         "list" => ConfigInput::list(&free_name(&taken, "Configuration"), &["Default"]),
+        "value" => ConfigInput::value(&free_name(&taken, "Value"), cfg::ValueKind::Length, 0.0),
         _ => ConfigInput::checkbox(&free_name(&taken, "Checkbox"), false),
     };
     let id = input.id;
@@ -771,13 +870,14 @@ fn on_button(a: On<Activate>, q: Query<&Name>, mut commands: Commands) {
             .min_width(160.0)
             .item_height(22.0)
             .item(MenuItem::new("configuration-add-list", tr("config-list")).icon("list"))
-            .item(MenuItem::new("configuration-add-checkbox", tr("config-checkbox")).icon("check"));
+            .item(MenuItem::new("configuration-add-checkbox", tr("config-checkbox")).icon("check"))
+            .item(MenuItem::new("configuration-add-value", tr("config-value")).icon("variables"));
         open_menu_at(world, at, menu, PanelMenu::AddInput);
     });
 }
 
 /// Just under an entity's left edge, in logical pixels.
-fn below(world: &World, e: Entity) -> Option<Vec2> {
+pub(crate) fn below(world: &World, e: Entity) -> Option<Vec2> {
     let r = world.get_entity(e).ok()?;
     let n = r.get::<ComputedNode>()?;
     let t = r.get::<bevy::ui::UiGlobalTransform>()?;
@@ -831,6 +931,10 @@ fn on_context_menu(
         let mut m = Menu::new("configuration-menu")
             .min_width(180.0)
             .item_height(22.0)
+            .item(
+                MenuItem::new("configuration-input-properties", tr("common-properties"))
+                    .icon("properties"),
+            )
             .item(MenuItem::new(
                 "configuration-input-rename",
                 tr("common-rename"),
@@ -868,9 +972,10 @@ fn on_menu_action(
     commands.queue(move |world: &mut World| menu_action(world, what, &item));
 }
 
-fn find_entity<C: Component>(world: &mut World, f: impl Fn(&C) -> bool) -> Option<Entity> {
-    let mut q = world.query::<(Entity, &C)>();
-    q.iter(world).find(|(_, c)| f(c)).map(|(e, _)| e)
+/// An input's title in the panel (its row in the feature list has the same menu).
+fn panel_title(world: &mut World, id: ConfigInputId) -> Option<Entity> {
+    let mut q = world.query_filtered::<(Entity, &InputTitle), With<cadrs_ui::InlineEdit>>();
+    q.iter(world).find(|(_, t)| t.0 == id).map(|(e, _)| e)
 }
 
 fn menu_action(world: &mut World, what: PanelMenu, item: &str) {
@@ -881,6 +986,9 @@ fn menu_action(world: &mut World, what: PanelMenu, item: &str) {
         (PanelMenu::AddInput, "configuration-add-checkbox") => {
             add_input(world, "checkbox");
         }
+        (PanelMenu::AddInput, "configuration-add-value") => {
+            add_input(world, "value");
+        }
         (PanelMenu::Properties, item) => {
             let Some((_, el)) = studio(world) else {
                 return;
@@ -889,10 +997,18 @@ fn menu_action(world: &mut World, what: PanelMenu, item: &str) {
             let targets = cfg::assembly_targets::configurable_own(&el, &settings);
             configure_assembly_action(world, &targets, item);
         }
+        (PanelMenu::Input(id), "configuration-input-properties") => {
+            if let Some((element, _)) = studio(world) {
+                crate::config_input_dialog::open(world, element, id);
+            }
+        }
         (PanelMenu::Input(id), "configuration-input-rename") => {
+            // (From the feature list: where its title is.)
+            *world.resource_mut::<SidePanel>() = SidePanel::Configuration;
+            rebuild(world);
             let name = studio(world)
                 .and_then(|(_, el)| el.configuration.input(id).map(|i| i.name.clone()));
-            if let (Some(e), Some(name)) = (find_entity::<InputTitle>(world, |t| t.0 == id), name) {
+            if let (Some(e), Some(name)) = (panel_title(world, id), name) {
                 begin_rename(world, e, name);
             }
         }
@@ -940,19 +1056,31 @@ fn param_label(target: &ParamTarget, el: &Element) -> String {
 
 /// The feature menu's **Configure ▸** entries for `feature` (none when it has nothing to
 /// configure): item `feature-configure-<p>` (or `feature-configure-<p>-<i>` with several
-/// Lists and Checkboxes), `p` indexing [`cfg::configurable`] and `i` the table inputs.
-pub fn configure_entries(el: &Element, feature: FeatureId) -> Option<MenuItem> {
+/// Lists and Checkboxes), `p` indexing [`cfg::configurable`] and `i` the table inputs; then
+/// **Expose as input ▸** (`feature-expose-<p>`).
+pub fn configure_entries(
+    el: &Element,
+    feature: FeatureId,
+    units: &cadrs_sketch::units::Units,
+) -> Option<MenuItem> {
     let f = el.feature(feature)?;
     let c = &el.configuration;
     let inputs = table_inputs(c);
-    let entries: Vec<MenuEntry> = cfg::configurable(f)
+    let mut entries: Vec<MenuEntry> = cfg::configurable(f)
         .iter()
         .enumerate()
         .filter(|(_, t)| !matches!(t, ParamTarget::Suppressed { .. }))
         .map(|(p, t)| {
             let label = param_label(t, el);
-            let by = c.param(t).map(|(i, _)| i.id);
-            if inputs.len() > 1 {
+            let by = c.param(t).map(|(i, _)| i.id).or_else(|| {
+                c.inputs
+                    .iter()
+                    .find(|i| cfg::reads_input(el, t, i.id))
+                    .map(|i| i.id)
+            });
+            // (A Value is named even alone: it is joined, not made a table of.)
+            let joins = |i: &&ConfigInput| matches!(i.kind, InputKind::Value { .. });
+            if inputs.len() > 1 || inputs.first().is_some_and(joins) {
                 MenuItem::new(format!("feature-configure-{p}"), label)
                     .checked(by.is_some())
                     .submenu(
@@ -976,6 +1104,21 @@ pub fn configure_entries(el: &Element, feature: FeatureId) -> Option<MenuItem> {
         .collect();
     if entries.is_empty() {
         return None;
+    }
+    // **Expose as input ▸**: a Value input of its own, at the value the field has.
+    let expose: Vec<MenuEntry> = cfg::configurable(f)
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| cfg::exposable(el, t, units))
+        .map(|(p, t)| MenuItem::new(format!("feature-expose-{p}"), param_label(t, el)).into())
+        .collect();
+    if !expose.is_empty() {
+        entries.push(MenuEntry::Separator);
+        entries.push(
+            MenuItem::new("feature-expose", tr("config-expose"))
+                .submenu(expose)
+                .into(),
+        );
     }
     Some(
         MenuItem::new("feature-configure", tr("config-configure"))
@@ -1025,6 +1168,16 @@ pub fn configure_action(world: &mut World, feature: FeatureId, item: &str) {
         return;
     };
     let Some(f) = el.feature(feature) else { return };
+    if let Some(p) = item.strip_prefix("feature-expose-") {
+        if let Some(t) = p
+            .parse::<usize>()
+            .ok()
+            .and_then(|p| cfg::configurable(f).get(p).cloned())
+        {
+            crate::config_input_dialog::expose(world, element, t);
+        }
+        return;
+    }
     let (target, input) = if let Some(rest) = item.strip_prefix("feature-configure-") {
         let mut it = rest.split('-').map(|s| s.parse::<usize>().ok());
         let (Some(Some(p)), k) = (it.next(), it.next().flatten()) else {
@@ -1052,8 +1205,30 @@ fn configure_target(
     target: ParamTarget,
     input: Option<usize>,
 ) {
-    // Configured already (by this input, or by any when none is named): removed.
     let named = input.and_then(|k| table_inputs(&el.configuration).get(k).map(|i| i.id));
+    // A Value input: the parameter reads its `#name` (or no longer does).
+    let value = named
+        .or_else(|| table_inputs(&el.configuration).first().map(|i| i.id))
+        .filter(|id| {
+            matches!(
+                el.configuration.input(*id).map(|i| &i.kind),
+                Some(InputKind::Value { .. })
+            )
+        });
+    if let Some(input) = value {
+        if run(
+            world,
+            &cfg::ConnectValue {
+                element,
+                input,
+                target,
+            },
+        ) {
+            *world.resource_mut::<SidePanel>() = SidePanel::Configuration;
+        }
+        return;
+    }
+    // Configured already (by this input, or by any when none is named): removed.
     if let Some((by, _)) = el.configuration.param(&target)
         && named.is_none_or(|i| i == by.id)
     {
@@ -1218,11 +1393,11 @@ pub fn configure_property_action(world: &mut World, part: cadrs_core::PartId, it
 
 /// The configured Part Studio of the instances (all of the same one), and their values (the
 /// first's).
-fn instances_studio(
+pub(crate) fn instances_studio(
     world: &World,
     assembly: ElementId,
     instances: &[cadrs_core::assembly::InstanceId],
-) -> Option<(Element, ConfigValues)> {
+) -> Option<(Element, Choice)> {
     let doc = &world.get_resource::<ActiveDocument>()?.doc;
     let a = doc.element(assembly)?.assembly_model()?;
     let mut studio: Option<ElementId> = None;
@@ -1238,7 +1413,7 @@ fn instances_studio(
         }
         studio = Some(s);
         if values.is_none() {
-            values = Some(i.configuration.as_ref().map(|c| c.values.clone()));
+            values = Some(i.configuration.as_ref().map(|c| c.choice()));
         }
     }
     let el = doc.elements.iter().find(|e| Some(e.id) == studio)?;
@@ -1247,47 +1422,48 @@ fn instances_studio(
     }
     let values = values
         .flatten()
-        .unwrap_or_else(|| el.configuration.active.clone());
+        .unwrap_or_else(|| el.configuration.active.clone().into());
     Some((el.clone(), values))
 }
 
-/// The instance menu's **Configuration ▸** for instances of a configured Part Studio: each
-/// List's rows (`asm-config-<k>-<r>`, ✓ on the instances' one), each Checkbox
-/// (`asm-config-<k>-toggle`).
+/// The instance menu's **Configuration ▸** for instances of a configured studio:
+/// **Configure…** (`asm-config-open`, [`crate::assembly::instance_config`]), and to pick
+/// without it, its presets (`asm-config-preset-<k>`, from 1), each List's rows
+/// (`asm-config-<k>-<r>`) and each Checkbox (`asm-config-<k>-toggle`), ✓ on the instances'.
 pub fn instance_menu_item(
     world: &World,
     assembly: ElementId,
     instances: &[cadrs_core::assembly::InstanceId],
 ) -> Option<MenuItem> {
-    let (el, values) = instances_studio(world, assembly, instances)?;
+    let (el, choice) = instances_studio(world, assembly, instances)?;
     let c = &el.configuration;
-    let mut entries: Vec<MenuEntry> = Vec::new();
-    for (k, (input, r)) in c.inputs.iter().zip(c.resolve(&values)).enumerate() {
-        match (&input.kind, r) {
-            (InputKind::List { rows, .. }, cfg::Resolved::Row(cur)) => {
-                entries.push(
-                    MenuItem::new(format!("asm-config-{k}"), input.name.clone())
-                        .submenu(
-                            rows.iter()
-                                .enumerate()
-                                .map(|(j, row)| {
-                                    MenuItem::new(format!("asm-config-{k}-{j}"), row.name.clone())
-                                        .checked(j == cur)
-                                        .into()
-                                })
-                                .collect(),
-                        )
-                        .into(),
-                );
-            }
-            (InputKind::Checkbox { .. }, cfg::Resolved::Checked(on)) => entries.push(
-                MenuItem::new(format!("asm-config-{k}-toggle"), input.name.clone())
-                    .checked(on)
-                    .into(),
-            ),
-            _ => {}
-        }
+    let own = own_of(world, &el);
+    let mut entries: Vec<MenuEntry> = vec![
+        MenuItem::new("asm-config-open", tr("config-configure-open"))
+            .icon("configurations")
+            .into(),
+    ];
+    let now = c.preset_of(&own, &choice).filter(|(_, m)| !m);
+    let now = now.map(|(p, _)| p.id);
+    let presets: Vec<MenuEntry> = c
+        .offered_presets()
+        .iter()
+        .chain(&own)
+        .enumerate()
+        .map(|(k, p)| {
+            MenuItem::new(format!("asm-config-preset-{}", k + 1), p.name.clone())
+                .checked(now == Some(p.id))
+                .into()
+        })
+        .collect();
+    if !presets.is_empty() {
+        entries.push(MenuEntry::Separator);
+        entries.extend(presets);
     }
+    let entries = entries
+        .into_iter()
+        .chain(config_entries(c, &choice.values, "asm-config"))
+        .collect();
     Some(
         MenuItem::new("asm-config", tr("config-instance-configuration"))
             .icon("configurations")
@@ -1295,26 +1471,71 @@ pub fn instance_menu_item(
     )
 }
 
-/// Sets one input of the instances' configuration.
-fn set_instance_value(
-    world: &mut World,
-    assembly: ElementId,
-    instances: Vec<cadrs_core::assembly::InstanceId>,
-    input: ConfigInputId,
-    value: InputValue,
-) {
-    let Some((_, mut values)) = instances_studio(world, assembly, &instances) else {
-        return;
+fn own_of(world: &World, el: &Element) -> Vec<cfg::Preset> {
+    if !el.configuration.takes_own_presets() {
+        return Vec::new();
+    }
+    cfg::own_presets(&world.resource::<ActiveDocument>().doc, el.id)
+}
+
+/// The Lists (`<prefix>-<k>`, rows `<prefix>-<k>-<r>`) and Checkboxes (`<prefix>-<k>-toggle`)
+/// those who use the studio set, as menu entries after a separator.
+pub fn config_entries(
+    c: &Configuration,
+    values: &cfg::ConfigValues,
+    prefix: &str,
+) -> Vec<MenuEntry> {
+    let mut entries: Vec<MenuEntry> = Vec::new();
+    for (k, (input, r)) in c.inputs.iter().zip(c.resolve(values)).enumerate() {
+        if !c.sets(input) {
+            continue;
+        }
+        match (&input.kind, r) {
+            (InputKind::List { rows, .. }, cfg::Resolved::Row(cur)) => entries.push(
+                MenuItem::new(format!("{prefix}-{k}"), input.name.clone())
+                    .submenu(
+                        rows.iter()
+                            .enumerate()
+                            .map(|(j, row)| {
+                                MenuItem::new(format!("{prefix}-{k}-{j}"), row.name.clone())
+                                    .checked(j == cur)
+                                    .into()
+                            })
+                            .collect(),
+                    )
+                    .into(),
+            ),
+            (InputKind::Checkbox { .. }, cfg::Resolved::Checked(on)) => entries.push(
+                MenuItem::new(format!("{prefix}-{k}-toggle"), input.name.clone())
+                    .checked(on)
+                    .into(),
+            ),
+            _ => {}
+        }
+    }
+    if !entries.is_empty() {
+        entries.insert(0, MenuEntry::Separator);
+    }
+    entries
+}
+
+/// The change a [`config_entries`] item makes (`rest`: after the prefix and its "-").
+pub fn config_entry_change(
+    c: &Configuration,
+    values: &cfg::ConfigValues,
+    rest: &str,
+) -> Option<ConfigChange> {
+    let (k, what) = rest.split_once('-')?;
+    let input = c.inputs.get(k.parse::<usize>().ok()?)?;
+    let value = match &input.kind {
+        InputKind::Checkbox { .. } if what == "toggle" => {
+            let on = input.resolve_value(values.get(input.id));
+            InputValue::Checked(!matches!(on, cfg::Resolved::Checked(true)))
+        }
+        InputKind::List { rows, .. } => InputValue::Row(rows.get(what.parse::<usize>().ok()?)?.id),
+        _ => return None,
     };
-    values.set(input, value);
-    run(
-        world,
-        &SetInstanceConfiguration {
-            assembly,
-            instances,
-            values: Some(values),
-        },
-    );
+    Some(ConfigChange::Input(input.id, value))
 }
 
 /// An `asm-config-…` item of the instance menu picked.
@@ -1327,69 +1548,50 @@ pub fn instance_menu_action(
     let Some(rest) = item.strip_prefix("asm-config-") else {
         return;
     };
-    let Some((el, values)) = instances_studio(world, assembly, &instances) else {
+    if rest == "open" {
+        crate::assembly::instance_config::open(world, assembly, instances);
+        return;
+    }
+    let Some((el, choice)) = instances_studio(world, assembly, &instances) else {
         return;
     };
-    let mut parts = rest.splitn(2, '-');
-    let Some(k) = parts.next().and_then(|s| s.parse::<usize>().ok()) else {
-        return;
+    let c = &el.configuration;
+    let change = match rest.strip_prefix("preset-") {
+        Some(k) => {
+            let own = own_of(world, &el);
+            k.parse::<usize>().ok().and_then(|k| {
+                let mut all = c.offered_presets().iter().chain(&own);
+                all.nth(k.wrapping_sub(1))
+                    .map(|p| ConfigChange::Preset(p.id))
+            })
+        }
+        None => config_entry_change(c, &choice.values, rest),
     };
-    let Some(input) = el.configuration.inputs.get(k) else {
-        return;
-    };
-    match (parts.next(), &input.kind) {
-        (Some("toggle"), InputKind::Checkbox { .. }) => {
-            let on = matches!(
-                input.resolve_value(values.get(input.id)),
-                cfg::Resolved::Checked(true)
-            );
-            set_instance_value(
-                world,
+    if let Some(change) = change {
+        run(
+            world,
+            &cfg::ConfigureInstances {
                 assembly,
                 instances,
-                input.id,
-                InputValue::Checked(!on),
-            );
-        }
-        (Some(r), InputKind::List { rows, .. }) => {
-            if let Some(row) = r.parse::<usize>().ok().and_then(|j| rows.get(j)) {
-                set_instance_value(
-                    world,
-                    assembly,
-                    instances,
-                    input.id,
-                    InputValue::Row(row.id),
-                );
-            }
-        }
-        _ => {}
+                changes: vec![change],
+            },
+        );
     }
 }
 
 // ---- The Insert dialog ----------------------------------------------------------------------
 //
-// Picking an item of a configured Part Studio shows its configuration under the tree
-// (`insert-configuration`): a button per List with the row chosen (its menu lists the rows,
-// `insert-config-<k>`, items `insert-config-row-<j>`) and a checkbox per Checkbox
-// (`insert-config-<k>-checked`). It starts at the studio's active configuration; what is chosen
-// is kept per studio while the dialog is open. The ghost follows it (the studio built in that
-// configuration) and each instance inserted takes it, as Onshape's Insert dialog does.
+// Picking an item of a configured studio shows the configuration form under the tree
+// (`insert-configuration`; the form `insert-config`, [`crate::config_form`]). It starts at the
+// default preset, else the inputs' defaults; what is chosen is kept per studio while the dialog
+// is open. The ghost follows it (the studio built in that configuration) and each instance
+// inserted takes it, as Onshape's Insert dialog does.
 
 /// The Insert dialog's configuration section (filled while the picked item is configured).
 #[derive(Component)]
 pub(crate) struct InsertConfigPanel;
 
-/// A List's button in the Insert dialog: the studio and the input.
-#[derive(Component, Debug, Clone, Copy)]
-struct InsertConfigButton(ElementId, ConfigInputId);
-
-/// A Checkbox in the Insert dialog.
-#[derive(Component, Debug, Clone, Copy)]
-struct InsertConfigCheck(ElementId, ConfigInputId);
-
-/// An open menu of a List's rows in the Insert dialog.
-#[derive(Component, Debug, Clone, Copy)]
-struct InsertConfigMenu(ElementId, ConfigInputId);
+const INSERT_FORM: &str = "insert-config";
 
 /// The configured studio a source comes from (a tab of this document with a configuration,
 /// placed as a part, rigid or whole; not a linked copy or a board).
@@ -1410,33 +1612,31 @@ fn configured_studio(world: &World, source: &InstanceSource) -> Option<Element> 
         .cloned()
 }
 
-/// The configuration chosen in the Insert dialog for `studio` (its active one until another
-/// is picked).
-fn insert_values(world: &World, studio: &Element) -> ConfigValues {
-    world
+/// The configuration chosen in the Insert dialog for `studio` (what the author has it start
+/// from until another is picked).
+fn insert_choice(world: &World, studio: &Element) -> Choice {
+    let c = &studio.configuration;
+    let picked = world
         .get_resource::<crate::assembly::insert::InsertSession>()
-        .and_then(|s| {
-            s.configs
-                .iter()
-                .find(|(e, _)| *e == studio.id)
-                .map(|(_, v)| v.clone())
-        })
-        .unwrap_or_else(|| studio.configuration.active.clone())
+        .and_then(|s| s.configs.iter().find(|(e, _)| *e == studio.id))
+        .map(|(_, v)| v.clone());
+    match picked {
+        Some(mut v) => {
+            v.values = c.complete(&v.values);
+            v
+        }
+        None => c.starting(),
+    }
 }
 
 /// The configuration an instance of `source` inserted from the dialog takes.
 pub(crate) fn insert_configuration(
     world: &World,
     source: &InstanceSource,
-) -> Option<cadrs_core::configuration::InstanceConfiguration> {
+) -> Option<cfg::InstanceConfiguration> {
     let studio = configured_studio(world, source)?;
-    let values = studio
-        .configuration
-        .complete(&insert_values(world, &studio));
-    Some(cadrs_core::configuration::InstanceConfiguration {
-        studio: studio.id,
-        values,
-    })
+    let choice = insert_choice(world, &studio);
+    Some(cfg::InstanceConfiguration::chosen(studio.id, choice))
 }
 
 /// `source` as a ghost shows it: from the studio built in the chosen configuration (made for
@@ -1492,187 +1692,58 @@ pub(crate) fn sync_insert_panel(world: &mut World, mut key: Local<String>) {
         .filter(|i| i.link.is_none() && !s.standard)
         .and_then(|i| i.sources.first())
         .and_then(|src| configured_studio(world, src));
-    let values = studio.as_ref().map(|e| insert_values(world, e));
-    let now = format!(
-        "{:?}{:?}",
-        studio.as_ref().map(|e| (e.id, &e.configuration.inputs)),
-        values
-    );
+    let form = studio.as_ref().map(|e| {
+        let choice = insert_choice(world, e);
+        (e.name.clone(), ConfigForm::new(INSERT_FORM, e, choice))
+    });
+    let now = format!("{form:?}");
     if *key == now {
         return;
     }
     *key = now;
+    // (The same studio's: the form takes what is chosen, and its focus stays.)
+    if let Some((_, form)) = &form {
+        let mut q = world.query::<&mut ConfigForm>();
+        if let Some(mut f) = q
+            .iter_mut(world)
+            .find(|f| f.name == INSERT_FORM && f.studio == form.studio)
+        {
+            *f = form.clone();
+            return;
+        }
+    }
     world.entity_mut(panel).despawn_related::<Children>();
-    let (Some(studio), Some(values)) = (studio, values) else {
-        world
-            .entity_mut(panel)
-            .entry::<Node>()
-            .and_modify(|mut n| n.display = Display::None);
-        return;
-    };
+    let shown = form.is_some();
     world
         .entity_mut(panel)
         .entry::<Node>()
-        .and_modify(|mut n| n.display = Display::Flex);
+        .and_modify(move |mut n| {
+            n.display = if shown { Display::Flex } else { Display::None };
+        });
+    let Some((name, form)) = form else { return };
     let t = world.resource::<Theme>().clone();
-    let c = studio.configuration.clone();
-    let mut commands = world.commands();
-    commands.entity(panel).with_children(|p| {
+    world.entity_mut(panel).with_children(|p| {
         p.spawn(t.text(
-            tr_with("config-insert-title", &[("name", &studio.name)]),
+            tr_with("config-insert-title", &[("name", &name)]),
             11.5,
             FontWeight::BOLD,
             t.foreground,
         ));
-        for (k, input) in c.inputs.iter().enumerate() {
-            let r = input.resolve_value(values.get(input.id));
-            p.spawn(Node {
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(8.0),
-                min_height: Val::Px(26.0),
-                ..default()
-            })
-            .with_children(|row| match (&input.kind, r) {
-                (InputKind::List { rows, .. }, cfg::Resolved::Row(i)) => {
-                    row.spawn((
-                        t.text(
-                            input.name.clone(),
-                            11.5,
-                            FontWeight::NORMAL,
-                            t.muted_foreground,
-                        ),
-                        Node {
-                            width: Val::Px(90.0),
-                            flex_shrink: 0.0,
-                            ..default()
-                        },
-                    ));
-                    row.spawn(
-                        cadrs_ui::Button::new(format!("insert-config-{}", k + 1))
-                            .label(rows[i].name.clone())
-                            .icon("chevron-down")
-                            .small()
-                            .build(&t),
-                    )
-                    .insert(InsertConfigButton(studio.id, input.id));
-                }
-                (InputKind::Checkbox { .. }, cfg::Resolved::Checked(on)) => {
-                    row.spawn((
-                        Checkbox::new(format!("insert-config-{}-checked", k + 1))
-                            .label(input.name.clone())
-                            .checked(on)
-                            .build(&t),
-                        InsertConfigCheck(studio.id, input.id),
-                    ));
-                }
-                _ => {}
-            });
-        }
-    });
-    world.flush();
-}
-
-/// Sets one input of the configuration the Insert dialog inserts `studio` in.
-fn set_insert_value(world: &mut World, studio: ElementId, input: ConfigInputId, v: InputValue) {
-    let Some(el) = world
-        .resource::<ActiveDocument>()
-        .doc
-        .elements
-        .iter()
-        .find(|e| e.id == studio)
-        .cloned()
-    else {
-        return;
-    };
-    let mut values = insert_values(world, &el);
-    values.set(input, v);
-    let Some(mut s) = world.get_resource_mut::<crate::assembly::insert::InsertSession>() else {
-        return;
-    };
-    s.configs.retain(|(e, _)| *e != studio);
-    s.configs.push((studio, values));
-}
-
-fn on_insert_button(a: On<Activate>, q: Query<&InsertConfigButton>, mut commands: Commands) {
-    let Ok(b) = q.get(a.entity).copied() else {
-        return;
-    };
-    let e = a.entity;
-    commands.queue(move |world: &mut World| {
-        let Some(el) = world
-            .resource::<ActiveDocument>()
-            .doc
-            .elements
-            .iter()
-            .find(|x| x.id == b.0)
-            .cloned()
-        else {
-            return;
-        };
-        let Some(input) = el.configuration.input(b.1) else {
-            return;
-        };
-        let InputKind::List { rows, .. } = &input.kind else {
-            return;
-        };
-        let cur = input.row_of(insert_values(world, &el).get(b.1));
-        let mut menu = Menu::new("insert-config-menu")
-            .min_width(140.0)
-            .item_height(22.0);
-        for (j, r) in rows.iter().enumerate() {
-            menu = menu.item(
-                MenuItem::new(format!("insert-config-row-{j}"), r.name.clone()).checked(j == cur),
-            );
-        }
-        let at = below(world, e).unwrap_or_default();
-        let theme = world.resource::<Theme>().clone();
-        let mut commands = world.commands();
-        let anchor = open_context_menu(&mut commands, at, menu.build(&theme));
-        commands.entity(anchor).insert((
-            InsertConfigMenu(b.0, b.1),
-            DespawnOnExit(AppState::Document),
-        ));
-        world.flush();
+        p.spawn(form.bundle());
     });
 }
 
-fn on_insert_menu(
-    ev: On<MenuAction>,
-    q: Query<&InsertConfigMenu, With<ContextMenuAnchor>>,
-    mut commands: Commands,
+/// What the Insert dialog inserts the studio in from now on.
+fn on_insert_change(
+    ev: On<ConfigFormChange>,
+    q: Query<&ConfigForm>,
+    session: Option<ResMut<crate::assembly::insert::InsertSession>>,
 ) {
-    let Ok(m) = q.get(ev.entity).copied() else {
+    if ev.form != INSERT_FORM {
         return;
-    };
-    let Some(j) = ev
-        .item
-        .strip_prefix("insert-config-row-")
-        .and_then(|s| s.parse::<usize>().ok())
-    else {
-        return;
-    };
-    commands.queue(move |world: &mut World| {
-        let row = world
-            .resource::<ActiveDocument>()
-            .doc
-            .elements
-            .iter()
-            .find(|e| e.id == m.0)
-            .and_then(|e| match &e.configuration.input(m.1)?.kind {
-                InputKind::List { rows, .. } => rows.get(j).map(|r| r.id),
-                _ => None,
-            });
-        if let Some(row) = row {
-            set_insert_value(world, m.0, m.1, InputValue::Row(row));
-        }
-    });
-}
-
-fn on_insert_check(ev: On<CheckboxChange>, q: Query<&InsertConfigCheck>, mut commands: Commands) {
-    let Ok(c) = q.get(ev.entity).copied() else {
-        return;
-    };
-    let on = ev.checked;
-    commands
-        .queue(move |world: &mut World| set_insert_value(world, c.0, c.1, InputValue::Checked(on)));
+    }
+    if let (Ok(f), Some(mut s)) = (q.get(ev.entity), session) {
+        s.configs.retain(|(e, _)| *e != f.studio);
+        s.configs.push((f.studio, ev.choice.clone()));
+    }
 }

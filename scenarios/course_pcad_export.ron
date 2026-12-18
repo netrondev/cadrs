@@ -2,17 +2,17 @@
 // data as files. The Control Arm (`Custom("control-arm")`, two parts) is exported; the files go
 // to `target/exports/course_pcad_export/` (typed into the Folder field), emptied first, so the
 // names are the plain ones.
-// 01 the tab menu of Part Studio 1: Export… hovered.
+// 01 the tab menu of CAD Studio 1: Export… hovered.
 // 02 the Export dialog for the whole studio: File name, Format STEP (IGES, STL, OBJ beside it;
 //    "Parasolid is not offered"), Version AP214, Y axis up, individual files, Folder.
 // 03 STL chosen: STL format (Binary), Units, Resolution (Medium (0.1 mm, 15°)).
 // 04 Resolution Custom: the chord and angle tolerance fields.
 // 05 OBJ chosen: Units and Resolution, no STL format.
-// 06 Export (STL, binary, one file): the toast names "Part Studio 1.stl".
+// 06 Export (STL, binary, one file): the toast names "CAD Studio 1.stl".
 // 07 Sketch 1's menu in the feature list: Export as DXF/DWG… hovered.
 // 08 the DXF export of the sketch: DXF and DWG (DWG disabled without a converter, the note says
 //    what to install), the DXF version.
-// 09 Export: the toast names "Part Studio 1 - Sketch 1.dxf".
+// 09 Export: the toast names "CAD Studio 1 - Sketch 1.dxf".
 // 10 the hub's top face right-clicked in the view: Export as DXF/DWG… (a planar face).
 // 11 its export toast.
 Scenario(
@@ -22,7 +22,7 @@ Scenario(
         Custom("clear-dir target/exports/course_pcad_export"),
         Custom("control-arm"),
         Key("Numpad0"),
-        RightClick(ui("tab-part-studio-1")),
+        RightClick(ui("tab-cad-studio-1")),
         WaitFor("tab-export"),
         Hover(ui("tab-export")),
         Wait(8),

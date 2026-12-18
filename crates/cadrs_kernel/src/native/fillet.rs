@@ -95,6 +95,10 @@ fn debug(what: impl FnOnce() -> String) {
     }
 }
 
+/// Two strips' balls at the vertex they meet at are taken for one this near each other, of one
+/// and their radius.
+const ONE_BALL: f64 = 1e-5;
+
 /// The work a local fillet may do, in ball solves (each sections the strip once: a few
 /// Newton steps on the two faces), shared by its strips: a fillet that can't be built with that
 /// much is reported, never left running. Counted, not timed, so the same input always gets the
@@ -266,6 +270,18 @@ impl Budget {
 /// two of its edges are rounded and share no face, the edges are straight, their faces flat,
 /// and the solid is convex round the vertex (see `plan`).
 pub(crate) const APART: &str = "two fillets meeting at an angle with no face in common";
+
+/// Why the local fillet leaves an end to the blend tool, where asked to ([`leaving_apart`]): a
+/// fill's edge runs straight on into a convex one, where a face of the fill ends at a flat wall
+/// that isn't square to the edge (a drafted one). The tool ends the fill on the wall; a strip
+/// stopped square there ends in a flat face of its own beside the wall.
+pub(crate) const TO_WALL: &str = "a fill ending on a wall that leans along its edge";
+
+/// Why the local fillet leaves an edge to the blend tool: past a smooth edge of its face its
+/// ball would have to pass over a round it can't roll on ([`pieces_of`]). The fillet keeps its
+/// radius, as if its face ran on, and the round trims it along a crease: what the tool, cut from
+/// the rounded solid or joined to it, leaves.
+pub(crate) const PAST_ROUND: &str = "a fillet trimmed by the round beside its edge's face";
 
 thread_local! {
     /// Whether such a vertex is left to the blend tool ([`leaving_apart`]); else it gets a
@@ -447,6 +463,67 @@ fn law_value(law: &[(f64, f64)], d: Option<&[f64]>, t: f64) -> (f64, f64) {
     }
 }
 
+/// [`law_value`] for a law changing evenly with length along `curve` between its points: `s`,
+/// the length from the curve's start to each point of `law` (the derivatives `d` per unit of
+/// length); the value's derivative is along the curve's parameter.
+fn law_value_by_length(
+    law: &[(f64, f64)],
+    s: &[f64],
+    d: Option<&[f64]>,
+    curve: &Curve,
+    t: f64,
+) -> (f64, f64) {
+    let (first, last) = (law[0], law[law.len() - 1]);
+    if t < first.0 || law.len() == 1 {
+        return (first.1, 0.0);
+    }
+    if t > last.0 {
+        return (last.1, 0.0);
+    }
+    let i = law.partition_point(|x| x.0 < t).clamp(1, law.len() - 1);
+    let (a, c) = (law[i - 1], law[i]);
+    let h = (s[i] - s[i - 1]).max(tol::TINY);
+    let f = curve.length(a.0, t) / h;
+    let speed = curve.tangent(t).norm();
+    match d.filter(|d| d.len() == law.len()) {
+        Some(d) => {
+            let (m0, m1) = (d[i - 1] * h, d[i] * h);
+            let (f2, f3) = (f * f, f * f * f);
+            let r = (2.0 * f3 - 3.0 * f2 + 1.0) * a.1
+                + (f3 - 2.0 * f2 + f) * m0
+                + (-2.0 * f3 + 3.0 * f2) * c.1
+                + (f3 - f2) * m1;
+            let dr = (6.0 * f2 - 6.0 * f) * a.1
+                + (3.0 * f2 - 4.0 * f + 1.0) * m0
+                + (-6.0 * f2 + 6.0 * f) * c.1
+                + (3.0 * f2 - 2.0 * f) * m1;
+            (r, dr / h * speed)
+        }
+        None => (a.1 + (c.1 - a.1) * f, (c.1 - a.1) / h * speed),
+    }
+}
+
+/// The parameter of `curve` a length `l` along it from `t0` (towards `t1`): Newton on the
+/// length, from where it would lie at an even speed.
+fn param_at_length(curve: &Curve, (t0, t1): (f64, f64), total: f64, l: f64) -> f64 {
+    if total <= 0.0 {
+        return t0;
+    }
+    let mut t = t0 + (t1 - t0) * (l / total);
+    for _ in 0..40 {
+        let speed = curve.tangent(t).norm();
+        if !(speed > 0.0) {
+            break;
+        }
+        let step = (curve.length(t0, t) - l) / speed;
+        t = (t - step).clamp(t0.min(t1), t0.max(t1));
+        if step.abs() <= tol::EXACT * (1.0 + t.abs()) {
+            break;
+        }
+    }
+    t
+}
+
 /// One picked edge's fillet.
 struct EdgeFillet {
     e: usize,
@@ -462,6 +539,9 @@ struct EdgeFillet {
     /// then the cubic Hermite spline through them (a smooth transition, C1 along the edge and,
     /// given matching slopes, across a chain's vertices); `None`, linear between them.
     law_d: Option<Vec<f64>>,
+    /// A law changing evenly with length between its points: the length along the spine from
+    /// its start to each of `law`'s points (`law_d` then per unit of length).
+    law_len: Option<Vec<f64>>,
     /// A chamfer: straight sections between the ball's contacts.
     flat: bool,
     /// The ball's offset from the second face over its offset from the first (1 but for a
@@ -490,6 +570,106 @@ struct EdgeFillet {
     /// Welded to another strip across a face between them ([`Weld`]): its law changes fast
     /// toward its welded end.
     welded: bool,
+    /// Its balls in closed form, where its faces are cylinders of one radius whose axes meet
+    /// ([`Pivot`]).
+    pivot: Option<Pivot>,
+}
+
+/// The balls of one radius between two cylinders of one radius whose axes meet at `o` (two
+/// earlier rounds meeting in a crease), where no section square to the edge holds one: the
+/// balls' centres lie where both cylinders,
+/// moved the ball's offset along their normals, meet, the same cylinder about each axis. Two
+/// cylinders of one radius about axes that meet meet in two ellipses in planes through `o`
+/// (Monge), so the centres run round the edge's own ellipse scaled about `o` by `s`: the ball
+/// for the edge's point `e` is centred at `o + s (e − o)`, its contact with each cylinder
+/// `(1 − s)` of the way out along `e`'s offset from that one's axis. At `s` = 0 (the ball as
+/// wide as the cylinders) every ball is centred at `o`, and they turn about it.
+#[derive(Clone, Debug)]
+struct Pivot {
+    /// The faces it was found for (a strip rolled onto another face has none).
+    faces: [usize; 2],
+    o: P3,
+    /// The axes' unit directions.
+    z: [V3; 2],
+    s: f64,
+}
+
+impl Pivot {
+    /// The pivot of edge fillet `ef` on `b`, if its faces are such cylinders and the ball
+    /// lies the same way from both (`s` ≥ 0: a ball wider than the cylinders touches neither
+    /// from within).
+    fn of(b: &Body, ef: &EdgeFillet) -> Option<Pivot> {
+        if ef.flat || ef.law.is_some() || ef.ratio_law.is_some() || ef.ratio != 1.0 {
+            return None;
+        }
+        let cyl = |f: usize| {
+            let s = &b.faces[f].surf;
+            let seen = match s {
+                Surface::Nurbs(n) => super::recognize::surface(n),
+                _ => None,
+            };
+            match seen.as_ref().unwrap_or(s) {
+                Surface::Cylinder { f, r } => Some((f.o, f.z.normalize(), *r)),
+                _ => None,
+            }
+        };
+        let [(o0, z0, r0), (o1, z1, r1)] = [cyl(ef.faces[0])?, cyl(ef.faces[1])?];
+        if (r0 - r1).abs() > tol::REL_POINT * r0 {
+            return None;
+        }
+        // Where the axes meet: the nearest points of the two lines, which must coincide.
+        let n = z0.cross(&z1);
+        let nn = n.norm_squared();
+        if nn <= tol::ANGULAR * tol::ANGULAR {
+            return None;
+        }
+        let w = o1 - o0;
+        let o = o0 + z0 * (w.cross(&z1).dot(&n) / nn);
+        let o_other = o1 + z1 * (w.cross(&z0).dot(&n) / nn);
+        if (o - o_other).norm() > tol::point() {
+            return None;
+        }
+        // The ball's centre at the middle of the edge, off each face by its offset: the scale
+        // each gives, the same for both.
+        let (e, _) = ef.spine.at(ef.tm);
+        let z = [z0, z1];
+        let square = |k: usize, v: V3| v - z[k] * v.dot(&z[k]);
+        let scale = |k: usize| -> Option<f64> {
+            let f = &b.faces[ef.faces[k]];
+            let (u, v) = f.surf.project(&e, None);
+            let c = e + geom::contact(f, P2::new(u, v)).n * ef.k[k];
+            let (we, wc) = (square(k, e - o), square(k, c - o));
+            Some(wc.dot(&we) / we.norm_squared())
+        };
+        let (s0, s1) = (scale(0)?, scale(1)?);
+        ((s0 - s1).abs() <= tol::REL_POINT && s0 >= -tol::REL_POINT).then_some(Pivot {
+            faces: ef.faces,
+            o,
+            z,
+            s: s0.max(0.0),
+        })
+    }
+
+    /// The ball for the edge's point `e`, its contacts' (u, v) near `near` (a periodic face's
+    /// in that turn).
+    fn ball(&self, b: &Body, e: &P3, near: Option<[P2; 2]>) -> Ball {
+        let c = self.o + (e - self.o) * self.s;
+        let q = |k: usize| {
+            let w = e - self.o;
+            let p = c + (w - self.z[k] * w.dot(&self.z[k])) * (1.0 - self.s);
+            let f = &b.faces[self.faces[k]];
+            let (u, v) = f.surf.project(&p, near.map(|g| (g[k].x, g[k].y)));
+            geom::Contact {
+                p,
+                ..geom::contact(f, P2::new(u, v))
+            }
+        };
+        Ball {
+            c,
+            q: [q(0), q(1)],
+            flat: false,
+        }
+    }
 }
 
 impl EdgeFillet {
@@ -513,16 +693,27 @@ impl EdgeFillet {
 
     /// The radius at spine parameter t (the end values past the ends).
     fn radius_at(&self, t: f64) -> f64 {
-        let Some(law) = &self.law else {
-            return self.r();
-        };
-        law_value(law, self.law_d.as_deref(), self.law_param(t)).0
+        match &self.law {
+            Some(law) => self.law_at(law, t).0,
+            None => self.r(),
+        }
     }
 
     /// The radius's derivative along the spine at t (0 past the law's ends).
     fn radius_slope(&self, t: f64) -> f64 {
-        let Some(law) = &self.law else { return 0.0 };
-        law_value(law, self.law_d.as_deref(), self.law_param(t)).1
+        match &self.law {
+            Some(law) => self.law_at(law, t).1,
+            None => 0.0,
+        }
+    }
+
+    /// The law's value and derivative at spine parameter t.
+    fn law_at(&self, law: &[(f64, f64)], t: f64) -> (f64, f64) {
+        let t = self.law_param(t);
+        match &self.law_len {
+            Some(s) => law_value_by_length(law, s, self.law_d.as_deref(), &self.spine.curve, t),
+            None => law_value(law, self.law_d.as_deref(), t),
+        }
     }
 
     /// The second offset over the first at spine parameter t ([`Self::ratio`], or its law's
@@ -594,6 +785,9 @@ impl EdgeFillet {
         }
         let f = [&b.faces[self.faces[0]], &b.faces[self.faces[1]]];
         let (p, d) = self.spine.at(t);
+        if let Some(pv) = self.pivot.as_ref().filter(|pv| pv.faces == self.faces) {
+            return Some(pv.ball(b, &p, guess.or_else(|| initial_guess(b, self, t))));
+        }
         let g = match guess {
             Some(g) => g,
             None => initial_guess(b, self, t)?,
@@ -686,20 +880,20 @@ impl EdgeFillet {
         let mut cur = *start;
         let (mut at, mut step, mut left) = (t0, (t - t0) / n as f64, n);
         // A section plane can hold two balls where the centres' path is much tighter than the
-        // spine (a round just under an earlier one it runs along): a contact turning this far
-        // in one step may be the other ball's, so the step is halved.
+        // spine (a round just under an earlier one it runs along; a chamfer in the crease round
+        // a small ball): a contact turning this far in one step may be the other ball's, and a
+        // step that finds no ball may have gone past the one there, so the step is halved.
         let mut halvings = 0;
         while left > 0 {
             let ti = if left == 1 { t } else { at + step };
-            let next = self.ball(b, ti, Some([cur.q[0].uv, cur.q[1].uv]))?;
-            if halvings < 4
-                && !self.flat
-                && (0..2).any(|k| cur.q[k].n.dot(&next.q[k].n) < MARCH_TURN.cos())
-            {
+            let next = self.ball(b, ti, Some([cur.q[0].uv, cur.q[1].uv]));
+            let other = |x: &Ball| (0..2).any(|k| cur.q[k].n.dot(&x.q[k].n) < MARCH_TURN.cos());
+            if halvings < 4 && next.as_ref().is_none_or(other) {
                 halvings += 1;
                 (step, left) = (step * 0.5, left * 2);
                 continue;
             }
+            let next = next?;
             (cur, at, left) = (next, ti, left - 1);
         }
         Some(cur)
@@ -971,10 +1165,12 @@ pub(crate) fn edge_convexity(b: &Body, e: usize) -> Option<bool> {
 }
 
 /// Sets up the fillet of radius r along edge e.
+#[allow(clippy::too_many_arguments)]
 fn edge_fillet(
     b: &Body,
     e: usize,
     law: &[(f64, f64)],
+    by: LawBy,
     slopes: Option<&[f64]>,
     flat: bool,
     ratio: &Ratio,
@@ -1041,14 +1237,29 @@ fn edge_fillet(
         ));
     }
     // The law along the edge's parameter, in increasing order (with its slopes, per unit of
-    // the edge's parameter, if it has them: given per unit of fraction).
+    // the edge's parameter, if it has them: given per unit of fraction). By length, its points
+    // where those fractions of the length lie, its slopes per unit of length (on a line or a
+    // circle, whose speed is even, the same as by parameter).
     let span = ed.t[1] - ed.t[0];
+    let by_length = by == LawBy::Length
+        && !matches!(ed.curve, Curve::Line { .. } | Curve::Circle { .. })
+        && law.len() > 1;
+    let total = if by_length {
+        ed.curve.length(ed.t[0], ed.t[1])
+    } else {
+        0.0
+    };
     let mut pts: Vec<(f64, f64, f64)> = law
         .iter()
         .enumerate()
         .map(|(i, &(f, rr))| {
             let d = slopes.and_then(|d| d.get(i)).copied().unwrap_or(0.0);
-            (ed.t[0] + span * f, rr, d / span)
+            if by_length {
+                let t = param_at_length(&ed.curve, (ed.t[0], ed.t[1]), total, f * total);
+                (t, rr, d / total.max(tol::TINY))
+            } else {
+                (ed.t[0] + span * f, rr, d / span)
+            }
         })
         .collect();
     pts.sort_by(|a, c| a.0.total_cmp(&c.0));
@@ -1085,9 +1296,18 @@ fn edge_fillet(
         .max(1.0);
     // A canal surface's envelope is real only where the radius changes slower than the spine
     // runs (Dahl, research/PAPER_SCAN.md item 11: |r′| < |g′|); past that the balls along the
-    // edge nest inside one another and no ball touches both faces in its section.
+    // edge nest inside one another and no ball touches both faces in its section. (A chamfer's
+    // flat section sweeps no tube, its ball only places the contacts.)
     let law_d = (varies && hermite).then_some(slopes_d);
-    if varies {
+    let law_len: Option<Vec<f64>> = (varies && by_length).then(|| {
+        let lo = ed.t[0].min(ed.t[1]);
+        pts.iter().map(|x| ed.curve.length(lo, x.0)).collect()
+    });
+    let value = |t: f64| match &law_len {
+        Some(s) => law_value_by_length(&pts, s, law_d.as_deref(), &ed.curve, t),
+        None => law_value(&pts, law_d.as_deref(), t),
+    };
+    if varies && !flat {
         for w in pts.windows(2) {
             let dt = w[1].0 - w[0].0;
             if dt.abs() <= tol::TINY {
@@ -1096,7 +1316,7 @@ fn edge_fillet(
             // (Inside the law's pieces: at their ends, where the slope changes, it has none.)
             let slow = (1..8).all(|i| {
                 let t = w[0].0 + dt * i as f64 / 8.0;
-                let slope = law_value(&pts, law_d.as_deref(), t).1;
+                let slope = value(t).1;
                 slope.abs() < ed.curve.tangent(t).norm()
             });
             if !slow {
@@ -1119,6 +1339,7 @@ fn edge_fillet(
         k,
         law,
         law_d,
+        law_len,
         flat,
         ratio,
         ratio_law,
@@ -1132,6 +1353,7 @@ fn edge_fillet(
         budget: budget.clone(),
         reach: 4.0 * rr + tol::ROUNDOFF,
         welded: false,
+        pivot: None,
     };
     // The contacts lie r / tan(θ/2) from the edge in a wedge of angle θ.
     let theta = (0..=8)
@@ -1139,7 +1361,24 @@ fn edge_fillet(
         .fold(std::f64::consts::PI, f64::min);
     // The floor keeps a nearly flat wedge's reach finite.
     ef.reach = ef.reach.max(2.0 * rr / (theta / 2.0).tan().max(1e-3) + rr);
-    ef.mid = ef.ball(b, tm, None).ok_or_else(|| too_large(NO_BALL))?;
+    // Balls in sections square to the edge where there are; where there are none (the balls
+    // between two cylinders of one radius whose axes meet barely move, as wide as the
+    // cylinders), the pivot's.
+    ef.mid = match ef.ball(b, tm, None) {
+        Some(m) => m,
+        None => {
+            ef.pivot = Pivot::of(b, &ef);
+            if let Some(pv) = &ef.pivot {
+                debug(|| {
+                    format!(
+                        "edge {e}: its balls pivot about {:?} (scale {})",
+                        pv.o, pv.s
+                    )
+                });
+            }
+            ef.ball(b, tm, None).ok_or_else(|| too_large(NO_BALL))?
+        }
+    };
     // The centre on the side the faces' normals say (inside a convex edge, outside a concave
     // one), and the contacts on the faces' sides of the edge (not a far branch of a curved
     // surface).
@@ -1945,7 +2184,7 @@ fn rim_corners(b: &Body, edges: &[RadiusLaw]) -> Vec<RimCorner> {
         _ => None,
     };
     let mut out = Vec::new();
-    for (e, law) in edges {
+    for (e, law, _) in edges {
         let e = *e;
         let ed = &b.edges[e];
         let (Curve::Circle { .. }, Some(r)) = (&ed.curve, constant(law)) else {
@@ -1977,7 +2216,7 @@ fn rim_corners(b: &Body, edges: &[RadiusLaw]) -> Vec<RimCorner> {
         // tangent to the round.
         let mut found: [Option<(usize, usize, RimWall)>; 2] = [None, None];
         for (k, &v) in ed.v.iter().enumerate() {
-            found[k] = edges.iter().find_map(|(x, xl)| {
+            found[k] = edges.iter().find_map(|(x, xl, _)| {
                 let xe = &b.edges[*x];
                 if *x == e || !xe.v.contains(&v) {
                     return None;
@@ -2926,6 +3165,7 @@ fn welds(b: &Body, efs: &mut [EdgeFillet], rim_verts: &[usize]) -> Result<Vec<We
                 let guess = [ef.mid.q[0].uv, ef.mid.q[1].uv];
                 ef.law = Some(law);
                 ef.law_d = None;
+                ef.law_len = None;
                 ef.exact = None;
                 ef.welded = true;
                 ef.mid = ef
@@ -3304,10 +3544,27 @@ fn free_end(b: &Body, ef: &EdgeFillet, j: usize) -> Result<[Exit; 2]> {
                 .norm()
                 .max(tol::TINY);
             let more = reach / speed;
+            let t = [y.t[0] - more, y.t[1] + more];
+            // (A fitted p-curve holds on the edge alone: run on, the curve's own projection,
+            // as near a sphere's pole, where the longitude turns fast past the vertex.)
+            let fitted;
+            let pc = if matches!(c.pc, Curve::Nurbs(_)) {
+                let mid = c.pc.point(y.mid_t());
+                fitted = super::pcurve::pcurve(
+                    &b.faces[fk].surf,
+                    &y.curve,
+                    t[0],
+                    t[1],
+                    Some(P2::new(mid.x, mid.y)),
+                );
+                &fitted
+            } else {
+                &c.pc
+            };
             let bd = Boundary {
                 curve: &y.curve,
-                pc: &c.pc,
-                t: [y.t[0] - more, y.t[1] + more],
+                pc,
+                t,
             };
             let tv = y.t[if y.v[0] == v { 0 } else { 1 }];
             let outside = |t: f64| match (far_end, y.v[0] == v) {
@@ -3493,6 +3750,8 @@ struct TriCorner {
     /// The bridge's centre where it is a circular arc on a plane (the corner is then the
     /// first section turned about the plane's normal there).
     centre: Option<P3>,
+    /// The third edge.
+    third: usize,
 }
 
 fn tri_corner(
@@ -3594,6 +3853,7 @@ fn tri_corner(
             side: [sides_at[0], sides_at[1]],
             bridge,
             centre,
+            third: e3,
         },
         e0,
         e1,
@@ -4411,19 +4671,24 @@ fn mitre_marching(
             };
             (t, bl) = (t + dt, nb1);
         }
-        // (Strip 1's far rail crossing the edge elsewhere, its section at the mitre's end
-        // short of that rail: the mitre ends on strip 2's rail a hair short of the edge, and
-        // strip 1 runs on to its own crossing.)
-        apart = done
-            && !on_s1
-            && 1.0 - u1 > RAIL_SHORT
-            && (bl.q[k1o].p - qp).norm() > tol::LOOP_GAP * scale;
-        if !done || (bl.q[k1o].p - qp).norm() > tol::REL_POINT * scale {
+        if !done {
             break 'edge keep;
         }
         let q = bl.q[k1o].p;
         let mut st = (t2q, bl2);
         if on2(&q, &mut st).is_none() {
+            break 'edge keep;
+        }
+        // Strip 2's far rail crossing the edge there too: the mitre's end, however far the
+        // march's end lay from it (as far as the root of its resolution where the strips meet
+        // the edge's faces tangent).
+        let on_both = (st.1.q[k2o].p - q).norm() <= tol::REL_POINT * scale;
+        let moved = (q - qp).norm();
+        // (Strip 1's far rail crossing the edge elsewhere, its section at the mitre's end
+        // short of that rail: the mitre ends on strip 2's rail a hair short of the edge, and
+        // strip 1 runs on to its own crossing.)
+        apart = !on_s1 && 1.0 - u1 > RAIL_SHORT && moved > tol::LOOP_GAP * scale && !on_both;
+        if !on_both && moved > tol::REL_POINT * scale {
             break 'edge keep;
         }
         (q, t, bl, st.0, st.1)
@@ -6687,13 +6952,14 @@ fn pieces_of(
     b: &Body,
     e: usize,
     law: &[(f64, f64)],
+    by: LawBy,
     slopes: Option<&[f64]>,
     flat: bool,
     ratio: &Ratio,
     budget: &Budget,
     rolls: &mut Vec<Ball>,
 ) -> Result<Vec<(EdgeFillet, [Option<usize>; 2])>> {
-    let mut base = edge_fillet(b, e, law, slopes, flat, ratio, budget)?;
+    let mut base = edge_fillet(b, e, law, by, slopes, flat, ratio, budget)?;
     if base.closed {
         // A closed edge whose ball rolls over a smooth edge of one of its faces (a round's
         // tangent edge): opened at its vertex, its strips rolling as an open edge's do, the
@@ -6829,27 +7095,40 @@ fn pieces_of(
         // corner of it): the ball on that face instead (its section is another, the surfaces
         // curving apart past the edge). The faces joined smoothly to it, a few deep, nearest
         // first, the first that holds the contact.
-        let smooth_beyond = |f: usize| -> Vec<usize> {
+        // (But a round's ball never passes over another round, which bends the way it does, to
+        // a face past it: it would take that round whole. Nor does it roll on one tighter than
+        // itself. A spline's faces may be pieces of one wall, so it passes over those.)
+        let smooth_beyond = |f: usize| -> Vec<(usize, usize)> {
             b.faces[f]
                 .loops
                 .iter()
                 .flatten()
                 .filter(|c| c.edge != e)
-                .filter_map(|c| smooth_neighbour(b, f, c.edge))
+                .filter_map(|c| Some((c.edge, smooth_neighbour(b, f, c.edge)?)))
                 .collect()
         };
+        let toward = (base.mid.c - p).normalize();
+        let mut round_beside = false;
         let mut seen = vec![fi, other];
         let mut ring = vec![fi];
         let mut past = None;
         'search: for _ in 0..SMOOTH_DEPTH {
             let mut next = Vec::new();
             for &f in &ring {
-                for g in smooth_beyond(f) {
+                for (x, g) in smooth_beyond(f) {
                     if seen.contains(&g) {
                         continue;
                     }
                     seen.push(g);
-                    next.push(g);
+                    let bend = if base.flat {
+                        0.0
+                    } else {
+                        base.r() * bend_past(b, x, g, &p, &toward)
+                    };
+                    if bend > 1.0 + tol::REL_POINT {
+                        round_beside = true;
+                        continue;
+                    }
                     let mut faces = base.faces;
                     faces[k] = g;
                     let on = EdgeFillet {
@@ -6865,11 +7144,19 @@ fn pieces_of(
                         past = Some((g, faces, ball));
                         break 'search;
                     }
+                    if bend > tol::REL_POINT && !matches!(b.faces[g].surf, Surface::Nurbs { .. }) {
+                        round_beside = true;
+                    } else {
+                        next.push(g);
+                    }
                 }
             }
             ring = next;
         }
         let Some((g, faces, ball)) = past else {
+            if round_beside {
+                return Err(unsupported(PAST_ROUND));
+            }
             continue;
         };
         debug(|| format!("edge {e}: the ball's contact on face {fi} is past it, on face {g}"));
@@ -7040,6 +7327,33 @@ fn smooth_neighbour(b: &Body, fi: usize, x: usize) -> Option<usize> {
     (n(fi).dot(&n(g)) > 1.0 - tol::ANGULAR_POINT).then_some(g)
 }
 
+/// How face `g` bends towards `toward` just past its edge x, on the way across x to `p` (the
+/// curvature there, 1/mm: negative where it bends away).
+fn bend_past(b: &Body, x: usize, g: usize, p: &P3, toward: &V3) -> f64 {
+    let xe = &b.edges[x];
+    let q = xe.point(xe.curve.closest(p, xe.t[0], xe.t[1]));
+    let f = &b.faces[g];
+    let uv = geom::foot(f, &q, None);
+    let n = f.surf.normal(uv.x, uv.y);
+    let n = n * n.dot(toward).signum();
+    Surface::normal_curvature(&f.surf.d2(uv.x, uv.y), &n, &(p - q)).unwrap_or(0.0)
+}
+
+/// Whether point `p`, past the boundary of face `fi` of edge e, lies over a smooth edge of it
+/// beyond which a round bends towards `toward`, the side the ball of a fillet along e is on:
+/// that round trims the fillet ([`PAST_ROUND`]).
+pub(crate) fn trimmed_by_round(b: &Body, e: usize, fi: usize, p: &P3, toward: &V3) -> bool {
+    b.faces[fi]
+        .loops
+        .iter()
+        .flatten()
+        .map(|c| c.edge)
+        .filter(|&x| x != e && !b.edges[x].degenerate)
+        .min_by(|&x, &y| edge_distance(b, x, p).total_cmp(&edge_distance(b, y, p)))
+        .and_then(|x| Some((x, smooth_neighbour(b, fi, x)?)))
+        .is_some_and(|(x, g)| bend_past(b, x, g, p, toward) > 0.0)
+}
+
 /// Strip `ef`'s contacts on its own faces at the points of `q` (in its order of faces): their
 /// feet there, from `q`'s (u, v), or afresh where that lands elsewhere on the surface.
 fn own_contacts(b: &Body, ef: &EdgeFillet, q: &[Contact; 2]) -> [Contact; 2] {
@@ -7066,6 +7380,7 @@ fn clone_fillet(f: &EdgeFillet) -> EdgeFillet {
         k: f.k,
         law: f.law.clone(),
         law_d: f.law_d.clone(),
+        law_len: f.law_len.clone(),
         flat: f.flat,
         ratio: f.ratio,
         ratio_law: f.ratio_law.clone(),
@@ -7079,6 +7394,7 @@ fn clone_fillet(f: &EdgeFillet) -> EdgeFillet {
         budget: f.budget.clone(),
         reach: f.reach,
         welded: f.welded,
+        pivot: f.pivot.clone(),
     }
 }
 
@@ -7123,11 +7439,11 @@ fn plan(
         .unzip();
     let (edges, ratios) = (&edges[..], &ratios[..]);
     let one =
-        |(((e, law), ratio), d): ((&RadiusLaw, &Ratio), &Slopes)| -> Result<(Pieces, Vec<Ball>)> {
+        |(((e, law, by), ratio), d): ((&RadiusLaw, &Ratio), &Slopes)| -> Result<(Pieces, Vec<Ball>)> {
             let e = *e;
             debug(|| format!("edge {e}: strips"));
             let mut own = Vec::new();
-            let pieces = pieces_of(b, e, law, d.as_deref(), flat, ratio, budget, &mut own)?;
+            let pieces = pieces_of(b, e, law, *by, d.as_deref(), flat, ratio, budget, &mut own)?;
             Ok((pieces, own))
         };
     let each: Vec<Result<(Pieces, Vec<Ball>)>> = {
@@ -7139,7 +7455,7 @@ fn plan(
     // corner ([`round_corners`]).
     let mut ballless: Vec<(usize, KernelError)> = Vec::new();
     let mut kept: Vec<(Pieces, Vec<Ball>)> = Vec::new();
-    for ((e, _), r) in edges.iter().zip(each) {
+    for ((e, ..), r) in edges.iter().zip(each) {
         match r {
             Ok(x) => kept.push(x),
             Err(err @ KernelError::TooLarge { .. }) if edges.len() > 1 => ballless.push((*e, err)),
@@ -7308,12 +7624,36 @@ fn plan(
                         .map(|[(f1, _), (f2, _)]| [f1.min(f2), f1.max(f2)])
                 };
                 let own = faces_of(ef.e);
+                let runs_on = |o: usize| leaving(b, o, v).dot(&-out) > 1.0 - tol::ANGULAR;
                 if all.iter().any(|&o| {
                     o != ef.e
                         && !ef.faces.iter().any(|&f| is_seam(b, f, o))
-                        && (leaving(b, o, v).dot(&-out) > 1.0 - tol::ANGULAR
-                            || (own.is_some() && faces_of(o) == own))
+                        && (runs_on(o) || (own.is_some() && faces_of(o) == own))
                 }) {
+                    // A fill whose edge runs on into a convex one ends at the wall a face of it
+                    // ends at there, and a flat wall leaning along the edge isn't in the square
+                    // end's plane: left to the blend tool, where the caller can turn to it.
+                    let leans = |f: usize| {
+                        let g = &b.faces[f];
+                        let Surface::Plane { f: fr } = &g.surf else {
+                            return false;
+                        };
+                        let n = fr.x.cross(&fr.y).normalize() * if g.sense { 1.0 } else { -1.0 };
+                        n.dot(&-out) > tol::ANGULAR_POINT && n.cross(&out).norm() > tol::ANGULAR
+                    };
+                    if LEAVE_APART.with(|x| x.get())
+                        && ef.k[0] > 0.0
+                        && !ef.flat
+                        && all
+                            .iter()
+                            .any(|&o| o != ef.e && runs_on(o) && edge_convexity(b, o) == Some(true))
+                        && all
+                            .iter()
+                            .flat_map(|&o| faces_on(b, o))
+                            .any(|f| !ef.faces.contains(&f) && leans(f))
+                    {
+                        return Err(unsupported(TO_WALL));
+                    }
                     ends[i][j] = Some(square_end(b, ef, j)?);
                     continue;
                 }
@@ -7561,7 +7901,7 @@ fn plan(
                 // chamfer's radii from the faces' angles at each edge a hair different): `ea`'s
                 // ball, both strips ending in it, where it touches `eb`'s faces too (the same
                 // two, or one of them in place of a face it joins smoothly there).
-                let hair = 1e-5 * (1.0 + ea.r());
+                let hair = ONE_BALL * (1.0 + ea.r());
                 if !near(&ba, &bb)
                     && (ba.c - bb.c).norm() <= hair
                     && (ea.radius_at(ta) - eb.radius_at(tb)).abs() <= hair
@@ -8286,9 +8626,11 @@ fn build_strip(
     // (their sections must be exact); an even one too near one of those gives way.
     let n0 = ((ef.spine_len(lo, hi) / (4.0 * ef.r())).ceil() as usize).clamp(8, 64);
     let mut ts: Vec<f64> = (0..=n0).map(|i| lo + span * i as f64 / n0 as f64).collect();
+    // (A closed strip's last section is its first a turn on: kept as the first is.)
     let is_cover = |t: f64| {
         cover
             .iter()
+            .chain([&hi])
             .any(|c| (c - t).abs() <= tol::REL_FINE * (1.0 + span))
     };
     ts.extend(cover.iter().copied());
@@ -8318,7 +8660,9 @@ fn build_strip(
             if let Some(last) = keep.last_mut()
                 && t - *last < tol::REL_POINT * span
             {
-                if is_cover(t) || kinks.contains(&t) {
+                // (A kink gives way to the strip's end beside it: without that section the strip
+                // stops short there, and a closed one doesn't close.)
+                if is_cover(t) || (kinks.contains(&t) && !is_cover(*last)) {
                     *last = t;
                 }
                 continue;
@@ -9157,11 +9501,24 @@ fn split(b: &Body, f: &Face, cuts: &[usize], given: &dyn Fn(usize) -> Option<Cur
     to_faces(split_face(&f.surf, !f.sense, &boundary, &cut_arcs).faces)
 }
 
+/// The (u, v) of the point of surface `s` nearest `p`, sought from `near` and, where that stops
+/// farther than `slack` from `p`, over the whole surface: a face's boundary point near `p` may
+/// have its (u, v) at the far side of a closed spline's seam (a lofted wall's rim, sampled
+/// where it starts), and the search from there stops at the seam.
+fn reaching_foot(s: &Surface, p: &P3, near: Option<P2>, slack: f64) -> (f64, f64) {
+    let miss = |(u, v): (f64, f64)| (s.eval(u, v) - p).norm();
+    let at = s.project(p, near.map(|q| (q.x, q.y)));
+    if near.is_none() || miss(at) <= slack {
+        return at;
+    }
+    let whole = s.project(p, None);
+    if miss(whole) < miss(at) { whole } else { at }
+}
+
 /// The (u, v) of point `p` (on face `f`'s surface) in the face's chart: of its turns round a
 /// periodic surface, the one inside the face; `None` where none is.
 fn chart_inside(b: &Body, f: &Face, p: &P3) -> Option<P2> {
-    let near = near_chart(b, f, p);
-    let (u, v) = f.surf.project(p, near.map(|q| (q.x, q.y)));
+    let (u, v) = reaching_foot(&f.surf, p, near_chart(b, f, p), 1e3 * tol::point());
     let polys = super::classify::face_polygons(b, f);
     super::classify::periodic_candidates(&f.surf, u, v, &polys)
         .into_iter()
@@ -11866,7 +12223,7 @@ impl FaceTest {
     fn holds(&self, b: &Body, p: &P3) -> bool {
         let f = &b.faces[self.fi];
         let near = near_in(&self.chart, p);
-        let (u, v) = f.surf.project(p, near.map(|q| (q.x, q.y)));
+        let (u, v) = reaching_foot(&f.surf, p, near, self.slack);
         if (f.surf.eval(u, v) - p).norm() > self.slack {
             return false;
         }
@@ -12842,13 +13199,61 @@ pub fn fillet_edges(
 ) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
     let laws: Vec<RadiusLaw> = edges
         .iter()
-        .map(|&e| (e, vec![(0.0, r), (1.0, r)]))
+        .map(|&e| (e, vec![(0.0, r), (1.0, r)], LawBy::Parameter))
         .collect();
     fillet_edges_laws(b, input, &laws, false)
 }
 
 /// An edge and its radius law: (fraction along the edge, radius) points, linear between.
-pub type RadiusLaw = (usize, Vec<(f64, f64)>);
+pub type RadiusLaw = (usize, Vec<(f64, f64)>, LawBy);
+
+/// What a radius law's fractions of its edge measure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LawBy {
+    /// The edge's parameter range: the radius changes evenly with the parameter.
+    #[default]
+    Parameter,
+    /// The edge's length: the radius changes evenly with length.
+    Length,
+}
+
+/// Whether no ball of radius `r` touches either face of edge `e`: both cylinders or spheres
+/// narrower than the ball, curving toward it (the ball inside them), which no ball of `r`
+/// touches from within (the crease where two earlier rounds meet; with one such face, the
+/// round closes over it with a patch).
+pub(crate) fn takes_no_ball(b: &Body, e: usize, r: f64) -> bool {
+    let ed = &b.edges[e];
+    let Some(convex) = edge_convexity(b, e) else {
+        return false;
+    };
+    let Ok(sides) = sides(b, e) else {
+        return false;
+    };
+    let p = ed.point(ed.mid_t());
+    sides.iter().all(|&(fi, _)| {
+        let f = &b.faces[fi];
+        let seen = match &f.surf {
+            Surface::Nurbs(n) => super::recognize::surface(n),
+            _ => None,
+        };
+        // The offset from the surface's axis (or centre) to the point, and the radius.
+        let (w, rad) = match seen.as_ref().unwrap_or(&f.surf) {
+            Surface::Cylinder { f: fr, r: rc } => {
+                let z = fr.z.normalize();
+                let w = p - fr.o;
+                (w - z * w.dot(&z), *rc)
+            }
+            Surface::Sphere { f: fr, r: rs } => (p - fr.o, *rs),
+            _ => return false,
+        };
+        let (u, v) = f.surf.project(&p, None);
+        let n = geom::contact(f, P2::new(u, v)).n;
+        // The ball's centre off the face along its outward normal (inside a convex edge).
+        let k = if convex { -r } else { r };
+        // Toward the axis by more than the radius: past it.
+        w.dot(&(w + n * k)) < 0.0 && r > rad
+    })
+}
 
 /// The first of `edges` (with its face) at whose middle a round of radius `r` reaches past the
 /// far side of a face: the ball's contact there lies off the face across an edge the face
@@ -12858,7 +13263,17 @@ pub(crate) fn round_leaves_face(b: &Body, edges: &[usize], r: f64) -> Option<(us
     let budget = Budget::new(4096, &Rounds::fitted());
     edges.iter().find_map(|&e| {
         let law = [(0.0, r), (1.0, r)];
-        let ef = edge_fillet(b, e, &law, None, false, &(1.0, None), &budget).ok()?;
+        let ef = edge_fillet(
+            b,
+            e,
+            &law,
+            LawBy::Parameter,
+            None,
+            false,
+            &(1.0, None),
+            &budget,
+        )
+        .ok()?;
         let from = ef.spine.at(ef.tm).0;
         (0..2).find_map(|k| {
             let fi = ef.faces[k];
@@ -12903,25 +13318,42 @@ pub(crate) fn round_leaves_face(b: &Body, edges: &[usize], r: f64) -> Option<(us
 pub(crate) const CHAMFER_FOLDS: &str = "the chamfer's distance is larger than the edge's curve \
      where it bends into a flat face: the chamfer's edge on that face would fold back on itself";
 
-/// Whether a chamfer `d` along a flat face of edge `e` folds: its edge on that face is the
-/// edge's curve offset by `d` in the face, which turns back where the curve bends into the
-/// face with a radius under `d` (the arc of a corner round on a plate, chamfered wider than
-/// the round).
-pub(crate) fn chamfer_folds(b: &Body, e: usize, d: f64) -> bool {
+/// Whether a chamfer of edge `e`, `d` on its two faces (in [`super::blend::edge_sides`]
+/// order), folds on a flat one: its edge on that face is the edge's curve offset by `d` in it,
+/// which turns back where the curve bends into the face with a radius under `d` (the arc of a
+/// corner round on a plate, chamfered wider than the round).
+pub(crate) fn chamfer_folds(b: &Body, e: usize, d: [f64; 2]) -> bool {
+    folds_on_a_plane(b, e, d, false)
+}
+
+/// Whether a chamfer of edge `e` folds on a flat face along the edge's whole length ([`chamfer_folds`]
+/// at every point): its edge on that face is then the curve's offset turned back from end to end,
+/// which the neighbours' edges on the face, crossing short of it, cut away whole (a corner arc
+/// between straight rims, chamfered wider than the arc: the chamfer fans to a point there). Where
+/// only part of it folds, the fold is a cusp inside the edge, which nothing cuts away.
+pub(crate) fn chamfer_folds_whole(b: &Body, e: usize, d: [f64; 2]) -> bool {
+    folds_on_a_plane(b, e, d, true)
+}
+
+/// [`chamfer_folds`] at any of the edge's samples, or (`whole`) at all of them, on one face.
+fn folds_on_a_plane(b: &Body, e: usize, d: [f64; 2], whole: bool) -> bool {
     let ed = &b.edges[e];
     if ed.degenerate || matches!(ed.curve, Curve::Line { .. }) {
         return false;
     }
     let Ok(s) = sides(b, e) else { return false };
-    s.iter().any(|&(fi, fwd)| {
+    s.iter().zip(d).any(|(&(fi, fwd), d)| {
         let f = &b.faces[fi];
         let Surface::Plane { f: fr } = &f.surf else {
             return false;
         };
         // Into the face from the edge: its loop runs with the face on its left.
         let n = fr.x.cross(&fr.y) * if f.sense == fwd { 1.0 } else { -1.0 };
-        (0..=32).any(|i| {
-            let (_, d1, d2) = ed.curve.d2(ed.t[0] + (ed.t[1] - ed.t[0]) * i as f64 / 32.0);
+        let n_s = tol::CHAMFER_FOLD_SAMPLES;
+        let folds = |i: usize| {
+            let (_, d1, d2) = ed
+                .curve
+                .d2(ed.t[0] + (ed.t[1] - ed.t[0]) * i as f64 / n_s as f64);
             let speed = d1.norm();
             if speed <= tol::TINY {
                 return false;
@@ -12929,16 +13361,13 @@ pub(crate) fn chamfer_folds(b: &Body, e: usize, d: f64) -> bool {
             let t = d1 / speed;
             let bend = (d2 - t * d2.dot(&t)) / (speed * speed);
             bend.dot(&n.cross(&t)) * d > 1.0 + tol::REL_POINT
-        })
+        };
+        if whole {
+            (0..=n_s).all(folds)
+        } else {
+            (0..=n_s).any(folds)
+        }
     })
-}
-
-/// The radius of the ball whose contacts lie `d` from edge e along both its faces, if the
-/// faces meet at the same angle all along it (a chamfer through those contacts is then the
-/// equal-distance chamfer): d·tan(θ/2), θ between the faces' directions away from the edge.
-pub fn chamfer_radius(b: &Body, e: usize, d: f64) -> Option<f64> {
-    let th = chamfer_angle(b, e)?;
-    (th > tol::ANGULAR_POINT && th < PI - tol::ANGULAR_POINT).then(|| d * (th / 2.0).tan())
 }
 
 /// The offsets from edge e's two faces (in [`super::blend::edge_sides`] order) of the ball
@@ -12946,7 +13375,11 @@ pub fn chamfer_radius(b: &Body, e: usize, d: f64) -> Option<f64> {
 /// angle θ all along it: in the section, the contact d₀ along the first face is the foot of the
 /// point k₀ off it, and k₀ = (d₁ − d₀ cos θ) / sin θ (k₁ likewise); both positive.
 pub fn chamfer_offsets(b: &Body, e: usize, d: [f64; 2]) -> Option<[f64; 2]> {
-    let th = chamfer_angle(b, e)?;
+    offsets_at(chamfer_angle(b, e)?, d)
+}
+
+/// [`chamfer_offsets`] where the faces meet at the angle `th`.
+fn offsets_at(th: f64, d: [f64; 2]) -> Option<[f64; 2]> {
     if !(th > tol::ANGULAR_POINT && th < PI - tol::ANGULAR_POINT) {
         return None;
     }
@@ -13049,12 +13482,13 @@ pub(crate) fn width_law(b: &Body, e: usize, w: f64) -> Option<Vec<(f64, f64)>> {
     })
 }
 
-/// The radius law of an equal-distance chamfer `d` along edge e, whose faces' angle θ varies
-/// along it: the ball whose contacts lie d from the edge, r = d tan(θ/2) ([`sampled_law`]).
-pub(crate) fn chamfer_law(b: &Body, e: usize, d: f64) -> Option<Vec<(f64, f64)>> {
-    sampled_law(|s| {
-        let th = angle_at(b, e, s.clamp(tol::REL_POINT, 1.0 - tol::REL_POINT))?;
-        (th > tol::ANGULAR_POINT && th < PI - tol::ANGULAR_POINT).then(|| d * (th / 2.0).tan())
+/// [`chamfer_offsets`] along edge e, whose faces' angle varies along it ([`sampled_laws`]).
+fn chamfer_offsets_law(b: &Body, e: usize, d: [f64; 2]) -> Option<Vec<(f64, [f64; 2])>> {
+    sampled_laws(|s| {
+        offsets_at(
+            angle_at(b, e, s.clamp(tol::REL_POINT, 1.0 - tol::REL_POINT))?,
+            d,
+        )
     })
 }
 
@@ -13221,25 +13655,131 @@ pub fn chamfer_edges_offsets_along(
     let mut ratios: Vec<Ratio> = Vec::new();
     for (e, along) in edges {
         let [(_, c1), _] = sides(b, *e)?;
-        let turned: Vec<(f64, [f64; 2])> = along
-            .iter()
-            .map(|&(s, k)| (s, if c1 { k } else { [k[1], k[0]] }))
-            .collect();
-        let (Some(first), Some(mid)) = (turned.first(), turned.get(turned.len() / 2)) else {
-            return Err(KernelError::InvalidParameter(
-                "a chamfer with no offsets".into(),
-            ));
-        };
-        let same = turned.iter().all(|(_, k)| {
-            (0..2).all(|i| (k[i] - first.1[i]).abs() <= tol::REL_POINT * (1.0 + first.1[i]))
-        });
-        laws.push((*e, turned.iter().map(|&(s, k)| (s, k[0])).collect()));
-        ratios.push((
-            mid.1[1] / mid.1[0],
-            (!same).then(|| turned.iter().map(|&(s, k)| (s, k[1] / k[0])).collect()),
-        ));
+        let (law, ratio) = offsets_law(along, c1)
+            .ok_or_else(|| KernelError::InvalidParameter("a chamfer with no offsets".into()))?;
+        laws.push((*e, law, LawBy::Parameter));
+        ratios.push(ratio);
     }
     local_blend(b, input, &laws, &[], &ratios, true, &Rounds::fitted())
+}
+
+/// The radius law and the ratio of a ball whose offsets along an edge are `along`, in
+/// [`super::blend::edge_sides`] order (turned into the strip's where the first face's loop
+/// doesn't run along the edge, `c1`). `None` with no offsets.
+fn offsets_law(along: &[(f64, [f64; 2])], c1: bool) -> Option<(Vec<(f64, f64)>, Ratio)> {
+    let turned: Vec<(f64, [f64; 2])> = along
+        .iter()
+        .map(|&(s, k)| (s, if c1 { k } else { [k[1], k[0]] }))
+        .collect();
+    let (first, mid) = (turned.first()?, turned.get(turned.len() / 2)?);
+    let same = turned.iter().all(|(_, k)| {
+        (0..2).all(|i| (k[i] - first.1[i]).abs() <= tol::REL_POINT * (1.0 + first.1[i]))
+    });
+    Some((
+        turned.iter().map(|&(s, k)| (s, k[0])).collect(),
+        (
+            mid.1[1] / mid.1[0],
+            (!same).then(|| turned.iter().map(|&(s, k)| (s, k[1] / k[0])).collect()),
+        ),
+    ))
+}
+
+/// The offsets from edge e's two faces (as [`chamfer_offsets`]) at stations along it, as
+/// [`chamfer_offsets_angled_along`], of the ball whose contacts each lie their distance `d`
+/// from the edge in a straight line, in the plane square to it ([`straight_contact`]). With
+/// `onto`, a contact whose face stops short of it is on the face that face runs on into
+/// smoothly, where the trace leads (the distances are straight ones, `ChamferMeasure::Straight`);
+/// else on the face's own surface carried on. `None` where a face doesn't reach that far.
+fn chamfer_offsets_straight(
+    b: &Body,
+    e: usize,
+    d: [f64; 2],
+    onto: bool,
+) -> Option<Vec<(f64, [f64; 2])>> {
+    let ed = b.edges.get(e)?;
+    let s = sides(b, e).ok()?;
+    // Each side's face and the faces it runs on into smoothly across its other edges, with their
+    // polygons: where the section's trace leaves the face before the distance (a wall's flat run
+    // on past where it turns into a round), the contact is on the face the trace runs onto, as
+    // the faces themselves are. (Past a sharp edge the face's own surface carries on, and the
+    // face across trims the chamfer.)
+    let smooth = |fi: usize, g: usize, x: usize| {
+        let ed = &b.edges[x];
+        let m = ed.point(ed.mid_t());
+        let n = |f: &Face| {
+            let (u, v) = f.surf.project(&m, None);
+            f.surf.normal(u, v) * if f.sense { 1.0 } else { -1.0 }
+        };
+        n(&b.faces[fi]).dot(&n(&b.faces[g])) > 1.0 - tol::ANGULAR
+    };
+    let beyond = |fi: usize| -> Vec<(usize, Vec<Vec<P2>>)> {
+        let own: std::collections::HashSet<usize> = b.faces[fi]
+            .loops
+            .iter()
+            .flatten()
+            .map(|c| c.edge)
+            .filter(|&x| x != e)
+            .collect();
+        let mut out = vec![(fi, super::classify::face_polygons(b, &b.faces[fi]))];
+        for (g, f) in b.faces.iter().enumerate() {
+            if g != s[0].0
+                && g != s[1].0
+                && f.loops
+                    .iter()
+                    .flatten()
+                    .any(|c| own.contains(&c.edge) && smooth(fi, g, c.edge))
+            {
+                out.push((g, super::classify::face_polygons(b, f)));
+            }
+        }
+        out
+    };
+    let faces = [beyond(s[0].0), beyond(s[1].0)];
+    sampled_laws(|frac| {
+        // Just inside the ends (an end's p-curves may stop short of its vertex).
+        let frac = frac.clamp(tol::REL_POINT, 1.0 - tol::REL_POINT);
+        let t = ed.t[0] + (ed.t[1] - ed.t[0]) * frac;
+        let p = ed.point(t);
+        let tan = ed.curve.tangent(t).normalize();
+        let side = |k: usize, d: f64| -> Option<(P3, V3)> {
+            let (fi, fwd) = s[k];
+            let f = &b.faces[fi];
+            let q = coedge_of(b, fi, e)?.pc.point(t);
+            let at = P2::new(q.x, q.y);
+            let w = (geom::contact(f, at).n.cross(&tan) * if fwd { 1.0 } else { -1.0 })
+                .try_normalize(tol::DEGENERATE)?;
+            let own = geom::straight_contact(f, &p, &tan, &w, d, at)?;
+            let inside = |g: &Face, polys: &[Vec<P2>], c: &Contact| {
+                super::classify::in_face(polys, &g.surf, c.uv, tol::CONFUSION)
+                    != super::classify::InFace::Outside
+            };
+            // (On its own face, or else on the first face beyond that holds it.)
+            let c = if !onto || inside(f, &faces[k][0].1, &own) {
+                own
+            } else {
+                faces[k][1..]
+                    .iter()
+                    .find_map(|(g, polys)| {
+                        let g = &b.faces[*g];
+                        let c = geom::straight_contact(
+                            g,
+                            &p,
+                            &tan,
+                            &w,
+                            d,
+                            geom::foot(g, &own.p, None),
+                        )?;
+                        inside(g, polys, &c).then_some(c)
+                    })
+                    .unwrap_or(own)
+            };
+            // (The ball is a circle in the section's plane, [`chamfer_offsets_angled_at`].)
+            let n = (c.n - tan * tan.dot(&c.n)).try_normalize(tol::ANGULAR_POINT)?;
+            Some((c.p, n))
+        };
+        let (q0, q1) = (side(0, d[0])?, side(1, d[1])?);
+        ball_offsets([q0.0, q1.0], [q0.1, q1.1], &p)
+    })
 }
 
 /// The offsets of the ball touching two faces at `q` (their outward normals there `n`): its
@@ -13271,7 +13811,7 @@ pub fn chamfer_edges_offsets(
     for &(e, k) in edges {
         let [(_, c1), _] = sides(b, e)?;
         let k = if c1 { k } else { [k[1], k[0]] };
-        laws.push((e, vec![(0.0, k[0]), (1.0, k[0])]));
+        laws.push((e, vec![(0.0, k[0]), (1.0, k[0])], LawBy::Parameter));
         ratios.push((k[1] / k[0], None));
     }
     local_blend(b, input, &laws, &[], &ratios, true, &Rounds::fitted())
@@ -13422,8 +13962,8 @@ pub fn chamfer_edges_measured(
     tangent: bool,
 ) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
     let ids: Vec<usize> = edges.iter().map(|&(e, _)| e).collect();
-    let round = |e: usize| -> Option<[f64; 2]> {
-        let mut d = edges.iter().find(|x| x.0 == e)?.1;
+    let round = |i: usize| -> Option<[f64; 2]> {
+        let (e, mut d) = edges[i];
         if tangent {
             let s = sides(b, e).ok()?;
             for k in 0..2 {
@@ -13444,42 +13984,58 @@ pub fn chamfer_edges_measured(
         // In the strip's face order (the face whose loop runs along the edge first).
         let [(_, c1), _] = sides(b, e)?;
         let k = if c1 { k } else { [k[1], k[0]] };
-        laws.push((e, vec![(0.0, k[0]), (1.0, k[0])]));
+        laws.push((e, vec![(0.0, k[0]), (1.0, k[0])], LawBy::Parameter));
         ratios.push((k[1] / k[0], None));
     }
     local_blend(b, input, &laws, &[], &ratios, true, &Rounds::fitted())
 }
 
-/// Equal-distance chamfers `d` (ChamferMeasure::Offset) on `edges` by local trimming: on a face
-/// curving across a straight edge that it runs along (a cylinder), the contacts `d` round it
-/// ([`chamfer_offsets_along`]); else the ball whose contacts on the faces' tangent planes are
-/// that far, d·tan(θ/2) (exact between faces straight across the edge), following the faces'
-/// angle where it varies ([`chamfer_law`]); a tangent chain one way all along
-/// ([`along_chains`]). `None` where an edge's angle can't be followed.
-pub fn chamfer_equal_edges(
+/// Chamfers by the distances given with each edge (ChamferMeasure::Offset, its two faces' in
+/// [`super::blend::edge_sides`] order) by local trimming: on a face curving across a straight
+/// edge that it runs along (a cylinder), the contacts that far round it
+/// ([`chamfer_offsets_along`]); else that far from the edge in a straight line
+/// ([`straight_chains`]); else the ball whose contacts on the faces' tangent planes are that far
+/// (exact between faces straight across the edge), following the faces' angle where it varies
+/// ([`chamfer_offsets_law`]); a tangent chain one way all along. `None` where an edge's angle
+/// can't be followed, or where no ball has contacts as unequal as an edge's distances. With
+/// `straight`, the distances are straight ones and a contact passes onto the face its face runs
+/// on into smoothly ([`chamfer_offsets_straight`]).
+pub fn chamfer_edges_given(
     b: &Body,
     input: BodyId,
-    edges: &[usize],
-    d: f64,
+    edges: &[(usize, [f64; 2])],
+    straight: bool,
 ) -> Option<Result<(Body, Vec<Vec<FaceSrc>>)>> {
-    let along = along_chains(b, edges, |e| chamfer_offsets_along(b, e, [d, d]));
+    let ids: Vec<usize> = edges.iter().map(|x| x.0).collect();
+    let along = along_chains(b, &ids, |i| {
+        chamfer_offsets_along(b, edges[i].0, edges[i].1)
+    });
+    let onto = straight;
+    let straight = straight_chains(b, edges, onto);
     let mut laws = Vec::new();
     let mut ratios = Vec::new();
-    for (&e, along) in edges.iter().zip(along) {
+    for ((&(e, d), along), straight) in edges.iter().zip(along).zip(straight) {
         let [(_, c1), _] = sides(b, e).ok()?;
-        if let Some(k) = along {
-            // In the strip's face order (the face whose loop runs along the edge first).
-            let k = if c1 { k } else { [k[1], k[0]] };
-            laws.push((e, vec![(0.0, k[0]), (1.0, k[0])]));
-            ratios.push((k[1] / k[0], None));
-        } else {
-            let law = match chamfer_radius(b, e, d) {
-                Some(r) => vec![(0.0, r), (1.0, r)],
-                None => chamfer_law(b, e, d)?,
-            };
-            laws.push((e, law));
-            ratios.push((1.0, None));
-        }
+        let offsets = match (along, straight) {
+            (Some(k), _) => vec![(0.0, k), (1.0, k)],
+            (None, Some(k)) if !straight_across(b, e) => k,
+            // (No ball has contacts this unequal on these faces: one on their tangent planes
+            // would cut some other chamfer.)
+            (None, None)
+                if d[0] != d[1]
+                    && !straight_across(b, e)
+                    && chamfer_offsets_straight(b, e, d, onto).is_none() =>
+            {
+                return None;
+            }
+            _ => match chamfer_offsets(b, e, d) {
+                Some(k) => vec![(0.0, k), (1.0, k)],
+                None => chamfer_offsets_law(b, e, d)?,
+            },
+        };
+        let (law, ratio) = offsets_law(&offsets, c1)?;
+        laws.push((e, law, LawBy::Parameter));
+        ratios.push(ratio);
     }
     Some(local_blend(
         b,
@@ -13492,9 +14048,9 @@ pub fn chamfer_equal_edges(
     ))
 }
 
-/// Each edge's chamfer offsets measured round a face curving across it (`round`, as
-/// [`chamfer_offsets_along`]), where it has one; `None` between planes (the ball rule is exact
-/// there) and on a tangent chain with an edge that has none: a chain is measured one way all
+/// Each edge's chamfer offsets measured round a face curving across it (`round` of its place in
+/// `edges`, as [`chamfer_offsets_along`]), where it has one; `None` between planes (the ball
+/// rule is exact there) and on a tangent chain with an edge that has none: a chain is measured one way all
 /// along, so its sections meet where its edges do (edges tangent within
 /// [`crate::TANGENT_ANGLE`] at a vertex, as tangent chains are picked).
 fn along_chains(
@@ -13504,38 +14060,91 @@ fn along_chains(
 ) -> Vec<Option<[f64; 2]>> {
     let mut along: Vec<Option<[f64; 2]>> = edges
         .iter()
-        .map(|&e| {
+        .enumerate()
+        .map(|(i, &e)| {
             let curved = sides(b, e).is_ok_and(|s| {
                 !s.iter()
                     .all(|&(f, _)| matches!(b.faces[f].surf, Surface::Plane { .. }))
             });
-            curved.then(|| round(e)).flatten()
+            curved.then(|| round(i)).flatten()
         })
         .collect();
-    let ends = |e: usize| {
-        let ed = &b.edges[e];
-        [0, 1].map(|i| (ed.v[i], ed.curve.tangent(ed.t[i]).normalize()))
+    whole_chains(b, edges, &mut along);
+    along
+}
+
+/// Each edge's chamfer offsets at its distances in a straight line
+/// ([`chamfer_offsets_straight`]), for the tangent chains whose sections then meet: at every smooth vertex the two edges'
+/// offsets one pair. They aren't where a chain runs from one face onto another of a different
+/// curvature (a flat onto its round): each edge's are of its own faces run on past their ends.
+fn straight_chains(
+    b: &Body,
+    edges: &[(usize, [f64; 2])],
+    onto: bool,
+) -> Vec<Option<Vec<(f64, [f64; 2])>>> {
+    let mut straight: Vec<_> = edges
+        .iter()
+        .map(|&(e, d)| chamfer_offsets_straight(b, e, d, onto))
+        .collect();
+    let edges: Vec<usize> = edges.iter().map(|x| x.0).collect();
+    let agree = |x: [f64; 2], y: [f64; 2]| {
+        let near = |p: f64, q: f64| (p - q).abs() <= ONE_BALL * (1.0 + p);
+        (near(x[0], y[0]) && near(x[1], y[1])) || (near(x[0], y[1]) && near(x[1], y[0]))
     };
-    let tangent = |e: usize, f: usize| {
-        ends(e).iter().any(|(v, t)| {
-            ends(f)
-                .iter()
-                .any(|(w, u)| v == w && t.angle(u).min(PI - t.angle(u)) < crate::TANGENT_ANGLE)
+    let at_end = |k: &[(f64, [f64; 2])], i: usize| if i == 0 { k[0].1 } else { k[k.len() - 1].1 };
+    let apart: Vec<bool> = (0..edges.len())
+        .map(|i| {
+            (0..edges.len()).filter(|&j| j != i).any(|j| {
+                smooth_ends(b, edges[i], edges[j]).iter().any(|&(x, y)| {
+                    matches!((&straight[i], &straight[j]), (Some(p), Some(q))
+                        if !agree(at_end(p, x), at_end(q, y)))
+                })
+            })
         })
+        .collect();
+    for (k, apart) in straight.iter_mut().zip(apart) {
+        if apart {
+            *k = None;
+        }
+    }
+    whole_chains(b, &edges, &mut straight);
+    straight
+}
+
+/// The ends (0 or 1) of edges e and f that meet at a vertex smoothly, as tangent chains are
+/// picked ([`crate::runs_on`]).
+pub(crate) fn smooth_ends(b: &Body, e: usize, f: usize) -> Vec<(usize, usize)> {
+    // Its vertex there, and the direction in which the edge leaves it.
+    let end = |e: usize, i: usize| {
+        let ed = &b.edges[e];
+        let t = ed.curve.tangent(ed.t[i]).normalize();
+        (ed.v[i], if i == 0 { t } else { -t })
     };
+    [(0, 0), (0, 1), (1, 0), (1, 1)]
+        .into_iter()
+        .filter(|&(i, j)| {
+            let ((v, t), (w, u)) = (end(e, i), end(f, j));
+            v == w && crate::runs_on(&t, &u)
+        })
+        .collect()
+}
+
+/// Takes `of`'s value from every edge of a tangent chain that has an edge without one: a chain
+/// is measured one way all along.
+fn whole_chains<T>(b: &Body, edges: &[usize], of: &mut [Option<T>]) {
     let mut changed = true;
     while changed {
         changed = false;
         for i in 0..edges.len() {
-            if along[i].is_some()
-                && (0..edges.len()).any(|j| along[j].is_none() && tangent(edges[i], edges[j]))
+            if of[i].is_some()
+                && (0..edges.len())
+                    .any(|j| of[j].is_none() && !smooth_ends(b, edges[i], edges[j]).is_empty())
             {
-                along[i] = None;
+                of[i] = None;
                 changed = true;
             }
         }
     }
-    along
 }
 
 /// A face on a periodic surface whose inner loop lies a whole period from its outer loop's
@@ -13805,7 +14414,7 @@ pub(crate) fn fully_checked(b: &Body) -> bool {
 /// The one radius of `edges`' laws, each a constant fillet (ratio 1); None where they vary.
 fn uniform_radius(edges: &[RadiusLaw], ratios: &[Ratio]) -> Option<f64> {
     let r = edges.first()?.1.first()?.1;
-    let same = edges.iter().all(|(_, law)| {
+    let same = edges.iter().all(|(_, law, _)| {
         law.iter()
             .all(|x| (x.1 - r).abs() <= tol::REL_POINT * (1.0 + r))
     });
@@ -13817,12 +14426,14 @@ fn uniform_radius(edges: &[RadiusLaw], ratios: &[Ratio]) -> Option<f64> {
 
 /// Every edge of convex polyhedron `b` (planes, one loop each, convex straight edges)
 /// filleted at one constant radius r: the set of points within r of `b` moved in by r, which is
-/// its sharp inset by r grown by a ball of radius r ([`grown_convex`]: each face moved back
-/// out, a cylinder about each edge, a ball at each corner). The ball rolling along an edge
-/// touches both faces with its centre on the inset's edge, so the round is that tube; at a
-/// corner the ball about the inset's vertex. None unless the inset keeps every face, edge and
-/// vertex in place (a face narrower than 2r vanishes).
+/// its inset by r ([`inset_convex`]) grown by a ball of radius r ([`grown_convex`]: each face
+/// moved back out, a cylinder about each edge, a ball at each corner). The ball rolling along an
+/// edge touches both faces with its centre on the inset's edge, so the round is that tube; at a
+/// corner the ball about the inset's vertex, or where no one ball touches all the corner's
+/// faces, balls and the tubes between them. None unless the inset keeps every face and edge (a
+/// face narrower than 2r vanishes).
 ///
+/// [`inset_convex`]: super::offset::round::inset_convex
 /// [`grown_convex`]: super::offset::round::grown_convex
 fn convex_all_edges(
     b: &Body,
@@ -13832,7 +14443,7 @@ fn convex_all_edges(
 ) -> Option<(Body, Vec<Vec<FaceSrc>>)> {
     let r = edges.first()?.1.first()?.1;
     let mut chosen = vec![false; b.edges.len()];
-    for (e, law) in edges {
+    for (e, law, _) in edges {
         if law
             .iter()
             .any(|x| (x.1 - r).abs() > tol::REL_POINT * (1.0 + r))
@@ -13852,41 +14463,8 @@ fn convex_all_edges(
     {
         return None;
     }
-    let inset = super::offset::sharp::offset_sharp(b, &vec![-r; b.faces.len()]).ok()?;
-    if inset.faces.len() != b.faces.len()
-        || inset.edges.len() != b.edges.len()
-        || inset.verts.len() != b.verts.len()
-    {
-        return None;
-    }
-    // Face for face and edge for edge: the same normals and directions.
-    let normal = |b: &Body, f: usize| match &b.faces[f].surf {
-        Surface::Plane { f: fr } => {
-            Some(fr.x.cross(&fr.y).normalize() * if b.faces[f].sense { 1.0 } else { -1.0 })
-        }
-        _ => None,
-    };
-    for f in 0..b.faces.len() {
-        if (normal(b, f)? - normal(&inset, f)?).norm() > tol::ANGULAR {
-            return None;
-        }
-    }
-    for (e, ei) in b.edges.iter().zip(&inset.edges) {
-        let (a, c) = (e.curve.tangent(e.mid_t()), ei.curve.tangent(ei.mid_t()));
-        if a.normalize().cross(&c.normalize()).norm() > tol::ANGULAR || a.dot(&c) <= 0.0 {
-            return None;
-        }
-    }
-    if !inset.check().is_empty() {
-        return None;
-    }
-    let grown = super::offset::round::grown_convex_with(&inset, r, false)?;
-    let corners: Vec<usize> = (0..inset.verts.len())
-        .filter(|&v| inset.edges.iter().any(|e| e.v.contains(&v)))
-        .collect();
-    if grown.faces.len() != b.faces.len() + b.edges.len() + corners.len() {
-        return None;
-    }
+    let inset = super::offset::round::inset_convex(b, r)?;
+    let grown = super::offset::round::grown_convex_with(&inset.body, r, false)?;
     let mut src: Vec<Vec<FaceSrc>> = (0..b.faces.len())
         .map(|i| vec![FaceSrc::Input(i)])
         .collect();
@@ -13896,12 +14474,19 @@ fn convex_all_edges(
             edge: EdgeId(e as u64),
         })]
     }));
-    src.extend(corners.into_iter().map(|v| {
+    // A corner's rounds: the tubes along the ridges it opened into, and its balls.
+    let balls = (0..inset.body.verts.len())
+        .filter(|&v| inset.body.edges.iter().any(|e| e.v.contains(&v)))
+        .map(|v| inset.corners[v]);
+    src.extend(inset.ridges.iter().copied().chain(balls).map(|v| {
         vec![FaceSrc::New(Origin::FromVertex {
             body: input,
             vertex: VertexId(super::blend::vertex_index(b, v) as u64),
         })]
     }));
+    if grown.faces.len() != src.len() {
+        return None;
+    }
     Some((grown, src))
 }
 
@@ -13925,7 +14510,7 @@ fn local_blend(
 ) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
     local_blend_as_is(b, input, edges, slopes, ratios, flat, rounds).or_else(|e| {
         // (Left to the blend tool on purpose, or no ball fits: no seam's doing.)
-        if matches!(&e, KernelError::Unsupported(why) if *why == APART)
+        if matches!(&e, KernelError::Unsupported(why) if [APART, TO_WALL, PAST_ROUND].contains(why))
             || matches!(
                 &e,
                 KernelError::TooLarge { .. } | KernelError::InvalidParameter(_)
@@ -13961,7 +14546,7 @@ fn local_blend_as_is(
     let _polys = PolysScope::enter(b);
     if edges
         .iter()
-        .any(|(e, law)| *e >= b.edges.len() || law.is_empty())
+        .any(|(e, law, _)| *e >= b.edges.len() || law.is_empty())
     {
         return Err(KernelError::InvalidParameter(
             "unknown edge or empty radius law".into(),
@@ -13971,9 +14556,9 @@ fn local_blend_as_is(
     // about its axis), its ball the same all the way round: in closed form
     // ([`super::rim_blend`]).
     if flat
-        && let Some((_, law)) = edges.first()
+        && let Some((_, law, _)) = edges.first()
         && let (Some(&(_, k)), Some(&(ratio, _))) = (law.first(), ratios.first())
-        && edges.iter().all(|(_, l)| {
+        && edges.iter().all(|(_, l, _)| {
             l.iter()
                 .all(|x| (x.1 - k).abs() <= tol::REL_POINT * (1.0 + k))
         })
@@ -14026,7 +14611,7 @@ fn local_blend_as_is(
     let r = edges
         .iter()
         .zip(ratios)
-        .flat_map(|((_, l), q)| {
+        .flat_map(|((_, l, _), q)| {
             // (The larger offset, at the ratio's largest.)
             let most = q.1.iter().flatten().fold(q.0, |m, x| m.max(x.1)).max(1.0);
             l.iter().map(move |x| x.1 * most)
@@ -16003,6 +16588,109 @@ fn tri_face(
         });
         return Ok(());
     }
+    // Four-sided where the rounds are of one radius: the ball rolls round the third edge
+    // between their sections, touching it and the common face ([`rolled_tri`]).
+    if sv1 != sv
+        && let Some((roll, k)) = rolled_tri(b, nb, tc, &sec, sv, sv1)
+    {
+        debug(|| format!("vertex {}: the ball rolls round the third edge", tc.v));
+        let src = FaceSrc::New(Origin::FromVertex {
+            body: input,
+            vertex: VertexId(vi as u64),
+        });
+        // (The rail on the common face is v = 0, on the turn.)
+        let rail_pc = Curve::Line {
+            o: P3::origin(),
+            d: V3::x(),
+        };
+        let none = || failed("corner", "a rolled corner's edge has no p-curve");
+        let Some(fold) = roll.fold else {
+            let rr = add_edge(nb, roll.rail.clone(), 0.0, roll.end, m0, m1);
+            out.cuts.entry(tc.shared).or_default().push(rr);
+            let pcurves = vec![
+                (rr, rail_pc),
+                (sec[0], iso_pcurve(&roll.surf, nb, sec[0], 0.0)),
+                (sec[1], iso_pcurve(&roll.surf, nb, sec[1], roll.end)),
+                (k, roll_pcurve(&roll, 0.0, roll.end).ok_or_else(none)?),
+            ];
+            out.new_faces.push(NewFace {
+                surf: roll.surf,
+                edges: vec![sec[0], rr, sec[1], k],
+                src,
+                u_period: None,
+                beside: tc.shared,
+                pcurves,
+            });
+            return Ok(());
+        };
+        // Folded: two faces either side of the section at the fold, the edge between the fold
+        // and the nearer end theirs both.
+        let lost = || failed("corner", "a rolled corner's fold has no ball");
+        let (cm, foot, pm) = roll.at(fold).ok_or_else(lost)?;
+        let (fm, vm) = (nb.add_vertex(foot), nb.add_vertex(pm));
+        let r1 = add_edge(nb, roll.rail.clone(), 0.0, fold, m0, fm);
+        let r2 = add_edge(nb, roll.rail.clone(), fold, roll.end, fm, m1);
+        out.cuts.entry(tc.shared).or_default().extend([r1, r2]);
+        let a = foot - cm;
+        let xa = a.normalize();
+        let w = pm - cm;
+        let ya = (w - xa * w.dot(&xa)).normalize();
+        let mid = add_edge(
+            nb,
+            Curve::Circle {
+                c: cm,
+                x: xa,
+                y: ya,
+                r: a.norm(),
+            },
+            0.0,
+            w.dot(&ya).atan2(w.dot(&xa)),
+            fm,
+            vm,
+        );
+        let ts = [roll.t(0.0), roll.t(fold), roll.t(roll.end)];
+        let [Some(t0), Some(tf), Some(t1)] = ts else {
+            return Err(lost());
+        };
+        let near_start = (t0 - tf).abs() < (t1 - tf).abs();
+        let (tn, vn) = if near_start { (t0, sv) } else { (t1, sv1) };
+        let kc = nb.edges[k].curve.clone();
+        let piece = if tf < tn {
+            add_edge(nb, kc, tf, tn, vm, vn)
+        } else {
+            add_edge(nb, kc, tn, tf, vn, vm)
+        };
+        // Every p-curve given: the edge is touched twice, so a projection could land on the
+        // wrong side of the fold. The pieces along the edge on each face's own branch.
+        let mut faces = Vec::new();
+        for (branch_end, sec_e) in [(0.0, sec[0]), (roll.end, sec[1])] {
+            let reach = roll_turn(&roll, fold, branch_end, tn).ok_or_else(none)?;
+            let rail = if branch_end == 0.0 { r1 } else { r2 };
+            let mut pcurves = vec![
+                (rail, rail_pc.clone()),
+                (piece, roll_pcurve(&roll, fold, reach).ok_or_else(none)?),
+                (sec_e, iso_pcurve(&roll.surf, nb, sec_e, branch_end)),
+                (mid, iso_pcurve(&roll.surf, nb, mid, fold)),
+            ];
+            let mut edges = vec![sec_e, rail, mid, piece];
+            if (branch_end == 0.0) != near_start {
+                edges.push(k);
+                pcurves.push((k, roll_pcurve(&roll, reach, branch_end).ok_or_else(none)?));
+            }
+            faces.push((edges, pcurves));
+        }
+        for (edges, pcurves) in faces {
+            out.new_faces.push(NewFace {
+                surf: roll.surf.clone(),
+                edges,
+                src: src.clone(),
+                u_period: None,
+                beside: tc.shared,
+                pcurves,
+            });
+        }
+        return Ok(());
+    }
     let mut xs = pts;
     xs[0] = nb.verts[m0].p;
     xs[last] = nb.verts[m1].p;
@@ -16082,6 +16770,138 @@ fn tri_face(
         pcurves: pcs,
     });
     Ok(())
+}
+
+/// A three-sided corner where the ball rolls round the third edge
+/// ([`super::blend_ride::roll_round_line`]): the strips' sections arcs of one radius, from
+/// their points `sv` and `sv1` on the third edge (straight; edge `k` of `nb` between them) to
+/// the common face, a plane or a sphere. The roll and `k`; `None` where that isn't the corner.
+fn rolled_tri(
+    b: &Body,
+    nb: &Body,
+    tc: &TriCorner,
+    sec: &[usize],
+    sv: usize,
+    sv1: usize,
+) -> Option<(super::blend_ride::Roll, usize)> {
+    let k = (0..nb.edges.len()).find(|&x| {
+        !nb.edges[x].degenerate && (nb.edges[x].v == [sv, sv1] || nb.edges[x].v == [sv1, sv])
+    })?;
+    let circle = |e: usize| match &nb.edges[e].curve {
+        Curve::Circle { c, r, .. } => Some((*c, *r)),
+        _ => None,
+    };
+    let ((c0, r0), (c1, r1)) = (circle(sec[0])?, circle(sec[1])?);
+    if (r0 - r1).abs() > tol::point() {
+        return None;
+    }
+    let ke = &nb.edges[k];
+    let Curve::Line { o, d } = ke.curve else {
+        return None;
+    };
+    let t = if ke.v[0] == sv {
+        [ke.t[0], ke.t[1]]
+    } else {
+        [ke.t[1], ke.t[0]]
+    };
+    let [w0, w1] = super::blend::edge_sides(b, tc.third).ok()?;
+    let normal = |f: usize, p: &P3| {
+        let face = &b.faces[f];
+        let (u, v) = face.surf.project(p, None);
+        face.surf.normal(u, v) * if face.sense { 1.0 } else { -1.0 }
+    };
+    let walls = |p: &P3| Some([normal(w0.0, p), normal(w1.0, p)]);
+    let ball_side = if super::blend::edge_convex(b, tc.edges[0])? {
+        -1.0
+    } else {
+        1.0
+    };
+    let roll = super::blend_ride::roll_round_line(
+        &b.faces[tc.shared].surf,
+        o,
+        d,
+        t,
+        [c0, c1],
+        r0,
+        &walls,
+        ball_side,
+    )?;
+    Some((roll, k))
+}
+
+/// The turn on a roll's branch from `from` to `to` (along which the contact's parameter is
+/// monotonic) where the ball touches the edge at its parameter `want`.
+fn roll_turn(roll: &super::blend_ride::Roll, from: f64, to: f64, want: f64) -> Option<f64> {
+    let f = |b: f64| roll.t(b).map(|t| t - want);
+    let (mut a, mut z) = (from, to);
+    let (fa, fz) = (f(a)?, f(z)?);
+    if fa * fz > 0.0 {
+        return [(fa, a), (fz, z)]
+            .into_iter()
+            .find(|x| x.0.abs() <= tol::point())
+            .map(|x| x.1);
+    }
+    for _ in 0..100 {
+        let m = 0.5 * (a + z);
+        if (f(m)? > 0.0) == (fa > 0.0) {
+            a = m;
+        } else {
+            z = m;
+        }
+    }
+    Some(0.5 * (a + z))
+}
+
+/// Samples of a p-curve on a rolled corner.
+const ROLL_PCURVE: usize = 64;
+
+/// The p-curve on a roll's surface of the straight edge where the ball touches it at the turns
+/// from `b0` to `b1` (the contact's parameter monotonic between): v = 1, u the turn, on the
+/// edge's parameter.
+fn roll_pcurve(roll: &super::blend_ride::Roll, b0: f64, b1: f64) -> Option<Curve> {
+    let mut pts: Vec<(f64, f64)> = (0..=ROLL_PCURVE)
+        .map(|i| {
+            let b = b0 + (b1 - b0) * i as f64 / ROLL_PCURVE as f64;
+            roll.t(b).map(|t| (t, b))
+        })
+        .collect::<Option<_>>()?;
+    pts.sort_by(|x, y| x.0.total_cmp(&y.0));
+    pts.dedup_by(|x, y| (x.0 - y.0).abs() <= tol::REL_FINE * (1.0 + x.0.abs()));
+    let params: Vec<f64> = pts.iter().map(|x| x.0).collect();
+    let uv: Vec<P3> = pts.iter().map(|x| P3::new(x.1, 1.0, 0.0)).collect();
+    Some(Curve::nurbs(super::nurbs::NurbsCurve::interpolate(
+        &uv, &params, 3, None, None,
+    )))
+}
+
+/// The p-curve on `surf` of edge `e` of `nb` lying on its iso-line u = `u`: each point's v found
+/// along that line (golden sections on [0, 1]; a section's arc nears its points in turn).
+fn iso_pcurve(surf: &Surface, nb: &Body, e: usize, u: f64) -> Curve {
+    let ed = &nb.edges[e];
+    let g = (5f64.sqrt() - 1.0) / 2.0;
+    let v_of = |p: &P3| {
+        let d = |v: f64| (surf.eval(u, v) - p).norm();
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for _ in 0..60 {
+            let (a, b) = (hi - g * (hi - lo), lo + g * (hi - lo));
+            if d(a) < d(b) {
+                hi = b;
+            } else {
+                lo = a;
+            }
+        }
+        0.5 * (lo + hi)
+    };
+    let params: Vec<f64> = (0..=ROLL_PCURVE)
+        .map(|i| ed.t[0] + (ed.t[1] - ed.t[0]) * i as f64 / ROLL_PCURVE as f64)
+        .collect();
+    let uv: Vec<P3> = params
+        .iter()
+        .map(|&t| P3::new(u, v_of(&ed.point(t)), 0.0))
+        .collect();
+    Curve::nurbs(super::nurbs::NurbsCurve::interpolate(
+        &uv, &params, 3, None, None,
+    ))
 }
 
 /// A three-sided corner where its bridge is a circular arc on a plane: the first
@@ -17682,6 +18502,46 @@ fn mitre_past_turn(marched: &[MitrePt], span: f64, eval: &MitreEval) -> Option<V
 
 #[cfg(test)]
 mod tests {
+    /// The radius of the ball whose contacts lie `d` from edge e along both its faces.
+    fn chamfer_radius(b: &Body, e: usize, d: f64) -> Option<f64> {
+        chamfer_offsets(b, e, [d, d]).map(|k| k[0])
+    }
+
+    /// A law by length along a quarter ellipse (speed 1 to 2): the radius halfway along its
+    /// length is halfway between its ends, its slope there that over the half length times the
+    /// speed, and the parameter put at each fraction of the length lies that far along.
+    #[test]
+    fn a_law_by_length_changes_evenly_with_length() {
+        let c = Curve::Ellipse {
+            c: P3::origin(),
+            x: V3::x(),
+            y: V3::y(),
+            a: 1.0,
+            b: 2.0,
+        };
+        let (t0, t1) = (0.0, std::f64::consts::FRAC_PI_2);
+        let total = c.length(t0, t1);
+        let law = [(t0, 1.0), (t1, 3.0)];
+        let s = [0.0, total];
+        for f in [0.1, 0.5, 0.9] {
+            let t = param_at_length(&c, (t0, t1), total, f * total);
+            assert!(
+                (c.length(t0, t) - f * total).abs() < tol::ROUNDOFF_FINE,
+                "at {f}"
+            );
+            let (r, dr) = law_value_by_length(&law, &s, None, &c, t);
+            assert!(
+                (r - (1.0 + 2.0 * f)).abs() < tol::ROUNDOFF_FINE,
+                "at {f}: {r}"
+            );
+            let want = 2.0 / total * c.tangent(t).norm();
+            assert!(
+                (dr - want).abs() < tol::ROUNDOFF_FINE,
+                "at {f}: {dr} against {want}"
+            );
+        }
+    }
+
     #[test]
     fn a_failure_with_a_rolling_balls_surface_is_made_again_with_fitted_strips() {
         let runs = std::cell::Cell::new(0);
@@ -17813,7 +18673,17 @@ mod tests {
                 vec![(0.0, 2.0), (1.0, 2.0)],
             ),
         ] {
-            let ef = edge_fillet(&b, e, &law, None, false, &(1.0, None), &budget).unwrap();
+            let ef = edge_fillet(
+                &b,
+                e,
+                &law,
+                LawBy::Parameter,
+                None,
+                false,
+                &(1.0, None),
+                &budget,
+            )
+            .unwrap();
             let ed = &b.edges[e];
             for f in [0.3, 0.5, 0.7] {
                 let t = ed.t[0] + (ed.t[1] - ed.t[0]) * f;
@@ -17863,7 +18733,17 @@ mod tests {
             .unwrap();
         let budget = Budget::new(BALL_SOLVES, &Rounds::default());
         let law = [(0.0, 1.0), (1.0, 1.0)];
-        let ef = edge_fillet(&b, e, &law, None, false, &(1.0, None), &budget).unwrap();
+        let ef = edge_fillet(
+            &b,
+            e,
+            &law,
+            LawBy::Parameter,
+            None,
+            false,
+            &(1.0, None),
+            &budget,
+        )
+        .unwrap();
         let ed = &b.edges[e];
         let from = (ef.tm, ef.mid);
         for f in [0.3, 0.4, 0.6, 0.7] {
@@ -17935,7 +18815,9 @@ mod tests {
         let b = (**k.get(id).unwrap()).clone();
         let laws: Option<Vec<RadiusLaw>> = (0..b.edges.len())
             .filter(|&e| !b.edges[e].degenerate)
-            .map(|e| chamfer_radius(&b, e, 1.0).map(|r| (e, vec![(0.0, r), (1.0, r)])))
+            .map(|e| {
+                chamfer_radius(&b, e, 1.0).map(|r| (e, vec![(0.0, r), (1.0, r)], LawBy::Parameter))
+            })
             .collect();
         let laws = laws.unwrap();
         assert_eq!(laws.len(), 18);
@@ -18006,6 +18888,7 @@ mod tests {
                         (0.0, chamfer_radius(&b, e, d).unwrap()),
                         (1.0, chamfer_radius(&b, e, d).unwrap()),
                     ],
+                    LawBy::Parameter,
                 )
             })
             .collect();
@@ -18102,9 +18985,14 @@ mod tests {
         let b = (**k.get(id).unwrap()).clone();
         let e = edge_near(&b, P3::new(0.5, 0.0, 2.0));
         let r = chamfer_radius(&b, e, 1.0).unwrap();
-        let (out, _) = fillet_edges_laws(&b, id, &[(e, vec![(0.0, r), (1.0, r)])], true)
-            .map_err(|e| format!("{e}"))
-            .unwrap();
+        let (out, _) = fillet_edges_laws(
+            &b,
+            id,
+            &[(e, vec![(0.0, r), (1.0, r)], LawBy::Parameter)],
+            true,
+        )
+        .map_err(|e| format!("{e}"))
+        .unwrap();
         assert_eq!(out.check_with(CheckLevel::Full), Vec::<String>::new());
         assert_eq!(out.faces.len(), 6);
         let id2 = k.insert(out);
@@ -18130,6 +19018,7 @@ mod tests {
                         (0.0, chamfer_radius(&b, e, d).unwrap()),
                         (1.0, chamfer_radius(&b, e, d).unwrap()),
                     ],
+                    LawBy::Parameter,
                 )
             })
             .collect();
@@ -18432,7 +19321,11 @@ mod tests {
             let Shape::Body(id) = s else { unreachable!() };
             let b = (**k.get(id).unwrap()).clone();
             let e = edge_near(&b, P3::new(0.0, 0.0, 15.0));
-            let law: RadiusLaw = (e, vec![(0.0, 2.0), (0.5, 5.0), (1.0, 2.0)]);
+            let law: RadiusLaw = (
+                e,
+                vec![(0.0, 2.0), (0.5, 5.0), (1.0, 2.0)],
+                LawBy::Parameter,
+            );
             let (out, _) = fillet_edges_laws(&b, id, &[law], false)
                 .map_err(|e| format!("boss {boss}: {e}"))
                 .unwrap();
@@ -18566,7 +19459,13 @@ mod tests {
         let b = (**k.get(id).unwrap()).clone();
         let laws: Vec<RadiusLaw> = [P3::new(7.5, 5.0, 5.0), P3::new(5.0, 7.5, 5.0)]
             .iter()
-            .map(|p| (edge_near(&b, *p), vec![(0.0, 1.0), (1.0, 1.0)]))
+            .map(|p| {
+                (
+                    edge_near(&b, *p),
+                    vec![(0.0, 1.0), (1.0, 1.0)],
+                    LawBy::Parameter,
+                )
+            })
             .collect();
         let budget = Budget::new(BALL_SOLVES, &Rounds::default());
         let p = plan(
@@ -18687,7 +19586,11 @@ mod tests {
         };
         let b = (**k.get(id).unwrap()).clone();
         let e = edge_near(&b, P3::new(0.0, 0.0, 250.0));
-        let law: RadiusLaw = (e, vec![(0.0, 50.0), (0.5, 100.0), (1.0, 1e-4)]);
+        let law: RadiusLaw = (
+            e,
+            vec![(0.0, 50.0), (0.5, 100.0), (1.0, 1e-4)],
+            LawBy::Parameter,
+        );
         let (out, _) = fillet_edges_laws(&b, id, &[law], false)
             .map_err(|e| format!("{e}"))
             .unwrap();
@@ -18716,7 +19619,7 @@ mod tests {
         assert!(chamfer_angle(&b, e).is_none());
         let w = 3.0;
         let law = width_law(&b, e, w).unwrap();
-        let (out, _) = fillet_edges_laws(&b, id, &[(e, law)], false)
+        let (out, _) = fillet_edges_laws(&b, id, &[(e, law, LawBy::Parameter)], false)
             .map_err(|e| format!("{e}"))
             .unwrap();
         assert_eq!(out.check_with(CheckLevel::Full), Vec::<String>::new());
@@ -18873,7 +19776,7 @@ mod tests {
         };
         let b = (**k.get(id).unwrap()).clone();
         let e = edge_near(&b, P3::new(15.0, 0.0, 30.0));
-        let law: RadiusLaw = (e, vec![(0.0, 3.0), (1.0, 6.0)]);
+        let law: RadiusLaw = (e, vec![(0.0, 3.0), (1.0, 6.0)], LawBy::Parameter);
         let (out, _) = fillet_edges_laws(&b, id, &[law], false)
             .map_err(|e| format!("{e}"))
             .unwrap();
@@ -18905,9 +19808,14 @@ mod tests {
         let mut k = NativeKernel::new();
         let (id, b) = box_body(&mut k);
         let e = edge_near(&b, P3::new(0.0, 0.0, 15.0));
-        let (out, _) = fillet_edges_laws(&b, id, &[(e, vec![(0.0, 1.0), (1.0, 2.0)])], false)
-            .map_err(|e| format!("{e}"))
-            .unwrap();
+        let (out, _) = fillet_edges_laws(
+            &b,
+            id,
+            &[(e, vec![(0.0, 1.0), (1.0, 2.0)], LawBy::Parameter)],
+            false,
+        )
+        .map_err(|e| format!("{e}"))
+        .unwrap();
         let id2 = k.insert(out);
         let v = k.mass_properties(id2).unwrap().volume;
         // Each section loses (1 − π/4)r², r running 1 to 2 along the 30-long edge: ∫r² = 70.
@@ -18922,7 +19830,12 @@ mod tests {
         let mut k = NativeKernel::new();
         let (id, b) = box_body(&mut k);
         let e = edge_near(&b, P3::new(0.0, 0.0, 15.0));
-        let r = fillet_edges_laws(&b, id, &[(e, vec![(0.0, 1.0), (1.0, 40.0)])], false);
+        let r = fillet_edges_laws(
+            &b,
+            id,
+            &[(e, vec![(0.0, 1.0), (1.0, 40.0)], LawBy::Parameter)],
+            false,
+        );
         assert!(
             matches!(&r, Err(KernelError::InvalidParameter(why)) if why.contains("faster")),
             "{:?}",
@@ -18935,9 +19848,14 @@ mod tests {
         let mut k = NativeKernel::new();
         let (id, b) = box_body(&mut k);
         let e = edge_near(&b, P3::new(0.0, 0.0, 15.0));
-        let (out, _) = fillet_edges_laws(&b, id, &[(e, vec![(0.0, 0.0), (1.0, 2.0)])], false)
-            .map_err(|e| format!("{e}"))
-            .unwrap();
+        let (out, _) = fillet_edges_laws(
+            &b,
+            id,
+            &[(e, vec![(0.0, 0.0), (1.0, 2.0)], LawBy::Parameter)],
+            false,
+        )
+        .map_err(|e| format!("{e}"))
+        .unwrap();
         let id2 = k.insert(out);
         let v = k.mass_properties(id2).unwrap().volume;
         // r running 0 to 2 along the 30-long edge: ∫r² = 40.
@@ -18952,9 +19870,14 @@ mod tests {
         let e = edge_near(&b, P3::new(0.0, 0.0, 15.0));
         let d = 2.0;
         let r = chamfer_radius(&b, e, d).unwrap();
-        let (out, _) = fillet_edges_laws(&b, id, &[(e, vec![(0.0, r), (1.0, r)])], true)
-            .map_err(|e| format!("{e}"))
-            .unwrap();
+        let (out, _) = fillet_edges_laws(
+            &b,
+            id,
+            &[(e, vec![(0.0, r), (1.0, r)], LawBy::Parameter)],
+            true,
+        )
+        .map_err(|e| format!("{e}"))
+        .unwrap();
         assert_eq!(out.faces.len(), 7);
         let id2 = k.insert(out);
         let v = k.mass_properties(id2).unwrap().volume;

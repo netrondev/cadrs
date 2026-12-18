@@ -103,6 +103,23 @@ theorem hausdorffDist_fold_le (hMA : ∀ x ∈ M, ∃ y ∈ A, dist x y ≤ r)
   · intro x hx
     exact ⟨x, left_subset hx, by rw [dist_self]; positivity⟩
 
+/-- **A strip between two sheets, the one carried on over it instead.** Where the body is bent
+out by little the edge's strip `M` joins the sheets `A` and `B` and doubles neither. With `B`
+carried on over it (`E`) and the strip left out, the shell has moved by no more than the two
+lie apart: the height a face's contact gains past its edge (`height_le`). -/
+theorem hausdorffDist_strip_le {B E : Set X} (hME : ∀ x ∈ M, ∃ y ∈ E, dist x y ≤ r)
+    (hEM : ∀ x ∈ E, ∃ y ∈ M, dist x y ≤ r) (hr : 0 ≤ r) :
+    Metric.hausdorffDist (A ∪ B ∪ M) (A ∪ B ∪ E) ≤ r := by
+  refine Metric.hausdorffDist_le_of_mem_dist hr ?_ ?_
+  · rintro x (hx | hx)
+    · exact ⟨x, Or.inl hx, by rwa [dist_self]⟩
+    · obtain ⟨y, hy, h⟩ := hME x hx
+      exact ⟨y, Or.inr hy, h⟩
+  · rintro x (hx | hx)
+    · exact ⟨x, Or.inl hx, by rwa [dist_self]⟩
+    · obtain ⟨y, hy, h⟩ := hEM x hx
+      exact ⟨y, Or.inr hy, h⟩
+
 end Near
 
 section Depth

@@ -1139,6 +1139,7 @@ view-drag-parts = { $count } 個のパーツ
 ## crates/cadrs_app/src/parts_list.rs
 view-part-show-named = { $name }を表示
 view-part-hide-named = { $name }を非表示
+view-part-eye-alt = Alt+クリック: このパーツのみ表示 / すべて表示
 view-part-fallback-name = パーツ
 view-part-assign-material = 材料を割り当て…
 view-ctx-find-in-parts-list = パーツリストで検索

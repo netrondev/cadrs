@@ -5,9 +5,11 @@
 //    Configuration (Default, the studio's).
 // 02 Thick picked: the view following the cursor is 20 mm thick.
 // 03 placed (Esc ends Projected view): the sheet's Thick view; the Part Studio still shows Default.
-// 04 the view's menu ▸ Configuration ▸ Configuration: Default and Thick (✓).
+// 04 the view's menu ▸ Configuration ▸ Configure…, and Configuration: Default and Thick (✓).
 // 05 Default picked: the view is 10 mm thick.
 // 06 Ctrl+Z: Thick again.
+// 07 the menu's Configure…: the same in a dialog; Default picked.
+// 08 OK: the view is 10 mm thick.
 Scenario(
     start: Some("document"),
     steps: [
@@ -39,12 +41,12 @@ Scenario(
         Click(ui("create-drawing-ok")),
         WaitFor("insert-view-dialog"),
         Click(ui("browser-part-1-1")),
-        WaitFor("insert-view-configuration"),
+        WaitFor("insert-view-config-1"),
         Hover(ui_at("viewport-area", 0.718, 0.587)),
         Wait(5),
         Screenshot("01-insert-view-configuration"),
-        Click(ui("insert-view-config-0")),
-        Click(ui("insert-view-config-0-option-1")),
+        Click(ui("insert-view-config-1")),
+        Click(ui("insert-view-config-1-option-1")),
         Hover(ui_at("viewport-area", 0.415, 0.53)),
         Wait(20),
         Hover(ui_at("viewport-area", 0.418, 0.53)),
@@ -69,5 +71,20 @@ Scenario(
         Key("Ctrl+Z"),
         Wait(10),
         Screenshot("06-undone-thick"),
+        RightClick(ui_at("viewport-area", 0.418, 0.53)),
+        WaitFor("view-context-menu"),
+        Hover(ui("view-config")),
+        Wait(10),
+        Click(ui("view-config-open")),
+        WaitFor("view-config-form-1"),
+        Click(ui("view-config-form-1")),
+        Click(ui("view-config-form-1-option-0")),
+        Wait(10),
+        ExpectText("view-config-form-1", "Default"),
+        Screenshot("07-configure"),
+        Click(ui("view-config-ok")),
+        Wait(10),
+        ExpectValue("dialogs-open", 0.0),
+        Screenshot("08-configured-default"),
     ],
 )

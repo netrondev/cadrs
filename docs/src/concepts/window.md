@@ -303,16 +303,19 @@ Configuration opens a Part Studio's Configuration panel. A configuration is a va
 Part Studio: the panel's inputs set dimensions and turn features on or off, so one Part Studio
 makes several versions of its parts.
 
-- **Add input** adds a **List**, a table of configurations, or a **Checkbox**.
+- **Add input** adds a **List**, a table of configurations, a **Checkbox** or a **Value**.
+- **Presets** are named combinations of the inputs' values. **Preview** shows what others get when
+  they use the Part Studio (see [Presets](../features/part-studio.md#presets)).
 - Right-click a feature and choose **Configure** to put one of its values in an input's table.
   **Suppress by configuration…** does the same for whether the feature is suppressed.
 - Type each configuration's values in the table, and click a configuration to show it in the
   Part Studio.
-- An input's title is a menu with **Rename**, **Move up**, **Move down** and **Delete**.
+- An input's title is a menu with **Properties…** (its default, limits and who can set it),
+  **Rename**, **Move up**, **Move down** and **Delete**.
 
 A part's menu in the Parts list has **Configure** too, for its name, part number and other
-properties. In an assembly, an instance's menu has **Configuration**, which chooses the
-configuration that instance shows.
+properties. In an assembly, an instance's menu has **Configuration**, with
+**Configure…** and the presets, which chooses the configuration that instance shows.
 
 ## Repair
 

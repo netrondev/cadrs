@@ -176,4 +176,28 @@ theorem contacts_of_crease {g : E → ℝ → ℝ} {a b : ℝ} {x : E}
   · exact deriv_eq_zero_of_least hin fun u hu => by simpa [hs] using hall u hu
   · exact deriv_eq_zero_of_least hin fun u hu => by simpa [ht] using hall u hu
 
+/-- **A face touches a point once while its lead there keeps rising** (or falling): where the
+lead changes by at least `m` times the time gone, two instants it is zero at are one. -/
+theorem root_unique {l : ℝ → ℝ} {m : ℝ} (hm : 0 < m) {s : Set ℝ}
+    (hl : ∀ x ∈ s, ∀ y ∈ s, m * |x - y| ≤ |l x - l y|) {t u : ℝ} (ht : t ∈ s) (hu : u ∈ s)
+    (h : l t = 0) (h' : l u = 0) : t = u := by
+  have := hl t ht u hu
+  rw [h, h', sub_zero, abs_zero] at this
+  have : |t - u| ≤ 0 := by
+    by_contra hn
+    exact absurd this (not_le.2 (mul_pos hm (not_le.1 hn)))
+  exact sub_eq_zero.1 (abs_eq_zero.1 (le_antisymm this (abs_nonneg _)))
+
+/-- **How far from it another face's instant is**: one at which that face's lead, within `d` of
+this one's, is zero. Two curves that end at one corner of a contact, each by its own face's
+lead, end no farther apart than the sum of theirs. -/
+theorem root_near {l k : ℝ → ℝ} {m d : ℝ} (hm : 0 < m) {s : Set ℝ}
+    (hl : ∀ x ∈ s, ∀ y ∈ s, m * |x - y| ≤ |l x - l y|) {t u : ℝ} (ht : t ∈ s) (hu : u ∈ s)
+    (h : l t = 0) (h' : k u = 0) (hd : |l u - k u| ≤ d) : |t - u| ≤ d / m := by
+  have := hl t ht u hu
+  rw [h, zero_sub, abs_neg] at this
+  rw [h', sub_zero] at hd
+  rw [le_div_iff₀ hm, mul_comm]
+  exact this.trans hd
+
 end Sweep

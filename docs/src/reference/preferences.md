@@ -71,6 +71,9 @@ What each choice of Mouse controls does with the mouse:
 - **Sketch:** View normal to the sketch plane, on by default.
 
   When a sketch gets its plane, and when one is opened for editing, the view turns square to it with the sketch's axes along the screen's, as N does.
+- **Inference:** Snap and constrain to part edges while drawing, on by default.
+
+  Sketch tools snap to the edges and corners of the parts made before the sketch, wherever they lie, and constrain what they draw to them. Shift held turns inference off for a click.
 
 ### Touchpad
 

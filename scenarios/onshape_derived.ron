@@ -1,7 +1,7 @@
 // Onshape import: the Derived feature (since the merge with phase3c, the P3G.4 Derived dialog,
-// `derived_ui`). The Control Arm (the course's two extrudes) in Part Studio 1, then Part
+// `derived_ui`). The Control Arm (the course's two extrudes) in CAD Studio 1, then Part
 // Studio 2 derives its parts.
-// 01 Part Studio 2, Derived (toolbar) → Current document → Part Studio 1 picked: the source
+// 01 Part Studio 2, Derived (toolbar) → Current document → CAD Studio 1 picked: the source
 //    card, Derive: Part Studio (everything), Locations, Placement, Include mate connectors.
 // 02 Part Studio unticked, Part 1 ticked: only Part 1 comes in.
 // 03 accepted: Derived 1 in the feature list with its icon, the part in the Parts list with
@@ -20,7 +20,7 @@ Scenario(
         WaitFor("insert-dialog"),
         Click(ui("insert-mode-1")),
         WaitFor("derived-dialog"),
-        Click(ui("derived-studio-part-studio-1")),
+        Click(ui("derived-studio-cad-studio-1")),
         Key("F"),
         Hover(world(178.4, -122.6)),
         Wait(3),
@@ -34,9 +34,9 @@ Scenario(
         Hover(world(178.4, -122.6)),
         Wait(3),
         Screenshot("03-accepted"),
-        Click(ui("tab-part-studio-1")),
-        Custom("rename-part Part 1 = Arm"),
         Click(ui("tab-cad-studio-1")),
+        Custom("rename-part Part 1 = Arm"),
+        Click(ui("tab-cad-studio-2")),
         Hover(world(178.4, -122.6)),
         Wait(3),
         Screenshot("04-source-renamed"),

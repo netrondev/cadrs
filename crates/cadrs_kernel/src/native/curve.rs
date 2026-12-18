@@ -704,6 +704,44 @@ pub fn clamp_periodic(a: f64, t0: f64, t1: f64) -> f64 {
     if d0 < d1 { t0 } else { t1 }
 }
 
+/// The circle or ellipse `c + u cos t + v sin t` is (`u` and `v` conjugate semi-diameters, not
+/// both nil, not parallel), and the shift `s` such that its own parameter at `t` is `t − s`: the
+/// pair as it is when square and equal (a circle), else turned by `s` onto the axes, where `s`
+/// makes `u cos s + v sin s` the longest.
+pub(crate) fn conic_of_conjugates(c: P3, u: V3, v: V3) -> Option<(Curve, f64)> {
+    let (uu, vv, uv) = (u.norm_squared(), v.norm_squared(), u.dot(&v));
+    let big = uu.max(vv);
+    if u.cross(&v).norm_squared() <= tol::DEGENERATE * tol::DEGENERATE * big {
+        return None;
+    }
+    if (uu - vv).abs() <= tol::REL_FINE * big && uv.abs() <= tol::REL_FINE * big {
+        let r = uu.sqrt();
+        return Some((
+            Curve::Circle {
+                c,
+                x: u / r,
+                y: v / vv.sqrt(),
+                r,
+            },
+            0.0,
+        ));
+    }
+    let s = 0.5 * (2.0 * uv).atan2(uu - vv);
+    let (ss, cs) = s.sin_cos();
+    let (p, q) = (u * cs + v * ss, v * cs - u * ss);
+    let (a, b) = (p.norm(), q.norm());
+    Some((
+        Curve::Ellipse {
+            c,
+            x: p / a,
+            y: q / b,
+            a,
+            b,
+        },
+        s,
+    ))
+}
+
 /// A rational quadratic B-spline for `c + cos t·x + sin t·y` on [t0, t1], parametrized on
 /// [t0, t1] by angle at the arc joints.
 pub(crate) fn conic_nurbs(c: P3, x: V3, y: V3, t0: f64, t1: f64) -> NurbsCurve {

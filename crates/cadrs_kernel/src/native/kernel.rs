@@ -167,6 +167,35 @@ const FORK_IDS: u64 = 1 << 32;
 static FORK_RANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl NativeKernel {
+    /// [`Kernel::tangent_chain`] reaching only edges `takes` allows.
+    pub(crate) fn tangent_chain_where(
+        &self,
+        body: BodyId,
+        edge: EdgeId,
+        takes: &dyn Fn(EdgeId) -> bool,
+    ) -> Result<Vec<EdgeId>> {
+        // (The edges without their lengths: the chain doesn't read them, and rebuilds ask for
+        // chains over bodies of many B-spline edges again and again.)
+        // Along tangent edges of the same kind: a blend filling a concave corner can't run on
+        // round a convex one (an edge continuing in line where one face turns the other way:
+        // Onshape's tangent propagation stops there too).
+        // Not onto a smooth edge (nothing to blend there), asked of the edges reached only.
+        let b = self.get(body)?;
+        let convex = |e: EdgeId| super::blend::edge_convex(b, e.0 as usize);
+        crate::tangent_chain_of(
+            &edge_infos_with(b, Detail::Light),
+            &self.vertices(body)?,
+            edge,
+            &|a, c| {
+                (match (convex(a), convex(c)) {
+                    (Some(x), Some(y)) => x == y,
+                    _ => true,
+                }) && !super::blend::smooth_within(b, c.0 as usize, TANGENT_ANGLE)
+                    && takes(c)
+            },
+        )
+    }
+
     /// [`crate::Kernel::simplify`] as Fusion 360 merges the faces of what it builds: planes and
     /// cylinders only within [`super::surfacing::FUSION_ANGULAR`] of one direction.
     ///
@@ -2839,6 +2868,7 @@ impl Kernel for NativeKernel {
                 .map(|l| FilletLaw {
                     edge: l.edge,
                     radii: l.radii.iter().map(|&(s, r)| (s, r * by)).collect(),
+                    by_length: l.by_length,
                 })
                 .collect();
             let slopes: Vec<Vec<f64>> = slopes
@@ -2923,6 +2953,21 @@ impl Kernel for NativeKernel {
         opts: &ChamferOpts,
     ) -> Result<OpResult> {
         no_edges(edges, "chamfer")?;
+        if opts.propagate {
+            let mut chained: Vec<EdgeId> = Vec::new();
+            for &e in edges {
+                for c in self.tangent_chain(body, e)? {
+                    if !chained.contains(&c) {
+                        chained.push(c);
+                    }
+                }
+            }
+            let opts = ChamferOpts {
+                propagate: false,
+                ..opts.clone()
+            };
+            return self.chamfer_with(body, &chained, &opts);
+        }
         // The faces named for the first distance are a set (an edge with one of its faces among
         // them takes it there): it must take on some chamfered edge (or an edge of its tangent
         // chain, which the chamfer runs along too), else it names nothing the chamfer has.
@@ -2983,7 +3028,7 @@ impl Kernel for NativeKernel {
                 super::blend::chamfers_fit(&b, &sized)?;
             }
             // A convex polyhedron's chamfers by distances: its planes' polytope, built at once.
-            if opts.measurement == ChamferMeasure::Offset {
+            if opts.measurement.along_faces() {
                 let b = k.get(body)?.clone();
                 let real = super::blend::real_edges(&b, edges)?;
                 let flat = opts.corners == ChamferCorners::Flat;
@@ -3729,25 +3774,7 @@ impl Kernel for NativeKernel {
     }
 
     fn tangent_chain(&self, body: BodyId, edge: EdgeId) -> Result<Vec<EdgeId>> {
-        // (The edges without their lengths: the chain doesn't read them, and rebuilds ask for
-        // chains over bodies of many B-spline edges again and again.)
-        // Along tangent edges of the same kind: a blend filling a concave corner can't run on
-        // round a convex one (an edge continuing in line where one face turns the other way:
-        // Onshape's tangent propagation stops there too).
-        // Not onto a smooth edge (nothing to blend there), asked of the edges reached only.
-        let b = self.get(body)?;
-        let convex = |e: EdgeId| super::blend::edge_convex(b, e.0 as usize);
-        crate::tangent_chain_of(
-            &edge_infos_with(b, Detail::Light),
-            &self.vertices(body)?,
-            edge,
-            &|a, c| {
-                (match (convex(a), convex(c)) {
-                    (Some(x), Some(y)) => x == y,
-                    _ => true,
-                }) && !super::blend::smooth_within(b, c.0 as usize, TANGENT_ANGLE)
-            },
-        )
+        self.tangent_chain_where(body, edge, &|_| true)
     }
 
     fn vertices(&self, body: BodyId) -> Result<Vec<VertexInfo>> {

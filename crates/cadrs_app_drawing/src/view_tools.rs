@@ -43,6 +43,7 @@ use cadrs_ui::{Select, SelectChange, TabStrip, TabStripSelect, TreeToggle};
 
 use super::views::{ViewCache, edge_at, sheet_bounds, view_at};
 use super::{DrawingUi, active_drawing, current_view, screen_to_sheet, sheet_area};
+use cadrs_app::config_form::{ConfigForm, ConfigFormChange};
 use cadrs_app::viewport::{ActiveKind, ViewportArea, ViewportRect};
 use cadrs_app::{ActiveDocument, AppState};
 
@@ -81,7 +82,7 @@ impl Plugin for ViewToolsPlugin {
             )
             .add_observer(on_insert_select)
             .add_observer(on_insert_scale_typed)
-            .add_observer(on_insert_check)
+            .add_observer(on_config_change)
             .add_observer(on_browser_tab)
             .add_observer(on_browser_toggle);
     }
@@ -200,7 +201,7 @@ pub struct InsertViewState {
     pub flats: Vec<(ElementId, PartId, String)>,
     /// The configuration picked for each configured Part Studio (its active one until another
     /// is picked): the view shows the studio in it.
-    pub configs: Vec<(ElementId, cadrs_core::configuration::ConfigValues)>,
+    pub configs: Vec<(ElementId, cadrs_core::configuration::Choice)>,
     /// A scale was picked or typed: the card no longer fits the view to an empty sheet (#330).
     pub scale_chosen: bool,
     /// The reference and configuration (as text) the scale was last fitted for.
@@ -293,48 +294,38 @@ impl InsertViewState {
             .filter(|a| self.reference_arrangements().iter().any(|(b, _)| b == a))
     }
 
-    /// The picked reference's configured Part Studio, its configuration and the values chosen.
+    /// The picked reference's configured Part Studio, its configuration and what is chosen (what
+    /// its author has it start from until something is).
     pub fn configuration(
         &self,
     ) -> Option<(
         ElementId,
         &cadrs_core::configuration::Configuration,
-        cadrs_core::configuration::ConfigValues,
+        cadrs_core::configuration::Choice,
     )> {
         let r = self.reference?;
         let s = self
             .studios
             .iter()
             .find(|s| s.id.0 == r.element && !s.configuration.is_empty())?;
-        let values = self
+        let choice = self
             .configs
             .iter()
             .find(|(e, _)| *e == s.id)
             .map(|(_, v)| v.clone())
-            .unwrap_or_else(|| s.configuration.active.clone());
-        Some((s.id, &s.configuration, s.configuration.complete(&values)))
+            .unwrap_or_else(|| s.configuration.starting());
+        Some((s.id, &s.configuration, choice))
     }
 
     /// The configuration a view of the picked reference takes (its copy is what it references).
     pub fn instance_configuration(
         &self,
     ) -> Option<cadrs_core::configuration::InstanceConfiguration> {
-        let (studio, _, values) = self.configuration()?;
-        Some(cadrs_core::configuration::InstanceConfiguration { studio, values })
-    }
-
-    /// Sets one input of the picked studio's configuration.
-    fn set_config_value(
-        &mut self,
-        input: cadrs_core::ConfigInputId,
-        value: cadrs_core::configuration::InputValue,
-    ) {
-        let Some((studio, _, mut values)) = self.configuration() else {
-            return;
-        };
-        values.set(input, value);
-        self.configs.retain(|(e, _)| *e != studio);
-        self.configs.push((studio, values));
+        let (studio, c, choice) = self.configuration()?;
+        let values = c.complete(&choice.values);
+        Some(cadrs_core::configuration::InstanceConfiguration::new(
+            studio, values,
+        ))
     }
 }
 
@@ -832,7 +823,7 @@ fn insert_card(p: &mut ChildSpawnerCommands, t: &Theme, st: &InsertViewState) {
                     ));
                 }
             });
-            config_rows(b, t, st);
+            config_rows(b, st);
             let mut o = Select::new("insert-view-orientation").width(Val::Percent(100.0));
             for n in NamedView::ALL {
                 o = o.option(super::views::named_view_name(n), true);
@@ -959,54 +950,26 @@ fn insert_card(p: &mut ChildSpawnerCommands, t: &Theme, st: &InsertViewState) {
     });
 }
 
-/// The picked studio's configuration (Configurations): a list of rows per List input
-/// (`insert-view-config-<k>`), a checkbox per Checkbox input (`insert-view-config-<k>-checked`).
-fn config_rows(b: &mut ChildSpawnerCommands, t: &Theme, st: &InsertViewState) {
-    use cadrs_core::configuration::{InputKind, Resolved};
-    let Some((_, c, values)) = st.configuration() else {
-        return;
-    };
-    b.spawn(Node {
-        flex_direction: FlexDirection::Column,
-        row_gap: Val::Px(2.0),
-        padding: UiRect::vertical(Val::Px(2.0)),
-        ..default()
-    })
-    .insert(Name::new("insert-view-configuration"))
-    .with_children(|b| {
-        // Each List: its name (the card is narrow), then its rows.
-        for (k, (input, r)) in c.inputs.iter().zip(c.resolve(&values)).enumerate() {
-            match (&input.kind, r) {
-                (InputKind::List { rows, .. }, Resolved::Row(i)) => {
-                    b.spawn((
-                        t.text(
-                            input.name.clone(),
-                            t.font_sm,
-                            FontWeight::NORMAL,
-                            t.muted_foreground,
-                        ),
-                        Pickable::IGNORE,
-                    ))
-                    .insert(TextLayout::no_wrap());
-                    let mut sel =
-                        Select::new(format!("insert-view-config-{k}")).width(Val::Percent(100.0));
-                    for r in rows {
-                        sel = sel.option(r.name.clone(), true);
-                    }
-                    b.spawn(sel.selected(i).build(t));
-                }
-                (InputKind::Checkbox { .. }, Resolved::Checked(on)) => {
-                    b.spawn(
-                        cadrs_ui::Checkbox::new(format!("insert-view-config-{k}-checked"))
-                            .label(input.name.clone())
-                            .checked(on)
-                            .build(t),
-                    );
-                }
-                _ => {}
-            }
-        }
-    });
+/// The picked studio's configuration: its form (`insert-view-config`, [`ConfigForm`]).
+fn config_rows(b: &mut ChildSpawnerCommands, st: &InsertViewState) {
+    if let Some((studio, c, choice)) = st.configuration() {
+        b.spawn(ConfigForm::of(FORM, studio, c.clone(), choice).bundle());
+    }
+}
+
+const FORM: &str = "insert-view-config";
+
+fn on_config_change(
+    ev: On<ConfigFormChange>,
+    q: Query<&ConfigForm>,
+    mut state: ResMut<InsertViewState>,
+) {
+    if let Ok(f) = q.get(ev.entity)
+        && f.name == FORM
+    {
+        state.configs.retain(|(e, _)| *e != f.studio);
+        state.configs.push((f.studio, ev.choice.clone()));
+    }
 }
 
 fn browser(p: &mut ChildSpawnerCommands, t: &Theme, st: &InsertViewState) {
@@ -1326,49 +1289,7 @@ fn on_insert_select(ev: On<SelectChange>, q: Query<&Name>, mut state: ResMut<Ins
                 state.scale_chosen = true;
             }
         }
-        n if n.starts_with("insert-view-config-") => {
-            let Some(k) = n["insert-view-config-".len()..].parse::<usize>().ok() else {
-                return;
-            };
-            let row = state.configuration().and_then(|(_, c, _)| {
-                let input = c.inputs.get(k)?;
-                match &input.kind {
-                    cadrs_core::configuration::InputKind::List { rows, .. } => {
-                        Some((input.id, rows.get(ev.index)?.id))
-                    }
-                    _ => None,
-                }
-            });
-            if let Some((input, row)) = row {
-                state.set_config_value(input, cadrs_core::configuration::InputValue::Row(row));
-            }
-        }
         _ => {}
-    }
-}
-
-fn on_insert_check(
-    ev: On<cadrs_ui::CheckboxChange>,
-    q: Query<&Name>,
-    mut state: ResMut<InsertViewState>,
-) {
-    let Some(k) = q
-        .get(ev.entity)
-        .ok()
-        .and_then(|n| n.as_str().strip_prefix("insert-view-config-"))
-        .and_then(|n| n.strip_suffix("-checked"))
-        .and_then(|k| k.parse::<usize>().ok())
-    else {
-        return;
-    };
-    let input = state
-        .configuration()
-        .and_then(|(_, c, _)| c.inputs.get(k).map(|i| i.id));
-    if let Some(input) = input {
-        state.set_config_value(
-            input,
-            cadrs_core::configuration::InputValue::Checked(ev.checked),
-        );
     }
 }
 
@@ -2026,6 +1947,10 @@ fn fit_insert_scale(
 
 /// A click with a view tool active.
 fn tool_click(world: &mut World, p: Vec2) {
+    // (What is typed in the card's configuration and not entered yet counts.)
+    if !cadrs_app::config_form::settle(world, FORM) {
+        return;
+    }
     if super::view_kind_tools::click(world, p, false) {
         return;
     }
@@ -2218,6 +2143,7 @@ fn view_keys(
     q_dialogs: Query<(), With<cadrs_ui::DialogRoot>>,
     dialog: Res<cadrs_ui::DialogOpen>,
     q_menus: Query<(), With<cadrs_ui::menu::MenuDismissLayer>>,
+    esc_taken: Res<cadrs_ui::EscapeTaken>,
     mut ui: ResMut<DrawingUi>,
     mut commands: Commands,
 ) {
@@ -2244,7 +2170,7 @@ fn view_keys(
                     super::view_kind_tools::enter(w);
                 });
             }
-            KeyCode::Escape => {
+            KeyCode::Escape if !esc_taken.0 => {
                 ui.region_drag = None;
                 ui.region_preview = None;
                 ui.tool_points.clear();

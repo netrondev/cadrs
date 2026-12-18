@@ -1,0 +1,26 @@
+{
+  "challenge_module": "ComparatorChallenges.SweepTrim",
+  "solution_module": "BRep.SweepTrim",
+  "theorem_names": [
+    "BRep.le_of_deriv_eq_zero_of_deriv2_nonneg",
+    "BRep.unfolded_of_convex",
+    "BRep.unfolded_of_exposure_pos",
+    "BRep.unfolded_start_of_monotone",
+    "BRep.unfolded_end_of_antitone",
+    "BRep.unfolded_start_of_deriv_pos",
+    "BRep.unfolded_end_of_deriv_neg",
+    "BRep.trim_sweptI_correct",
+    "BRep.trim_sweptI_regular",
+    "BRep.outward_of_increasing",
+    "BRep.outward_of_deriv_pos",
+    "BRep.outward_of_fderiv_ne_zero",
+    "BRep.trim_sweptI_smooth",
+    "BRep.sweptI_piece_probe"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

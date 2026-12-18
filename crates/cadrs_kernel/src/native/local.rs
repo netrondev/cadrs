@@ -499,8 +499,14 @@ fn line_meet(c: &Curve, surfs: &[&Surface], p: P3) -> Option<P3> {
                 num += d * g;
                 den += g * g;
             }
-            // The curve runs along every surface: no step.
+            // The curve runs along every surface: no step. (Or it touches them, and has come
+            // to where it does: a torus's meridian meeting the plane tangent to the torus along
+            // its top circle, whose slope there falls away as Newton nears it.)
             if den < 1e-24 {
+                let q = c.point(t);
+                if surfs.iter().all(|s| s.distance(&q) < tol::CONFUSION) {
+                    break;
+                }
                 return None;
             }
             let dt = num / den;
@@ -2526,12 +2532,20 @@ fn parted_corners(b: &Body, surfs: &[Surface]) -> Option<(Body, Vec<usize>)> {
     let mut now: Vec<Surface> = surfs.to_vec();
     let mut from: Vec<usize> = (0..b.faces.len()).collect();
     let debug = crate::native::env_flag!("CADRS_OFFSET_DEBUG");
+    // The planes of faces gone because the moved faces no longer reach them (each a point on
+    // it and its outward normal): the body made must lie wholly within each.
+    let mut gone_planes: Vec<(P3, V3)> = Vec::new();
     for events in 0..2 * b.verts.len() {
         UNMET_CORNER.set(None);
         let v = match replace_surfaces(&cur, &now) {
             // (Events are read off one corner at a time: the whole body is checked.)
             Ok(out) => {
-                let sound = events > 0 && out.check_with(super::topo::CheckLevel::Full).is_empty();
+                let issues = out.check_with(super::topo::CheckLevel::Full);
+                let within = gone_planes.iter().all(|&(o, n)| within_plane(&out, o, n));
+                if debug {
+                    eprintln!("corners: closed after {events} events: {issues:?}, within {within}");
+                }
+                let sound = events > 0 && issues.is_empty() && within;
                 return sound.then_some((out, from));
             }
             Err(e) => {
@@ -2585,14 +2599,71 @@ fn parted_corners(b: &Body, surfs: &[Surface]) -> Option<(Body, Vec<usize>)> {
                 cur = next;
             }
             n => {
+                // A flat face that stays where it is, which the moved faces round it no
+                // longer reach (a ball cut flat, its sphere moved in past the flat): gone, its
+                // neighbours run on over it ([`super::defeature::delete_faces`]), so long as
+                // the body made lies within its plane.
+                let flat = vf[v].iter().copied().find(|&f| {
+                    now[f] == cur.faces[f].surf && matches!(now[f], Surface::Plane { .. })
+                });
                 if debug {
-                    eprintln!("corners: vertex {v} of {n} faces {:?} lost", vf[v]);
+                    eprintln!(
+                        "corners: vertex {v} of {n} faces {:?} lost; a flat face that stays: {flat:?}",
+                        vf[v]
+                    );
                 }
-                return None;
+                let g = flat?;
+                let Surface::Plane { f: pf } = &cur.faces[g].surf else {
+                    return None;
+                };
+                let normal = pf.x.cross(&pf.y) * if cur.faces[g].sense { 1.0 } else { -1.0 };
+                let (next, came) = match super::defeature::delete_faces(&cur, &[g]) {
+                    Ok(x) => x,
+                    Err(e) => {
+                        if debug {
+                            eprintln!("corners: face {g} not deleted: {e}");
+                        }
+                        return None;
+                    }
+                };
+                if debug {
+                    eprintln!("corners: face {g} deleted, the faces from {came:?}");
+                }
+                let mut next_now = Vec::with_capacity(came.len());
+                let mut next_from = Vec::with_capacity(came.len());
+                for c in &came {
+                    let &[f] = &c[..] else { return None };
+                    next_now.push(now[f].clone());
+                    next_from.push(from[f]);
+                }
+                gone_planes.push((pf.o, normal));
+                cur = next;
+                now = next_now;
+                from = next_from;
             }
         }
     }
     None
+}
+
+/// Whether `b` lies wholly on the inner side of the plane through `o` with outward normal `n`:
+/// the plane misses its boundary, and the middle of an edge of it is inside.
+fn within_plane(b: &Body, o: P3, n: V3) -> bool {
+    let inside = |p: &P3| (p - o).dot(&n) < 0.0;
+    let some = b
+        .edges
+        .iter()
+        .find(|e| !e.degenerate)
+        .map(|e| e.point(e.mid_t()));
+    if !some.is_some_and(|p| inside(&p)) {
+        return false;
+    }
+    let sheet = super::ops::plane_sheet_across(b, o, n.normalize());
+    match super::boolean::section(b, &sheet) {
+        Ok(s) => s.edges.iter().all(|e| e.degenerate),
+        Err(KernelError::EmptyResult(_)) => true,
+        Err(_) => false,
+    }
 }
 
 thread_local! {
@@ -4212,6 +4283,13 @@ pub fn tangent_closure(b: &Body, mut seed: Vec<usize>) -> Vec<usize> {
 /// Draft: the faces turned about the neutral plane by the angle, leaning in as they rise along
 /// the pull direction.
 pub fn draft(k: &mut NativeKernel, body: BodyId, spec: &DraftSpec) -> Result<OpResult> {
+    // A face turned a right angle or more lies along the pull or past it: no draft.
+    if !(spec.angle.abs() < std::f64::consts::FRAC_PI_2) {
+        return Err(KernelError::InvalidParameter(format!(
+            "a draft angle of {} rad is not less than a right angle",
+            spec.angle
+        )));
+    }
     // By moving the faces as they are joined; where that can't be (a hole's or a groove's
     // slanted wall that comes to meet faces it didn't, a groove that ran out below the top),
     // by cutting the leant wall's hollow from the part with the hollow filled.

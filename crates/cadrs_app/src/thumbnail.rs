@@ -1057,8 +1057,10 @@ mod tests {
     #[test]
     fn the_first_tab_with_something_to_show_is_drawn() {
         use cadrs_core::assembly::{Instance, InstanceId, InstanceSource, Pose};
-        // "Part Studio 1" and "Assembly 1", both empty: the planes.
+        // "CAD Studio 1" and "Assembly 1", both empty: the planes.
         let mut doc = cadrs_core::Document::new("Thumb");
+        doc.elements
+            .push(cadrs_core::Element::assembly("Assembly 1"));
         let (studio, assembly) = (doc.elements[0].id, doc.elements[1].id);
         assert!(drawn(&doc) == Drawn::Planes);
         // An instance in the assembly while the studio before it shows nothing: the assembly.

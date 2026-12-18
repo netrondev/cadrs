@@ -19,7 +19,7 @@ Scenario(
         ClickWorld(0.45, 0.3),
         MoveWorld(49.12, 33.17),
         Wait(2),
-        ClickWorld(49.12, 33.17),
+        MoveWorld(49.12, 33.17),
         Type("50"),
         Key("Enter"),
         Type("30"),

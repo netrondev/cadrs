@@ -13,7 +13,8 @@
 //! - A right-click opens the menu without selecting the part (it does not turn orange in the
 //!   view, `ex2-step8.png`).
 //! - A hidden part's row is greyed, with a crossed eye. A row's eye shows while it is hovered;
-//!   a click shows or hides the part.
+//!   a click shows or hides the part. Alt+click shows only that part, hiding all the others;
+//!   on the only part shown, it shows them all again.
 //! - **Composite parts (n)**, a group of their own. An open composite part is its members:
 //!   its eye (and Hide / Show) hides or shows them all, and its row is greyed once they all
 //!   are hidden. A Publish geometry package is listed here, also one a Derived feature brought
@@ -668,6 +669,7 @@ impl Rows<'_> {
             let row_name = tab_node_name(&p.1).replacen("tab-", "part-row-", 1);
             let mut item = TreeItem::new(row_name.clone(), p.1.clone())
                 .toggle(format!("{row_name}-visibility"), "visible", "hidden", !p.4)
+                .toggle_tooltip(eye_tip(&p.1, p.4))
                 .icon("part-derived", 16.0)
                 .icon_color(t.muted_foreground)
                 .weight(FontWeight::MEDIUM)
@@ -896,6 +898,19 @@ fn scroll_to_revealed(
     commands.remove_resource::<RevealPart>();
 }
 
+/// The tooltip of a part's eye: what a click does, and what Alt+click does.
+fn eye_tip(name: &str, hidden: bool) -> String {
+    let click = tr_with(
+        if hidden {
+            "view-part-show-named"
+        } else {
+            "view-part-hide-named"
+        },
+        &[("name", name)],
+    );
+    format!("{click}\n{}", tr("view-part-eye-alt"))
+}
+
 /// A part's row: `left` its indent; `folder` a board's chevron (open or not); `in_folder` the
 /// Parts list folder it is in.
 fn spawn_row(
@@ -929,14 +944,7 @@ fn spawn_row(
     let row_name = tab_node_name(label).replacen("tab-", "part-row-", 1);
     // The eye shows while the row is hovered (always, crossed, on a hidden part); a click shows
     // or hides the part.
-    let tip = tr_with(
-        if *hidden {
-            "view-part-show-named"
-        } else {
-            "view-part-hide-named"
-        },
-        &[("name", label)],
-    );
+    let tip = eye_tip(label, *hidden);
     let mut item = TreeItem::new(row_name.clone(), label.clone())
         .toggle(
             format!("{row_name}-visibility"),
@@ -1033,13 +1041,115 @@ fn on_board_toggle(ev: On<TreeToggle>, q: Query<&BoardFolder>, mut open: ResMut<
 #[derive(Component)]
 struct PlacedRow(cadrs_core::assembly::InstanceId);
 
-/// The eye on a part's row shows or hides that part, as an undoable step.
+/// Alt+click on the eye of `row`: only its part shown, every other listed part hidden; all of
+/// them shown when it is the only one already. One undo step.
+fn toggle_only_shown(world: &mut World, row: TreeNode) {
+    use cadrs_core::assembly::commands::SetInstancesHidden;
+    // (Show all others must show them, also out of the menu's Isolate.)
+    if world.resource::<PartCache>().isolated.is_some() {
+        world.resource_mut::<PartCache>().isolate(None);
+    }
+    let cache = world.resource::<PartCache>();
+    let Some(el) = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| d.active_element())
+    else {
+        return;
+    };
+    let element = el.id;
+    let listed: Vec<PartId> = cache
+        .parts
+        .iter()
+        .map(|p| (p.id, p.feature))
+        .filter(|(id, f)| {
+            !cadrs_core::assembly::context::is_context(*f) && !cache.is_instance_part(*id)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    // (An open composite part is its members.)
+    let mine = match row {
+        TreeNode::Part(p) => cache.visibility_targets(&[p]),
+        TreeNode::Instance(_) => Vec::new(),
+    };
+    let (parts, other_parts): (Vec<PartId>, Vec<PartId>) = cache
+        .visibility_targets(&listed)
+        .into_iter()
+        .partition(|p| mine.contains(p));
+    let (placed, other_placed): (Vec<_>, Vec<_>) = el
+        .studio_assembly()
+        .into_iter()
+        .flat_map(|a| &a.instances)
+        .filter(|i| !i.own)
+        .map(|i| (i.id, i.hidden))
+        .partition(|(id, _)| row == TreeNode::Instance(*id));
+    let only_shown = parts.iter().all(|p| !cache.row_hidden(*p))
+        && placed.iter().all(|(_, hidden)| !hidden)
+        && other_parts.iter().all(|p| cache.row_hidden(*p))
+        && other_placed.iter().all(|(_, hidden)| *hidden);
+    let mut commands: Vec<Box<dyn cadrs_core::Command>> = Vec::new();
+    for (parts, hidden) in [(parts, false), (other_parts, !only_shown)] {
+        // (Only what changes, so a lone part's Alt+click is no undo step.)
+        let parts: Vec<PartId> = parts
+            .into_iter()
+            .filter(|p| cache.row_hidden(*p) != hidden)
+            .collect();
+        if !parts.is_empty() {
+            commands.push(Box::new(SetPartsHidden {
+                element,
+                parts,
+                hidden,
+            }));
+        }
+    }
+    for (placed, hidden) in [(placed, false), (other_placed, !only_shown)] {
+        let instances: Vec<_> = placed
+            .into_iter()
+            .filter(|(_, was)| *was != hidden)
+            .map(|(id, _)| id)
+            .collect();
+        if !instances.is_empty() {
+            commands.push(Box::new(SetInstancesHidden {
+                element,
+                instances,
+                hidden,
+            }));
+        }
+    }
+    if commands.is_empty() {
+        return;
+    }
+    if let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() {
+        let _ = doc.execute(&cadrs_core::command::Batch {
+            label: if only_shown {
+                "Show all parts"
+            } else {
+                "Hide other parts"
+            }
+            .into(),
+            scope: cadrs_core::Scope::Element(element),
+            commands,
+        });
+    }
+}
+
+/// The eye on a part's row shows or hides that part, as an undoable step; with Alt held, all
+/// the others ([`toggle_only_shown`]).
 fn on_part_eye(
     ev: On<cadrs_ui::TreeRowToggled>,
     q: Query<&PartRow>,
     q_placed: Query<&PlacedRow>,
+    keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
 ) {
+    if keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]) {
+        let node = match (q_placed.get(ev.entity), q.get(ev.entity)) {
+            (Ok(placed), _) => TreeNode::Instance(placed.0),
+            (_, Ok(part)) => TreeNode::Part(part.0),
+            _ => return,
+        };
+        commands.queue(move |world: &mut World| toggle_only_shown(world, node));
+        return;
+    }
     if let Ok(row) = q_placed.get(ev.entity) {
         let instance = row.0;
         commands.queue(move |world: &mut World| {

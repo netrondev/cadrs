@@ -6,9 +6,11 @@
 //!   press–drag–release draws one segment. Esc ends the chain; a second Esc leaves the tool.
 //!   While chaining, Shift+A makes the next segment a tangent arc (then it switches back).
 //! - **Corner rectangle (G), center-point rectangle (Rectangle ▾):** two clicks (or a drag).
-//!   Placing one opens the quick-dimension box on its width, then on its height. Holding Alt
-//!   makes it a square (#54).
-//! - **Circle (C):** center, then a point on the circle; the diameter box opens.
+//!   Holding Alt makes it a square (#54).
+//! - **Circle (C):** center, then a point on the circle.
+//! - **Sizes typed while drawing** ([`crate::sketch_typed`]): after the first click the
+//!   shape's next value (width, diameter, length) shows in a box; typed values hold the shape at
+//!   that size and become its dimensions. A shape placed by clicks alone gets no boxes after it.
 //! - **3-point arc (A):** start, end, then a point on the arc; **tangent arc (Arc ▾):** click
 //!   the end of a line or arc, then the arc's end.
 //! - **T3 entity tools** (`reference/onshape/entity_tools.md`): Midpoint line (Line ▾; the first
@@ -78,6 +80,8 @@ impl Plugin for SketchToolsPlugin {
             .init_resource::<QuickDimFlow>()
             .init_resource::<ExternalSnap>()
             .init_resource::<SketchArea>()
+            .init_resource::<crate::sketch_typed::TypedBox>()
+            .init_resource::<crate::sketch_typed::TypedLabelAt>()
             .add_systems(
                 Update,
                 (
@@ -88,6 +92,7 @@ impl Plugin for SketchToolsPlugin {
                     (sketch_pointer, sketch_edit_keys).run_if(in_state(PartStudioMode::Sketching)),
                     prune_selection,
                     sync_quick_dim,
+                    crate::sketch_typed::sync_typed_box,
                 )
                     .chain()
                     .in_set(SketchToolsSet)
@@ -101,7 +106,9 @@ impl Plugin for SketchToolsPlugin {
             )
             .add_systems(OnExit(PartStudioMode::Sketching), reset_tools)
             .add_observer(on_quick_dim_commit)
-            .add_observer(on_quick_dim_cancel);
+            .add_observer(on_quick_dim_cancel)
+            .add_observer(crate::sketch_typed::on_typed_commit)
+            .add_observer(crate::sketch_typed::on_typed_cancel);
     }
 }
 
@@ -599,11 +606,13 @@ pub enum DrawState {
         inscribed: bool,
         sides: u32,
     },
-    /// A Bézier curve (S12.14): the first `n` of its start and two control points placed
-    /// (1–3), the cursor the next; the fourth click places its end.
+    /// A Bézier curve (S12.14; Onshape's Bézier tool): its control points so far are the
+    /// pending points, from `start` to `last`, the cursor the next. Each click adds one (and a
+    /// degree); a double click (or Enter) places the end, as does the sixteenth point (degree
+    /// 15, Onshape's most).
     Bezier {
-        pts: [SVec2; 3],
-        n: u8,
+        start: SVec2,
+        last: SVec2,
     },
     /// A box selection dragged from `start` (screen px).
     BoxSelect {
@@ -699,6 +708,8 @@ pub struct SketchDraw {
     pub box_preview: Vec<SketchEntity>,
     /// Alt is held while a corner or center-point rectangle is drawn: it is a square (#54).
     pub square: bool,
+    /// The values typed for the shape being drawn ([`crate::sketch_typed`]).
+    pub typed: crate::sketch_typed::Typed,
 }
 
 /// A spline's end handle (its tangent there, [`cadrs_sketch::spline`]).
@@ -1031,7 +1042,7 @@ pub fn tool_context(state: DrawState, draw: &SketchDraw, suppress: bool) -> Tool
             center,
             major: None,
         } => (Some(center), false),
-        DrawState::Bezier { pts, n } => (Some(pts[(n as usize).clamp(1, 3) - 1]), false),
+        DrawState::Bezier { last, .. } => (Some(last), false),
         DrawState::Polygon {
             center, size: None, ..
         } => (Some(center), false),
@@ -1558,6 +1569,13 @@ pub(crate) fn sketch_pointer(
                         draw.last_click = None;
                         continue;
                     }
+                    // A double click places a Bézier curve's end (its first click placed the
+                    // point).
+                    if double && matches!(draw.state, DrawState::Bezier { .. }) && !press.began {
+                        finish_bezier(&mut draw, &mut commands, target, snap_sketch, construction);
+                        draw.last_click = None;
+                        continue;
+                    }
                     if double && matches!(draw.state, DrawState::Line { .. }) && !press.began {
                         draw.state = DrawState::Idle;
                         draw.pending.clear();
@@ -1586,6 +1604,16 @@ pub(crate) fn sketch_pointer(
                 let placed = snap.map(|c| c.constraints).unwrap_or_default();
                 draw.square = alt && matches!(draw.state, DrawState::Rect { .. });
                 let (p, placed) = match square_corner(draw.state, p).filter(|_| draw.square) {
+                    Some(q) => (q, Vec::new()),
+                    None => (p, placed),
+                };
+                // Values typed for the shape hold their sizes; the click sets the rest.
+                let (p, placed) = match crate::sketch_typed::typed_point(
+                    draw.state,
+                    p,
+                    &draw.typed.current,
+                    draw.square,
+                ) {
                     Some(q) => (q, Vec::new()),
                     None => (p, placed),
                 };
@@ -1842,6 +1870,16 @@ pub(crate) fn sketch_pointer(
         draw.cursor = Some(q);
         draw.inference = None;
     }
+    // Values typed for the shape hold the cursor where the shape has those sizes (nor does it
+    // infer anything there).
+    if over
+        && let Some(q) = draw.cursor.and_then(|c| {
+            crate::sketch_typed::typed_point(draw.state, c, &draw.typed.current, draw.square)
+        })
+    {
+        draw.cursor = Some(q);
+        draw.inference = None;
+    }
     // Woken points that were deleted (undo) go.
     // Part edges' points and lines stay woken too (alignment and parallel guides from them).
     draw.woken.retain(|w| match w {
@@ -1854,6 +1892,16 @@ pub(crate) fn sketch_pointer(
         .retain(|c| snap_sketch.curves.contains_key(*c));
     track_sweep(&mut draw);
     track_sides(&mut draw);
+    // A typed side count stays.
+    if let Some(n) = draw.typed.current.first().copied()
+        && let DrawState::Polygon {
+            size: Some(_),
+            sides,
+            ..
+        } = &mut draw.state
+    {
+        *sides = n as u32;
+    }
     let dragged = draw.drag.as_ref().map(|d| d.entity);
     let new_hover = match (cursor, over, draw.state) {
         _ if dragged.is_some() => dragged,
@@ -1913,7 +1961,7 @@ fn begin(
             center: p,
             major: None,
         },
-        SketchTool::Bezier => DrawState::Bezier { pts: [p; 3], n: 1 },
+        SketchTool::Bezier => DrawState::Bezier { start: p, last: p },
         SketchTool::Polygon | SketchTool::CircumscribedPolygon => DrawState::Polygon {
             center: p,
             size: None,
@@ -2009,7 +2057,45 @@ pub(crate) fn finish_spline(
     );
 }
 
-/// [`finish_spline`] from a queued command (Enter or Esc while a spline is being drawn).
+/// Ends the Bézier curve being drawn (a double click, Enter, or its sixteenth point): one
+/// through the control points placed so far, the last its end. Only its ends keep the
+/// constraints inferred where they snapped; its control points are handles. Fewer than three
+/// points draw nothing.
+pub(crate) fn finish_bezier(
+    draw: &mut SketchDraw,
+    commands: &mut Commands,
+    target: (cadrs_core::ElementId, cadrs_core::FeatureId),
+    sketch: &Sketch,
+    construction: bool,
+) {
+    let mut pending = std::mem::take(&mut draw.pending);
+    draw.state = DrawState::Idle;
+    if pending.len() < 3 {
+        return;
+    }
+    let n = pending.len();
+    for (_, placed) in &mut pending[1..n - 1] {
+        placed.clear();
+    }
+    let points: Vec<SVec2> = pending.iter().map(|(p, _)| *p).collect();
+    if points[0].distance(points[n - 1]) <= 1e-9 {
+        return;
+    }
+    draw.pending = pending;
+    let specs = take_pending(draw, sketch);
+    execute_with(
+        commands,
+        target,
+        SketchOp::AddBezier {
+            points,
+            construction,
+        },
+        specs,
+    );
+}
+
+/// [`finish_spline`] or [`finish_bezier`] from a queued command (Enter, or Esc for a spline,
+/// while one is being drawn).
 pub(crate) fn finish_spline_world(world: &mut World) {
     let Some(s) = world.get_resource::<SketchSession>() else {
         return;
@@ -2030,14 +2116,18 @@ pub(crate) fn finish_spline_world(world: &mut World) {
     let mut queue = bevy::ecs::world::CommandQueue::default();
     {
         let mut commands = Commands::new(&mut queue, world);
-        finish_spline(
-            &mut draw,
-            &mut commands,
-            target,
-            &sketch,
-            construction,
-            false,
-        );
+        if matches!(draw.state, DrawState::Bezier { .. }) {
+            finish_bezier(&mut draw, &mut commands, target, &sketch, construction);
+        } else {
+            finish_spline(
+                &mut draw,
+                &mut commands,
+                target,
+                &sketch,
+                construction,
+                false,
+            );
+        }
     }
     *world.resource_mut::<SketchDraw>() = draw;
     queue.apply(world);
@@ -2084,6 +2174,9 @@ fn complete(
 ) {
     // Ignore pieces shorter than 2 px.
     let tiny = 2.0 / map.px_per_mm() as f64;
+    // How many values the stage being placed takes (`sketch_typed`): what was typed for them
+    // becomes the shape's dimensions once it is placed.
+    let stage_fields = crate::sketch_typed::fields(draw.state, draw.square).len();
     match draw.state {
         DrawState::Spline { start, last } => {
             let _ = drag;
@@ -2123,7 +2216,8 @@ fn complete(
                 }
                 specs.extend(end_tangent_spec(sketch, arc, &placed, None));
                 execute_with(commands, target, arc_op(arc, construction), specs);
-                open_arc_radius_box(commands, a, start);
+                let typed = draw.typed.take(stage_fields);
+                typed_arc_radius(commands, a, start, typed);
                 draw.state = DrawState::Line {
                     start: p,
                     prev: Some(arc.end_tangent()),
@@ -2146,7 +2240,8 @@ fn complete(
                 },
                 specs,
             );
-            open_line_length_box(commands, start, p);
+            let typed = draw.typed.take(stage_fields);
+            typed_line_length(commands, start, p, typed);
             draw.arc_gesture = ArcGesture::Placed;
             draw.state = if drag {
                 DrawState::Idle
@@ -2190,6 +2285,7 @@ fn complete(
             execute_with(commands, target, op, specs);
             let anchor = if centered { first } else { corners[0] };
             let square = draw.square;
+            let typed = draw.typed.take(stage_fields);
             commands.queue(move |world: &mut World| {
                 let Some(ids) = find_points(world, &corners) else {
                     return;
@@ -2204,7 +2300,7 @@ fn complete(
                 if !square {
                     dims.push(QuickDimTarget::RectHeight(rect));
                 }
-                open_quick_dims(world, dims.into());
+                crate::sketch_typed::apply_typed(world, dims, typed);
             });
         }
         DrawState::TextBox { first } => {
@@ -2233,6 +2329,7 @@ fn complete(
             draw.state = DrawState::Idle;
             let mut specs = take_pending(draw, sketch);
             specs.extend(rim_spec(sketch, &placed, CurveSpec::Circle(center, r)));
+            let typed = draw.typed.take(stage_fields);
             execute_with(
                 commands,
                 target,
@@ -2247,7 +2344,7 @@ fn complete(
                 if let Some(c) = find_curve(world, |s, k| {
                     matches!(k, CurveKind::Circle { center: c, radius } if s.pos(*c).distance(center) < 1e-6 * (1.0 + r) && (*radius - r).abs() < 1e-6 * (1.0 + r))
                 }) {
-                    open_quick_dims(world, [QuickDimTarget::Diameter(c)].into());
+                    crate::sketch_typed::apply_typed(world, vec![QuickDimTarget::Diameter(c)], typed);
                 }
             });
         }
@@ -2256,6 +2353,7 @@ fn complete(
                 return;
             }
             draw.pending.push((p, placed));
+            draw.typed.finish_stage(stage_fields);
             draw.state = DrawState::Arc {
                 start,
                 end: Some(p),
@@ -2271,11 +2369,12 @@ fn complete(
             draw.state = DrawState::Idle;
             let op = arc_op(arc, construction);
             let specs = take_pending(draw, sketch);
+            let typed = draw.typed.take(stage_fields);
             execute_with(commands, target, op, specs);
             let ccw = arc.to_ccw();
             commands.queue(move |world: &mut World| {
                 if let Some(c) = find_arc(world, ccw) {
-                    open_quick_dims(world, [QuickDimTarget::Radius(c)].into());
+                    crate::sketch_typed::apply_typed(world, vec![QuickDimTarget::Radius(c)], typed);
                 }
             });
         }
@@ -2291,7 +2390,8 @@ fn complete(
                 ));
                 specs.extend(end_tangent_spec(sketch, arc, &placed, Some(curve)));
                 execute_with(commands, target, arc_op(arc, construction), specs);
-                open_arc_radius_box(commands, a, start);
+                let typed = draw.typed.take(stage_fields);
+                typed_arc_radius(commands, a, start, typed);
             }
         }
         DrawState::CenterArc {
@@ -2303,6 +2403,7 @@ fn complete(
                 return;
             }
             draw.pending.push((p, placed));
+            draw.typed.finish_stage(stage_fields);
             draw.state = DrawState::CenterArc {
                 center,
                 start: Some(p),
@@ -2319,11 +2420,13 @@ fn complete(
             };
             draw.state = DrawState::Idle;
             let specs = take_pending(draw, sketch);
+            // The radius typed while its start was placed.
+            let typed = draw.typed.take(stage_fields);
             execute_with(commands, target, arc_op(arc, construction), specs);
             let ccw = arc.to_ccw();
             commands.queue(move |world: &mut World| {
                 if let Some(c) = find_arc(world, ccw) {
-                    open_quick_dims(world, [QuickDimTarget::Radius(c)].into());
+                    crate::sketch_typed::apply_typed(world, vec![QuickDimTarget::Radius(c)], typed);
                 }
             });
         }
@@ -2379,13 +2482,18 @@ fn complete(
                 SketchOp::Batch(vec![add_line, SketchOp::AddPoint { pos: mid }])
             };
             execute_with(commands, target, op, specs);
+            let typed = draw.typed.take(stage_fields);
             commands.queue(move |world: &mut World| {
                 if let Some(ids) = find_points(world, &[a, b])
                     && let Some(curve) = find_curve(world, |_, k| {
                         matches!(k, CurveKind::Line { a: x, b: y } if (*x, *y) == (ids[0], ids[1]))
                     })
                 {
-                    open_quick_dims(world, [QuickDimTarget::MidLineLength { curve }].into());
+                    crate::sketch_typed::apply_typed(
+                        world,
+                        vec![QuickDimTarget::MidLineLength { curve }],
+                        typed,
+                    );
                 }
             });
         }
@@ -2411,6 +2519,7 @@ fn complete(
                 .filter(|pl| !matches!(pl, Placed::Horizontal(_) | Placed::Vertical(_)))
                 .collect();
             draw.pending.push((p, rest));
+            draw.typed.finish_stage(stage_fields);
             draw.state = DrawState::AlignedRect { p0, p1: Some(p) };
         }
         DrawState::AlignedRect { p0, p1: Some(p1) } => {
@@ -2442,14 +2551,15 @@ fn complete(
                 },
                 specs,
             );
+            let typed = draw.typed.take(stage_fields);
             commands.queue(move |world: &mut World| {
                 let Some(ids) = find_points(world, &corners) else {
                     return;
                 };
                 let corners = [ids[0], ids[1], ids[2], ids[3]];
-                open_quick_dims(
+                crate::sketch_typed::apply_typed(
                     world,
-                    [
+                    vec![
                         QuickDimTarget::AlignedSide {
                             corners,
                             height: false,
@@ -2458,8 +2568,8 @@ fn complete(
                             corners,
                             height: true,
                         },
-                    ]
-                    .into(),
+                    ],
+                    typed,
                 );
             });
         }
@@ -2485,6 +2595,8 @@ fn complete(
                 .flat_map(|(_, pl)| rim_spec(sketch, &pl, rim))
                 .collect();
             specs.extend(rim_spec(sketch, &placed, rim));
+            // Its diameter, if typed once two points were set.
+            let typed = draw.typed.take(stage_fields);
             execute_with(
                 commands,
                 target,
@@ -2499,36 +2611,20 @@ fn complete(
                 if let Some(c) = find_curve(world, |s, k| {
                     matches!(k, CurveKind::Circle { center: c, radius } if s.pos(*c).distance(center) < 1e-6 * (1.0 + r) && (*radius - r).abs() < 1e-6 * (1.0 + r))
                 }) {
-                    open_quick_dims(world, [QuickDimTarget::Diameter(c)].into());
+                    crate::sketch_typed::apply_typed(world, vec![QuickDimTarget::Diameter(c)], typed);
                 }
             });
         }
-        DrawState::Bezier { mut pts, n } => {
-            let n = n as usize;
-            if pts[n - 1].distance(p) < tiny {
+        DrawState::Bezier { start, last } => {
+            if p.distance(last) < tiny {
                 return;
             }
-            if n < 3 {
-                // A control point: a handle, so no constraints from where it snapped.
-                pts[n] = p;
-                draw.state = DrawState::Bezier {
-                    pts,
-                    n: n as u8 + 1,
-                };
-                return;
+            draw.pending.push((p, placed));
+            draw.state = DrawState::Bezier { start, last: p };
+            // Degree 15 is the most (Onshape's): the sixteenth point ends it.
+            if draw.pending.len() >= cadrs_sketch::geom::BEZIER_MAX_POLES {
+                finish_bezier(draw, commands, target, sketch, construction);
             }
-            draw.state = DrawState::Idle;
-            let mut specs = take_pending(draw, sketch);
-            specs.extend(placed_specs(sketch, p, &placed, None, false));
-            execute_with(
-                commands,
-                target,
-                SketchOp::AddBezier {
-                    points: [pts[0], pts[1], pts[2], p],
-                    construction,
-                },
-                specs,
-            );
         }
         DrawState::Ellipse {
             center,
@@ -2537,6 +2633,7 @@ fn complete(
             if center.distance(p) < tiny {
                 return;
             }
+            draw.typed.finish_stage(stage_fields);
             draw.state = DrawState::Ellipse {
                 center,
                 major: Some(p),
@@ -2563,21 +2660,22 @@ fn complete(
                 },
                 specs,
             );
+            let typed = draw.typed.take(stage_fields);
             commands.queue(move |world: &mut World| {
                 if let Some(curve) = find_curve(world, |s, k| {
                     matches!(k, CurveKind::Ellipse { center: c, major: m, .. }
                         if s.pos(*c) == center && s.pos(*m) == major)
                 }) {
-                    open_quick_dims(
+                    crate::sketch_typed::apply_typed(
                         world,
-                        [
+                        vec![
                             QuickDimTarget::EllipseRadius { curve, major: true },
                             QuickDimTarget::EllipseRadius {
                                 curve,
                                 major: false,
                             },
-                        ]
-                        .into(),
+                        ],
+                        typed,
                     );
                 }
             });
@@ -2592,6 +2690,7 @@ fn complete(
                 return;
             }
             let screen = map.to_screen(p);
+            draw.typed.finish_stage(stage_fields);
             draw.state = DrawState::Polygon {
                 center,
                 size: Some((p, screen)),
@@ -2609,6 +2708,8 @@ fn complete(
             let radius = center.distance(sp);
             let angle = (sp - center).angle();
             let specs = take_pending(draw, sketch);
+            // The diameter typed while its size was placed (the side count is no dimension).
+            let typed = draw.typed.take(stage_fields);
             execute_with(
                 commands,
                 target,
@@ -2628,7 +2729,11 @@ fn complete(
                     matches!(k, CurveKind::Circle { center: c, radius: r }
                         if s.pos(*c) == center && *r == radius)
                 }) {
-                    open_quick_dims(world, [QuickDimTarget::Diameter(c)].into());
+                    crate::sketch_typed::apply_typed(
+                        world,
+                        vec![QuickDimTarget::Diameter(c)],
+                        typed,
+                    );
                 }
             });
         }
@@ -2684,8 +2789,11 @@ fn place_point(
     execute_with(commands, target, SketchOp::AddPoint { pos: p }, specs);
 }
 
-/// Opens the length box on the line just drawn from `from` to `to` (S13.1).
-fn open_line_length_box(commands: &mut Commands, from: SVec2, to: SVec2) {
+/// The length typed for the line just drawn from `from` to `to` (S13.1), as its dimension.
+fn typed_line_length(commands: &mut Commands, from: SVec2, to: SVec2, typed: Vec<Option<f64>>) {
+    if typed.iter().all(Option::is_none) {
+        return;
+    }
     commands.queue(move |world: &mut World| {
         let Some(s) = world_sketch(world) else {
             return;
@@ -2704,16 +2812,20 @@ fn open_line_length_box(commands: &mut Commands, from: SVec2, to: SVec2) {
             })
             .map(|(k, _)| k);
         if let Some(curve) = curve {
-            open_quick_dims(
+            crate::sketch_typed::apply_typed(
                 world,
-                [QuickDimTarget::LineLength { curve, fixed: fa }].into(),
+                vec![QuickDimTarget::LineLength { curve, fixed: fa }],
+                typed,
             );
         }
     });
 }
 
-/// Opens the radius box on the tangent arc just drawn from `from` (S13.1).
-fn open_arc_radius_box(commands: &mut Commands, arc: ArcGeom, from: SVec2) {
+/// The radius typed for the tangent arc just drawn from `from` (S13.1), as its dimension.
+fn typed_arc_radius(commands: &mut Commands, arc: ArcGeom, from: SVec2, typed: Vec<Option<f64>>) {
+    if typed.iter().all(Option::is_none) {
+        return;
+    }
     commands.queue(move |world: &mut World| {
         let Some(curve) = find_arc(world, arc) else {
             return;
@@ -2723,8 +2835,70 @@ fn open_arc_radius_box(commands: &mut Commands, arc: ArcGeom, from: SVec2) {
         else {
             return;
         };
-        open_quick_dims(world, [QuickDimTarget::ArcRadius { curve, fixed }].into());
+        crate::sketch_typed::apply_typed(
+            world,
+            vec![QuickDimTarget::ArcRadius { curve, fixed }],
+            typed,
+        );
     });
+}
+
+/// Places the shape being drawn with the values typed for it (`sketch_typed`: Enter or Tab on
+/// its last value), as a click where they hold the cursor would.
+pub(crate) fn place_typed(world: &mut World) {
+    let Some(s) = world.get_resource::<SketchSession>() else {
+        return;
+    };
+    let target = (s.element, s.feature);
+    let Some(map) = world.resource::<SketchScreen>().active else {
+        return;
+    };
+    let construction = world
+        .get_resource::<ActiveSketchTool>()
+        .is_some_and(|t| t.construction);
+    let Some(sketch) = world_sketch(world).cloned() else {
+        return;
+    };
+    // Its first points may have snapped to part edges.
+    let sketch = world
+        .resource::<ExternalSnap>()
+        .get(target.1)
+        .map_or(sketch, |(_, e)| e.sketch.clone());
+    let mut draw = std::mem::take(&mut *world.resource_mut::<SketchDraw>());
+    let Some(cursor) = draw.cursor else {
+        *world.resource_mut::<SketchDraw>() = draw;
+        return;
+    };
+    let p = crate::sketch_typed::typed_point(draw.state, cursor, &draw.typed.current, draw.square)
+        .unwrap_or(cursor);
+    let mut queue = bevy::ecs::world::CommandQueue::default();
+    {
+        let mut commands = Commands::new(&mut queue, world);
+        complete(
+            &mut draw,
+            &mut commands,
+            target,
+            &sketch,
+            &map,
+            (p, Vec::new()),
+            false,
+            construction,
+        );
+    }
+    // A polygon's side count then follows the mouse from where it is now, not from the size
+    // point the keyboard placed.
+    if let (
+        DrawState::Polygon {
+            size: Some((_, at)),
+            ..
+        },
+        Some(c),
+    ) = (&mut draw.state, draw.cursor_screen)
+    {
+        *at = c;
+    }
+    *world.resource_mut::<SketchDraw>() = draw;
+    queue.apply(world);
 }
 
 /// A tangent arc that ends on the end of another line or arc, arriving within 25° of its
@@ -3001,6 +3175,10 @@ fn sketch_edit_keys(
     mut selection: ResMut<SketchSelection>,
     flow: Res<QuickDimFlow>,
     frame: Res<bevy::diagnostic::FrameCount>,
+    (typed_box, q_quick_dims): (
+        Res<crate::sketch_typed::TypedBox>,
+        Query<&cadrs_ui::QuickDimBox>,
+    ),
     mut commands: Commands,
 ) {
     if flow.consumed(&frame) {
@@ -3008,6 +3186,10 @@ fn sketch_edit_keys(
         return;
     }
     let typing = focus.get().is_some_and(|e| q_fields.contains(e));
+    // The box of the value being drawn, waiting for its first digit, and what this frame typed
+    // into it.
+    let waiting = crate::sketch_typed::passive_box(&typed_box, &q_quick_dims);
+    let mut started: Option<(Entity, String)> = None;
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
@@ -3035,6 +3217,19 @@ fn sketch_edit_keys(
             let (e, text) = (open.entity, ch.to_string());
             commands
                 .queue(move |world: &mut World| cadrs_ui::quick_dim_start_typing(world, e, &text));
+            continue;
+        }
+        // While a shape is drawn, typing a number starts its next value (`sketch_typed`); what
+        // else is typed in the same frame goes with it.
+        if !ctrl
+            && let Some(e) = waiting
+            && let bevy::input::keyboard::Key::Character(ch) = &k.logical_key
+            && (starts_value(ch) || started.is_some())
+        {
+            started
+                .get_or_insert_with(|| (e, String::new()))
+                .1
+                .push_str(ch);
             continue;
         }
         if ctrl {
@@ -3121,6 +3316,9 @@ fn sketch_edit_keys(
             KeyCode::Space => selection.0.clear(),
             _ => {}
         }
+    }
+    if let Some((e, text)) = started {
+        commands.queue(move |world: &mut World| cadrs_ui::quick_dim_start_typing(world, e, &text));
     }
 }
 
@@ -3658,7 +3856,7 @@ fn on_quick_dim_cancel(ev: On<QuickDimCancel>, q_parent: Query<&ChildOf>, mut co
 
 /// Sets a quick dimension: moves the geometry (there is no solver yet) and records the
 /// driving dimension, as one undoable command.
-fn apply_quick_dim(world: &mut World, target: QuickDimTarget, v: f64) -> bool {
+pub(crate) fn apply_quick_dim(world: &mut World, target: QuickDimTarget, v: f64) -> bool {
     let Some(s) = world.get_resource::<SketchSession>() else {
         return false;
     };
