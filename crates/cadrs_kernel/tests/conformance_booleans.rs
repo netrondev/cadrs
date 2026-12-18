@@ -766,3 +766,66 @@ fn sectors_whose_axes_lie_on_each_others_cones_unite() {
         2.0 * one
     );
 }
+
+/// A shaft 1e-5 off its bore's axis shares a crescent with the tube, 1e-5 thick at most; a plane
+/// cutting it near the crescent's horns meets it in a sliver under 1e-6 wide, whose two sides
+/// (one on each cylinder) are found as one edge. The section ran along that edge once and
+/// stopped short: now it runs back along it, the sliver's area under the tolerance times its
+/// length.
+#[test]
+fn a_plane_across_a_shaft_a_hair_off_its_bore_cuts_a_closed_sliver() {
+    use cadrs_kernel::*;
+    use nalgebra::{Point2, Point3, Unit, Vector3};
+    let mut k = DefaultKernel::new();
+    let o = Point3::new(0.605210810477109, -3.2680998477546144, 4.065057738443867);
+    let x = Vector3::new(
+        -0.8614741216167725,
+        -0.5033477882486758,
+        -0.06710694337977921,
+    );
+    let z = Vector3::new(
+        -0.26309454784867803,
+        0.32938779142768426,
+        0.9067992841586787,
+    );
+    let plane = Plane {
+        origin: o,
+        x_dir: Unit::new_normalize(x),
+        normal: Unit::new_normalize(z),
+    };
+    let circle = |r: f64| {
+        Loop::new(vec![Curve2::Circle {
+            center: Point2::origin(),
+            radius: r,
+            source: None,
+        }])
+    };
+    let p = Profile::new(
+        plane,
+        vec![Region {
+            outer: circle(5.0),
+            holes: vec![circle(-2.0)],
+            source: None,
+        }],
+    );
+    let tube = k.extrude(&p, Extent::Blind(10.0)).unwrap().bodies[0];
+    let shaft = k
+        .primitive(&Primitive::Cylinder {
+            base: Point3::new(0.8682966796312019, -3.59748434171704, 3.158254738510281),
+            axis: Unit::new_normalize(z),
+            radius: 2.0,
+            height: 12.0,
+        })
+        .unwrap()
+        .bodies[0];
+    let c = k.boolean(BoolOp::Intersect, tube, &[shaft]).unwrap().bodies[0];
+    let area = k
+        .section_area(
+            c,
+            Point3::new(-0.7102706074608665, -1.6211575931509348, 8.599050443462353),
+            Vector3::new(0.8941305269799558, -0.2887840750411003, 0.34224897183951153),
+        )
+        .unwrap();
+    // The sliver runs 11.5 long: under 1e-6 wide, at most 1.15e-5 of area.
+    assert!((0.0..1.15e-5).contains(&area), "{area}");
+}

@@ -413,9 +413,33 @@ fn section_loops(b: &Body, o: P3, n: V3) -> Result<(Body, Vec<EdgeLoop>)> {
                         && b.faces[f].surf.distance(&mid) <= tol::point()
                 });
                 if !inside {
-                    return Err(KernelError::OpenResult(
-                        "the plane's section doesn't close".into(),
-                    ));
+                    // A sliver of the body thinner than the tolerance, cut across: its two sides
+                    // are one edge, found once, and the loop runs back along it (an edge of the
+                    // loop so far, not the last, its end within the gap): the area it adds is
+                    // under the tolerance times its length.
+                    let back = lp[..lp.len() - 1]
+                        .iter()
+                        .flat_map(|&(e, _)| {
+                            [
+                                (e, true, (end(e, 0) - at).norm()),
+                                (e, false, (end(e, 1) - at).norm()),
+                            ]
+                        })
+                        .filter(|x| x.2 <= gap)
+                        .min_by(|x, y| x.2.total_cmp(&y.2));
+                    let Some((e, fwd, _)) = back else {
+                        return Err(KernelError::OpenResult(
+                            "the plane's section doesn't close".into(),
+                        ));
+                    };
+                    at = end(e, usize::from(fwd));
+                    lp.push((e, fwd));
+                    if lp.len() > 2 * edges.len() {
+                        return Err(KernelError::OpenResult(
+                            "the plane's section doesn't close".into(),
+                        ));
+                    }
+                    continue;
                 }
                 let &(last, fwd) = lp.last().unwrap_or(&(e0, true));
                 let va = sec.edges[last].v[usize::from(fwd)];
