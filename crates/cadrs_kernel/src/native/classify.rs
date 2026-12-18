@@ -1147,7 +1147,7 @@ fn ray_graph(ns: &super::nurbs::NurbsSurface, o: &P3, d: &V3) -> Option<Vec<(f64
 /// (homogeneous) distances. Only a knot span whose coefficients change sign can hold one
 /// (the variation-diminishing property); there g is sampled, and each sign change bisected to
 /// rounding. A touch without a crossing is not one (a ray's parity is unchanged by it).
-fn nurbs_plane_crossings(c: &super::nurbs::NurbsCurve, n: &V3, o: &P3) -> Vec<f64> {
+pub(crate) fn nurbs_plane_crossings(c: &super::nurbs::NurbsCurve, n: &V3, o: &P3) -> Vec<f64> {
     let p = c.degree;
     let k = &c.knots;
     let no = n.dot(&o.coords);
@@ -1384,11 +1384,25 @@ pub(crate) struct RayGrid {
     /// The cells along u and along v.
     n: [usize; 2],
     pts: Vec<P3>,
+    /// Blocks of [`Self::BLOCK`] cells each way: the first cell's (i, j), and the box of the
+    /// block's points grown by what a cell's test reaches past its own ([`ray_parametric`]),
+    /// so a ray whose line misses the box meets none of the block's cells.
+    blocks: Vec<(usize, usize, Bbox)>,
+    /// The periods of a B-spline surface's directions that close on themselves without being
+    /// periodic ([`super::pcurve::closed_periods`]): past its range there it only extrapolates,
+    /// off the surface it closes, so a hit is followed across the seam into the range.
+    seams: [Option<f64>; 2],
 }
 
 impl RayGrid {
     /// The fewest cells along each direction, and the most.
-    const CELLS: [usize; 2] = [32, 512];
+    const CELLS: [usize; 2] = [32, 8192];
+    /// The most cells in all: a screw of a hundred turns and more takes thousands along its
+    /// turn ([`Self::STRAY`] of its width a cell), and a ray looks only into the blocks its
+    /// line meets.
+    const MOST: usize = 1 << 18;
+    /// Cells a block has along each direction.
+    const BLOCK: usize = 16;
     /// How far a cell's side may run from the surface, as a fraction of the surface's width
     /// across it: a ray through the surface nearer its border than that can pass the grid by.
     const STRAY: f64 = 0.005;
@@ -1409,17 +1423,61 @@ impl RayGrid {
             v,
             n: [Self::CELLS[0]; 2],
             pts: Vec::new(),
+            blocks: Vec::new(),
+            seams: match s {
+                Surface::Nurbs(_) => super::pcurve::closed_periods(s),
+                _ => [None; 2],
+            },
         };
         // A long narrow face with bends in it (a chamfer or a round all along a winding rim) is
         // cut finer along them.
         for k in 0..2 {
-            while bounded && g.n[k] < Self::CELLS[1] && g.strays(s, k) {
+            while bounded
+                && g.n[k] < Self::CELLS[1]
+                && g.n[0] * g.n[1] * 2 <= Self::MOST
+                && g.strays(s, k)
+            {
                 g.n[k] *= 2;
             }
         }
         let pts = surface_grid(s, g.n, |i, j| g.at(i, j));
         g.pts = pts;
+        g.blocks = g.block_boxes();
         g
+    }
+
+    /// The blocks' first cells and grown boxes ([`Self::blocks`]).
+    fn block_boxes(&self) -> Vec<(usize, usize, Bbox)> {
+        let [nu, nv] = self.n;
+        let w = nv + 1;
+        let mut out = Vec::new();
+        for i0 in (0..nu).step_by(Self::BLOCK) {
+            for j0 in (0..nv).step_by(Self::BLOCK) {
+                let (i1, j1) = ((i0 + Self::BLOCK).min(nu), (j0 + Self::BLOCK).min(nv));
+                let mut b = Bbox::empty();
+                let mut reach: f64 = 0.0;
+                for i in i0..i1 {
+                    for j in j0..j1 {
+                        let mut c = Bbox::empty();
+                        for k in [
+                            i * w + j,
+                            (i + 1) * w + j,
+                            i * w + j + 1,
+                            (i + 1) * w + j + 1,
+                        ] {
+                            c.add(&self.pts[k]);
+                        }
+                        // (A cell's shadow is at most its box's diagonal each way, and its test
+                        // reaches 0.3 of the shadow's width and height past it.)
+                        reach = reach.max(0.6 * c.diagonal());
+                        b.add(&c.min);
+                        b.add(&c.max);
+                    }
+                }
+                out.push((i0, j0, b.grow(reach + tol::ROUNDOFF)));
+            }
+        }
+        out
     }
 
     /// Whether the straight sides of the cells along direction `k` (0 for u, 1 for v), at either
@@ -1437,13 +1495,19 @@ impl RayGrid {
         let across = [0.0, 0.5, 1.0];
         let (mut stray, mut width) = (0.0_f64, 0.0);
         let mut from = across.map(|y| at(0.0, y));
+        // (Midway, and at the golden section too: a cell a whole number of turns of a screw
+        // long has its middle on its side, half a turn on, but never its golden section.)
+        let golden = (3.0 - 5f64.sqrt()) * 0.5;
         for i in 0..n {
             let mid = across.map(|y| at((i as f64 + 0.5) / n as f64, y));
+            let gold = across.map(|y| at((i as f64 + golden) / n as f64, y));
             let to = across.map(|y| at((i + 1) as f64 / n as f64, y));
-            for ((a, m), b) in from.iter().zip(&mid).zip(&to) {
-                let (side, w) = (b - a, m - a);
-                let along = w.dot(&side) / side.norm_squared().max(tol::TINY);
-                stray = stray.max((w - side * along).norm());
+            for (((a, m), g), b) in from.iter().zip(&mid).zip(&gold).zip(&to) {
+                let side = b - a;
+                for w in [m - a, g - a] {
+                    let along = w.dot(&side) / side.norm_squared().max(tol::TINY);
+                    stray = stray.max((w - side * along).norm());
+                }
             }
             width += ((mid[1] - mid[0]).norm() + (mid[2] - mid[1]).norm()) / n as f64;
             from = to;
@@ -1468,16 +1532,14 @@ fn ray_parametric(s: &Surface, g: &RayGrid, o: &P3, d: &V3) -> Vec<(f64, f64, f6
     let at = |i: usize, j: usize| g.at(i, j);
     // The grid seen along the ray: each point's place in the plane square to it, about the ray.
     // A triangle the ray goes through (within the margin below) has the ray's point in its
-    // shadow there, so only cells whose shadow's box (grown for the margin) holds it are tried.
+    // shadow there, so only cells whose shadow's box (grown for the margin) holds it are tried,
+    // in the blocks whose boxes the ray's line meets.
     let e1 = any_perpendicular(d).normalize();
     let e2 = d.cross(&e1).normalize();
-    let shadow: Vec<[f64; 2]> = grid
-        .iter()
-        .map(|q| {
-            let w = q - o;
-            [w.dot(&e1), w.dot(&e2)]
-        })
-        .collect();
+    let shadow = |k: usize| {
+        let w = grid[k] - o;
+        [w.dot(&e1), w.dot(&e2)]
+    };
     let mut out: Vec<(f64, f64, f64)> = Vec::new();
     let tri = |a: &P3, b: &P3, c: &P3| -> Option<(f64, f64, f64)> {
         // Möller–Trumbore with a small margin; returns (t, β, γ).
@@ -1498,8 +1560,16 @@ fn ray_parametric(s: &Surface, g: &RayGrid, o: &P3, d: &V3) -> Vec<(f64, f64, f6
         }
         Some((f * e2.dot(&q), bu, bv))
     };
-    for i in 0..nu {
-        for j in 0..nv {
+    let cells = g
+        .blocks
+        .iter()
+        .filter(|(.., b)| line_meets_box(o, d, b))
+        .flat_map(|&(i0, j0, _)| {
+            (i0..(i0 + RayGrid::BLOCK).min(nu))
+                .flat_map(move |i| (j0..(j0 + RayGrid::BLOCK).min(nv)).map(move |j| (i, j)))
+        });
+    for (i, j) in cells {
+        {
             let corners = [
                 i * (nv + 1) + j,
                 (i + 1) * (nv + 1) + j,
@@ -1508,9 +1578,10 @@ fn ray_parametric(s: &Surface, g: &RayGrid, o: &P3, d: &V3) -> Vec<(f64, f64, f6
             ];
             let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
             for &k in &corners {
+                let sk = shadow(k);
                 for a in 0..2 {
-                    lo[a] = lo[a].min(shadow[k][a]);
-                    hi[a] = hi[a].max(shadow[k][a]);
+                    lo[a] = lo[a].min(sk[a]);
+                    hi[a] = hi[a].max(sk[a]);
                 }
             }
             // (Barycentric margins of m reach at most 3m of the triangle's edges past it; the
@@ -1527,18 +1598,34 @@ fn ray_parametric(s: &Surface, g: &RayGrid, o: &P3, d: &V3) -> Vec<(f64, f64, f6
             );
             let (ua, va) = at(i, j);
             let (ub, vb) = at(i + 1, j + 1);
+            let mut seeds: Vec<(f64, f64, f64)> = Vec::with_capacity(2);
+            let mut guess = false;
             for (k, (a, b, c)) in [(p00, p10, p11), (p00, p11, p01)].into_iter().enumerate() {
                 let Some((t, bu, bv)) = tri(&a, &b, &c) else {
                     continue;
                 };
                 // Seed (u, v) inside the cell.
-                let (mut u, mut v) = if k == 0 {
-                    (ua + (ub - ua) * (bu + bv), va + (vb - va) * bv)
+                seeds.push(if k == 0 {
+                    (ua + (ub - ua) * (bu + bv), va + (vb - va) * bv, t)
                 } else {
-                    (ua + (ub - ua) * bu, va + (vb - va) * (bu + bv))
-                };
+                    (ua + (ub - ua) * bu, va + (vb - va) * (bu + bv), t)
+                });
+            }
+            // A cell whose corners don't lie in a plane, or seen nearly edge on, the surface
+            // curving across it (a twisted sheet's, across many turns): the ray can pass between
+            // its two triangles, or by their sides, where the surface itself turns into its path.
+            // Where the cell's shadow (grown as above) holds the ray but neither triangle does,
+            // the cell's middle seeds the search.
+            if seeds.is_empty() {
+                let (um, vm) = (0.5 * (ua + ub), 0.5 * (va + vb));
+                let m = P3::from((p00.coords + p10.coords + p01.coords + p11.coords) / 4.0);
+                seeds.push((um, vm, (m - o).dot(d) / d.norm_squared()));
+                guess = true;
+            }
+            for (mut u, mut v, t) in seeds {
                 let mut tt = t;
                 let mut ok = false;
+                let mut last = f64::INFINITY;
                 for _ in 0..30 {
                     let (q, su, sv) = s.d1(u, v);
                     let r = q - (o + d * tt);
@@ -1549,9 +1636,21 @@ fn ray_parametric(s: &Surface, g: &RayGrid, o: &P3, d: &V3) -> Vec<(f64, f64, f6
                     let m = nalgebra::Matrix3::from_columns(&[su, sv, -d]);
                     let Some(inv) = m.try_inverse() else { break };
                     let dx = inv * (-r);
+                    // (From the cell's middle, a search whose steps don't shorten has no
+                    // crossing near: it is given up, not followed across the surface.)
+                    if guess && dx.norm() >= last {
+                        break;
+                    }
+                    last = dx.norm();
                     u += dx.x;
                     v += dx.y;
                     tt += dx.z;
+                    if let Some(p) = g.seams[0] {
+                        u = g.u.0 + (u - g.u.0).rem_euclid(p);
+                    }
+                    if let Some(p) = g.seams[1] {
+                        v = g.v.0 + (v - g.v.0).rem_euclid(p);
+                    }
                     // The Newton step converged.
                     if dx.norm() < tol::EXACT {
                         ok = (s.eval(u, v) - (o + d * tt)).norm() < tol::ROUNDOFF;

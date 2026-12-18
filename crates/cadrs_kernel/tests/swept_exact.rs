@@ -1484,3 +1484,56 @@ fn a_disc_twisted_64_turns_projects_onto_its_own_turn() {
         "a point of the sheet projected {worst:e} off"
     );
 }
+
+/// The signed distance, near enough, of a point given in the disc's frame (its height along
+/// the path) from the disc twisted `turns` along 10 (negative inside).
+fn twisted_disc_side(q: [f64; 3], turns: f64) -> f64 {
+    let a = -std::f64::consts::TAU * turns / 10.0 * q[2];
+    let (x, y) = (
+        q[0] * a.cos() - q[1] * a.sin(),
+        q[0] * a.sin() + q[1] * a.cos(),
+    );
+    ((x - 1.5).hypot(y) - 0.5).max(-q[2]).max(q[2] - 10.0)
+}
+
+#[test]
+fn points_about_a_disc_twisted_64_turns_are_classified() {
+    // Rays through the sheet cross it thousands of times: its cells kept refining while a cell
+    // spanning whole turns showed no stray at its midpoint, where 100 of 4096 points came out
+    // on the wrong side.
+    use cadrs_kernel::*;
+    use nalgebra::{Point3, Vector3};
+    let mut k = DefaultKernel::new();
+    let turns = 64.0;
+    let b = twisted_disc(&mut k, Point3::origin(), Vector3::x(), Vector3::z(), turns);
+    let mut seed = 12345u64;
+    let mut rnd = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let pts: Vec<Point3<f64>> = (0..4096)
+        .map(|_| Point3::new(rnd() * 6.0 - 3.0, rnd() * 6.0 - 3.0, rnd() * 12.0 - 1.0))
+        .collect();
+    let got = k.classify_many(b, &pts, 1e-7).unwrap();
+    let wrong: Vec<_> = pts
+        .iter()
+        .zip(&got)
+        .filter_map(|(q, c)| {
+            let d = twisted_disc_side([q.x, q.y, q.z], turns);
+            let want = match d {
+                d if d < -1e-4 => PointClass::Inside,
+                d if d > 1e-4 => PointClass::Outside,
+                _ => return None,
+            };
+            (*c != want).then_some((q, d, c))
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} wrong: {:?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(5)]
+    );
+}
