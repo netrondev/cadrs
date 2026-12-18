@@ -526,8 +526,9 @@ pub fn begin_sketch(world: &mut World) {
     // A selected plane, or a selected planar face (sketch on face), becomes the sketch plane.
     let selection = world.resource::<Selection>().clone();
     let face_plane = selection.face().and_then(|(f, tag)| {
-        let el = world.get_resource::<ActiveDocument>()?.active_element()?;
-        crate::parts::face_plane_of(el, f.feature, tag)
+        let doc = world.get_resource::<ActiveDocument>()?;
+        let el = doc.active_element()?;
+        crate::parts::face_plane_of(&doc.doc, el, f.feature, tag)
     });
     // Or a selected Plane feature (P3.7).
     let feature_plane = selection.feature().and_then(|f| {
@@ -1335,7 +1336,8 @@ fn pick_plane(world: &mut World, pick: Pick) {
 /// The plane `pick` is: a default plane, a Plane feature (P3.7, PS12.3), a Mate connector
 /// feature's XY plane (#616) or a part's flat face.
 fn plane_of_pick(world: &mut World, pick: Pick) -> Option<PlaneRef> {
-    let el = world.get_resource::<ActiveDocument>()?.active_element()?;
+    let doc = world.get_resource::<ActiveDocument>()?;
+    let el = doc.active_element()?;
     match pick {
         Pick::Plane(k) => Some(k.plane_ref()),
         Pick::Feature(f) => {
@@ -1346,7 +1348,7 @@ fn plane_of_pick(world: &mut World, pick: Pick) -> Option<PlaneRef> {
                 cadrs_core::parts::plane_feature_ref(&features, f)
             }
         }
-        Pick::Face(f, tag) => crate::parts::face_plane_of(el, f.feature, tag),
+        Pick::Face(f, tag) => crate::parts::face_plane_of(&doc.doc, el, f.feature, tag),
         _ => None,
     }
 }

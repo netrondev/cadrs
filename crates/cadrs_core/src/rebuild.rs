@@ -1651,16 +1651,22 @@ pub fn chain_keys(features: &[Feature]) -> Vec<u64> {
     keys
 }
 
-/// The cache keys of the outputs the Derived features among `features` build their sources
-/// from, nested sources' too.
+/// The cache keys of the outputs the Derived features and placed instances among `features`
+/// build their sources from, nested sources' too.
 fn derived_source_keys(features: &[Feature]) -> Vec<u64> {
     fn go(features: &[Feature], out: &mut Vec<u64>, depth: usize) {
         for f in features {
-            if let FeatureKind::Derived(d) = &f.kind
-                && depth < 8
-            {
-                out.extend(chain_keys(&d.studio));
-                go(&d.studio, out, depth + 1);
+            if depth >= 8 {
+                return;
+            }
+            let sources: Vec<&[Feature]> = match &f.kind {
+                FeatureKind::Derived(d) => vec![&d.studio],
+                FeatureKind::Placed(p) => p.bodies.iter().map(|s| &s.features[..]).collect(),
+                _ => continue,
+            };
+            for s in sources {
+                out.extend(chain_keys(s));
+                go(s, out, depth + 1);
             }
         }
     }
@@ -2119,7 +2125,9 @@ impl Rebuilder {
                     }
                 };
                 let sources = match &f.kind {
-                    FeatureKind::Derived(_) => derived_source_keys(std::slice::from_ref(f)),
+                    FeatureKind::Derived(_) | FeatureKind::Placed(_) => {
+                        derived_source_keys(std::slice::from_ref(f))
+                    }
                     _ => Vec::new(),
                 };
                 #[cfg(feature = "brep")]
@@ -2615,6 +2623,9 @@ impl Rebuilder {
                         .as_ref()
                         .map(|b| &b.layout)
                         .or_else(|| layout_with(&d.studio, fp)),
+                    FeatureKind::Placed(p) => {
+                        p.bodies.iter().find_map(|s| layout_with(&s.features, fp))
+                    }
                     _ => None,
                 });
             // (Not found: the mesh, faceted.)
@@ -3125,9 +3136,11 @@ impl Rebuilder {
             return r.unwrap_or_else(fail);
         }
         match &f.kind {
-            FeatureKind::Sketch(_) | FeatureKind::Variable(_) | FeatureKind::Placed(_) => {
-                fail(String::new())
-            }
+            FeatureKind::Sketch(_) | FeatureKind::Variable(_) => fail(String::new()),
+            #[cfg(feature = "brep")]
+            FeatureKind::Placed(x) => self.placed(f.id, x, state).unwrap_or_else(fail),
+            #[cfg(not(feature = "brep"))]
+            FeatureKind::Placed(_) => fail("This feature needs the solid-modelling kernel".into()),
             FeatureKind::DeletePart(d) => {
                 let mut next = (**state).clone();
                 let missing = d.parts.iter().filter(|p| state.part(**p).is_none()).count();
@@ -3419,7 +3432,7 @@ fn connector_frame(
 fn parent_below(features: &[Feature], i: usize) -> Option<String> {
     let f = &features[i];
     f.parents().into_iter().find_map(|p| {
-        let j = features.iter().position(|g| g.id == p)?;
+        let j = crate::assembly::placed::feature_at(features, p)?;
         (j > i).then(|| {
             format!(
                 "{} is below this feature in the list; move it back above",
@@ -3641,6 +3654,7 @@ mod kernel_ops {
     mod linked;
     mod pattern;
     mod picture;
+    mod placed;
     mod publish;
     mod rib;
     mod sheetmetal;
@@ -7594,6 +7608,7 @@ fn layout_with(features: &[Feature], fp: uuid::Uuid) -> Option<&cadrs_eda::board
             .map(|b| &b.layout)
             .filter(|l| l.footprints.iter().any(|x| x.id == fp))
             .or_else(|| layout_with(&d.studio, fp)),
+        FeatureKind::Placed(p) => p.bodies.iter().find_map(|s| layout_with(&s.features, fp)),
         _ => None,
     })
 }
