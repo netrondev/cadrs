@@ -165,6 +165,7 @@ fn zones_beside_feet(
                 laws.push(FilletLaw {
                     edge: e,
                     radii: vec![(0.0, r), (1.0, r)],
+                    by_length: false,
                 });
             }
         }

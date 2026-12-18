@@ -481,6 +481,7 @@ impl Rebuilder {
                     .map(|l| cadrs_kernel::FilletLaw {
                         edge: l.edge,
                         radii: l.radii,
+                        by_length: false,
                     })
                     .collect::<Vec<_>>(),
                 slopes,

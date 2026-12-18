@@ -4502,6 +4502,7 @@ pub fn fillet_variable_radius(k: &mut dyn Kernel) {
             &[FilletLaw {
                 edge,
                 radii: vec![(0.0, 3.0), (0.5, 3.0), (1.0, 3.0)],
+                by_length: false,
             }],
             true,
         )
@@ -4522,6 +4523,7 @@ pub fn fillet_variable_radius(k: &mut dyn Kernel) {
             &[FilletLaw {
                 edge,
                 radii: vec![(0.0, r0), (1.0, r1)],
+                by_length: false,
             }],
             true,
         )
@@ -4539,6 +4541,7 @@ pub fn fillet_variable_radius(k: &mut dyn Kernel) {
             &[FilletLaw {
                 edge,
                 radii: vec![(0.0, -1.0)],
+                by_length: false,
             }],
             true
         )

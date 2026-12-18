@@ -2078,6 +2078,11 @@ pub struct FilletLaw {
     /// `(t, r)` pairs: radius `r` (mm) at fraction `t` of the edge, interpolated between
     /// (linearly; smoothly with slopes, [`crate::Kernel::fillet_variable_smooth`]).
     pub radii: Vec<(f64, f64)>,
+    /// Whether `t` is the fraction of the edge's length, the radius then changing evenly with
+    /// length between the points; otherwise (the default) the fraction of its parameter's range.
+    /// The two agree on lines and circles.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_length: bool,
 }
 
 /// The slopes dr/ds of a smooth transition through `stations` (s, r): distance along a chain
@@ -2131,7 +2136,19 @@ pub fn smooth_slopes(stations: &[(f64, f64)], closed: bool) -> Vec<f64> {
 impl FilletLaw {
     /// The law of `radii` on `edge`, linear between them.
     pub fn linear(edge: EdgeId, radii: Vec<(f64, f64)>) -> Self {
-        Self { edge, radii }
+        Self {
+            edge,
+            radii,
+            by_length: false,
+        }
+    }
+
+    /// This law with its fractions of the edge's length ([`Self::by_length`]).
+    pub fn along_length(self) -> Self {
+        Self {
+            by_length: true,
+            ..self
+        }
     }
 
     /// The radius at fraction `t` of the edge (the end values past the ends), linear between

@@ -334,6 +334,7 @@ fn shell_opening_rounds() {
             .map(|e| FilletLaw {
                 edge: EdgeId(e),
                 radii: vec![(0.0, r), (1.0, r)],
+                by_length: false,
             })
             .to_vec();
         let out = blend::fillet_laws_local(&mut k, b, &laws, &[])
@@ -373,6 +374,7 @@ fn shell_opening_rounds_weld_across_the_pie() {
             .map(|e| FilletLaw {
                 edge: EdgeId(e),
                 radii: vec![(0.0, r), (1.0, r)],
+                by_length: false,
             })
             .to_vec();
         blend::fillet_laws_local(k, b, &laws, &[]).map(|r| r.bodies[0])
@@ -700,6 +702,7 @@ fn local_fillet_matches(
         .map(|&edge| FilletLaw {
             edge,
             radii: vec![(0.0, 5.0), (1.0, 5.0)],
+            by_length: false,
         })
         .collect();
     let r = blend::fillet_laws_local(k, b, &laws, &[]).unwrap();
@@ -795,6 +798,7 @@ fn local_fillet_law(
         .map(|&edge| FilletLaw {
             edge,
             radii: radii.to_vec(),
+            by_length: false,
         })
         .collect();
     let r = blend::fillet_laws_local(k, b, &laws, &[]).unwrap();
@@ -937,6 +941,7 @@ fn fillet_set_back_corner_past_a_roll() {
         .map(|&edge| FilletLaw {
             edge,
             radii: vec![(0.0, 25.0), (1.0, 25.0)],
+            by_length: false,
         })
         .collect();
     let out = blend::fillet_laws_local(&mut k, b, &laws, &[])
@@ -987,6 +992,7 @@ fn fillet_set_back_corner_past_two_rolls() {
         .map(|&(m, r)| FilletLaw {
             edge: at(m),
             radii: vec![(0.0, r), (1.0, r)],
+            by_length: false,
         })
         .collect();
     let out = blend::fillet_laws_local(&mut k, b, &laws, &[])
@@ -1008,6 +1014,7 @@ fn local_fillet(k: &mut NativeKernel, b: BodyId, e: EdgeId, r: f64) -> BodyId {
     let laws = vec![FilletLaw {
         edge: e,
         radii: vec![(0.0, r), (1.0, r)],
+        by_length: false,
     }];
     let out = blend::fillet_laws_local(k, b, &laws, &[]).unwrap().bodies[0];
     assert!(
@@ -1823,6 +1830,7 @@ fn fillet_round_a_window_by_a_moved_seam() {
         .map(|&e| FilletLaw {
             edge: EdgeId(e),
             radii: vec![(0.0, 4.0), (1.0, 4.0)],
+            by_length: false,
         })
         .collect();
     let out = blend::fillet_laws_local(&mut k, id, &laws, &[])
@@ -2067,6 +2075,7 @@ fn fillet_a_walls_end_from_both_sides() {
         .map(|&edge| FilletLaw {
             edge,
             radii: vec![(0.0, 1.5), (1.0, 1.5)],
+            by_length: false,
         })
         .collect();
     let out = blend::fillet_laws_local(&mut k, b, &laws, &[])
@@ -2113,6 +2122,7 @@ fn doc_cable_organizer_copy2_fillet2() {
         .map(|&edge| FilletLaw {
             edge,
             radii: vec![(0.0, 1.5), (1.0, 1.5)],
+            by_length: false,
         })
         .collect();
     let out = blend::fillet_laws_local(&mut k, id, &laws, &[])
@@ -5197,7 +5207,11 @@ fn fillet_a_pocket_floor_by_a_law_eased_to_its_corners() {
             } else {
                 vec![(0.0, rho), (1.0, rho)]
             };
-            FilletLaw { edge, radii }
+            FilletLaw {
+                edge,
+                radii,
+                by_length: false,
+            }
         })
         .collect();
     let out = k.fillet_variable(b, &laws, true).unwrap().bodies[0];

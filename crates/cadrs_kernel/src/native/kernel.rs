@@ -2868,6 +2868,7 @@ impl Kernel for NativeKernel {
                 .map(|l| FilletLaw {
                     edge: l.edge,
                     radii: l.radii.iter().map(|&(s, r)| (s, r * by)).collect(),
+                    by_length: l.by_length,
                 })
                 .collect();
             let slopes: Vec<Vec<f64>> = slopes

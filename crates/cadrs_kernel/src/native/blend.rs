@@ -4789,12 +4789,18 @@ fn fillet_together(
                 // (Where the faces' angle varies along the edge, a law of radii.)
                 FilletSize::Width(w) => match super::fillet::chamfer_angle(&b, e) {
                     Some(th) => w / (2.0 * ((PI - th) / 2.0).sin()),
-                    None => return Some((e, super::fillet::width_law(&b, e, w)?)),
+                    None => {
+                        return Some((
+                            e,
+                            super::fillet::width_law(&b, e, w)?,
+                            super::fillet::LawBy::Parameter,
+                        ));
+                    }
                 },
                 // (Faces whose angle varies along the edge: left to the blend tool.)
                 FilletSize::Setback(d) => d * (super::fillet::chamfer_angle(&b, e)? / 2.0).tan(),
             };
-            Some((e, vec![(0.0, r), (1.0, r)]))
+            Some((e, vec![(0.0, r), (1.0, r)], super::fillet::LawBy::Parameter))
         })
         .collect();
     // The blend tool: a tool body swept along each edge, cut from the body or joined to it.
@@ -6483,7 +6489,15 @@ pub fn fillet_laws_local(
                 .collect();
             pts.sort_by(|a, c| a.0.total_cmp(&c.0));
             (
-                (l.edge.0 as usize, pts.iter().map(|x| (x.0, x.1)).collect()),
+                (
+                    l.edge.0 as usize,
+                    pts.iter().map(|x| (x.0, x.1)).collect(),
+                    if l.by_length {
+                        super::fillet::LawBy::Length
+                    } else {
+                        super::fillet::LawBy::Parameter
+                    },
+                ),
                 smooth.then(|| pts.iter().map(|x| x.2).collect()),
             )
         })
@@ -6560,6 +6574,18 @@ pub fn fillet_variable(
             e
         }
     };
+    // (The tool reads a law by its edge's parameter: one by length along an edge of uneven
+    // speed is the local fillet's alone.)
+    let uneven = laws.iter().any(|l| {
+        l.by_length
+            && !matches!(
+                b.edges.get(l.edge.0 as usize).map(|e| &e.curve),
+                Some(Curve::Line { .. } | Curve::Circle { .. })
+            )
+    });
+    if uneven {
+        return Err(first);
+    }
     if let Some(r) = eased_through(k, body, &b, laws) {
         return Ok(r);
     }
