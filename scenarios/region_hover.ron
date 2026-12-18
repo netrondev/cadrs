@@ -25,10 +25,8 @@ Scenario(
         Key("C"),
         ClickWorld(0, 0),
         ClickWorld(50, 0),
-        Key("Escape"),
         ClickWorld(0, 0),
         ClickWorld(20, 0),
-        Key("Escape"),
         // The hole drawn a second time on top of the first, as some DXF files have them: the
         // selected ring's outline stays solid over both copies.
         ClickWorld(0, 0),

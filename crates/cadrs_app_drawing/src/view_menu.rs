@@ -35,6 +35,7 @@ pub struct ViewMenuPlugin;
 
 impl Plugin for ViewMenuPlugin {
     fn build(&self, app: &mut App) {
+        super::view_config::plugin(app);
         app.add_observer(on_view_menu_action)
             .add_observer(on_sketch_check)
             .add_systems(

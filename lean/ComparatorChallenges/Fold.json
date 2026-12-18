@@ -1,0 +1,18 @@
+{
+  "challenge_module": "ComparatorChallenges.Fold",
+  "solution_module": "BRep.Fold",
+  "theorem_names": [
+    "BRep.boundary_merge",
+    "BRep.closed_merge",
+    "BRep.shared_gone",
+    "BRep.left_subset",
+    "BRep.old_near",
+    "BRep.hausdorffDist_fold_le"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

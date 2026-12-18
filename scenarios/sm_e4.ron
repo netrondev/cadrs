@@ -86,7 +86,7 @@ Scenario(
         // so the collar's end lies exactly in the inside face.
         KeyDown("Shift"),
         ClickWorld(-1.5, -2),
-        ClickWorld(8, 0.5),
+        MoveWorld(8, 0.5),
         KeyUp("Shift"),
         Type("9.5"),
         Key("Enter"),

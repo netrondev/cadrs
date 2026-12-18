@@ -1695,7 +1695,7 @@ impl<'a> Builder<'a> {
                             .add_curve(
                                 feature,
                                 SketchOp::AddBezier {
-                                    points,
+                                    points: points.to_vec(),
                                     construction,
                                 },
                             )
@@ -1705,7 +1705,7 @@ impl<'a> Builder<'a> {
                         }
                     }
                     SketchOp::AddBezier {
-                        points: last,
+                        points: last.to_vec(),
                         construction,
                     }
                 }

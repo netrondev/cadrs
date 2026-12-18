@@ -59,7 +59,7 @@ Scenario(
         WaitFor("insert-dialog"),
         Click(ui("insert-mode-1")),
         WaitFor("derived-dialog"),
-        Click(ui("derived-studio-part-studio-1")),
+        Click(ui("derived-studio-cad-studio-1")),
         Click(ui("derived-all-checkbox")),
         Click(ui("derived-package-pub-top-checkbox")),
         Key("F"),

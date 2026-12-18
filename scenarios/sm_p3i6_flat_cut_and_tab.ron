@@ -44,7 +44,7 @@ Scenario(
         // The slot: a corner rectangle, typed 6 × 0.5 in.
         Key("G"),
         ClickWorld(31, -66.35),
-        ClickWorld(183.4, -53.65),
+        MoveWorld(183.4, -53.65),
         Type("6"),
         Key("Enter"),
         Type("0.5"),

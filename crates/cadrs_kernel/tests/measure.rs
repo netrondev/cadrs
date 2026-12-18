@@ -261,3 +261,44 @@ fn curvature_inside_a_ball_near_its_axis() {
         bends(g, [1.0 / 3.0, 1.0 / 3.0]);
     }
 }
+
+/// A cylinder turned with a half-elliptic groove (two conic quarters meeting tangentially at
+/// its bottom): the boundary is smooth along the circle where the quarters meet, its normal
+/// there the radial one, and a point of that circle lies on the body. (A turned face's box
+/// spanned its whole ring for any angle, and the nearest-point search ran out on the cells
+/// across the axis before reaching the circle.)
+#[test]
+fn a_groove_turned_of_conic_quarters_is_smooth_at_its_bottom() {
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let half = Profile::of(
+        Plane::xz(0.0),
+        vec![Loop::new(vec![
+            Curve2::line([0.0, 0.0], [6.0, 0.0]),
+            Curve2::line([6.0, 0.0], [6.0, 4.5]),
+            Curve2::rational_bezier(&[[6.0, 4.5], [3.0, 4.5], [3.0, 6.0]], &[1.0, w, 1.0]),
+            Curve2::rational_bezier(&[[3.0, 6.0], [3.0, 7.5], [6.0, 7.5]], &[1.0, w, 1.0]),
+            Curve2::line([6.0, 7.5], [6.0, 12.0]),
+            Curve2::line([6.0, 12.0], [0.0, 12.0]),
+            Curve2::line([0.0, 12.0], [0.0, 0.0]),
+        ])],
+    );
+    let mut k = NativeKernel::new();
+    let axis = Axis::new(Point3::origin(), Vector3::z());
+    let b = k
+        .revolve_with(&half, &RevolveSpec::solid(axis, None))
+        .unwrap()
+        .first()
+        .unwrap();
+    for phi in [0.3, 1.0, 2.5, 4.0, 5.9] {
+        let at = p(3.0 * f64::cos(phi), 3.0 * f64::sin(phi), 6.0);
+        let d = k
+            .min_distance(&DistanceTarget::Point(at), &DistanceTarget::Body(b))
+            .unwrap()
+            .distance;
+        assert!(d < 1e-9, "at {phi}: {d} from the body");
+        let n = k.boundary_normals(b, &[at], 1e-6).unwrap()[0]
+            .unwrap_or_else(|| panic!("at {phi}: no normal"));
+        let want = Vector3::new(f64::cos(phi), f64::sin(phi), 0.0);
+        assert!((n - want).norm() < 1e-9, "at {phi}: {n:?}");
+    }
+}

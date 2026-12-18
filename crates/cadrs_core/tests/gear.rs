@@ -766,7 +766,10 @@ fn a_hypoid_pairs_members_are_generated_by_their_crown() {
     for ((g, teeth), want) in hypoid_pair()
         .into_iter()
         .zip([48usize, 24])
-        .zip([22270.4550, 14669.5768])
+        // (The pinion's: what its STEP gives read back, its loops closed, in this kernel and
+        // the one before loops' gaps were closed in the volume; a mesh's to 5e-5 mm comes to
+        // within 0.02 of it from below.)
+        .zip([22270.4550, 14669.5884])
     {
         let mut st = Studio::new();
         let t = std::time::Instant::now();

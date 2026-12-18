@@ -1,6 +1,6 @@
 // #54: holding Alt while drawing a corner rectangle makes it a square. The preview follows
 // the longer side, and the placed rectangle gets an Equal constraint on two sides; only the
-// width quick dimension opens (the height follows). The same for a center-point rectangle.
+// width can be typed (the height follows). The same for a center-point rectangle.
 Scenario(
     start: Some("document"),
     steps: [
@@ -18,7 +18,7 @@ Scenario(
         ClickWorld(50, 25),
         KeyUp("Alt"),
         Wait(2),
-        Screenshot("02-square-width-quick-dim"),
+        Screenshot("02-square-placed"),
         Key("Escape"),
         Key("Escape"),
         MoveWorld(90, -40),

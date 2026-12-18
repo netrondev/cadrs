@@ -330,13 +330,21 @@ mod tests {
     use crate::ActiveDocument;
     use cadrs_core::Document;
 
+    /// A new document with an Assembly tab, "Assembly 1", added.
+    fn doc_with_assembly() -> Document {
+        let mut doc = Document::new("Doc");
+        doc.elements
+            .push(cadrs_core::Element::assembly("Assembly 1"));
+        doc
+    }
+
     fn p<T: serde::de::DeserializeOwned>(v: Value) -> T {
         serde_json::from_value(v).unwrap()
     }
 
     fn world() -> World {
         let mut world = World::new();
-        world.insert_resource(ActiveDocument::new(Document::new("Doc")));
+        world.insert_resource(ActiveDocument::new(doc_with_assembly()));
         world.insert_resource(crate::WorkspaceUnits::default());
         world
     }

@@ -1,0 +1,36 @@
+// Replace instances on a configured instance (`fixtures/configured_replace.cadrs`: Part Studio 1's
+// Thick starts at 10 mm; Part 1 <1> of Assembly 2 is at 20 mm, Fastened on its top).
+// 01 The same part chosen: nothing changes, says the dialog.
+// 02 ✓: Fastened 1 is still there, the instance is at 20 mm, and there is nothing to undo.
+Scenario(
+    start: Some("document"),
+    steps: [
+        Custom("fixture configured_replace"),
+        Click(ui("tab-assembly-2")),
+        Wait(40),
+        ExpectValue("mates", 1.0),
+        RightClick(ui("instance-row-1")),
+        WaitFor("asm-replace"),
+        Click(ui("asm-replace")),
+        WaitFor("replace-dialog"),
+        Wait(10),
+        Click(ui("replace-part-part-1")),
+        Hover(world(150, 80)),
+        Wait(20),
+        ExpectText("replace-dialog", "nothing changes"),
+        Screenshot("01-already"),
+        Click(ui("replace-dialog-accept")),
+        Wait(20),
+        ExpectValue("mates", 1.0),
+        ExpectValue("ui-named replace-toast", 0.0),
+        ExpectValue("ui-named replace-dialog", 0.0),
+        RightClick(ui("instance-row-1")),
+        Hover(ui("asm-config")),
+        Wait(10),
+        Click(ui("asm-config-open")),
+        WaitFor("instance-config-1"),
+        Wait(20),
+        ExpectText("instance-config-1", "20 mm"),
+        Screenshot("02-mate-kept"),
+    ],
+)

@@ -1,5 +1,5 @@
 // M7: editing dimensions (reference/onshape/dimension.md "Editing", "Deleting", "Dragging").
-// A rectangle from the origin gets width 50 and height 30 from its quick-dimension boxes.
+// A rectangle from the origin gets width 50 and height 30, typed while it is drawn.
 // Double-clicking the 50 opens the value editor showing "50 mm" with the number selected (M9:
 // as Onshape); typing "2*20" keeps the unit ("2*20 mm") and sets 40; double-clicking the 30,
 // Ctrl+A and typing "1 in" sets 25.4. An invalid value ("12 parsecs") shows red
@@ -17,7 +17,7 @@ Scenario(
         Key("N"),
         Key("G"),
         ClickWorld(0.45, 0.3),
-        ClickWorld(49.12, 33.17),
+        MoveWorld(49.12, 33.17),
         Type("50"),
         Key("Enter"),
         Type("30"),

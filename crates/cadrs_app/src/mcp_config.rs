@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use cadrs_core::configuration::{
     self as cfg, CellValue, ConfigInput, ConfigValues, Configuration, ConfiguredParam,
     EditConfiguration, InputKind, InputValue, InstanceConfiguration, ListRow, ParamTarget,
-    SetActiveConfiguration, SetInstanceConfiguration,
+    SetActiveConfiguration, SetInstanceConfiguration, ValueLimits,
 };
 use cadrs_core::document::Element;
 use cadrs_core::variables::VariableType;
@@ -82,8 +82,11 @@ fn value_of(input: &ConfigInput, v: &Value) -> Result<InputValue, String> {
             Value::Number(n) => n
                 .as_f64()
                 .ok_or_else(|| format!("{}: {v} is not a number", input.name))?,
-            Value::String(t) => cadrs_sketch::units::eval(t, kind.quantity())
-                .map_err(|e| format!("{}: {t}: {e}", input.name))?,
+            Value::String(t) if input.unit.is_empty() => {
+                cadrs_sketch::units::eval(t, kind.quantity())
+                    .map_err(|e| format!("{}: {t}: {e}", input.name))?
+            }
+            Value::String(t) => input.parse(t, &Units::default())?,
             _ => return Err(format!("{}: {v} is not a value", input.name)),
         }),
     })
@@ -94,6 +97,7 @@ fn values_of(
     c: &Configuration,
     map: &BTreeMap<String, Value>,
     base: &ConfigValues,
+    units: &Units,
 ) -> Result<ConfigValues, String> {
     let mut out = base.clone();
     for (name, v) in map {
@@ -105,8 +109,7 @@ fn values_of(
             )
         })?;
         let value = value_of(input, v)?;
-        input.check_value(&value)?;
-        out.set(input.id, value);
+        out.set(input.id, input.admit(&value, units)?);
     }
     Ok(out)
 }
@@ -288,8 +291,31 @@ pub fn describe(world: &World, element: ElementId) -> Result<Value, String> {
                     v["default"] = json!(rows.get(*default).map(|r| &r.name));
                 }
                 InputKind::Checkbox { default } => v["default"] = json!(default),
-                InputKind::Value { default, .. } => v["default"] = json!(default),
+                InputKind::Value {
+                    default, limits, ..
+                } => {
+                    v["default"] = json!(default);
+                    if let Some(min) = limits.min {
+                        v["min"] = json!(min);
+                    }
+                    if let Some(max) = limits.max {
+                        v["max"] = json!(max);
+                    }
+                    if !limits.allowed.is_empty() {
+                        v["allowed"] = json!(limits.allowed);
+                    }
+                    if limits.whole {
+                        v["whole"] = json!(true);
+                    }
+                    if !i.unit.is_empty() {
+                        v["unit"] = json!(i.unit);
+                    }
+                }
             }
+            if !i.description.is_empty() {
+                v["description"] = json!(i.description);
+            }
+            v["access"] = json!(i.access.key());
             // `#name` in expressions: a Checkbox's and a Value's own, each column's.
             if i.defines_variable() {
                 v["variable"] = json!(format!("#{}", i.name));
@@ -316,9 +342,28 @@ pub fn describe(world: &World, element: ElementId) -> Result<Value, String> {
         .into_iter()
         .map(|(_, l)| l)
         .collect();
+    let presets: Vec<Value> = c
+        .presets
+        .iter()
+        .map(|p| {
+            json!({
+                "name": p.name,
+                "description": p.description,
+                "values": values_json(c, &p.values),
+            })
+        })
+        .collect();
+    let default = c.default_preset.and_then(|id| c.preset(id));
     Ok(json!({
         "part_studio": el.name,
         "inputs": inputs,
+        "presets": presets,
+        "default_preset": default.map(|p| &p.name),
+        "offer": c.offer.key(),
+        "own_presets": !c.no_own_presets,
+        "active_preset": c.shown_preset().map(|(p, modified)| json!({
+            "name": p.name, "modified": modified,
+        })),
         "active": values_json(c, &c.active),
         "shows": c.describe(&c.active),
         "problem": c.problem(),
@@ -331,6 +376,60 @@ pub fn get_configuration(world: &mut World, p: &tools::GetConfiguration) -> Resu
     describe(world, element)
 }
 
+/// The one of `all` called `name` by `key`.
+fn keyed<T: Copy>(name: &str, all: &[T], key: fn(T) -> &'static str) -> Result<T, String> {
+    all.iter()
+        .copied()
+        .find(|x| key(*x) == name.trim().to_ascii_lowercase())
+        .ok_or_else(|| {
+            let names: Vec<&str> = all.iter().map(|x| key(*x)).collect();
+            format!("{name:?} is none of {}", names.join(", "))
+        })
+}
+
+/// The preset of `presets` called `name` (in any case).
+fn preset_named<'a>(
+    presets: impl IntoIterator<Item = &'a cfg::Preset>,
+    name: &str,
+) -> Result<&'a cfg::Preset, String> {
+    let all: Vec<&cfg::Preset> = presets.into_iter().collect();
+    let want = name.trim().to_lowercase();
+    all.iter()
+        .find(|p| p.name.to_lowercase() == want)
+        .copied()
+        .ok_or_else(|| {
+            let names: Vec<&str> = all.iter().map(|p| p.name.as_str()).collect();
+            format!("no preset {name:?}; the presets are {}", names.join(", "))
+        })
+}
+
+/// The changes a preset and values by name make, for the instances of a studio configured by
+/// `el`.
+fn changes(
+    world: &World,
+    el: &Element,
+    preset: Option<&str>,
+    map: Option<&BTreeMap<String, Value>>,
+) -> Result<Vec<cfg::ConfigChange>, String> {
+    let c = &el.configuration;
+    let own = cfg::own_presets(&doc(world)?.doc, el.id);
+    let mut out = Vec::new();
+    if let Some(name) = preset {
+        let p = preset_named(c.offered_presets().iter().chain(&own), name)?;
+        out.push(cfg::ConfigChange::Preset(p.id));
+    }
+    if let Some(map) = map {
+        let values = values_of(c, map, &ConfigValues::default(), &units(world))?;
+        out.extend(
+            values
+                .0
+                .into_iter()
+                .map(|(id, v)| cfg::ConfigChange::Input(id, v)),
+        );
+    }
+    Ok(out)
+}
+
 /// The configuration a spec describes, keeping the ids of the inputs and rows it names again.
 fn build(
     world: &World,
@@ -339,15 +438,18 @@ fn build(
     units: &Units,
 ) -> Result<Configuration, String> {
     let old = &el.configuration;
+    // (The presets and the parts' properties per configuration are kept.)
     let mut c = Configuration {
         inputs: Vec::new(),
-        active: old.active.clone(),
-        // (The parts' properties per configuration are kept.)
-        part_properties: old.part_properties.clone(),
+        ..old.clone()
     };
     for s in specs {
         let before = old.input_named(&s.name);
         let id = before.map_or_else(ConfigInputId::new, |i| i.id);
+        let unit = s
+            .unit
+            .clone()
+            .unwrap_or_else(|| before.map(|i| i.unit.clone()).unwrap_or_default());
         let kind = match s.kind.to_ascii_lowercase().as_str() {
             "list" => {
                 if s.rows.is_empty() {
@@ -392,15 +494,61 @@ fn build(
                     "angle" => cadrs_core::configuration::ValueKind::Angle,
                     _ => cadrs_core::configuration::ValueKind::Number,
                 };
-                let default = match &s.default {
-                    None => 0.0,
-                    Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
-                    Some(Value::String(t)) => units
-                        .eval(t, kind.quantity())
-                        .map_err(|e| format!("{}: {t}: {e}", s.name))?,
-                    Some(v) => return Err(format!("{}: the default {v} is not a value", s.name)),
+                let number = |what: &str, v: &Value| match v {
+                    Value::Number(n) => n
+                        .as_f64()
+                        .ok_or_else(|| format!("{}: the {what} {v} is not a number", s.name)),
+                    Value::String(t) => {
+                        let t = t.trim();
+                        let plain = t
+                            .strip_suffix(unit.trim())
+                            .filter(|_| kind == cfg::ValueKind::Number);
+                        units
+                            .eval(plain.unwrap_or(t).trim(), kind.quantity())
+                            .map_err(|e| format!("{}: {t}: {e}", s.name))
+                    }
+                    v => Err(format!("{}: the {what} {v} is not a value", s.name)),
                 };
-                InputKind::Value { kind, default }
+                // (What isn't given stays, for an input of the same kind.)
+                let (was, had) = match before.map(|i| &i.kind) {
+                    Some(InputKind::Value {
+                        kind: k,
+                        default,
+                        limits,
+                    }) if *k == kind => (*default, limits.clone()),
+                    _ => (0.0, ValueLimits::default()),
+                };
+                let default = match &s.default {
+                    None => was,
+                    Some(v) => number("default", v)?,
+                };
+                let limit = |what: &str, v: &Option<Value>, had: Option<f64>| match v {
+                    None => Ok(had),
+                    Some(Value::String(t)) if t.trim().is_empty() => Ok(None),
+                    Some(v) => number(what, v).map(Some),
+                };
+                let limits = ValueLimits {
+                    min: limit("minimum", &s.min, had.min)?,
+                    max: limit("maximum", &s.max, had.max)?,
+                    allowed: match &s.allowed {
+                        None => had.allowed,
+                        Some(all) => all
+                            .iter()
+                            .map(|v| number("allowed value", v))
+                            .collect::<Result<_, _>>()?,
+                    },
+                    whole: s.whole.unwrap_or_else(|| {
+                        matches!(
+                            before.map(|i| &i.kind),
+                            Some(InputKind::Value { limits, .. }) if limits.whole
+                        )
+                    }),
+                };
+                InputKind::Value {
+                    kind,
+                    default,
+                    limits,
+                }
             }
             k => {
                 return Err(format!(
@@ -467,6 +615,16 @@ fn build(
             kind,
             params,
             no_variable: before.is_some_and(|i| i.no_variable),
+            description: s
+                .description
+                .clone()
+                .unwrap_or_else(|| before.map(|i| i.description.clone()).unwrap_or_default()),
+            unit: unit.trim().to_string(),
+            access: match &s.access {
+                None => before.map(|i| i.access).unwrap_or_default(),
+                Some(a) => keyed(a, &cfg::Access::ALL, cfg::Access::key)
+                    .map_err(|e| format!("{}: access: {e}", s.name))?,
+            },
         });
     }
     Ok(c)
@@ -477,7 +635,33 @@ pub fn set_configuration(world: &mut World, p: &tools::SetConfiguration) -> Resu
     let (element, el) = studio_el(world, p.part_studio.as_deref())?;
     let mut c = build(world, &el, &p.inputs, &units)?;
     if let Some(map) = &p.active {
-        c.active = values_of(&c, map, &c.active)?;
+        c.active = values_of(&c, map, &c.active, &units)?;
+    }
+    if let Some(specs) = &p.presets {
+        let old = std::mem::take(&mut c.presets);
+        for s in specs {
+            let values = values_of(&c, &s.values, &ConfigValues::default(), &units)
+                .map_err(|e| format!("preset {}: {e}", s.name))?;
+            let mut preset = cfg::Preset::new(&s.name, values);
+            preset.description = s.description.clone();
+            if let Ok(before) = preset_named(&old, &s.name) {
+                preset.id = before.id;
+            }
+            c.presets.push(preset);
+        }
+    }
+    if let Some(name) = &p.default_preset {
+        c.default_preset = match name.trim() {
+            "" => None,
+            name => Some(preset_named(&c.presets, name)?.id),
+        };
+    }
+    if let Some(offer) = &p.offer {
+        c.offer =
+            keyed(offer, &cfg::Offer::ALL, cfg::Offer::key).map_err(|e| format!("offer: {e}"))?;
+    }
+    if let Some(on) = p.own_presets {
+        c.no_own_presets = !on;
     }
     doc_mut(world)?
         .execute(&EditConfiguration {
@@ -498,9 +682,21 @@ pub fn set_active_configuration(
     if c.is_empty() {
         return Err(format!("{} has no configuration", el.name));
     }
-    let values = values_of(c, &p.values, &ConfigValues::default())?;
+    let values = values_of(c, &p.values, &ConfigValues::default(), &units(world))?;
+    let mut commands: Vec<Box<dyn cadrs_core::Command>> = Vec::new();
+    if let Some(name) = &p.preset {
+        let preset = preset_named(&c.presets, name)?.id;
+        commands.push(Box::new(cfg::ShowPreset { element, preset }));
+    }
+    if !p.values.is_empty() || commands.is_empty() {
+        commands.push(Box::new(SetActiveConfiguration { element, values }));
+    }
     doc_mut(world)?
-        .execute(&SetActiveConfiguration { element, values })
+        .execute(&cadrs_core::command::Batch {
+            label: "Change configuration".into(),
+            scope: cadrs_core::command::Scope::Element(element),
+            commands,
+        })
         .map_err(|e| e.to_string())?;
     let mut out = describe(world, element)?;
     out["document"] = crate::mcp::describe(world)?;
@@ -536,40 +732,35 @@ pub fn set_instance_configuration(
 ) -> Result<Value, String> {
     let element = assembly(doc(world)?, p.assembly.as_deref())?;
     let instances = instances_named(world, element, &p.instances)?;
-    let values = match &p.configuration {
-        None => None,
-        Some(map) => {
-            let d = doc(world)?;
-            let a = d
-                .doc
-                .element(element)
-                .and_then(|e| e.assembly_model())
-                .ok_or("not an Assembly")?;
-            let first = a.instance(instances[0]).ok_or("the instance is gone")?;
-            let studio = first
-                .configuration
-                .as_ref()
-                .map_or(first.source.element(), |c| c.studio);
-            let el = d
-                .doc
-                .elements
-                .iter()
-                .find(|e| e.id == studio)
-                .ok_or("the instance's Part Studio is not a tab here")?;
-            let base = first
-                .configuration
-                .as_ref()
-                .map_or_else(|| el.configuration.active.clone(), |c| c.values.clone());
-            Some(values_of(&el.configuration, map, &base)?)
-        }
-    };
-    // With expressions alone, the instances' values stay as they are.
-    if p.configuration.is_some() || p.expressions.is_none() {
+    if p.configuration.is_some() || p.preset.is_some() {
+        let d = doc(world)?;
+        let first = d
+            .doc
+            .element(element)
+            .and_then(|e| e.assembly_model()?.instance(*instances.first()?))
+            .ok_or("give the instances")?;
+        let studio = cfg::assembly_targets::studio_of(first);
+        let el = d
+            .doc
+            .elements
+            .iter()
+            .find(|e| e.id == studio)
+            .ok_or("the instance's Part Studio is not a tab here")?;
+        let changes = changes(world, el, p.preset.as_deref(), p.configuration.as_ref())?;
+        doc_mut(world)?
+            .execute(&cfg::ConfigureInstances {
+                assembly: element,
+                instances: instances.clone(),
+                changes,
+            })
+            .map_err(|e| e.to_string())?;
+    } else if p.expressions.is_none() {
+        // (With expressions alone, the instances' values stay as they are.)
         doc_mut(world)?
             .execute(&SetInstanceConfiguration {
                 assembly: element,
                 instances: instances.clone(),
-                values,
+                values: None,
             })
             .map_err(|e| e.to_string())?;
     }
@@ -811,12 +1002,16 @@ pub fn set_properties(world: &mut World, p: &tools::SetProperties) -> Result<Val
     }))
 }
 
-/// An instance's configuration from insert_instance's `configuration`.
+/// An instance's configuration from insert_instance's `preset` and `configuration` (`None`
+/// with neither: what the studio starts from).
 pub fn instance_configuration(
     world: &World,
     studio: ElementId,
-    map: &BTreeMap<String, Value>,
-) -> Result<InstanceConfiguration, String> {
+    p: &tools::InsertInstance,
+) -> Result<Option<InstanceConfiguration>, String> {
+    if p.configuration.is_none() && p.preset.is_none() {
+        return Ok(None);
+    }
     let d = doc(world)?;
     let el = d
         .doc
@@ -827,8 +1022,13 @@ pub fn instance_configuration(
     if el.configuration.is_empty() {
         return Err(format!("{} has no configuration", el.name));
     }
-    let values = values_of(&el.configuration, map, &el.configuration.active)?;
-    Ok(InstanceConfiguration { studio, values })
+    let c = &el.configuration;
+    let own = cfg::own_presets(&d.doc, studio);
+    let mut choice = c.starting();
+    for change in changes(world, el, p.preset.as_deref(), p.configuration.as_ref())? {
+        choice = c.change(&own, &choice, &change, &units(world))?;
+    }
+    Ok(Some(InstanceConfiguration::chosen(studio, choice)))
 }
 
 /// What get_assembly says of an instance's configuration ("M5, Chamfered").
@@ -844,6 +1044,10 @@ pub fn instance_label(
         "values": values_json(&el.configuration, &c.values),
         "shows": el.configuration.describe(&c.values),
     });
+    let own = cfg::own_presets(&d.doc, c.studio);
+    if let Some((p, modified)) = el.configuration.preset_of(&own, &c.choice()) {
+        v["preset"] = json!({ "name": p.name, "modified": modified });
+    }
     // Inputs that read the assembly's variables: input name → expression.
     if !exprs.is_empty() {
         let wired: serde_json::Map<String, Value> = exprs
@@ -865,6 +1069,14 @@ mod tests {
     use cadrs_core::Document;
     use cadrs_mcp::Call;
 
+    /// A new document with an Assembly tab, "Assembly 1", added.
+    fn doc_with_assembly() -> Document {
+        let mut doc = Document::new("Doc");
+        doc.elements
+            .push(cadrs_core::Element::assembly("Assembly 1"));
+        doc
+    }
+
     fn p<T: serde::de::DeserializeOwned>(v: Value) -> T {
         serde_json::from_value(v).unwrap()
     }
@@ -877,7 +1089,7 @@ mod tests {
     /// list picks the plate's size, a width and the assembly's part number.
     fn kit() -> World {
         let mut w = World::new();
-        w.insert_resource(ActiveDocument::new(Document::new("Doc")));
+        w.insert_resource(ActiveDocument::new(doc_with_assembly()));
         w.init_resource::<crate::WorkspaceUnits>();
         let sketch = call(
             &mut w,
@@ -901,7 +1113,7 @@ mod tests {
         call(
             &mut w,
             Call::InsertInstance(p(json!({
-                "assembly": "Assembly 1", "part_studio": "Part Studio 1", "part": "Part 1",
+                "assembly": "Assembly 1", "part_studio": "CAD Studio 1", "part": "Part 1",
                 "fixed": true,
             }))),
         );
@@ -979,7 +1191,7 @@ mod tests {
         let r = call(
             &mut w,
             Call::SetProperties(p(json!({
-                "tab": "Part Studio 1", "part": "Part 1",
+                "tab": "CAD Studio 1", "part": "Part 1",
                 "values": { "Part number": "PL-0", "Vendor": null },
             }))),
         );
@@ -1000,6 +1212,106 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("no property"), "{e}");
+    }
+
+    /// Presets, access and the offer through the tools: kept when not given, held to by the
+    /// instance tools, followed by the instances.
+    #[test]
+    fn presets_through_the_tools() {
+        let mut w = kit();
+        let inputs = |max: u32| {
+            json!([
+                { "name": "Size", "kind": "List", "rows": ["Small", "Large"],
+                  "parameters": [
+                    { "parameter": "Extrude 1 · Depth", "values": ["5 mm", "10 mm"] },
+                ] },
+                { "name": "Width", "kind": "Length", "default": 10, "max": max,
+                  "description": "Across the plate" },
+                { "name": "Holes", "kind": "Number", "default": "4 pcs", "whole": true,
+                  "unit": "pcs", "min": 1, "access": "private" },
+            ])
+        };
+        let set = |w: &mut World, v: Value| crate::mcp::run(w, &Call::SetConfiguration(p(v)));
+        // (The assembly sets Size: it can't be closed to it.)
+        let mut closed = inputs(50);
+        closed[0]["access"] = json!("private");
+        let e = set(
+            &mut w,
+            json!({ "part_studio": "Part Studio 1", "inputs": closed }),
+        )
+        .unwrap_err();
+        assert!(e.contains("Size is set by Assembly 1"), "{e}");
+        let c = set(
+            &mut w,
+            json!({ "part_studio": "Part Studio 1", "inputs": inputs(50), "presets": [
+                { "name": "Wide", "values": { "Width": 40, "Size": "Large" } },
+            ], "default_preset": "wide" }),
+        )
+        .unwrap();
+        assert_eq!(c["default_preset"], "Wide", "{c}");
+        assert_eq!(c["inputs"][2]["access"], "private");
+        assert_eq!(c["inputs"][2]["unit"], "pcs");
+        // Omitted: kept.
+        let mut plain = inputs(60);
+        for k in ["description", "unit", "whole", "access", "min", "max"] {
+            for i in plain.as_array_mut().unwrap() {
+                i.as_object_mut().unwrap().remove(k);
+            }
+        }
+        let c = set(
+            &mut w,
+            json!({ "part_studio": "Part Studio 1", "inputs": plain }),
+        )
+        .unwrap();
+        assert_eq!(c["presets"][0]["values"]["Width"], 40.0, "{c}");
+        assert_eq!(c["inputs"][1]["description"], "Across the plate");
+        assert_eq!(c["inputs"][2]["whole"], true);
+        assert_eq!(c["inputs"][1]["max"], 50.0);
+        assert_eq!(c["inputs"][2]["min"], 1.0);
+        assert_eq!(c["inputs"][2]["access"], "private");
+        let e = set(
+            &mut w,
+            json!({ "part_studio": "Part Studio 1", "inputs": inputs(30) }),
+        )
+        .unwrap_err();
+        assert!(e.contains("preset Wide"), "{e}");
+
+        let put = |w: &mut World, v: Value| {
+            let mut v = v;
+            v["assembly"] = json!("Assembly 1");
+            v["instances"] = json!(["Part 1 <1>"]);
+            crate::mcp::run(w, &Call::SetInstanceConfiguration(p(v)))
+        };
+        let a = put(&mut w, json!({ "preset": "Wide" })).unwrap();
+        assert_eq!(
+            a["instances"][0]["configuration"]["preset"],
+            json!({ "name": "Wide", "modified": false }),
+            "{a}"
+        );
+        let a = put(&mut w, json!({ "configuration": { "Width": 20 } })).unwrap();
+        assert_eq!(
+            a["instances"][0]["configuration"]["preset"]["modified"],
+            true
+        );
+        for bad in [
+            json!({ "configuration": { "Holes": 5 } }),
+            json!({ "configuration": { "Width": 70 } }),
+            json!({ "configuration": { "Holes": 1.5 } }),
+            json!({ "preset": "Narrow" }),
+        ] {
+            put(&mut w, bad).unwrap_err();
+        }
+        // A new instance starts from the default preset.
+        let a = call(
+            &mut w,
+            Call::InsertInstance(p(json!({
+                "assembly": "Assembly 1", "part_studio": "Part Studio 1", "part": "Part 1",
+            }))),
+        );
+        assert_eq!(
+            a["instances"][1]["configuration"]["values"]["Width"], 40.0,
+            "{a}"
+        );
     }
 
     /// An instance's input wired to the assembly's variable is a value in each configuration.

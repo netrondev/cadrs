@@ -1,0 +1,33 @@
+// The eye on a sketch's row of the feature list.
+// 01 Sketch 1, used by Extrude 1, is hidden: its row is greyed, its eye crossed and faint; the
+//    hovered eye's tooltip says "Show Sketch 1".
+// 02 A click shows it: the row in full, the sketch drawn.
+// 03 Another hides it.
+// 04 Undo shows it again.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("sketch top rect 0 0 40 40"),
+        Key("Numpad0"),
+        Key("Shift+E"),
+        WaitFor("extrude-dialog"),
+        Click(xyz(20, 20, 0)),
+        Key("Enter"),
+        Key("F"),
+        Hover(ui("feature-sketch-1-visibility")),
+        Wait(60),
+        Screenshot("01-hidden-tooltip"),
+        Click(ui("feature-sketch-1-visibility")),
+        Hover(world(80, -60)),
+        Wait(5),
+        Screenshot("02-shown"),
+        Click(ui("feature-sketch-1-visibility")),
+        Hover(world(80, -60)),
+        Wait(5),
+        Screenshot("03-hidden"),
+        Key("Ctrl+Z"),
+        Wait(5),
+        Screenshot("04-undo-shown"),
+    ],
+)

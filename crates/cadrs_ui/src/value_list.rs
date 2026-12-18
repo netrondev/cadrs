@@ -50,7 +50,8 @@ pub struct ValueForget {
     pub value: String,
 }
 
-/// Esc closed a value list this frame, so whatever else reads it (a dialog's close) leaves it.
+/// Esc was taken this frame (it closed a value list, or left a field whose text it dropped), so
+/// whatever else reads it (a dialog's close) leaves it.
 #[derive(Resource, Default, Debug)]
 pub struct EscapeTaken(pub bool);
 

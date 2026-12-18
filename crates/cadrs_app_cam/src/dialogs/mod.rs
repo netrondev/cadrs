@@ -170,8 +170,8 @@ pub struct InsertDraft {
     pub version: usize,
     /// The studio's parts: (id, name, ticked).
     pub parts: Vec<(PartId, String, bool)>,
-    /// The configuration a configured Part Studio's workspace is taken in (its active one
-    /// until another is picked).
+    /// The configuration a configured Part Studio's workspace is taken in (what its author
+    /// has it start from, until another is picked).
     pub configuration: Option<cadrs_core::configuration::ConfigValues>,
 }
 
@@ -501,7 +501,7 @@ fn source_of(
         let mut f = cadrs_core::derived::DerivedFeature::new(None, element);
         f.fill_from(el, "", "");
         // A configured studio in the configuration picked.
-        if let Some(values) = &d.configuration {
+        if let Some((_, values)) = &fields::insert_configuration(&doc, d) {
             (f.studio, f.props) = cadrs_core::derived::source_state(el, Some(values), &doc.units);
             f.configuration = Some(values.clone());
         }

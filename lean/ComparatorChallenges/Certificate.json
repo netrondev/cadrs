@@ -1,0 +1,19 @@
+{
+  "challenge_module": "ComparatorChallenges.Certificate",
+  "solution_module": "BRep.Certificate",
+  "theorem_names": [
+    "BRep.pos_of_lipschitz_samples",
+    "BRep.ball_disjoint_sweptI",
+    "BRep.ball_subset_interior_sweptI",
+    "BRep.disjoint_image_of_far",
+    "BRep.inter_image_subset_unexcluded",
+    "BRep.exists_dist_lt_mem",
+    "BRep.kept_pairs_subset"
+  ],
+  "definition_names": [],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

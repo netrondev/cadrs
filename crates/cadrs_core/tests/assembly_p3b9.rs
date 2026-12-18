@@ -431,18 +431,18 @@ mod documents {
             .part(p3b9::LONG_SCREW_PART)
             .unwrap()
             .solid
-            .clone();
+            .arc();
         let dowel = b[&p3b9::DOWEL_STUDIO]
             .part(p3b9::DOWEL_PART)
             .unwrap()
             .solid
-            .clone();
+            .arc();
         // The Long Screw has the same Ø0.25 rim under its head: Fastened 1 is kept.
-        let (kept, dropped) = replace::plan(&asm, &[fl::SCREW], &old, &long);
+        let (kept, dropped) = replace::plan(&asm, &old, &HashMap::from([(fl::SCREW, long)]));
         assert_eq!(kept.len(), 1);
         assert!(dropped.is_empty());
         // The Dowel (Ø0.3, no head) has nothing that matches: Fastened 1 goes.
-        let (k2, d2) = replace::plan(&asm, &[fl::SCREW], &old, &dowel);
+        let (k2, d2) = replace::plan(&asm, &old, &HashMap::from([(fl::SCREW, dowel)]));
         assert!(k2.is_empty());
         assert_eq!(d2, vec![fl::FASTENED_1]);
         // Replace: the instance is a Long Screw <1>, where the screw was, and its mate holds there.

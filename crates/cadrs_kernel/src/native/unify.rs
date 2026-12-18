@@ -844,6 +844,19 @@ fn pole_edge(b: &mut Body, poles: &[usize], w: usize) -> Option<usize> {
     Some(b.edges.len() - 1)
 }
 
+/// Whether `e` is a degenerate edge (a pole of the face it came from) at a point where `surf`
+/// is regular: a sphere turned another way has its poles elsewhere, so there the edge is only a
+/// point.
+fn regular_at_pole(surf: &Surface, e: &super::topo::Edge) -> bool {
+    if !e.degenerate {
+        return false;
+    }
+    let p = e.point(e.t[0]);
+    let (u, v) = surf.project(&p, None);
+    let (_, su, sv) = surf.d1(u, v);
+    su.cross(&sv).norm() > tol::REL * (1.0 + su.norm() * sv.norm())
+}
+
 /// Pieces that close a whole surface merged into one (#114: a torus of two halves, or of a
 /// circular pattern's quarters; a sphere of two pieces): the group has no boundary left, only
 /// edges between its pieces, the pieces' own seams and poles. As one revolve makes it, the face
@@ -877,6 +890,11 @@ fn merge_closed(b: &mut Body, g: &[usize]) -> Option<Face> {
     for &f in g {
         for co in b.faces[f].loops.iter().flatten() {
             let e = co.edge;
+            // (A pole of a piece on another parametrization, regular on the base surface, is a
+            // point there: no pole of the merged face.)
+            if regular_at_pole(&surf, &b.edges[e]) {
+                continue;
+            }
             if b.edges[e].degenerate {
                 if !poles.contains(&e) {
                     poles.push(e);
@@ -1192,14 +1210,8 @@ fn merge_group(b: &mut Body, g: &[usize]) -> Option<Face> {
                 }
                 // A pole edge of a face on another parametrization of the surface (a sphere
                 // turned another way) where the base surface is regular there: a point.
-                let e = &b.edges[c.edge];
-                if e.degenerate {
-                    let p = e.point(e.t[0]);
-                    let (u, v) = surf.project(&p, None);
-                    let (_, su, sv) = surf.d1(u, v);
-                    if su.cross(&sv).norm() > tol::REL * (1.0 + su.norm() * sv.norm()) {
-                        continue;
-                    }
+                if regular_at_pole(&surf, &b.edges[c.edge]) {
+                    continue;
                 }
                 rest.push(c.clone());
             }
