@@ -3692,9 +3692,10 @@ mod tests {
         .unwrap();
         let curves: Vec<_> = sketch.curves.keys().collect();
         let tool = |tool, construction| ActiveSketchTool { tool, construction };
-        let off = |construction| OffsetTool {
-            construction,
-            ..default()
+        let off = |construction| {
+            let mut off = OffsetTool::default();
+            off.construction = construction;
+            off
         };
         let lit = |t: &ActiveSketchTool, o: &OffsetTool, c: &[_]| {
             construction_lit(t, Some(o), Some(&sketch), c)
