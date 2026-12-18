@@ -6,6 +6,8 @@
 //!   the view); click another plane, Plane feature or flat face to move it there.
 //! - **X**, **Y**: its centre on the plane; **Width**, **Height**, with **Keep aspect ratio**
 //!   (on: changing one changes the other); **Rotation** about its centre (degrees).
+//! - **Flip** mirrors the picture left to right within its outline; **Opacity** (0 to 100%,
+//!   typed as "50" or "50%") lets what is behind it show through (issue #806).
 //! - **In the view** (as the Extrude's arrow): drag the picture to move it, a corner to scale it
 //!   (about its centre; with Keep aspect ratio, both ways together), the round handle above it
 //!   to turn it (whole degrees, 15° steps caught). The picture follows live; release is one
@@ -13,8 +15,8 @@
 //! - Each change is a command, shown at once; ✓ keeps them as one step ("Edit Image 1"), ✕
 //!   puts the picture back.
 //!
-//! Names: `image-dialog`, `image-plane-field`, `image-x`, `image-y`, `image-width`, `image-height`, `image-rotation`
-//! (their text fields `…-field`), `image-keep-aspect`.
+//! Names: `image-dialog`, `image-plane-field`, `image-x`, `image-y`, `image-width`, `image-height`, `image-rotation`,
+//! `image-opacity` (their text fields `…-field`), `image-keep-aspect`, `image-flip`.
 
 use crate::GizmoGroups;
 use bevy::prelude::*;
@@ -63,7 +65,7 @@ impl Plugin for ImageDialogPlugin {
             .add_observer(on_accept)
             .add_observer(on_cancel)
             .add_observer(on_number)
-            .add_observer(on_keep_aspect);
+            .add_observer(on_checkbox);
     }
 }
 
@@ -81,9 +83,10 @@ pub struct ImageSession {
 #[derive(Component)]
 struct ImageDialog;
 
-/// What the dialog shows (it is rebuilt when it changes).
+/// What the dialog shows (it is rebuilt when it changes): the plane, the fields' texts, Keep
+/// aspect ratio and Flip.
 #[derive(Component, Debug, Clone, PartialEq)]
-struct BuiltFor(String, [String; 5], bool);
+struct BuiltFor(String, [String; 6], bool, bool);
 
 /// Which value a number field sets.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,15 +96,18 @@ enum Field {
     Width,
     Height,
     Rotation,
+    /// In percent ([`ImageFeature::opacity`] is a fraction).
+    Opacity,
 }
 
 impl Field {
-    const ALL: [Field; 5] = [
+    const ALL: [Field; 6] = [
         Field::X,
         Field::Y,
         Field::Width,
         Field::Height,
         Field::Rotation,
+        Field::Opacity,
     ];
 
     fn name(self) -> &'static str {
@@ -111,6 +117,7 @@ impl Field {
             Field::Width => "image-width",
             Field::Height => "image-height",
             Field::Rotation => "image-rotation",
+            Field::Opacity => "image-opacity",
         }
     }
 
@@ -121,6 +128,7 @@ impl Field {
             Field::Width => "Width",
             Field::Height => "Height",
             Field::Rotation => "Rotation",
+            Field::Opacity => "Opacity",
         }
     }
 
@@ -130,26 +138,35 @@ impl Field {
             Field::Width => cadrs_ui::i18n::tr("io-image-width"),
             Field::Height => cadrs_ui::i18n::tr("io-image-height"),
             Field::Rotation => cadrs_ui::i18n::tr("common-rotation"),
+            Field::Opacity => cadrs_ui::i18n::tr("io-image-opacity"),
             _ => self.label().to_string(),
         }
     }
 
-    fn quantity(self) -> Quantity {
-        if self == Field::Rotation {
-            Quantity::Angle
-        } else {
-            Quantity::Length
-        }
+    /// Its text: a length or angle in the workspace's units, the opacity in percent.
+    fn text(self, x: &ImageFeature, units: &cadrs_sketch::units::Units) -> String {
+        let (v, q) = match self {
+            Field::X => (x.center[0], Quantity::Length),
+            Field::Y => (x.center[1], Quantity::Length),
+            Field::Width => (x.width, Quantity::Length),
+            Field::Height => (x.height, Quantity::Length),
+            Field::Rotation => (x.rotation, Quantity::Angle),
+            Field::Opacity => return cadrs_core::picture::opacity_text(x.opacity),
+        };
+        units.with_unit(v, q)
     }
 
-    fn get(self, x: &ImageFeature) -> f64 {
-        match self {
-            Field::X => x.center[0],
-            Field::Y => x.center[1],
-            Field::Width => x.width,
-            Field::Height => x.height,
-            Field::Rotation => x.rotation,
-        }
+    /// The value typed, if it is one this field takes (a width or height above 0, an opacity
+    /// of 0 to 100%).
+    fn read(self, text: &str, units: &cadrs_sketch::units::Units) -> Option<f64> {
+        let q = match self {
+            Field::Opacity => return cadrs_core::picture::read_opacity(text),
+            Field::Rotation => Quantity::Angle,
+            _ => Quantity::Length,
+        };
+        units.eval(text.trim(), q).ok().filter(|v| {
+            v.is_finite() && (!matches!(self, Field::Width | Field::Height) || *v > 0.0)
+        })
     }
 }
 
@@ -281,12 +298,7 @@ fn on_number(
     let Ok(field) = q.get(ev.entity).copied() else {
         return;
     };
-    let v = units
-        .0
-        .eval(ev.text.trim(), field.quantity())
-        .ok()
-        .filter(|v| v.is_finite() && (!matches!(field, Field::Width | Field::Height) || *v > 0.0));
-    let Some(v) = v else {
+    let Some(v) = field.read(&ev.text, &units.0) else {
         if let Ok(mut s) = q_state.get_mut(ev.entity) {
             s.text = ev.text.trim().to_string();
             s.error = true;
@@ -314,21 +326,38 @@ fn on_number(
                 x.height = v;
             }
             Field::Rotation => x.rotation = v,
+            Field::Opacity => x.opacity = v,
         }
         set(world, x, field.label());
     });
 }
 
-fn on_keep_aspect(
+/// Keep aspect ratio (the dialog's own setting) and Flip (a change to the picture).
+fn on_checkbox(
     ev: On<CheckboxChange>,
     q: Query<&Name>,
     mut session: Option<ResMut<ImageSession>>,
+    mut commands: Commands,
 ) {
-    if q.get(ev.entity)
-        .is_ok_and(|n| n.as_str() == "image-keep-aspect-checkbox")
-        && let Some(s) = session.as_mut()
-    {
-        s.keep_aspect = ev.checked;
+    let Ok(name) = q.get(ev.entity) else { return };
+    match name.as_str() {
+        "image-keep-aspect-checkbox" => {
+            if let Some(s) = session.as_mut() {
+                s.keep_aspect = ev.checked;
+            }
+        }
+        "image-flip-checkbox" => {
+            let flip = ev.checked;
+            commands.queue(move |world: &mut World| {
+                if let Some(mut x) = params(world)
+                    && x.flip != flip
+                {
+                    x.flip = flip;
+                    set(world, x, "Flip");
+                }
+            });
+        }
+        _ => {}
     }
 }
 
@@ -361,13 +390,13 @@ fn sync_image_dialog(
     };
     let error = cache.errors.get(&f.id).cloned();
     let valid = f.is_valid() && error.is_none();
-    let texts = Field::ALL.map(|k| units.0.with_unit(k.get(x), k.quantity()));
+    let texts = Field::ALL.map(|k| k.text(x, &units.0));
     let plane = doc
         .doc
         .element(s.element)
         .map(|el| crate::sketch::plane_label(x.plane, el.features(), &cache))
         .unwrap_or_default();
-    let layout = BuiltFor(plane.clone(), texts.clone(), s.keep_aspect);
+    let layout = BuiltFor(plane.clone(), texts.clone(), s.keep_aspect, x.flip);
     let built = q_dialog.iter().next().map(|(e, k, _)| (e, k.clone()));
     if built.as_ref().is_none_or(|(_, k)| *k != layout) {
         if let Some((e, _)) = built {
@@ -377,7 +406,7 @@ fn sync_image_dialog(
             return;
         };
         let t = theme.clone();
-        let keep = s.keep_aspect;
+        let (keep, flip) = (s.keep_aspect, x.flip);
         let dialog = commands
             .spawn((
                 ImageDialog,
@@ -407,14 +436,18 @@ fn sync_image_dialog(
                                         .label_width(64.0)
                                         .build(&t),
                                 ));
-                                if k == Field::Height {
+                                let option = match k {
+                                    Field::Height => {
+                                        Some(("image-keep-aspect", "io-image-keep-aspect", keep))
+                                    }
+                                    Field::Rotation => Some(("image-flip", "io-image-flip", flip)),
+                                    _ => None,
+                                };
+                                if let Some((name, label, checked)) = option {
                                     b.spawn(
-                                        OptionRow::new(
-                                            "image-keep-aspect",
-                                            cadrs_ui::i18n::tr("io-image-keep-aspect"),
-                                        )
-                                        .checked(keep)
-                                        .build(&t),
+                                        OptionRow::new(name, cadrs_ui::i18n::tr(label))
+                                            .checked(checked)
+                                            .build(&t),
                                     );
                                 }
                             }

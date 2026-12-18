@@ -243,6 +243,15 @@ impl PartialEq for InstanceOf {
 }
 
 impl Solid {
+    /// Whether its faces are left undrawn under its pictures: an Image's surface whose picture
+    /// is not opaque ([`SolidImage::opacity`] below 1), so the picture alone shows what is
+    /// behind it. A board's skins (one-sided) never hide the board.
+    pub fn hides_backing(&self) -> bool {
+        self.images
+            .iter()
+            .any(|i| i.facing.is_none() && i.opacity < 1.0)
+    }
+
     /// A seed's mesh as instance `k` of pattern `op`: moved by `pose` (a proper rigid motion,
     /// not a reflection) and renamed as [`crate::pattern::instance_face`] names the copy's
     /// faces, with the edges and vertices named from them. What a copy made from the kernel
@@ -537,6 +546,15 @@ pub struct SolidImage {
     // as bincode, which can't read a field that was left out.)
     #[serde(default)]
     pub facing: Option<Vec3>,
+    /// How opaque it is drawn, 0 (clear) to 1 ([`crate::picture::ImageFeature::opacity`]; a
+    /// board's skin is 1). (Always written, as `facing`.)
+    #[serde(default = "opaque")]
+    pub opacity: f64,
+}
+
+/// The default opacity: as the file is.
+pub(crate) fn opaque() -> f64 {
+    1.0
 }
 
 impl SolidImage {
@@ -556,6 +574,7 @@ impl SolidImage {
             u: sub(f(add(self.corner, self.u)), corner),
             v: sub(f(add(self.corner, self.v)), corner),
             facing,
+            opacity: self.opacity,
         }
     }
 }

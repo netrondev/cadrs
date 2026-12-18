@@ -431,8 +431,9 @@ pub struct AddFeature {
     /// ({"file": a PNG, JPEG or GIF path, "plane": "Top" | "Front" | "Right" or
     /// "plane_feature": a Plane feature's name, "center": [u, v] mm, "width" and/or "height"
     /// mm (one alone keeps the aspect) or "dpi" (a scan at that resolution comes out its real
-    /// size), "rotation": degrees counter-clockwise}) is a picture on a plane, to trace or check
-    /// a model against. Also: Enclose, Thread, Gear, Frame, FrameTrim, CutList,
+    /// size), "rotation": degrees counter-clockwise, "opacity": 0 (clear) to 1 (default),
+    /// "flip": true mirrors it left to right}) is a picture on a plane, to trace or check a
+    /// model against. Also: Enclose, Thread, Gear, Frame, FrameTrim, CutList,
     /// CircularPattern (Pattern is linear). list_feature_types lists every type with its fields
     /// and their defaults; an unknown type's error lists the names.
     #[serde(rename = "type")]

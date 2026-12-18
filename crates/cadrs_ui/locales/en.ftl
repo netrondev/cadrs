@@ -6301,6 +6301,11 @@ io-image-width = Width
 io-image-height = Height
 # A checkbox: changing the picture's width changes its height in proportion (and the other way).
 io-image-keep-aspect = Keep aspect ratio
+# A checkbox: mirrors the picture left to right (a photo of a part taken from behind it).
+io-image-flip = Flip
+# How opaque the picture is, in percent: 100% as the file is, 0% clear (what is behind it
+# shows through, for tracing over a scan).
+io-image-opacity = Opacity
 
 ## crates/cadrs_app/src/eda/part_tools.rs
 # Tool strip tooltips of the PCB symbol, footprint, schematic and layout editors. Esc is the key.

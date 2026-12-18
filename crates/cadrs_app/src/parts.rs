@@ -1951,6 +1951,13 @@ impl PartCache {
                 b.alpha = b.alpha.min(TRANSPARENT_ALPHA);
             }
         }
+        // An Image's surface under a picture that isn't opaque is clear, its edges kept: the
+        // picture (`crate::picture`, drawn over the parts this cache shows) stands for it.
+        if part.solid.names().hides_backing() {
+            for b in &mut bases {
+                b.alpha = 0.0;
+            }
+        }
         bases
     }
 

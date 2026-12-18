@@ -7,10 +7,12 @@
 //!   centred where the pointer is on that plane (the view's centre when the window doesn't
 //!   know), the next ones of the same drop beside it. Each is one undoable "Insert image".
 //! - **Display:** each shown part's pictures ([`cadrs_core::solid::SolidImage`]) are drawn as an
-//!   unlit textured quad over the part's face, from both sides. Textures are decoded once per
-//!   picture (GIFs show their first frame), at most [`MAX_TEXTURE`] pixels on a side.
+//!   unlit textured quad over the part's face, from both sides, at the picture's opacity
+//!   ([`SolidImage::opacity`], which scales its pixels' own alpha). Textures are decoded once
+//!   per picture (GIFs show their first frame), at most [`MAX_TEXTURE`] pixels on a side, and
+//!   shared by its materials at each opacity.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -52,10 +54,14 @@ impl Plugin for PicturePlugin {
     }
 }
 
-/// The decoded pictures, by blob hash and whether one-sided: their texture and material
-/// (`None`: unreadable).
+/// The decoded pictures and their materials.
 #[derive(Resource, Default)]
-pub struct PictureTextures(HashMap<(String, bool), Option<Handle<StandardMaterial>>>);
+pub struct PictureTextures {
+    /// Each picture's texture by blob hash (`None`: unreadable).
+    textures: HashMap<String, Option<Handle<Image>>>,
+    /// Its materials by blob hash, whether one-sided, and opacity (as bits).
+    materials: HashMap<(String, bool, u32), Handle<StandardMaterial>>,
+}
 
 /// A picture drawn over its part.
 #[derive(Component)]
@@ -173,14 +179,8 @@ pub fn insert_pictures(world: &mut World, paths: Vec<std::path::PathBuf>, at: Op
     }
 }
 
-/// The picture's texture as an unlit material, two-sided or (`one_sided`) seen only from the
-/// front (`None` if it can't be read).
-fn picture_material(
-    blob: &str,
-    one_sided: bool,
-    images: &mut Assets<Image>,
-    materials: &mut Assets<StandardMaterial>,
-) -> Option<Handle<StandardMaterial>> {
+/// The picture's texture (`None` if it can't be read).
+fn picture_texture(blob: &str, images: &mut Assets<Image>) -> Option<Handle<Image>> {
     let bytes = cadrs_core::blobs::get(blob)?;
     let mut rgba = match image::load_from_memory(&bytes) {
         Ok(i) => i.to_rgba8(),
@@ -199,7 +199,7 @@ fn picture_material(
         rgba = image::imageops::resize(&rgba, nw, nh, image::imageops::FilterType::Triangle);
     }
     let (w, h) = rgba.dimensions();
-    let texture = Image::new(
+    Some(images.add(Image::new(
         Extent3d {
             width: w,
             height: h,
@@ -209,9 +209,21 @@ fn picture_material(
         rgba.into_raw(),
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::RENDER_WORLD,
-    );
-    Some(materials.add(StandardMaterial {
-        base_color_texture: Some(images.add(texture)),
+    )))
+}
+
+/// An unlit material showing `texture` at `opacity`, two-sided or (`one_sided`) seen only from
+/// the front.
+fn picture_material(
+    texture: Handle<Image>,
+    one_sided: bool,
+    opacity: f32,
+    materials: &mut Assets<StandardMaterial>,
+) -> Handle<StandardMaterial> {
+    materials.add(StandardMaterial {
+        base_color_texture: Some(texture),
+        // Multiplies the texture's own alpha.
+        base_color: Color::WHITE.with_alpha(opacity),
         unlit: true,
         // A board's skin: only from outside its face, or the other face's would show through
         // the board at an angle.
@@ -229,7 +241,7 @@ fn picture_material(
         // Over the part's own face, which it lies on.
         depth_bias: SURFACE_BIAS,
         ..default()
-    }))
+    })
 }
 
 /// The quad a picture covers, its texture upright (row 0 at the `v` end), its front the side
@@ -303,14 +315,25 @@ fn sync_pictures(
     for e in &q {
         commands.entity(e).try_despawn();
     }
+    // The materials the pictures shown use: others (an opacity typed and changed again) go.
+    let mut used = HashSet::new();
     for (name, pic) in want {
         let one_sided = pic.facing.is_some();
+        let Some(texture) = textures
+            .textures
+            .entry(pic.blob.clone())
+            .or_insert_with(|| picture_texture(&pic.blob, &mut images))
+            .clone()
+        else {
+            continue;
+        };
+        let opacity = pic.opacity.clamp(0.0, 1.0) as f32;
+        used.insert((pic.blob.clone(), one_sided, opacity.to_bits()));
         let material = textures
-            .0
-            .entry((pic.blob.clone(), one_sided))
-            .or_insert_with(|| picture_material(&pic.blob, one_sided, &mut images, &mut materials))
+            .materials
+            .entry((pic.blob.clone(), one_sided, opacity.to_bits()))
+            .or_insert_with(|| picture_material(texture, one_sided, opacity, &mut materials))
             .clone();
-        let Some(material) = material else { continue };
         commands.spawn((
             Name::new(format!("picture-{}", name.to_lowercase().replace(' ', "-"))),
             PictureOverlay,
@@ -320,6 +343,7 @@ fn sync_pictures(
             DespawnOnExit(AppState::Document),
         ));
     }
+    textures.materials.retain(|k, _| used.contains(k));
 }
 
 #[cfg(test)]
@@ -339,6 +363,7 @@ mod tests {
             u: [10.0, 0.0, 0.0],
             v: [0.0, 5.0, 0.0],
             facing: Some([0.0, 0.0, -1.0]),
+            opacity: 1.0,
         };
         assert!(
             corners(&picture_mesh(&pic))
