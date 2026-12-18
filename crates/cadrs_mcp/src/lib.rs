@@ -1029,7 +1029,7 @@ impl Cadrs {
     }
 
     #[tool(
-        description = "Define a Part Studio's whole configuration (one undo step): its inputs in order (Lists and Checkboxes), each List's rows, the defaults, a Value's limits (min, max, allowed values: a value outside them is refused), who sees and sets each input where the studio is used (access), the presets offered (named combinations) and whether only those can be picked, and each input's configured parameters with a value per row (the configuration table). A column can set a Variable feature's value; fields can name a Checkbox as #name. Returns the configuration as get_configuration does."
+        description = "Define a Part Studio's whole configuration (one undo step): its inputs in order (Lists and Checkboxes), each List's rows, the defaults, a Value's limits (min, max, allowed values: a value outside them is refused), the rules (conditions keeping an input to values), who sees and sets each input where the studio is used (access), the presets offered (named combinations) and whether only those can be picked, and each input's configured parameters with a value per row (the configuration table). A column can set a Variable feature's value; fields can name a Checkbox as #name. Returns the configuration as get_configuration does."
     )]
     async fn set_configuration(
         &self,

@@ -172,6 +172,12 @@ impl PropertyKey {
         )
     }
 
+    /// Whether a part's configuration can set it: the configurable ones, its Material (by
+    /// name) and its Appearance (a colour).
+    pub fn is_part_configurable(&self) -> bool {
+        self.is_configurable() || matches!(self, PropertyKey::Material | PropertyKey::Appearance)
+    }
+
     /// A text property typed in (a BOM cell edited in place, A20.10): not Material (a picker),
     /// Appearance, Mass or the BOM behaviour.
     pub fn is_text(&self) -> bool {
@@ -447,6 +453,12 @@ pub fn part_text(parts: &[PartProps], part: PartId, key: PropertyKey) -> String 
     };
     match key {
         PropertyKey::Name => p.name.clone().unwrap_or_default(),
+        PropertyKey::Material => p
+            .material
+            .as_ref()
+            .map(|m| m.name.clone())
+            .unwrap_or_default(),
+        PropertyKey::Appearance => p.appearance.map(|a| a.text()).unwrap_or_default(),
         k => p.properties.text(k).unwrap_or_default().to_string(),
     }
 }
