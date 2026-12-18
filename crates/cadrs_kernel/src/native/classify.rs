@@ -60,14 +60,24 @@ fn loop_polygon(body: &Body, l: &[super::topo::Coedge], fine: f64) -> Vec<P2> {
             coedge_steps(&c.pc, a, b, fine)
         })
         .collect();
-    let mut pts = Vec::with_capacity(steps.iter().sum());
-    for (c, &n) in l.iter().zip(&steps) {
+    let mut pts = Vec::with_capacity(steps.iter().sum::<usize>() + l.len());
+    for (k, (c, &n)) in l.iter().zip(&steps).enumerate() {
         let e = &body.edges[c.edge];
         let (a, b) = co_range(e, c.fwd);
         for i in 0..n {
             let t = a + (b - a) * i as f64 / n as f64;
             let p = c.pc.point(t);
             pts.push(P2::new(p.x, p.y));
+        }
+        // Each coedge's start stands for the end of the one before, unless the next starts
+        // elsewhere in (u, v): across a pole, or a rail the surface takes to within the
+        // tolerance of a point (a torus's ring a micron round, its ends merged). Its end then
+        // goes in too, the loop running along that line of the domain, not across the face.
+        let next = &l[(k + 1) % l.len()];
+        let (na, _) = co_range(&body.edges[next.edge], next.fwd);
+        let (end, start) = (c.pc.point(b), next.pc.point(na));
+        if (end.x - start.x).hypot(end.y - start.y) > fine {
+            pts.push(P2::new(end.x, end.y));
         }
     }
     pts
@@ -710,7 +720,7 @@ fn ray_surface_with(
                 }
             }
         }
-        Surface::Torus { f, rmaj, rmin } => ts = ray_torus(s, f, *rmaj, *rmin, o, d, tmin, tmax),
+        Surface::Torus { f, rmaj, rmin } => return ray_torus(f, *rmaj, *rmin, o, d, tmin, tmax),
         Surface::Extrusion { c, d: dir } => {
             // The plane through the ray parallel to the extrusion cuts it in rulings where the
             // base curve crosses that plane; each ruling meets the ray at one point.
@@ -1268,13 +1278,14 @@ pub(crate) fn nurbs_plane_crossings(c: &super::nurbs::NurbsCurve, n: &V3, o: &P3
     out
 }
 
-/// Parameters t in [tmin, tmax] where the line o + t·d meets the torus of `s` (frame `f`,
-/// radii `rmaj` and `rmin`): the roots of the quartic (|p|² + R² − r²)² = 4R²(x² + y²) along
-/// it (in the torus's frame, from the line's point nearest its centre), each then settled by
-/// Newton on the torus's own distance, and kept where the point lies on it.
-#[allow(clippy::too_many_arguments)]
+/// Line–torus hits as (t, u, v), from the quartic (|p|² + R² − r²)² = 4R²ρ² in the torus's
+/// frame. It is the product of the near tube's |p|² + R² − r² − 2Rρ and the far tube's (the
+/// tube of the meridian across the axis, which a spindle torus reaches, r > R) +2Rρ, each with
+/// simple roots where the line crosses it. Where the ring is small beside the tube the two
+/// nearly agree and every crossing is a near double root of the quartic, which rounding may lose
+/// (no change of sign to find it by): the roots of its slope are seeds too. Each seed is taken
+/// to the root of the tube it lies on by Newton steps (while they help), and (u, v) read there.
 fn ray_torus(
-    s: &Surface,
     f: &Frame,
     rmaj: f64,
     rmin: f64,
@@ -1282,7 +1293,7 @@ fn ray_torus(
     d: &V3,
     tmin: f64,
     tmax: f64,
-) -> Vec<f64> {
+) -> Vec<(f64, f64, f64)> {
     let e = V3::new(d.dot(&f.x), d.dot(&f.y), d.dot(&f.z));
     let a = e.norm_squared();
     if !(a > 0.0) {
@@ -1308,34 +1319,84 @@ fn ray_torus(
         2.0 * a * b,
         a * a,
     ];
-    let dist = |t: f64| s.signed_distance(&(o + d * t));
-    let mut ts = Vec::new();
-    for x in poly_roots(&coeffs, tmin - t0, tmax - t0) {
-        let mut t = x + t0;
-        // (The quartic's root holds only to the square root of its rounding where the line
-        // nearly grazes the torus: a few Newton steps on the distance, taken while they help.)
-        if let Some(mut g) = dist(t) {
-            for _ in 0..tol::ROOT_POLISH_STEPS {
-                // (The distance's slope along the line: its gradient, the torus's normal at
-                // the foot, along the line's direction.)
-                let Some(slope) = s.signed_distance_gradient(&(o + d * t)).map(|n| n.dot(d)) else {
-                    break;
-                };
-                if !(slope.abs() > tol::ANGULAR_POINT) {
-                    break;
-                }
-                let nt = t - g / slope;
-                match dist(nt) {
-                    Some(ng) if ng.abs() < g.abs() => (t, g) = (nt, ng),
-                    _ => break,
-                }
+    let slope: [f64; 4] = std::array::from_fn(|i| (i + 1) as f64 * coeffs[i + 1]);
+    // How far the line's point at x is from a tube (`side` +1 the near one, −1 the far one).
+    let off = |x: f64, side: f64| {
+        let p = q + e * x;
+        ((side * p.x.hypot(p.y) - rmaj).hypot(p.z) - rmin).abs()
+    };
+    let mut seeds = poly_roots(&coeffs, tmin - t0, tmax - t0);
+    // (The slope's roots stand for double roots only, which lie on the torus: one elsewhere,
+    // a few Newton steps from a crossing, would stop short of it and count it twice.)
+    seeds.extend(
+        poly_roots(&slope, tmin - t0, tmax - t0)
+            .into_iter()
+            .filter(|&x| off(x, 1.0).min(off(x, -1.0)) < tol::point()),
+    );
+    // A tube's equation along the line, from the closest point (x = t − t0), and its slope.
+    let tube = |x: f64, side: f64| {
+        let p = q + e * x;
+        let rho = p.x.hypot(p.y);
+        let drho = if rho > 0.0 {
+            (p.x * e.x + p.y * e.y) / rho
+        } else {
+            0.0
+        };
+        (
+            p.norm_squared() + rmaj * rmaj - rmin * rmin - 2.0 * side * rmaj * rho,
+            2.0 * p.dot(&e) - 2.0 * side * rmaj * drho,
+        )
+    };
+    let mut hits: Vec<(f64, f64, f64)> = Vec::with_capacity(4);
+    let mut seen: Vec<(f64, f64)> = Vec::with_capacity(4);
+    for seed in seeds {
+        // The tube or tubes the seed lies on (both where they nearly agree, at a near double
+        // root), else the nearer: Newton from another tube's root nearby would stop short of
+        // this one's in its few steps and count it twice.
+        let (near, far) = (off(seed, 1.0), off(seed, -1.0));
+        for side in [1.0, -1.0] {
+            let (mine, other) = if side > 0.0 { (near, far) } else { (far, near) };
+            if !(mine < tol::point() || mine < other) {
+                continue;
             }
-        }
-        if s.distance(&(o + d * t)) < tol::point() {
-            ts.push(t);
+            let mut x = seed;
+            let (mut g, mut dg) = tube(x, side);
+            for _ in 0..tol::ROOT_POLISH_STEPS {
+                if !(dg.abs() > tol::TINY) {
+                    break;
+                }
+                let nx = x - g / dg;
+                let (ng, nd) = tube(nx, side);
+                if !(ng.abs() < g.abs()) {
+                    break;
+                }
+                (x, g, dg) = (nx, ng, nd);
+            }
+            let t = x + t0;
+            if !(tmin..=tmax).contains(&t)
+                || seen
+                    .iter()
+                    .any(|&(u, s)| s == side && (u - t).abs() < tol::ROUNDOFF)
+            {
+                continue;
+            }
+            // On this tube: the distance from its meridian circle is the tube's radius.
+            if off(x, side) >= tol::point() {
+                continue;
+            }
+            let l = q + e * x;
+            let rho = l.x.hypot(l.y);
+            seen.push((t, side));
+            let turn = l.y.atan2(l.x) + if side < 0.0 { PI } else { 0.0 };
+            let u = turn.rem_euclid(TAU);
+            hits.push((
+                t,
+                if u < TAU { u } else { 0.0 },
+                l.z.atan2(side * rho - rmaj),
+            ));
         }
     }
-    ts
+    hits
 }
 
 /// Line–surface hits on the surface a line `lo + v·ld` sweeps turning about the z axis of `f` (a
@@ -1479,8 +1540,21 @@ fn ray_revolved_conic(
     // where the conic is symmetric about the axis (a spheroid: P ≡ 0, the quartic S²): those
     // are roots of the slope too, kept where they lie on the surface.
     let slope: [f64; 4] = std::array::from_fn(|i| (i + 1) as f64 * quartic[i + 1]);
+    // (The slope's roots stand for double roots only, which lie on the surface: one elsewhere,
+    // a few Newton steps from a crossing, would stop short of it and count it twice.)
+    let on_surface = |x: f64| {
+        let l = f.local(&(o + d * (x + t0)));
+        let rho = l.x.hypot(l.y);
+        [rho, -rho]
+            .iter()
+            .any(|&r| on_conic(&f.world_point(&V3::new(r, 0.0, l.z))).1)
+    };
     let mut roots = poly_roots(&quartic, tmin - t0, tmax - t0);
-    roots.extend(poly_roots(&slope, tmin - t0, tmax - t0));
+    roots.extend(
+        poly_roots(&slope, tmin - t0, tmax - t0)
+            .into_iter()
+            .filter(|&x| on_surface(x)),
+    );
     let mut hits: Vec<(f64, f64, f64)> = Vec::with_capacity(4);
     let mut seen: Vec<(f64, bool)> = Vec::with_capacity(4);
     for root in roots {

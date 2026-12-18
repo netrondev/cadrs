@@ -1527,8 +1527,22 @@ fn boundary_jobs<const ALL: bool>(body: &Body, f: &Face) -> Option<(Inner, Vec<[
     // The inner integrals gathered as jobs (shared across the cores when there are many; a
     // B-spline face's run on the GPU when it is on).
     let mut jobs: Vec<[f64; 4]> = Vec::new();
+    let half_turn = |periodic: bool, d: f64| periodic && d.abs() >= PI;
     for l in &f.loops {
-        for c in l {
+        for (k, c) in l.iter().enumerate() {
+            // Where the next coedge starts elsewhere in (u, v) than this one ends (a rail the
+            // surface takes to within the tolerance of a point, its ends merged; a pole), the
+            // loop closes along the straight line between: Green's theorem would otherwise weigh
+            // the gap by the whole inner integral (a plane's corner a micron across, by the
+            // face's width). Midway along it, by its rise in v (none along a pole). Not across a
+            // seam, a whole turn on.
+            let next = &l[(k + 1) % l.len()];
+            let end = c.pc.point(co_range(&body.edges[c.edge], c.fwd).1);
+            let start = next.pc.point(co_range(&body.edges[next.edge], next.fwd).0);
+            let (du, dv) = (start.x - end.x, start.y - end.y);
+            if dv != 0.0 && !half_turn(f.surf.u_periodic(), du) && !half_turn(v_periodic, dv) {
+                jobs.push([u_ref, 0.5 * (end.x + start.x), 0.5 * (end.y + start.y), dv]);
+            }
             // A p-curve along which v stays put adds nothing (each job is weighted by dv): a
             // swept face's ends, fitted to the profile's own parameter in u.
             if constant_v(&c.pc) {

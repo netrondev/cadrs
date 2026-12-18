@@ -393,3 +393,121 @@ fn points_in_solids_turned_from_elliptic_arcs() {
         );
     }
 }
+
+/// A cylinder under a cap of a ball (a turned meridian), its foot's rim rounded and then its
+/// top's by more than the cap's radius reaches in: the top's round is the outer side of a
+/// spindle torus (ring 0.36, tube 5.18). Points are classified against the meridian turned.
+/// Regression: a root of the torus's quartic's slope far from any crossing, a few Newton steps
+/// from one, stopped short of it and was counted beside it, and a ray's parity flipped: a
+/// quarter of the points inside read outside.
+#[test]
+fn points_under_a_spindle_round_on_a_capped_cylinder() {
+    use cadrs_kernel::native::NativeKernel;
+    use cadrs_kernel::*;
+    use nalgebra::{Point2, Point3, Unit, Vector3};
+    let (big, h): (f64, f64) = (5.545475116897177, 6.957253680456408);
+    let (cap_c, cap_r): (f64, f64) = (-2.63154784057605, 11.076886244874059);
+    let (ra, rb) = (1.3556742881728994, 5.184968104178078);
+    let top = cap_c + cap_r;
+    let start = (h - cap_c).atan2(big);
+    let mut k = NativeKernel::new();
+    let plane = Plane {
+        origin: Point3::origin(),
+        x_dir: Vector3::x_axis(),
+        normal: Unit::new_normalize(-Vector3::y()),
+    };
+    let edges = vec![
+        Curve2::Line {
+            a: Point2::new(0.0, 0.0),
+            b: Point2::new(big, 0.0),
+            source: None,
+        },
+        Curve2::Line {
+            a: Point2::new(big, 0.0),
+            b: Point2::new(big, h),
+            source: None,
+        },
+        Curve2::Arc {
+            center: Point2::new(0.0, cap_c),
+            radius: cap_r,
+            start_angle: start,
+            sweep: std::f64::consts::FRAC_PI_2 - start,
+            source: None,
+        },
+        Curve2::Line {
+            a: Point2::new(0.0, top),
+            b: Point2::new(0.0, 0.0),
+            source: None,
+        },
+    ];
+    let axis = Axis {
+        origin: Point3::origin(),
+        dir: Vector3::z_axis(),
+    };
+    let b = k
+        .revolve_with(
+            &Profile::of(plane, vec![Loop::new(edges)]),
+            &RevolveSpec::solid(axis, None),
+        )
+        .unwrap()
+        .bodies[0];
+    let rim = |k: &NativeKernel, b, z: f64| -> Vec<EdgeId> {
+        k.edges(b)
+            .unwrap()
+            .iter()
+            .filter(|e| (e.mid.z - z).abs() < 1e-6 && (e.mid.x.hypot(e.mid.y) - big).abs() < 1e-6)
+            .map(|e| e.id)
+            .collect()
+    };
+    let foot = rim(&k, b, 0.0);
+    let b = k.fillet(b, &foot, ra).unwrap().bodies[0];
+    let head = rim(&k, b, h);
+    let b = k.fillet(b, &head, rb).unwrap().bodies[0];
+    // The meridian's depth at (ρ, z): the cap, the wall, the foot's round and the top's round
+    // (centre 0.36 out, as far below the rim as the round is under the cap there).
+    let foot_c = (big - ra, ra);
+    let top_c = {
+        let x = big - rb;
+        (x, cap_c + ((cap_r - rb).powi(2) - x * x).sqrt())
+    };
+    let depth = |rho: f64, z: f64| {
+        let mut d = z.min(big - rho).min(cap_r - rho.hypot(z - cap_c));
+        if rho > foot_c.0 && z < foot_c.1 {
+            d = d.min(ra - (rho - foot_c.0).hypot(z - foot_c.1));
+        }
+        let a = (z - top_c.1).atan2(rho - top_c.0);
+        let cap_a = (top_c.1 - cap_c).atan2(top_c.0);
+        if z > top_c.1 && a < cap_a {
+            d = d.min(rb - (rho - top_c.0).hypot(z - top_c.1));
+        }
+        d
+    };
+    let n = 14;
+    let mut wrong = Vec::new();
+    for i in 0..n {
+        for j in 0..n {
+            let (rho, z) = (
+                big * (i as f64 + 0.5) / n as f64,
+                top * (j as f64 + 0.5) / n as f64,
+            );
+            let want = depth(rho, z);
+            if want.abs() < 1e-4 {
+                continue;
+            }
+            for turn in 0..3 {
+                let a = 0.7 + 2.1 * turn as f64;
+                let p = Point3::new(rho * a.cos(), rho * a.sin(), z);
+                let got = k.classify(b, p, 1e-7).unwrap();
+                if (got == PointClass::Inside) != (want > 0.0) {
+                    wrong.push(p);
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} points placed wrongly, e.g. {:?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(3)]
+    );
+}

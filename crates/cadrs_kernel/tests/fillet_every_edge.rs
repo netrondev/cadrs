@@ -155,3 +155,143 @@ fn rounds_past_half_the_thickness_are_refused() {
         }
     }
 }
+
+/// A cylinder's top rim rounded a hair under its radius R: the balls' centres run round a circle
+/// ε = R − r about the axis, the top keeps a disc that wide, and the round is the outer side of a
+/// spindle torus. Its volume is πR²H less the spandrel turned, 2π(R − x̄)·r²(1 − π/4), x̄ =
+/// r(10 − 3π)/(3(4 − π)) the spandrel's centroid in from the wall. Regression: a ring under
+/// 1e-6·(1 + r) was taken for none, and the round built as a sphere of the radius as sent,
+/// standing ε in from the wall it should touch.
+#[test]
+fn a_cylinder_rim_rounded_a_hair_under_its_radius_keeps_its_ring() {
+    for (big, h, under) in [
+        (6.030245198622939, 14.062730750841116, 1e-7),
+        (9.922820520536622, 22.26379363590665, 1e-7),
+        (5.0, 12.0, 5e-7),
+    ] {
+        let r = big * (1.0 - under);
+        let mut k = NativeKernel::new();
+        let c = k
+            .primitive(&Primitive::Cylinder {
+                base: Point3::origin(),
+                axis: nalgebra::Unit::new_normalize(Vector3::z()),
+                radius: big,
+                height: h,
+            })
+            .unwrap()
+            .bodies[0];
+        let top: Vec<EdgeId> = k
+            .edges(c)
+            .unwrap()
+            .iter()
+            .filter(|e| (e.mid.z - h).abs() < 1e-9)
+            .map(|e| e.id)
+            .collect();
+        let out = k.fillet(c, &top, r).unwrap().bodies[0];
+        let xbar = r * (10.0 - 3.0 * PI) / (3.0 * (4.0 - PI));
+        let want = PI * big * big * h - 2.0 * PI * (big - xbar) * r * r * (1.0 - PI / 4.0);
+        let v = k.mass_properties(out).unwrap().volume;
+        assert!(
+            (v - want).abs() < 1e-10 * want,
+            "R {big}, r {r}: {v}, not {want}"
+        );
+    }
+}
+
+/// A box's uprights rounded at ρ, then its top loop at a hair under ρ: each corner of the top is
+/// the outer side of a spindle torus whose ring is ε = ρ − r round, its rail on the top a circle
+/// that small, which the rounds take to one point. The solid is the points within ρ of the
+/// rectangle R₀ inset ρ up to h − r, and within ε + √(r² − s²) of it at s above that: a grid
+/// round the corners is classified so, and the top is R₀ grown by ε. Regression: a loop whose
+/// next coedge started elsewhere in (u, v) (the torus's ends of its collapsed rail, π/2 apart)
+/// was closed straight across the face, a corner's half lost to classify; and Green's theorem
+/// weighed the top's micron gaps at its corners by its whole width (1e-5 of its area).
+#[test]
+fn a_top_loop_rounded_a_hair_under_its_corners_keeps_their_rings() {
+    let (w, d, h, rho) = (
+        7.035173653726643,
+        4.067449576364462,
+        7.4802315456746795,
+        1.0,
+    );
+    for eps in [1e-6, 5e-7] {
+        let r: f64 = rho - eps;
+        let mut k = NativeKernel::new();
+        let outline = Profile::with_holes(Plane::xy(0.0), Loop::rectangle(0.0, 0.0, w, d), vec![]);
+        let b = k.extrude(&outline, Extent::Blind(h)).unwrap().bodies[0];
+        let up: Vec<EdgeId> = k
+            .edges(b)
+            .unwrap()
+            .iter()
+            .filter(|e| (e.start.z - e.end.z).abs() > 1.0)
+            .map(|e| e.id)
+            .collect();
+        let b = k.fillet(b, &up, rho).unwrap().bodies[0];
+        let top: Vec<EdgeId> = k
+            .edges(b)
+            .unwrap()
+            .iter()
+            .filter(|e| (e.mid.z - h).abs() < 1e-9)
+            .map(|e| e.id)
+            .collect();
+        let out = k.fillet(b, &top, r).unwrap().bodies[0];
+        // How far inside the solid a point is (negative outside).
+        let depth = |p: &Point3<f64>| {
+            let (dx, dy) = (
+                (rho - p.x).max(p.x - (w - rho)).max(0.0),
+                (rho - p.y).max(p.y - (d - rho)).max(0.0),
+            );
+            let off = dx.hypot(dy);
+            let s = p.z - (h - r);
+            let reach = if s <= 0.0 {
+                rho
+            } else if s < r {
+                eps + (r * r - s * s).sqrt()
+            } else {
+                -1.0
+            };
+            (reach - off).min(p.z).min(h - p.z)
+        };
+        let n = 24;
+        let mut wrong = Vec::new();
+        for (cx, cy) in [(0.0, 0.0), (w, 0.0), (w, d), (0.0, d)] {
+            for i in 0..n {
+                for j in 0..n {
+                    for l in 0..n {
+                        let f = |m: usize| (m as f64 + 0.5) / n as f64;
+                        let p = Point3::new(
+                            cx + (if cx == 0.0 { 1.0 } else { -1.0 }) * 1.2 * rho * f(i),
+                            cy + (if cy == 0.0 { 1.0 } else { -1.0 }) * 1.2 * rho * f(j),
+                            h - 1.2 * rho * f(l),
+                        );
+                        let want = depth(&p);
+                        if want.abs() < 1e-4 {
+                            continue;
+                        }
+                        let got = k.classify(out, p, 1e-7).unwrap();
+                        if (got == PointClass::Inside) != (want > 0.0) {
+                            wrong.push(p);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "ε {eps}: {} points placed wrongly, e.g. {:?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(3)]
+        );
+        let body = k.get(out).unwrap();
+        let top_face = (0..body.faces.len())
+            .find(|&fi| matches!(&body.faces[fi].surf, cadrs_kernel::native::surface::Surface::Plane { f } if (f.o.z - h).abs() < 1e-9))
+            .unwrap();
+        let (area, _) = cadrs_kernel::native::mass::face_area(&body, top_face);
+        let want =
+            (w - 2.0 * rho) * (d - 2.0 * rho) + 2.0 * eps * (w + d - 4.0 * rho) + PI * eps * eps;
+        assert!(
+            (area - want).abs() < 1e-12 * w * d,
+            "ε {eps}: top {area}, not {want}"
+        );
+    }
+}

@@ -222,7 +222,10 @@ fn cross_hole_fillet() {
 /// fit converges, not 3.3e-3, and by up to 2.3e-4 more when they were fitted to 1e-8 of it:
 /// 6e-5 from there; then by 4.6e-4 at fillet 1 and 5e-5 at 4, every width alike, when
 /// a sphere face's volume was integrated along its edges' own arcs, not their fitted p-curves:
-/// the input's volume, not the chamfers'); w²/2 of rim at 0.5 puts the rim at 312 mm at fillet 1 and 293
+/// the input's volume, not the chamfers'; then at fillet 4 by 5e-5 to 1.7e-4, the widths
+/// alike, when a loop's gap between one p-curve's end and the next's start, up to 4e-7 where
+/// the chamfers' fits meet, was closed for Green's theorem, which had integrated an open path,
+/// its value hanging on the reference u it starts from); w²/2 of rim at 0.5 puts the rim at 312 mm at fillet 1 and 293
 /// at fillet 4, two loops round the opening less its rounds' corners.
 fn shell_opening_chamfer(data: &[u8], edges: &[u64], want: [f64; 4]) {
     let mut k = NativeKernel::new();
@@ -281,10 +284,10 @@ fn shell_opening_chamfer_fillet4() {
             60, 70, 71, 99, 110, 127, 129, 134, 136, 138,
         ],
         [
-            36.632103908727004,
-            147.10322376701515,
-            334.9150875470659,
-            607.260951454271,
+            36.632049674299196,
+            147.10311902096146,
+            334.9149334344329,
+            607.2607791121409,
         ],
     );
 }
