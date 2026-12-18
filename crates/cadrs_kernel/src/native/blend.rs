@@ -5161,13 +5161,16 @@ pub fn chamfer(
         };
         ed.curve.tangent(t).normalize() * sign
     };
-    let runs_on = |e: usize| {
+    // `whole`: the edge folds along all its length, its edge on the face cut away whole by
+    // the neighbours' crossing short of it ([`super::fillet::chamfer_folds_whole`]), so a
+    // neighbour that runs on smoothly fans it too.
+    let runs_on = |e: usize, whole: bool| {
         b.edges[e].v.iter().all(|&v| {
             sharp.iter().any(|x| {
                 let x = x.0 as usize;
                 x != e
                     && b.edges[x].v.contains(&v)
-                    && out_of(e, v).dot(&out_of(x, v)) > -1.0 + tol::ANGULAR_POINT
+                    && (whole || out_of(e, v).dot(&out_of(x, v)) > -1.0 + tol::ANGULAR_POINT)
             })
         })
     };
@@ -5194,11 +5197,10 @@ pub fn chamfer(
             given
         }
     });
-    if given
-        .iter()
-        .flatten()
-        .any(|&(e, d)| !runs_on(e) && super::fillet::chamfer_folds(&b, e, d))
-    {
+    if given.iter().flatten().any(|&(e, d)| {
+        super::fillet::chamfer_folds(&b, e, d)
+            && !runs_on(e, super::fillet::chamfer_folds_whole(&b, e, d))
+    }) {
         return Err(KernelError::TooLarge {
             op: "chamfer",
             why: super::fillet::CHAMFER_FOLDS.into(),

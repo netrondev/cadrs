@@ -166,6 +166,12 @@ pub const ROOT_POLISH_STEPS: usize = 3;
 /// wanders.
 pub const CURVE_NEWTON_STEPS: usize = 32;
 
+/// Points along a chamfered edge its curve's bend into a flat face is checked at against the
+/// chamfer's distance (`fillet::chamfer_folds`): an edge is at most a quarter turn of a conic or
+/// a span of a spline, whose curvature has one extreme inside it at most, and 32 steps put a
+/// sample within a sixty-fourth of the edge of it.
+pub const CHAMFER_FOLD_SAMPLES: usize = 32;
+
 /// Samples along v of each iso-u curve a skinned loft's surface is checked at for folding back
 /// (`loft_build::folds_along_v`): a fold between sections spans a good part of their spacing, so
 /// a sixteenth of the spacing of the most sections a single span takes (nine) finds it.

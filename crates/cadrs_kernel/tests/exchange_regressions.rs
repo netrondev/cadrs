@@ -743,3 +743,75 @@ fn a_lemon_and_an_apple_read_back_the_right_way_out() {
         );
     }
 }
+
+/// A ball unioned with a box whose side runs a micron off the ball's centre, square to the ball's
+/// axis tilted off every coordinate axis: the ball's rim runs pole to pole a micron off each, and
+/// the poles are its vertices. Written, they are rounded off the poles (by 1e-10 or so), where a
+/// p-curve's end moved onto its vertex took the vertex's u (anywhere along the pole) and the
+/// half ball read back as the other half, the union as the box less the ball. The union reads
+/// back the same, and |a ∪ b| + |a ∩ b| = |a| + |b|.
+#[test]
+fn a_ball_cut_through_its_poles_reads_back_the_same_side() {
+    use nalgebra::{Matrix3, Point3, Unit, Vector3};
+    let mut k = NativeKernel::new();
+    let v = Vector3::new;
+    let ball = k
+        .primitive(&Primitive::Sphere {
+            center: Point3::new(0.09530624294873835, 3.005846493063041, -2.218057643967196),
+            radius: 10.0,
+            axis: Unit::new_normalize(v(
+                0.9198813235023132,
+                0.3697123932829063,
+                0.13088581636166008,
+            )),
+            seam: Unit::new_normalize(v(
+                0.1872261791458547,
+                -0.7071993781522777,
+                0.681773714206903,
+            )),
+        })
+        .unwrap()
+        .bodies[0];
+    let square = k
+        .primitive(&Primitive::Box {
+            min: Point3::origin(),
+            max: Point3::new(24.0, 24.0, 11.999999),
+        })
+        .unwrap()
+        .bodies[0];
+    let turn = Matrix3::from_columns(&[
+        v(0.9387413336409147, 0.2212380351646, 0.2642317927702571),
+        v(
+            2.7755575615628914e-17,
+            -0.7667280782666368,
+            0.6419720040605744,
+        ),
+        v(0.3446225594967295, -0.6026456552519543, -0.7197593387319583),
+    ]);
+    let block = k
+        .transform_affine(
+            square,
+            turn,
+            v(-11.169589416119678, 9.551726407641826, -13.092503925696512),
+        )
+        .unwrap()
+        .bodies[0];
+    let vol = |k: &NativeKernel, b: BodyId| k.mass_properties(b).unwrap().volume;
+    let union = k.boolean(BoolOp::Union, ball, &[block]).unwrap().bodies[0];
+    let common = k.boolean(BoolOp::Intersect, ball, &[block]).unwrap().bodies[0];
+    let (a, b, u, i) = (
+        vol(&k, ball),
+        vol(&k, block),
+        vol(&k, union),
+        vol(&k, common),
+    );
+    assert!(
+        (u + i - a - b).abs() < 1e-6 * (a + b),
+        "{u} + {i} vs {a} + {b}"
+    );
+    let bytes = k.export_step(&[union]).unwrap();
+    let back = k.import_step(&bytes).unwrap();
+    assert_eq!(back.len(), 1);
+    let w = vol(&k, back[0]);
+    assert!((w - u).abs() < 1e-6 * u, "read back {w}, written {u}");
+}

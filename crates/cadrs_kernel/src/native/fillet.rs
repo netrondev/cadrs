@@ -13323,6 +13323,20 @@ pub(crate) const CHAMFER_FOLDS: &str = "the chamfer's distance is larger than th
 /// which turns back where the curve bends into the face with a radius under `d` (the arc of a
 /// corner round on a plate, chamfered wider than the round).
 pub(crate) fn chamfer_folds(b: &Body, e: usize, d: [f64; 2]) -> bool {
+    folds_on_a_plane(b, e, d, false)
+}
+
+/// Whether a chamfer of edge `e` folds on a flat face along the edge's whole length ([`chamfer_folds`]
+/// at every point): its edge on that face is then the curve's offset turned back from end to end,
+/// which the neighbours' edges on the face, crossing short of it, cut away whole (a corner arc
+/// between straight rims, chamfered wider than the arc: the chamfer fans to a point there). Where
+/// only part of it folds, the fold is a cusp inside the edge, which nothing cuts away.
+pub(crate) fn chamfer_folds_whole(b: &Body, e: usize, d: [f64; 2]) -> bool {
+    folds_on_a_plane(b, e, d, true)
+}
+
+/// [`chamfer_folds`] at any of the edge's samples, or (`whole`) at all of them, on one face.
+fn folds_on_a_plane(b: &Body, e: usize, d: [f64; 2], whole: bool) -> bool {
     let ed = &b.edges[e];
     if ed.degenerate || matches!(ed.curve, Curve::Line { .. }) {
         return false;
@@ -13335,8 +13349,11 @@ pub(crate) fn chamfer_folds(b: &Body, e: usize, d: [f64; 2]) -> bool {
         };
         // Into the face from the edge: its loop runs with the face on its left.
         let n = fr.x.cross(&fr.y) * if f.sense == fwd { 1.0 } else { -1.0 };
-        (0..=32).any(|i| {
-            let (_, d1, d2) = ed.curve.d2(ed.t[0] + (ed.t[1] - ed.t[0]) * i as f64 / 32.0);
+        let n_s = tol::CHAMFER_FOLD_SAMPLES;
+        let folds = |i: usize| {
+            let (_, d1, d2) = ed
+                .curve
+                .d2(ed.t[0] + (ed.t[1] - ed.t[0]) * i as f64 / n_s as f64);
             let speed = d1.norm();
             if speed <= tol::TINY {
                 return false;
@@ -13344,7 +13361,12 @@ pub(crate) fn chamfer_folds(b: &Body, e: usize, d: [f64; 2]) -> bool {
             let t = d1 / speed;
             let bend = (d2 - t * d2.dot(&t)) / (speed * speed);
             bend.dot(&n.cross(&t)) * d > 1.0 + tol::REL_POINT
-        })
+        };
+        if whole {
+            (0..=n_s).all(folds)
+        } else {
+            (0..=n_s).any(folds)
+        }
     })
 }
 

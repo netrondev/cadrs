@@ -1293,9 +1293,17 @@ impl XBuilder {
                 continue;
             }
             let q = pc.point(ed.t[k]);
-            let (u, v) = project(s, per, &vx.p, Some((q.x, q.y)), d.max(RETRY_OFF));
+            let (mut u, mut v) = project(s, per, &vx.p, Some((q.x, q.y)), d.max(RETRY_OFF));
             if (s.eval(u, v) - vx.p).norm() > d {
                 continue;
+            }
+            // At a pole or an apex every u is the vertex (its joint is free, `Trace::free`): a
+            // projection there lands anywhere along it, so the end keeps the curve's own.
+            if per.pu.is_some() && Self::collapsed_u(s, per, P2::new(u, v)) {
+                u = q.x;
+            }
+            if per.pv.is_some() && Self::collapsed_v(s, per, P2::new(u, v)) {
+                v = q.y;
             }
             let w = m.cps[i][3];
             m.cps[i] = H::new(u * w, v * w, 0.0, w);
