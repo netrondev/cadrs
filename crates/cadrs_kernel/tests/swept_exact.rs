@@ -1453,3 +1453,34 @@ fn a_disc_twisted_128_turns_has_its_sides_area() {
         a - want
     );
 }
+
+#[test]
+fn a_disc_twisted_64_turns_projects_onto_its_own_turn() {
+    // A point of the screw's sheet projected from a coarse grid of the sheet's parameters fell to
+    // the nearest of 64 turns of the same curve, not its own: seeded along the screw instead.
+    use cadrs_kernel::native::surface::Surface;
+    use nalgebra::{Point3, Vector3};
+    let mut k = cadrs_kernel::DefaultKernel::new();
+    let b = twisted_disc(&mut k, Point3::origin(), Vector3::x(), Vector3::z(), 64.0);
+    let body = k.get(b).unwrap().clone();
+    let f = body
+        .faces
+        .iter()
+        .find(|f| matches!(f.surf, Surface::Nurbs(_)))
+        .unwrap();
+    let ((u0, u1), (v0, v1)) = f.surf.param_box();
+    let mut worst: f64 = 0.0;
+    for i in 0..1000 {
+        let (u, v) = (
+            u0 + (u1 - u0) * (i as f64 * 0.618034).fract(),
+            v0 + (v1 - v0) * (i as f64 * 0.414213).fract(),
+        );
+        let q = f.surf.eval(u, v);
+        let (pu, pv) = f.surf.project(&q, None);
+        worst = worst.max((f.surf.eval(pu, pv) - q).norm());
+    }
+    assert!(
+        worst <= 1e-9,
+        "a point of the sheet projected {worst:e} off"
+    );
+}

@@ -522,6 +522,24 @@ impl Surface {
                 (u, v)
             }
             Surface::Extrusion { c, d } if hint.is_none() => project_extrusion(c, d, p),
+            // A screw's sheet unhinted: Newton from the foot its screw puts nearest (a grid
+            // over the whole sheet is turns apart on a screw of many).
+            Surface::Nurbs(ns) if hint.is_none() && ns.screw.is_some() => {
+                // (From each of its nearest few: the screw folds a sheet so close on itself
+                // that a seed on its seam can lie a hair off the point in another basin.)
+                let mut best: Option<(f64, (f64, f64))> = None;
+                for seed in screw_seeds(ns, p) {
+                    let uv = self.project_newton(p, Some(seed));
+                    let d = (self.eval(uv.0, uv.1) - p).norm();
+                    if best.is_none_or(|b| d < b.0) {
+                        best = Some((d, uv));
+                    }
+                    if d <= tol::ROUNDOFF * (1.0 + p.coords.norm()) {
+                        break;
+                    }
+                }
+                best.map_or_else(|| self.project_newton(p, None), |b| b.1)
+            }
             Surface::Extrusion { .. } | Surface::Nurbs(_) => self.project_newton(p, hint),
             Surface::Swept(w) => w
                 .foot(p, hint)
@@ -2321,4 +2339,79 @@ mod tests {
             }
         }
     }
+}
+
+/// Where on a screw's sheet ([`super::nurbs::ScrewSheet`]) `p` may lie nearest, roughly: the
+/// sheet is its first curve screwed, a point of that curve turned φ about the axis rising
+/// `lift`·φ, so a point of the curve reaches `p`'s angle about the axis at turns 2π apart, and of
+/// those the one at `p`'s height (or nearest it) is the candidate. Over points along the curve,
+/// the four candidates nearer `p` than their neighbours, nearest first, each with its neighbours,
+/// as `(u, v)`. Empty for a sheet that does not turn.
+fn screw_seeds(ns: &super::nurbs::NurbsSurface, p: &P3) -> Vec<(f64, f64)> {
+    let Some(w) = ns.screw else {
+        return Vec::new();
+    };
+    if !(w.rate.abs() > tol::ANGULAR) {
+        return Vec::new();
+    }
+    let z = w.z.normalize();
+    let e1 = any_perpendicular(&z).normalize();
+    let e2 = z.cross(&e1);
+    let ((u0, u1), (v0, v1)) = ns.range();
+    let polar = |q: &P3| {
+        let d = q - w.o;
+        (d.dot(&e2).atan2(d.dot(&e1)), d.dot(&z))
+    };
+    let (tp, hp) = polar(p);
+    let spans = ns.ku.windows(2).filter(|k| k[1] > k[0]).count();
+    let m = (32 * spans).max(64);
+    let mut row: Vec<(f64, (f64, f64))> = Vec::with_capacity(m + 1);
+    for i in 0..=m {
+        let u = u0 + (u1 - u0) * i as f64 / m as f64;
+        let (tq, hq) = polar(&ns.point(u, v0));
+        // φ = tp − tq + 2πk; with a lift, the k at p's height, else each k across the range.
+        let base = tp - tq;
+        let ks: Vec<f64> = if w.lift.abs() > tol::DEGENERATE {
+            let k = (((hp - hq) / w.lift - base) / TAU).round();
+            vec![k - 1.0, k, k + 1.0]
+        } else {
+            let turn = w.rate * (v1 - v0);
+            let (lo, hi) = (turn.min(0.0), turn.max(0.0));
+            let (k0, k1) = (((lo - base) / TAU).floor(), ((hi - base) / TAU).ceil());
+            (0..=((k1 - k0) as usize).min(64))
+                .map(|j| k0 + j as f64)
+                .collect()
+        };
+        let mut here: Option<(f64, (f64, f64))> = None;
+        for k in ks {
+            let v = (v0 + (base + TAU * k) / w.rate).clamp(v0, v1);
+            let d = (ns.point(u, v) - p).norm_squared();
+            if here.is_none_or(|b| d < b.0) {
+                here = Some((d, (u, v)));
+            }
+        }
+        row.extend(here);
+    }
+    // The row's local minima, nearest first, each with its neighbours after it (the foot can lie
+    // nearer a neighbour's basin than its own: the screw folds the sheet past the samples).
+    let n = row.len();
+    let mut minima: Vec<usize> = (0..n)
+        .filter(|&i| {
+            let d = row[i].0;
+            (i == 0 || row[i - 1].0 >= d) && (i + 1 == n || row[i + 1].0 >= d)
+        })
+        .collect();
+    minima.sort_by(|&a, &b| row[a].0.total_cmp(&row[b].0));
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for i in minima.into_iter().take(4) {
+        for j in [Some(i), i.checked_sub(1), (i + 1 < n).then_some(i + 1)]
+            .into_iter()
+            .flatten()
+        {
+            if !out.contains(&row[j].1) {
+                out.push(row[j].1);
+            }
+        }
+    }
+    out
 }
