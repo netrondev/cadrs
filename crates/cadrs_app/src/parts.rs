@@ -8897,9 +8897,9 @@ mod tests {
         let (mut app, source, _, ex, _) = box_app();
         app.add_systems(Update, sync_instance_layer.after(update_part_cache));
         app.insert_resource(RebuildBudget(Some(std::time::Duration::ZERO)));
-        let host = ElementId::from_u128(0x91ace_1);
-        let id = InstanceId::from_u128(0x91ace_2);
-        let moved = FeatureId::from_u128(0x91ace_3);
+        let host = ElementId::from_u128(0x91_ace1);
+        let id = InstanceId::from_u128(0x91_ace2);
+        let moved = FeatureId::from_u128(0x91_ace3);
         let up = |dz: f64, parts: Vec<PartId>| {
             cadrs_core::FeatureKind::Transform(TransformFeature {
                 transform_type: TransformType::TranslateXyz,
@@ -8931,7 +8931,7 @@ mod tests {
             // (A studio with a feature and an instance: both its own parts and the layer's.)
             doc.execute(&AddSketch {
                 element: host,
-                feature: FeatureId::from_u128(0x91ace_4),
+                feature: FeatureId::from_u128(0x91_ace4),
                 plane: Some(cadrs_sketch::PlaneRef::Top),
             })
             .unwrap();

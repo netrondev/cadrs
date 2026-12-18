@@ -28,8 +28,8 @@ use cadrs_sketch::{PlaneRef, SketchOp, Vec2};
 const BOX: [f64; 3] = [20.0, 10.0, 5.0];
 const VOLUME: f64 = BOX[0] * BOX[1] * BOX[2];
 const HOST: ElementId = ElementId::from_u128(0x91ace);
-const A: InstanceId = InstanceId::from_u128(0x91ace_a);
-const B: InstanceId = InstanceId::from_u128(0x91ace_b);
+const A: InstanceId = InstanceId::from_u128(0x91_acea);
+const B: InstanceId = InstanceId::from_u128(0x91_aceb);
 
 #[track_caller]
 fn close(a: f64, b: f64) {
@@ -578,8 +578,8 @@ fn a_studio_placed_in_another_brings_the_worked_part_once() {
     };
     assert_eq!(count(&d), 2);
 
-    let top = ElementId::from_u128(0x91ace_7);
-    let sub = InstanceId::from_u128(0x91ace_5);
+    let top = ElementId::from_u128(0x91_ace7);
+    let sub = InstanceId::from_u128(0x91_ace5);
     d.run(&AddElement {
         id: top,
         kind: NewElementKind::PartStudio,
