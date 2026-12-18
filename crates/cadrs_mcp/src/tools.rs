@@ -493,7 +493,9 @@ pub struct EditSketch {
     /// touch: each is extended or cut back to where they meet first);
     /// trim {picks: [[curve, pos]], points}; extend {curve, end (a point id), to, by?}; split {curve,
     /// at: [pos]}; mirror {axis (a curve id), curves}; scale {center, factor}; offset {chain: [[curve,
-    /// runs_backwards]], distance, left, label: [x, y]}; delete {curves, points, dimensions,
+    /// runs_backwards]], distance, left, label: [x, y], symmetric?, construction?} (symmetric: to
+    /// both sides as well, one dimension driving both; construction: the copies are construction
+    /// geometry); delete {curves, points, dimensions,
     /// constraints}; set_construction {curves, construction}; move_points {moves: [[point, pos]]};
     /// set_geometry {points: [[point, pos]], radii: [[curve, r]]}.
     ///

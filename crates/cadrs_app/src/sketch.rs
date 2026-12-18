@@ -2962,15 +2962,32 @@ fn tool_visuals(t: &Theme) -> Visuals {
     }
 }
 
+/// Whether the Construction button is lit: in the Offset tool for its own Construction option
+/// (#802; its selection is the chain it copies, see
+/// [`crate::sketch_tools::toggle_construction`]), else for a selection (`curves`) that is all
+/// construction geometry, else for the mode new geometry is drawn in.
+pub(crate) fn construction_lit(
+    tool: &ActiveSketchTool,
+    offset: Option<&crate::sketch_edit_tools::OffsetTool>,
+    sketch: Option<&cadrs_sketch::Sketch>,
+    curves: &[cadrs_sketch::CurveId],
+) -> bool {
+    if tool.tool == SketchTool::Offset {
+        return offset.is_some_and(|o| o.construction);
+    }
+    crate::sketch_tools::all_construction(sketch, curves).unwrap_or(tool.construction)
+}
+
 /// Enables the sketch tools once the sketch has a plane and marks the active tool. Like
 /// Onshape, the Construction button is lit for a selection that is all construction geometry,
-/// else for the mode new geometry is drawn in.
+/// else for the mode new geometry is drawn in ([`construction_lit`]).
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn sync_sketch_toolbar(
     session: Option<Res<SketchSession>>,
     doc: Option<Res<ActiveDocument>>,
     selection: Option<Res<crate::sketch_tools::SketchSelection>>,
     tool: Res<ActiveSketchTool>,
+    offset: Option<Res<crate::sketch_edit_tools::OffsetTool>>,
     mut q: Query<(
         Entity,
         &mut SketchToolButton,
@@ -2989,7 +3006,7 @@ pub(crate) fn sync_sketch_toolbar(
         let curves = selection
             .as_deref()
             .map_or_else(Vec::new, |s| crate::sketch_tools::curve_ids(&s.0));
-        crate::sketch_tools::all_construction(sketch, &curves).unwrap_or(tool.construction)
+        construction_lit(&tool, offset.as_deref(), sketch, &curves)
     };
     // One disabled grey for unavailable tools in both toolbars (`screens/05a`, `08a`: #999);
     // the whole toolbar is lighter only while the sketch waits for its plane.
@@ -3657,6 +3674,47 @@ mod tests {
         // All construction already: back to regular geometry.
         toggle_construction(w);
         assert!(!is_construction(w));
+    }
+
+    /// #802: the Construction button is lit for the Offset tool's own Construction option
+    /// there, whatever the selection (its picked chain) or the drawing mode is; elsewhere for an
+    /// all-construction selection, else the mode.
+    #[test]
+    fn the_construction_button_follows_the_offset_tools_option() {
+        use crate::sketch_edit_tools::OffsetTool;
+        let mut sketch = cadrs_sketch::Sketch::new();
+        cadrs_sketch::SketchOp::AddCircle {
+            center: cadrs_sketch::Vec2::new(0.0, 0.0),
+            radius: 5.0,
+            construction: true,
+        }
+        .apply(&mut sketch)
+        .unwrap();
+        let curves: Vec<_> = sketch.curves.keys().collect();
+        let tool = |tool, construction| ActiveSketchTool { tool, construction };
+        let off = |construction| {
+            let mut off = OffsetTool::default();
+            off.construction = construction;
+            off
+        };
+        let lit = |t: &ActiveSketchTool, o: &OffsetTool, c: &[_]| {
+            construction_lit(t, Some(o), Some(&sketch), c)
+        };
+        let offset = tool(SketchTool::Offset, true);
+        assert!(
+            !lit(&offset, &off(false), &curves),
+            "the mode and selection don't count"
+        );
+        assert!(lit(&tool(SketchTool::Offset, false), &off(true), &[]));
+        let line = tool(SketchTool::Line, false);
+        assert!(
+            lit(&line, &off(false), &curves),
+            "an all-construction selection"
+        );
+        assert!(
+            !lit(&line, &off(true), &[]),
+            "the Offset option only counts in Offset"
+        );
     }
 
     #[test]
