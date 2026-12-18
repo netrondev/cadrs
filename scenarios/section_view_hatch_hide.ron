@@ -1,0 +1,83 @@
+// Issue #855: Section view hatching and hidden planes, on the drawing bracket
+// (`samples::drawing_bracket`: a 120 × 80 × 12 plate with four holes and an upright on the Front
+// plane with a Ø24 hole).
+// 01 the Front and Right planes picked: the wedge past both goes; the Front plane's caps are
+//    hatched at 45° on screen, the Right plane's at 135°, so the two cuts meeting in the corner
+//    differ. Each plane row has an eye before its ✕.
+// 02 the Front plane's eye: it is hidden (its row greyed, the eye shut, the Front plane no longer
+//    selected: it shows as an ordinary default plane, pale blue) and cuts nothing; only the
+//    Right plane cuts, its caps still at 135°.
+// 03 the eye again: the Front plane cuts as before (the same view as 01).
+// 03b the Right plane (the active one) hidden too: nothing is cut, no gizmo; the planes stay.
+// 03c both shown again, closer, on the corner where the caps meet.
+// 04 the Right plane flipped: its caps keep their 135° (a flip doesn't change the hatch).
+// 05 Hatch off: the caps are plain, in the part's colour.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("drawing-bracket"),
+        Key("F"),
+        Click(ui("view-section")),
+        WaitFor("section-dialog"),
+        Click(ui("feature-front")),
+        Click(ui("feature-right")),
+        ExpectText("section-planes", "Front plane"),
+        ExpectText("section-planes", "Right plane"),
+        Hover(ui("section-rotation-axis")),
+        Wait(5),
+        ExpectValue("section-cutting", 2),
+        ExpectValue("section-hidden", 0),
+        ExpectValue("section-caps", 2),
+        ExpectValue("section-hatched", 1),
+        ExpectValue("selected", 2),
+        ExpectValue("ui-named section-planes-item-0-toggle", 1),
+        ExpectValue("ui-named section-planes-item-1-toggle", 1),
+        Screenshot("01-two-planes-hatch-angles"),
+        Click(ui("section-planes-item-0-toggle")),
+        Hover(ui("section-rotation-axis")),
+        Wait(5),
+        ExpectValue("section-cutting", 1),
+        ExpectValue("section-hidden", 1),
+        ExpectValue("section-caps", 1),
+        ExpectValue("selected", 1),
+        Screenshot("02-front-plane-hidden"),
+        Click(ui("section-planes-item-0-toggle")),
+        Hover(ui("section-rotation-axis")),
+        Wait(5),
+        ExpectValue("section-cutting", 2),
+        ExpectValue("section-hidden", 0),
+        ExpectValue("selected", 2),
+        Screenshot("03-front-plane-shown-again"),
+        Click(ui("section-planes-item-1-toggle")),
+        Click(ui("section-planes-item-0-toggle")),
+        Hover(ui("section-rotation-axis")),
+        Wait(5),
+        ExpectValue("section-cutting", 0),
+        ExpectValue("section-hidden", 2),
+        ExpectValue("section-caps", 0),
+        ExpectValue("selected", 0),
+        ExpectValue("ui-named section-planes-item-1", 1),
+        Screenshot("03b-every-plane-hidden"),
+        Click(ui("section-planes-item-0-toggle")),
+        Click(ui("section-planes-item-1-toggle")),
+        Custom("view 40 20 0 0 25 0.08"),
+        Hover(ui("section-rotation-axis")),
+        Wait(5),
+        ExpectValue("section-cutting", 2),
+        Screenshot("03c-caps-meeting-close"),
+        Key("F"),
+        Click(ui("section-planes-item-1")),
+        Click(ui("section-flip")),
+        Hover(ui("section-rotation-axis")),
+        Wait(5),
+        ExpectValue("section-cutting", 2),
+        Screenshot("04-right-plane-flipped"),
+        Click(ui("section-hatch")),
+        Hover(ui("section-rotation-axis")),
+        Wait(5),
+        ExpectValue("section-hatched", 0),
+        ExpectValue("section-cutting", 2),
+        Screenshot("05-hatch-off"),
+    ],
+)

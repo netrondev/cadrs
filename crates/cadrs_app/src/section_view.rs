@@ -16,10 +16,20 @@
 //!   planes take out a wedge). The plane row clicked is the one the Offset, Angle, flip and
 //!   gizmo act on. The **Exclude** tab's items are left whole; the **Include** tab's are the
 //!   only ones cut.
+//! - The eye on a plane's row hides it (issue #855): a hidden plane keeps its place in the list
+//!   and its settings, but cuts nothing, caps nothing, is not drawn (nor its reference
+//!   selected) and has no gizmo, until the eye shows it again. Its row stays clickable and its
+//!   Offset and tilts editable: the edits apply when it is shown. With every plane hidden the
+//!   section is still on (the planes, the items, **Exit section view**), only nothing is cut;
+//!   switching the whole section off and on is a later change (issue #855's Suspend).
 //! - The gizmo: the arrow moves the plane along its normal, the arc turns it about its in-plane
 //!   axis (the angle shown beside it, "25 deg").
 //! - The material removed is clipped on the GPU (`part_shading.wesl`), the edges on the CPU, and
-//!   picking ignores what was cut away (a pick through a cap stops at it). The caps are hatched.
+//!   picking ignores what was cut away (a pick through a cap stops at it). The caps are hatched
+//!   ([`hatch`]), each plane's at its own angle on screen ([`hatch_angle`]: 45°, 135°, 30°, 60°
+//!   for planes one to four, by their place in the list), so the caps of two planes meeting in
+//!   a corner can be told apart from any side. The dialog's **Hatch** box (on by default, per tab) turns the lines off:
+//!   the caps are then plain, in each part's colour.
 //! - During movement, the displayed mesh supplies immediate closing faces. After release,
 //!   one exact cap job at a time replaces these previews; obsolete drag positions are not queued.
 //!   Exact **caps** are the faces a half-space boolean leaves on the plane
@@ -52,9 +62,9 @@ use cadrs_sketch::FaceName;
 use cadrs_ui::i18n::{Translated, tr, tr_with};
 use cadrs_ui::prelude::*;
 use cadrs_ui::{
-    FeatureDialogAccept, FeatureDialogCancel, FeatureDialogState, NumberField, NumberFieldCommit,
-    Select, SelectChange, SelectionList, SelectionListActivate, SelectionListItem,
-    SelectionListRemove, TabStrip, TabStripSelect,
+    CheckboxChange, FeatureDialogAccept, FeatureDialogCancel, FeatureDialogState, NumberField,
+    NumberFieldCommit, Select, SelectChange, SelectionList, SelectionListActivate,
+    SelectionListItem, SelectionListRemove, SelectionListToggle, TabStrip, TabStripSelect,
 };
 
 use crate::part_shading::{PartShading, PartShadingParams};
@@ -116,6 +126,8 @@ impl Plugin for SectionViewPlugin {
             .add_observer(on_tab)
             .add_observer(on_list_activate)
             .add_observer(on_list_remove)
+            .add_observer(on_list_toggle)
+            .add_observer(on_hatch)
             .add_observer(on_plane_row);
     }
 }
@@ -174,6 +186,8 @@ pub struct SectionCutPlane {
     pub turn: Quat,
     /// Intrinsic orientation angles in degrees, relative to the picked plane.
     tilts: [f32; 2],
+    /// Hidden by its row's eye: kept with its settings, but it cuts nothing.
+    pub hidden: bool,
 }
 
 impl SectionCutPlane {
@@ -195,6 +209,7 @@ impl SectionCutPlane {
             offset: 0.0,
             turn: Quat::IDENTITY,
             tilts: [0.0; 2],
+            hidden: false,
         }
     }
 
@@ -308,9 +323,9 @@ pub enum SectionField {
     Items,
 }
 
-/// A tab's section: its planes (the one the dialog's offset, angle and gizmo act on), and the
-/// parts it leaves whole or only cuts.
-#[derive(Debug, Clone, PartialEq, Default)]
+/// A tab's section: its planes (the one the dialog's offset, angle and gizmo act on), the
+/// parts it leaves whole or only cuts, and whether its caps are hatched.
+#[derive(Debug, Clone, PartialEq)]
 pub struct SectionState {
     pub planes: Vec<SectionCutPlane>,
     pub active: usize,
@@ -319,6 +334,22 @@ pub struct SectionState {
     pub field: SectionField,
     /// The default plane chooser, while open.
     pub picker: Option<DefaultPlanePicker>,
+    /// The caps are hatched (the dialog's **Hatch**, on by default); off, they are plain.
+    pub hatch: bool,
+}
+
+impl Default for SectionState {
+    fn default() -> Self {
+        Self {
+            planes: Vec::new(),
+            active: 0,
+            mode: SectionMode::default(),
+            items: Vec::new(),
+            field: SectionField::default(),
+            picker: None,
+            hatch: true,
+        }
+    }
 }
 
 /// The chooser beside **Section planes** (issue #122): a default plane, and which side goes.
@@ -345,9 +376,57 @@ impl SectionState {
         }
     }
 
-    /// The cut: the material on the removed side of every plane goes.
+    /// The cut: the material on the removed side of every plane shown goes (hidden planes cut
+    /// nothing). None with every plane hidden.
     pub fn cut(&self) -> Option<Cut> {
-        Cut::new(&self.planes.iter().map(|p| p.plane()).collect::<Vec<_>>())
+        self.cut_with_slots().map(|(cut, _)| cut)
+    }
+
+    /// [`Self::cut`], and where each of its planes is in the list (its hatch angle goes by it,
+    /// so hiding a plane doesn't change the others' hatching).
+    pub fn cut_with_slots(&self) -> Option<(Cut, Vec<usize>)> {
+        let (planes, slots): (Vec<(Vec3, Vec3)>, Vec<usize>) = self
+            .planes
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| !p.hidden)
+            .map(|(i, p)| (p.plane(), i))
+            .filter(|((_, n), _)| n.normalize_or_zero() != Vec3::ZERO)
+            .take(MAX_PLANES)
+            .unzip();
+        Cut::new(&planes).map(|cut| (cut, slots))
+    }
+
+    /// A plane picked in the view for the section: a plane already in it is removed (picked
+    /// again, as Onshape's), or shown again if hidden; a new one is added, up to [`MAX_PLANES`].
+    /// The plane picked becomes the active one.
+    pub fn pick_plane(&mut self, plane: SectionCutPlane) {
+        match self
+            .planes
+            .iter()
+            .position(|p| p.reference == plane.reference)
+        {
+            Some(i) if self.planes[i].hidden => {
+                self.planes[i].hidden = false;
+                self.active = i;
+            }
+            Some(i) => {
+                self.planes.remove(i);
+                self.active = self.planes.len().saturating_sub(1);
+            }
+            None if self.planes.len() < MAX_PLANES => {
+                self.planes.push(plane);
+                self.active = self.planes.len() - 1;
+            }
+            None => {}
+        }
+    }
+
+    /// Hides plane `i` (it keeps its settings and cuts nothing), or shows it again.
+    pub fn toggle_hidden(&mut self, i: usize) {
+        if let Some(p) = self.planes.get_mut(i) {
+            p.hidden = !p.hidden;
+        }
     }
 
     pub fn active_plane(&self) -> Option<&SectionCutPlane> {
@@ -494,22 +573,30 @@ pub struct SectionClip {
     pub plane: Option<Cut>,
     pub excluded: Vec<PartId>,
     pub caps: Arc<Caps>,
+    /// The caps are plain, without hatch lines ([`SectionState::hatch`] off).
+    pub plain: bool,
     key: Option<Vec<CapKey>>,
     pending: Vec<(CapKey, cadrs_core::rebuild::PendingJob<PlaneCaps>)>,
     cache: Vec<(CapKey, Arc<PlaneCaps>)>,
     preview_cache: Vec<(CapKey, Arc<PlaneCaps>)>,
-    displayed: Option<(Vec<CapKey>, Cut, Vec<usize>)>,
+    displayed: Option<CapsShown>,
 }
+
+/// What the caps drawn were combined from: each plane's cap key, the cut, each plane's caps
+/// (by pointer) and the planes' places in the list (their hatch angles).
+type CapsShown = (Vec<CapKey>, Cut, Vec<usize>, Vec<usize>);
 
 /// One plane's caps as the kernel works them out, per part.
 type PlaneCaps = Vec<(PartId, Cap)>;
 
-/// A cap as drawn: its part, its plane's removed-side normal, its triangles and its outlines
-/// (only where the other planes remove too).
+/// A cap as drawn: its part, its plane's removed-side normal and place in the section's list
+/// (which sets its hatch angle), its triangles and its outlines (only where the other planes
+/// remove too).
 #[derive(Debug, Clone)]
 pub struct CapPiece {
     pub part: PartId,
     pub normal: Vec3,
+    pub slot: usize,
     pub triangles: Vec<[Vec3; 3]>,
     pub loops: Vec<Vec<Vec3>>,
 }
@@ -652,6 +739,35 @@ pub fn show_plane(
     );
 }
 
+/// The scenario harness's queries on the active tab's section (`script.rs`):
+/// `section-cutting`, how many planes cut (hidden planes don't); `section-hidden`, how many
+/// planes are hidden; `section-caps`, how many cap pieces are drawn; `section-hatched`, 1 while
+/// the caps get hatch lines, else 0.
+pub fn probe(world: &World, what: &str) -> Option<f64> {
+    if !matches!(
+        what,
+        "section-cutting" | "section-hidden" | "section-caps" | "section-hatched"
+    ) {
+        return None;
+    }
+    if what == "section-hidden" {
+        let el = world.get_resource::<ActiveDocument>()?.active?;
+        let views = world.get_resource::<SectionViews>()?;
+        return Some(
+            views
+                .per
+                .get(&el)
+                .map_or(0, |s| s.planes.iter().filter(|p| p.hidden).count()) as f64,
+        );
+    }
+    let clip = world.get_resource::<SectionClip>()?;
+    Some(match what {
+        "section-cutting" => clip.plane.map_or(0, |c| c.planes().len()) as f64,
+        "section-caps" => clip.caps.len() as f64,
+        _ => f64::from(clip.plane.is_some() && !clip.plain),
+    })
+}
+
 /// The middle of the parts' bounding box.
 pub fn parts_middle(cache: &PartCache) -> Option<Vec3> {
     parts_bounds(cache).map(|(lo, hi)| (lo + hi) / 2.0)
@@ -676,7 +792,7 @@ pub fn parts_bounds(cache: &PartCache) -> Option<(Vec3, Vec3)> {
 /// The drawing section the tab `el` is cut by, if that is its whole section.
 pub fn drawing_section_shown(views: &SectionViews, el: ElementId) -> Option<cadrs_drawing::ViewId> {
     match views.per.get(&el)?.planes.as_slice() {
-        [p] => match p.reference {
+        [p] if !p.hidden => match p.reference {
             SectionRef::Drawing(v) => Some(v),
             _ => None,
         },
@@ -748,6 +864,7 @@ fn show_references(world: &mut World) {
         .map(|s| {
             s.planes
                 .iter()
+                .filter(|p| !p.hidden)
                 .filter_map(|p| reference_pick(p.reference))
                 .collect()
         })
@@ -957,14 +1074,7 @@ fn take_picks(
                         continue;
                     };
                     let mut views = world.resource_mut::<SectionViews>();
-                    let s = views.per.entry(el).or_default();
-                    if let Some(i) = s.planes.iter().position(|p| p.reference == plane.reference) {
-                        s.planes.remove(i);
-                        s.active = s.planes.len().saturating_sub(1);
-                    } else if s.planes.len() < MAX_PLANES {
-                        s.planes.push(plane);
-                        s.active = s.planes.len() - 1;
-                    }
+                    views.per.entry(el).or_default().pick_plane(plane);
                 }
                 SectionField::Items => {
                     let Some(part) = pick.part() else { continue };
@@ -1104,6 +1214,27 @@ fn on_list_remove(ev: On<SelectionListRemove>, q: Query<&Name>, mut commands: Co
     });
 }
 
+/// A plane row's eye: hides the plane (it keeps its settings) or shows it again.
+fn on_list_toggle(ev: On<SelectionListToggle>, q: Query<&Name>, mut commands: Commands) {
+    if q.get(ev.entity).map(|n| n.as_str()) != Ok("section-planes") {
+        return;
+    }
+    let i = ev.index;
+    commands.queue(move |world: &mut World| {
+        edit(world, |s| s.toggle_hidden(i));
+        show_references(world);
+    });
+}
+
+/// The dialog's **Hatch** box.
+fn on_hatch(ev: On<CheckboxChange>, q: Query<&Name>, mut commands: Commands) {
+    if q.get(ev.entity).map(|n| n.as_str()) != Ok("section-hatch") {
+        return;
+    }
+    let on = ev.checked;
+    commands.queue(move |world: &mut World| edit(world, |s| s.hatch = on));
+}
+
 fn on_plane_row(
     ev: On<PointerClick>,
     q_item: Query<&SelectionListItem>,
@@ -1166,7 +1297,9 @@ pub fn add_default_plane(world: &mut World) {
     s.field = SectionField::Planes;
     match s.planes.iter().position(|p| p.reference == plane.reference) {
         Some(i) => {
+            // A hidden plane chosen again is shown again.
             s.planes[i].flip = picker.flip;
+            s.planes[i].hidden = false;
             s.active = i;
         }
         None if s.planes.len() < MAX_PLANES => {
@@ -1298,7 +1431,8 @@ fn section_dialog(
             .unwrap_or_default()
     });
     let has_plane = active.is_some();
-    let (mode, field, picker) = (s.mode, s.field, s.picker);
+    let hidden: Vec<bool> = s.planes.iter().map(|p| p.hidden).collect();
+    let (mode, field, picker, hatch) = (s.mode, s.field, s.picker, s.hatch);
     FeatureDialog::new("section-dialog")
         .title(tr("drawing-tool-section-view"))
         .valid(!s.planes.is_empty())
@@ -1325,6 +1459,11 @@ fn section_dialog(
                     SelectionList::new("section-planes")
                         .placeholder(tr("render-section-planes"))
                         .items(rows)
+                        .item_toggles(
+                            hidden,
+                            tr("render-section-hide-plane"),
+                            tr("render-section-show-plane"),
+                        )
                         .active(field == SectionField::Planes)
                         .build(&tb),
                 )
@@ -1421,6 +1560,13 @@ fn section_dialog(
                 n.flex_grow = 0.0;
                 n.margin = UiRect::vertical(Val::Px(2.0));
             });
+            b.spawn((
+                Checkbox::new("section-hatch")
+                    .label(tr("render-section-hatch"))
+                    .checked(hatch)
+                    .build(&tb),
+                Tooltip::new(tr("render-section-hatch-tooltip")),
+            ));
             if !has_plane {
                 return;
             }
@@ -1525,14 +1671,15 @@ fn sync_dialog(
         })
         .collect();
     let key = format!(
-        "{:?}|{:?}|{:?}|{}|{:?}|{}|{:?}",
+        "{:?}|{:?}|{:?}|{}|{:?}|{}|{:?}|{}",
         s.planes,
         s.active,
         s.mode,
         offset,
         names,
         s.field == SectionField::Planes,
-        s.picker
+        s.picker,
+        s.hatch
     );
     if let Some((e, d, _)) = q_dialog.iter().next() {
         if d.0 == key {
@@ -1588,9 +1735,15 @@ fn compute_caps(
     }
     let el = doc.as_ref().and_then(|d| d.active);
     let state = el.and_then(|el| views.per.get(&el));
-    let cut = state.and_then(|s| s.cut());
+    let (cut, slots) = state
+        .and_then(|s| s.cut_with_slots())
+        .map_or((None, Vec::new()), |(c, slots)| (Some(c), slots));
     if clip.plane != cut {
         clip.plane = cut;
+    }
+    let plain = state.is_some_and(|s| !s.hatch);
+    if clip.plain != plain {
+        clip.plain = plain;
     }
     let excluded = match (state, cut) {
         (Some(s), Some(_)) => s.excluded(cache.shown().map(|p| p.id)),
@@ -1664,9 +1817,10 @@ fn compute_caps(
         keys.clone(),
         cut,
         raw.iter().map(|caps| Arc::as_ptr(caps) as usize).collect(),
+        slots.clone(),
     );
     if clip.displayed.as_ref() != Some(&displayed) {
-        let caps = combine(&raw, &cut);
+        let caps = combine(&raw, &cut, &slots);
         cache.section = Some(crate::parts::SectionPick {
             cut,
             excluded: excluded.clone(),
@@ -1749,8 +1903,9 @@ fn compute_caps(
 }
 
 /// The caps as drawn: each plane's, kept only where the other planes remove too (two planes
-/// meet in a wedge, each cap stopping at the other plane).
-fn combine(raw: &[Arc<PlaneCaps>], cut: &Cut) -> Caps {
+/// meet in a wedge, each cap stopping at the other plane). `slots` are the planes' places in
+/// the section's list (a plane past its end is placed by its index in the cut).
+fn combine(raw: &[Arc<PlaneCaps>], cut: &Cut, slots: &[usize]) -> Caps {
     let v = |p: [f32; 3]| Vec3::from_array(p);
     let mut out = Vec::new();
     for (i, caps) in raw.iter().enumerate() {
@@ -1796,6 +1951,7 @@ fn combine(raw: &[Arc<PlaneCaps>], cut: &Cut) -> Caps {
                 out.push(CapPiece {
                     part: *part,
                     normal,
+                    slot: slots.get(i).copied().unwrap_or(i),
                     triangles,
                     loops,
                 });
@@ -1908,12 +2064,14 @@ fn sync_cap_meshes(
 /// How far apart a cap's hatch lines are on screen (px).
 const HATCH_PX: f32 = 7.0;
 
-/// The caps' outlines, as part edges, and their hatching: thin diagonal lines across each
-/// cap a constant distance apart on screen, as Onshape's.
+/// The caps' outlines, as part edges, and their hatching ([`hatch_lines`]): thin lines across
+/// each cap a constant distance apart on screen, as Onshape's, at its plane's angle; none with
+/// the section's **Hatch** off.
 #[derive(Default)]
 struct HatchCache {
     caps: Arc<Caps>,
     view: Option<crate::camera::ViewState>,
+    plain: bool,
     lines: Vec<Vec<(Vec3, Vec3)>>,
 }
 
@@ -1928,11 +2086,17 @@ fn draw_caps(
     if clip.plane.is_none() {
         return;
     }
+    // While a plane is dragged the hatching waits for the release.
     let moving = arrow.drag.is_some() || arrow.turn.is_some();
-    if !moving && (!Arc::ptr_eq(&cached.caps, &clip.caps) || cached.view != Some(view.view)) {
-        cached.lines = clip.caps.iter().map(|cap| hatch(cap, &view.view)).collect();
+    if !moving
+        && (!Arc::ptr_eq(&cached.caps, &clip.caps)
+            || cached.view != Some(view.view)
+            || cached.plain != clip.plain)
+    {
+        cached.lines = hatch_lines(&clip, &view.view);
         cached.caps = clip.caps.clone();
         cached.view = Some(view.view);
+        cached.plain = clip.plain;
     }
     let outline = view.view.render.edges() || view.view.render.line_drawing();
     for (i, cap) in clip.caps.iter().enumerate() {
@@ -1944,45 +2108,48 @@ fn draw_caps(
                 edges.linestrip(l.iter().copied(), Color::srgb_u8(0x14, 0x14, 0x14));
             }
         }
-        if !moving {
-            for &(a, b) in &cached.lines[i] {
+        if !moving && let Some(lines) = cached.lines.get(i) {
+            for &(a, b) in lines {
                 edges.line(a, b, Color::srgba_u8(0x14, 0x14, 0x14, 0xa0));
             }
         }
     }
 }
 
-/// A cap's hatch lines: across its triangles at 45° to the plane's axes, `HATCH_PX` apart on
-/// screen, lifted off the cap a hair.
+/// The angle (degrees, counterclockwise from the screen's horizontal) the caps of the
+/// section's plane `slot` (its place in the list, from 0) are hatched at: 45°, 135°, 30°, 60°,
+/// 120° and 150° for the first six, as SolidCraft's. Past six they go round again (the section
+/// has at most [`MAX_PLANES`]).
+pub fn hatch_angle(slot: usize) -> f32 {
+    const ANGLES: [f32; 6] = [45.0, 135.0, 30.0, 60.0, 120.0, 150.0];
+    ANGLES[slot % ANGLES.len()]
+}
+
+/// A cap's hatch lines: across its triangles, `HATCH_PX` apart on screen and at its plane's
+/// [`hatch_angle`] on screen, as a drawing's section is hatched, lifted off the cap a hair.
+/// Measured on screen (not on the plane's own axes), two caps meeting in a corner are hatched
+/// at different angles from any side, and a flipped plane keeps its angle.
 pub fn hatch(cap: &CapPiece, view: &crate::camera::ViewState) -> Vec<(Vec3, Vec3)> {
-    let n = cap.normal.normalize_or_zero();
-    let u = if n.cross(Vec3::Z).length() > 1e-3 {
-        Vec3::Z.cross(n).normalize()
-    } else {
-        Vec3::X
-    };
-    let v = n.cross(u).normalize_or_zero();
-    let across = (u - v).normalize_or_zero();
-    let px_per_mm = view
-        .project_vector(across)
-        .length()
-        .max(view.project_vector(u).length())
-        .max(1e-6);
-    let mut step = HATCH_PX / px_per_mm;
-    let lift = n * 0.1;
+    let lift = cap.normal.normalize_or_zero() * 0.1;
+    // The lines are where `across` (screen px, measured square to the lines) is a multiple
+    // of the step; the screen is y down, so the angle counts from +x towards −y.
+    let (sin, cos) = hatch_angle(cap.slot).to_radians().sin_cos();
+    let normal = Vec2::new(sin, cos);
+    let across = |p: Vec3| view.project_vector(p).dot(normal);
+    let mut step = HATCH_PX;
     // At most a few thousand lines a cap.
     let extent = cap
         .triangles
         .iter()
         .flatten()
-        .map(|p| p.dot(across))
+        .map(|p| across(*p))
         .fold((f32::MAX, f32::MIN), |(a, b), w| (a.min(w), b.max(w)));
     if (extent.1 - extent.0) / step > 4000.0 {
         step = (extent.1 - extent.0) / 4000.0;
     }
     let mut out = Vec::new();
     for t in &cap.triangles {
-        let w = t.map(|p| p.dot(across));
+        let w = t.map(across);
         let (lo, hi) = (w[0].min(w[1]).min(w[2]), w[0].max(w[1]).max(w[2]));
         let mut k = (lo / step).ceil();
         while k * step <= hi {
@@ -2001,6 +2168,15 @@ pub fn hatch(cap: &CapPiece, view: &crate::camera::ViewState) -> Vec<(Vec3, Vec3
         }
     }
     out
+}
+
+/// Every cap's hatch lines ([`hatch`]), in the order of [`SectionClip::caps`]; none with the
+/// section's **Hatch** off.
+pub fn hatch_lines(clip: &SectionClip, view: &crate::camera::ViewState) -> Vec<Vec<(Vec3, Vec3)>> {
+    if clip.plain {
+        return Vec::new();
+    }
+    clip.caps.iter().map(|cap| hatch(cap, view)).collect()
 }
 
 /// The parts' material uniforms: the cut, the hidden-line modes' white faces and the
@@ -2140,7 +2316,8 @@ fn gizmo_centre(p: &SectionCutPlane) -> Vec3 {
 }
 
 /// The section planes while the dialog is open: the active one a translucent orange rectangle
-/// with its outline (as a selected plane), the others outlined; each where it cuts.
+/// with its outline (as a selected plane), the others outlined; each where it cuts. A hidden
+/// plane is not drawn.
 #[allow(clippy::too_many_arguments)]
 fn sync_section_plane(
     views: Res<SectionViews>,
@@ -2170,7 +2347,7 @@ fn sync_section_plane(
     let state = dialog_state(&views, doc.as_deref());
     let active = state
         .and_then(|s| s.active_plane())
-        .filter(|p| !own_square(p))
+        .filter(|p| !p.hidden && !own_square(p))
         .and_then(|p| section_square(p, &bounds));
     for (i, p) in state
         .map(|s| s.planes.as_slice())
@@ -2178,7 +2355,8 @@ fn sync_section_plane(
         .iter()
         .enumerate()
     {
-        if own_square(p) || state.is_some_and(|s| s.active.min(s.planes.len() - 1) == i) {
+        if p.hidden || own_square(p) || state.is_some_and(|s| s.active.min(s.planes.len() - 1) == i)
+        {
             continue;
         }
         let Some((c, u, v, h)) = section_square(p, &bounds) else {
@@ -2400,7 +2578,18 @@ fn section_arrow_pointer(
     if arrow.arc_hovered != arc_hovered {
         arrow.arc_hovered = arc_hovered;
     }
-    let plane = views.per.get(&el).and_then(|s| s.active_plane()).cloned();
+    // A hidden plane has no gizmo.
+    let plane = views
+        .per
+        .get(&el)
+        .and_then(|s| s.active_plane())
+        .filter(|p| !p.hidden)
+        .cloned();
+    // A drag of a plane that went (hidden, removed) ends: it would move a plane not shown.
+    if plane.is_none() && (arrow.drag.is_some() || arrow.turn.is_some()) {
+        arrow.drag = None;
+        arrow.turn = None;
+    }
     for input in inputs.read() {
         if input.pointer_id != PointerId::Mouse {
             continue;
@@ -2510,9 +2699,10 @@ struct SectionArrowNode;
 #[derive(Component)]
 struct SectionAngleLabel;
 
-/// Places the gizmo at the active plane's middle: the offset arrow along the removed side's
-/// normal (it turns round with Flip; the shared 3D drag arrow, [`crate::manipulator`]) and the
-/// rotation arc round its axis, orange while hovered or dragged, with the angle beside it.
+/// Places the gizmo at the active plane's middle (none for a hidden plane): the offset arrow
+/// along the removed side's normal (it turns round with Flip; the shared 3D drag arrow,
+/// [`crate::manipulator`]) and the rotation arc round its axis, orange while hovered or
+/// dragged, with the angle beside it.
 #[allow(clippy::too_many_arguments)]
 fn place_section_arrow(
     views: Res<SectionViews>,
@@ -2530,6 +2720,7 @@ fn place_section_arrow(
 ) {
     let plane = dialog_state(&views, doc.as_deref())
         .and_then(|s| s.active_plane())
+        .filter(|p| !p.hidden)
         .cloned();
     let want = plane
         .as_ref()
@@ -3388,5 +3579,302 @@ mod tests {
             "{o}"
         );
         assert_eq!(SectionState::default().cut(), None);
+    }
+
+    /// The tube of `preview::tests` in a tab cut by `planes`, with the first plane's arrow
+    /// held, so the caps come from the preview and no kernel job is queued.
+    fn tube_section(planes: Vec<SectionCutPlane>) -> (App, ElementId) {
+        let mut doc = ActiveDocument::new(cadrs_core::Document::new("Section"));
+        let el = doc.doc.elements[0].id;
+        doc.active = Some(el);
+        let feature = FeatureId::new();
+        let mut cache = PartCache::default();
+        cache.parts.push(cadrs_core::Part {
+            id: PartId::new(feature, 0),
+            feature,
+            name: "Tube".into(),
+            kind: cadrs_core::PartKind::Solid,
+            palette: 0,
+            solid: Arc::new(preview::tests::tube()).into(),
+            mass: None,
+            features: vec![feature],
+            source: None,
+            derived: None,
+        });
+        let mut views = SectionViews::default();
+        views.per.insert(
+            el,
+            SectionState {
+                planes,
+                ..default()
+            },
+        );
+        let arrow = SectionArrow {
+            drag: Some(SectionArrowDrag {
+                start_offset: 0.0,
+                axis: (Vec3::ZERO, Vec3::Z),
+                start_t: 0.0,
+                px_per_mm: 1.0,
+            }),
+            ..Default::default()
+        };
+        let mut app = App::new();
+        app.insert_resource(doc)
+            .insert_resource(cache)
+            .insert_resource(views)
+            .insert_resource(arrow)
+            .init_resource::<SectionClip>()
+            .add_systems(Update, compute_caps);
+        app.update();
+        (app, el)
+    }
+
+    fn top_plane(offset: f32, flip: bool) -> SectionCutPlane {
+        let mut p = SectionCutPlane::new(
+            SectionRef::Plane(PlaneKind::Top),
+            "Top plane".into(),
+            Vec3::ZERO,
+            Vec3::Z,
+        );
+        p.set_offset(offset);
+        p.flip = flip;
+        p
+    }
+
+    /// Issue #855: a hidden plane stays in the list with its settings but cuts and caps
+    /// nothing; shown again, the section is as it was. The other plane's caps keep their
+    /// hatch slot, and with every plane hidden nothing is cut but the planes remain. (Two
+    /// facing planes here, not the issue's Slab option.)
+    #[test]
+    fn a_hidden_plane_cuts_nothing_and_comes_back() {
+        // Two facing planes: 0 < z < 0.5 goes, capped on both.
+        let (mut app, el) = tube_section(vec![top_plane(0.0, false), top_plane(0.5, true)]);
+        let before = app.world().resource::<SectionClip>().plane;
+        let state = |app: &App| app.world().resource::<SectionViews>().per[&el].clone();
+        {
+            let clip = app.world().resource::<SectionClip>();
+            assert_eq!(clip.plane.unwrap().planes().len(), 2);
+            let mut slots: Vec<usize> = clip.caps.iter().map(|c| c.slot).collect();
+            slots.sort();
+            assert_eq!(slots, [0, 1]);
+        }
+        let edit = |app: &mut App, f: &dyn Fn(&mut SectionState)| {
+            f(app
+                .world_mut()
+                .resource_mut::<SectionViews>()
+                .per
+                .get_mut(&el)
+                .unwrap());
+            app.update();
+        };
+        let settings = state(&app).planes[0].clone();
+        edit(&mut app, &|s| s.toggle_hidden(0));
+        {
+            let clip = app.world().resource::<SectionClip>();
+            let cut = clip.plane.unwrap();
+            assert_eq!(cut.planes().len(), 1);
+            // Only the flipped plane at 0.5 cuts: everything under it goes.
+            assert!(cut.removes(Vec3::new(0.0, 0.0, -0.5)));
+            assert!(!cut.removes(Vec3::new(0.0, 0.0, 0.75)));
+            assert!(!clip.caps.is_empty());
+            assert!(clip.caps.iter().all(|c| c.slot == 1), "kept its slot");
+            assert!(
+                clip.caps
+                    .iter()
+                    .flat_map(|c| c.triangles.iter().flatten())
+                    .all(|p| (p.z - 0.5).abs() < 1e-2),
+                "no cap on the hidden plane"
+            );
+        }
+        let s = state(&app);
+        assert_eq!(s.planes.len(), 2, "the hidden plane stays in the list");
+        assert!(s.planes[0].hidden);
+        assert_eq!(
+            SectionCutPlane {
+                hidden: false,
+                ..s.planes[0].clone()
+            },
+            settings,
+            "and keeps its settings"
+        );
+        edit(&mut app, &|s| s.toggle_hidden(1));
+        {
+            let clip = app.world().resource::<SectionClip>();
+            assert_eq!(clip.plane, None, "every plane hidden: nothing is cut");
+            assert!(clip.caps.is_empty());
+        }
+        assert_eq!(state(&app).planes.len(), 2);
+        edit(&mut app, &|s| {
+            s.toggle_hidden(0);
+            s.toggle_hidden(1);
+        });
+        let clip = app.world().resource::<SectionClip>();
+        assert_eq!(clip.plane, before, "shown again, it cuts as before");
+        assert_eq!(clip.caps.len(), 2);
+    }
+
+    /// Issue #855: the dialog's Hatch box; off, the caps get no hatch lines (they are still
+    /// worked out and drawn, plain).
+    #[test]
+    fn hatch_off_draws_no_hatch_lines() {
+        use crate::camera::{StandardView, ViewState};
+        let view = ViewState::standard(StandardView::Isometric);
+        let (mut app, el) = tube_section(vec![top_plane(0.0, false)]);
+        assert!(SectionState::default().hatch, "hatched by default");
+        let lines = hatch_lines(app.world().resource::<SectionClip>(), &view);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].len() > 4, "{} lines", lines[0].len());
+        app.world_mut()
+            .resource_mut::<SectionViews>()
+            .per
+            .get_mut(&el)
+            .unwrap()
+            .hatch = false;
+        app.update();
+        let clip = app.world().resource::<SectionClip>();
+        assert!(clip.plain);
+        assert!(hatch_lines(clip, &view).is_empty());
+        assert_eq!(clip.caps.len(), 1, "the cap is still drawn");
+    }
+
+    /// Issue #855: each plane hatches at its own angle on screen (45°, 135°, 30°, 60°, 120°,
+    /// 150°), from any side and flipped or not, so two caps meeting in a corner differ.
+    #[test]
+    fn each_plane_hatches_at_its_own_angle() {
+        use crate::camera::{StandardView, ViewState};
+        let angles: Vec<f32> = (0..6).map(hatch_angle).collect();
+        assert_eq!(angles, [45.0, 135.0, 30.0, 60.0, 120.0, 150.0]);
+        assert_eq!(hatch_angle(6), 45.0);
+        // A 10 mm square in a plane through the origin, by its two in-plane axes.
+        let square = |a: Vec3, b: Vec3| {
+            let c = [-a - b, a - b, a + b, -a + b].map(|p| p * 5.0);
+            vec![[c[0], c[1], c[2]], [c[0], c[2], c[3]]]
+        };
+        // The Front cut (normal −Y) and the Right cut (normal X) meeting in a corner.
+        let caps = [
+            (Vec3::Y, square(Vec3::X, Vec3::Z)),
+            (Vec3::X, square(Vec3::Y, Vec3::Z)),
+            (Vec3::Z, square(Vec3::X, Vec3::Y)),
+        ];
+        let views = [
+            StandardView::Top,
+            StandardView::Front,
+            StandardView::Right,
+            StandardView::Isometric,
+        ];
+        for camera in views {
+            let view = ViewState::standard(camera);
+            for (normal, triangles) in &caps {
+                // Seen edge-on, a cap has no area on screen to hatch.
+                if view.project_vector(*normal).length() * view.scale > 0.999 {
+                    continue;
+                }
+                for slot in 0..6 {
+                    let want = hatch_angle(slot).to_radians();
+                    // On screen, y down.
+                    let dir = Vec2::new(want.cos(), -want.sin());
+                    for n in [*normal, -*normal] {
+                        let cap = CapPiece {
+                            part: PartId::new(FeatureId::new(), 0),
+                            normal: n,
+                            slot,
+                            triangles: triangles.clone(),
+                            loops: Vec::new(),
+                        };
+                        let lines = hatch(&cap, &view);
+                        assert!(
+                            lines.len() > 2,
+                            "{camera:?} {n} slot {slot}: {} lines",
+                            lines.len()
+                        );
+                        for (p, q) in &lines {
+                            let along = view.project_vector(*q - *p).normalize();
+                            assert!(
+                                along.perp_dot(dir).abs() < 1e-3,
+                                "{camera:?} {n} slot {slot}: a line along {along} on screen, not at {}°",
+                                hatch_angle(slot)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Issue #855: a hidden plane picked again (in the view, or by the default plane chooser)
+    /// is shown again with its settings, not removed; a plane shown is removed, as before.
+    #[test]
+    fn picking_a_hidden_plane_shows_it_again() {
+        let mut s = SectionState {
+            planes: vec![top_plane(5.0, true), top_plane(0.0, false)],
+            ..default()
+        };
+        s.planes[1].reference = SectionRef::Plane(PlaneKind::Front);
+        s.toggle_hidden(0);
+        s.pick_plane(top_plane(0.0, false));
+        assert_eq!(s.planes.len(), 2);
+        assert!(!s.planes[0].hidden);
+        assert_eq!((s.planes[0].offset, s.planes[0].flip), (5.0, true), "kept");
+        assert_eq!(s.active, 0);
+        s.pick_plane(top_plane(0.0, false));
+        assert_eq!(s.planes.len(), 1, "picked again while shown: removed");
+        // The chooser: Top again, while hidden.
+        let el = ElementId::new();
+        let mut world = World::new();
+        world.init_resource::<PartCache>();
+        world.init_resource::<ShownBounds>();
+        world.init_resource::<Selection>();
+        let mut views = SectionViews {
+            dialog: Some(el),
+            ..default()
+        };
+        let mut hidden = SectionState::with(top_plane(5.0, false));
+        hidden.toggle_hidden(0);
+        views.per.insert(el, hidden);
+        world.insert_resource(views);
+        edit_picker(&mut world, |p| {
+            *p = Some(DefaultPlanePicker {
+                kind: PlaneKind::Top,
+                flip: false,
+            })
+        });
+        add_default_plane(&mut world);
+        let s = &world.resource::<SectionViews>().per[&el];
+        assert_eq!(s.planes.len(), 1);
+        assert!(!s.planes[0].hidden, "shown again");
+        assert_eq!(s.planes[0].offset, 5.0);
+    }
+
+    /// Issue #855: a hidden plane's reference (the Front plane) is no longer shown selected,
+    /// and is again once the plane is shown.
+    #[test]
+    fn a_hidden_planes_reference_is_not_selected() {
+        let el = ElementId::new();
+        let mut world = World::new();
+        world.init_resource::<PartCache>();
+        world.init_resource::<ShownBounds>();
+        world.init_resource::<Selection>();
+        world.insert_resource(SectionViews {
+            dialog: Some(el),
+            ..default()
+        });
+        for kind in [PlaneKind::Front, PlaneKind::Right] {
+            edit_picker(&mut world, |p| {
+                *p = Some(DefaultPlanePicker { kind, flip: false })
+            });
+            add_default_plane(&mut world);
+        }
+        assert_eq!(world.resource::<Selection>().0.len(), 2);
+        let toggle = |world: &mut World| {
+            edit(world, |s| s.toggle_hidden(0));
+            show_references(world);
+        };
+        toggle(&mut world);
+        assert_eq!(
+            world.resource::<Selection>().0,
+            [Pick::Plane(PlaneKind::Right)]
+        );
+        toggle(&mut world);
+        assert_eq!(world.resource::<Selection>().0.len(), 2);
     }
 }

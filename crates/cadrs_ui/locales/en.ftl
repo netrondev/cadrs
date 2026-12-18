@@ -4921,6 +4921,14 @@ render-section-tilt-1 = Tilt 1 ({ $axis })
 render-section-tilt-2 = Tilt 2 ({ $axis })
 # Explains the tilt gizmo's colours (\n is a line break).
 render-section-tilt-help = Blue: tilt 1 · Orange: tilt 2\nLocal axes · order: tilt 1, then tilt 2
+# The eye on a section plane's row, while the plane cuts: hides it (it keeps its settings).
+render-section-hide-plane = Hide the plane: it keeps its settings and cuts nothing
+# The eye on a hidden section plane's row: shows it, cutting again as before.
+render-section-show-plane = Show the plane: it cuts again
+# A checkbox in the Section view dialog: the cut faces are drawn with hatch lines (or plain, in each part's colour, when off).
+render-section-hatch = Hatch
+# The Hatch checkbox's tooltip: what it does, on and off.
+render-section-hatch-tooltip = Draw hatch lines across the cut faces; off, they are plain, in each part's colour
 
 ## crates/cadrs_app_cam/src/compute.rs
 # The status shown at the end of a CAM operation's row in the tree (lowercase).
