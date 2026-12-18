@@ -11,7 +11,7 @@
 //!   appearance…** and, on a curve, **Edit curve appearance…** (P3.5), view normal to the sketch
 //!   plane, zoom to fit.
 //! - **Modeling**, on empty space: zoom to fit, show or hide the planes (P), in an assembly with
-//!   mates **Hide / Show mate markers** (every mate's gizmo), and **Select →
+//!   mates **Hide / Show constraint markers** (every mate's gizmo), and **Select →
 //!   Create selection…** (X12, [`crate::create_selection`]).
 //! - **Sketching**, off a glyph or dimension (those have their own menus): Confirm the sketch,
 //!   Show all constraints, Zoom to fit and **View normal to sketch plane**.
