@@ -1045,8 +1045,15 @@ fn download_and_swap(
         &dir.join("libraries"),
         &new_libraries,
     )?;
-    // The rest (README.md, the licenses) is nice to have.
-    for f in ["README.md", "LICENSE-APACHE", "LICENSE-MIT"] {
+    // The rest (README.md, the licenses, the notice of the OCCT-derived code) is nice to have.
+    for f in [
+        "README.md",
+        "LICENSE-APACHE",
+        "LICENSE-MIT",
+        "LICENSE-LGPL-2.1",
+        "LICENSE-OCCT-EXCEPTION",
+        "NOTICE",
+    ] {
         if cadrs_fs::is_file(root.join(f)) {
             let _ = cadrs_fs::copy(root.join(f), dir.join(f));
         }

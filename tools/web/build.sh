@@ -95,5 +95,7 @@ for script in "$out"/cadrs.js "$out"/cadrs_gl.js "$out"/cadrs_mobile.js; do
     if [[ -f "$script" ]]; then sed -i -E "/^import /s#(\./snippets/[^'\"?]*)(['\"])#\1?v=$version\2#" "$script"; fi
 done
 cp assets/icons/cadrs.png "$out/"
+cp LICENSE-APACHE LICENSE-MIT LICENSE-LGPL-2.1 LICENSE-OCCT-EXCEPTION "$out/"
+cp crates/cadrs_kernel/NOTICE "$out/NOTICE"
 du -h "$out"/*.wasm.gz "$out"/cadrs_mobile_bg.wasm 2>/dev/null || true
 echo "Built $out. Try it: python3 -m http.server -d $out 8080"
