@@ -465,6 +465,16 @@ pub fn toggle_origin(world: &mut World) {
 #[derive(Resource)]
 struct ShownOrigin(OriginStyle);
 
+/// The licence notice (`crate::about`) is shown at startup from edition `edition` + 1 on (0:
+/// always).
+pub(crate) fn set_licence_notice_off(world: &mut World, edition: u32) {
+    world
+        .resource_mut::<LocalPreferences>()
+        .0
+        .licence_notice_off = edition;
+    save(world);
+}
+
 /// Remembers that the user has seen "What's new" up to `edition`
 /// ([`crate::notifications::WHATS_NEW`]).
 pub(crate) fn mark_whats_new_seen(world: &mut World, edition: u32) {

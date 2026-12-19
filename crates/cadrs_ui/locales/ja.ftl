@@ -264,6 +264,12 @@ shell-app-menu-shortcuts = キーボードショートカット
 shell-app-menu-github = GitHub
 shell-app-menu-discord = Discord
 shell-app-menu-docs = ドキュメント
+shell-app-menu-about = cadrsについて
+
+about-title = cadrsについて
+about-notice-title = ライセンスに関するお知らせ
+about-notice-off = 起動時に表示しない
+about-source = ソースコード
 shell-app-menu-workspace-hint = 履歴のバージョンからブランチを作成
 shell-app-menu-workspace = ワークスペース
 shell-app-menu-all-documents = すべてのドキュメント

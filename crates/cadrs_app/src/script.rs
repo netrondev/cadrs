@@ -34,6 +34,8 @@
 //!   on a sample report (scenarios keep no crash reports of their own).
 //! - `software-gpu-dialog`: opens the *No graphics card driver* dialog (issue #687,
 //!   [`crate::gpu_trouble`]), which a start on a software renderer shows.
+//! - `licence-notice`: opens the licence notice ([`crate::about`]) as a start does (scenarios
+//!   don't show it by themselves).
 //! - `drawing-bracket`: builds the drawing-view bracket (P3C.2, [`cadrs_core::samples::drawing_bracket`]:
 //!   a plate with four holes and rounded corners and an upright with a hole) in the active Part
 //!   Studio; its part is "Bracket".
@@ -1424,6 +1426,9 @@ fn run_script_commands(
                 commands.queue(|world: &mut World| {
                     crate::gpu_trouble::open_software_dialog(world, "Microsoft Basic Render Driver")
                 });
+            }
+            (Some("licence-notice"), None) => {
+                commands.insert_resource(crate::about::LicenceNoticeAtStart);
             }
             (Some("drawing-bracket"), None) => {
                 commands.queue(drawing_bracket);

@@ -493,6 +493,15 @@ shell-app-menu-github = GitHub
 # The cadrs Discord server (a chat for users and developers), opened in the browser.
 shell-app-menu-discord = Discord
 shell-app-menu-docs = Documentation
+shell-app-menu-about = About cadrs
+
+## The About dialog, and the licence notice at startup (cadrs_app::about)
+about-title = About cadrs
+about-notice-title = Licence notice
+# The checkbox that stops the licence notice from opening at each start.
+about-notice-off = Don't show this at startup
+# The button that opens the repository.
+about-source = Source code
 
 ## Crash reports and Report a problem (cadrs_app::crash)
 crash-report-menu = Report a problem…

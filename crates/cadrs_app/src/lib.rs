@@ -4,6 +4,7 @@
 // Bevy's `AsBindGroup` derive (`part_shading`) nests deeper than the default 128.
 #![recursion_limit = "256"]
 
+pub mod about;
 pub mod accept;
 pub mod advanced;
 pub mod advanced_dialog;
@@ -1080,7 +1081,7 @@ impl Plugin for CadrsAppPlugin {
                 spacemouse::SpaceMousePlugin,
                 walk::WalkPlugin,
                 awake::AwakePlugin,
-                help::HelpPlugin,
+                (help::HelpPlugin, about::AboutPlugin),
             ))
             .add_plugins(top_bar::TopBarPlugin)
             .add_plugins(part_folders::PartFoldersPlugin)

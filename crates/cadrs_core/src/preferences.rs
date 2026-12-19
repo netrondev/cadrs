@@ -651,6 +651,10 @@ pub struct Preferences {
     /// The last edition of the app's "What's new" notice the user has seen.
     #[serde(default)]
     pub whats_new_seen: u32,
+    /// The last edition of the licence notice the user turned off at startup (0: none, so it
+    /// shows; `cadrs_app::about`).
+    #[serde(default)]
+    pub licence_notice_off: u32,
     /// Go online for sharing and collaboration (peer to peer, through iroh's relays) as soon
     /// as cadrs starts. Off, cadrs stays off the network until the user connects (issue #148).
     /// Off by default in the app, on in a browser (the page, and the site's embed).
@@ -1054,6 +1058,7 @@ impl Default for Preferences {
             show_shortcuts: default_show_shortcuts(),
             color_scheme: ColorScheme::default(),
             whats_new_seen: 0,
+            licence_notice_off: 0,
             autoconnect_p2p: default_autoconnect(),
             public_documents: true,
             profile_cpu: false,
@@ -1418,6 +1423,7 @@ mod tests {
             show_shortcuts: false,
             color_scheme: ColorScheme::Dark,
             whats_new_seen: 1,
+            licence_notice_off: 1,
             autoconnect_p2p: true,
             public_documents: false,
             profile_cpu: true,

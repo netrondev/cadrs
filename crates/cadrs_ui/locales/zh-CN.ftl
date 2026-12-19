@@ -264,6 +264,12 @@ shell-app-menu-shortcuts = 键盘快捷键
 shell-app-menu-github = GitHub
 shell-app-menu-discord = Discord
 shell-app-menu-docs = 文档
+shell-app-menu-about = 关于 cadrs
+
+about-title = 关于 cadrs
+about-notice-title = 许可声明
+about-notice-off = 启动时不再显示
+about-source = 源代码
 shell-app-menu-workspace-hint = 在“历史记录”中从某个版本创建分支
 shell-app-menu-workspace = 工作区
 shell-app-menu-all-documents = 所有文档

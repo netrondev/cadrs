@@ -2,8 +2,8 @@
 //! document. In a document it has the way back to the documents and what the document menu
 //! had (rename, export, a version, the workspaces, the units, a full rebuild); on the documents
 //! page, the documents folder, the labels and the Trash. Both end with Preferences, the
-//! keyboard shortcuts, GitHub (the repository, in the browser) and Report a problem
-//! (`crate::crash`).
+//! keyboard shortcuts, GitHub (the repository, in the browser), Report a problem
+//! (`crate::crash`) and About cadrs (`crate::about`).
 
 use bevy::prelude::*;
 use bevy::text::FontWeight;
@@ -100,6 +100,9 @@ fn app_entries() -> Vec<MenuEntry> {
             .icon("report-problem")
             .into(),
         MenuEntry::Separator,
+        MenuItem::new("app-about", tr("shell-app-menu-about"))
+            .icon("info")
+            .into(),
         MenuItem::new(
             "app-version",
             format!("cadrs v{}", crate::build_info::version()),
@@ -249,6 +252,7 @@ fn on_app_menu_action(
         "app-github" => crate::open_url(crate::GITHUB),
         "app-discord" => crate::open_url(crate::DISCORD),
         "app-report-problem" => commands.queue(crate::crash::report_problem),
+        "app-about" => commands.queue(crate::about::open_about),
         "app-documents" => commands.queue(crate::thumbnail::close_document),
         "document-menu-export" => commands.queue(crate::native_document::open_export),
         "document-menu-units" => commands.queue(crate::units_dialog::open_units_dialog),

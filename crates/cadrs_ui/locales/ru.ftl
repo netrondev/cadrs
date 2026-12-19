@@ -264,6 +264,12 @@ shell-app-menu-shortcuts = Сочетания клавиш
 shell-app-menu-github = GitHub
 shell-app-menu-discord = Discord
 shell-app-menu-docs = Документация
+shell-app-menu-about = О программе cadrs
+
+about-title = О программе cadrs
+about-notice-title = Уведомление о лицензии
+about-notice-off = Не показывать при запуске
+about-source = Исходный код
 shell-app-menu-workspace-hint = Создайте ветвь от версии в «Истории»
 shell-app-menu-workspace = Рабочая область
 shell-app-menu-all-documents = Все документы

@@ -1,0 +1,40 @@
+// Issue #960: the licence notice of the parts derived from Open CASCADE Technology. 01 The notice
+// as a start shows it (here asked for by a step: scenarios don't show it by themselves). OK
+// closes it. 02 The app menu ends with About cadrs. 03 About cadrs, the same text.
+Scenario(
+    start: Some("landing"),
+    steps: [
+        WaitFor("app-menu"),
+        ExpectValue("ui-named about-dialog", 0),
+        Custom("licence-notice"),
+        WaitFor("about-dialog"),
+        ExpectText("about-dialog", "Licence notice"),
+        ExpectText("about-dialog", "derived from Open CASCADE Technology (OCCT)"),
+        ExpectText("about-dialog", "Matra Datavision"),
+        ExpectText("about-dialog", "OPEN CASCADE SAS"),
+        ExpectText("about-dialog", "LGPL-2.1"),
+        Wait(3),
+        Screenshot("01-licence-notice-at-startup"),
+        Click(ui("about-ok")),
+        Wait(3),
+        ExpectValue("ui-named about-dialog", 0),
+        Click(ui("app-menu")),
+        WaitFor("app-menu-popup"),
+        Wait(3),
+        Screenshot("02-app-menu-about"),
+        Click(ui("app-about")),
+        WaitFor("about-dialog"),
+        ExpectText("about-dialog", "About cadrs"),
+        ExpectText("about-dialog", "OPEN CASCADE SAS"),
+        Wait(3),
+        Screenshot("03-about-cadrs"),
+        // Turned off, it stays shut at the next start.
+        Click(ui("about-notice-off")),
+        Wait(2),
+        Click(ui("about-ok")),
+        Wait(3),
+        Custom("licence-notice"),
+        Wait(5),
+        ExpectValue("ui-named about-dialog", 0),
+    ],
+)
