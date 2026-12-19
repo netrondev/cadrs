@@ -2092,6 +2092,8 @@ fn a_board_outline_offset_from_the_tubes_inner_edges_follows_the_tube() {
                     distance: 1.0,
                     left,
                     label: (0.0, 0.0),
+                    symmetric: false,
+                    construction: false,
                 },
             },
         );

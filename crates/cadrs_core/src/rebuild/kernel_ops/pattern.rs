@@ -79,7 +79,7 @@ use crate::rebuild::profiled;
 /// A seed's names as its instance `k`'s: every face an instance of its original, the edges
 /// and vertices named from those (the copy has the seed's topology, so the names line up with
 /// the kernel's faces, edges and vertices by index as the seed's do).
-fn instance_body_names(op: cadrs_kernel::OpId, names: &BodyNames, k: u32) -> BodyNames {
+pub(super) fn instance_body_names(op: cadrs_kernel::OpId, names: &BodyNames, k: u32) -> BodyNames {
     let face = |n: &FaceName| instance_face(op, n, k);
     BodyNames {
         faces: names.faces.iter().map(face).collect(),

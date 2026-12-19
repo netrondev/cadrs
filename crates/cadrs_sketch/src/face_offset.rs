@@ -5,7 +5,7 @@
 //! ([`crate::edit::offset`]): one driving Offset dimension, the pieces joined at their
 //! corners. The offset itself is regular geometry, so it bounds a region.
 
-use crate::edit::{chain_of, offset};
+use crate::edit::{OffsetOptions, chain_of, offset};
 use crate::projection::Projected;
 use crate::{CurveId, Link, Sketch};
 
@@ -20,7 +20,7 @@ pub fn offset_loop(
     label: (f64, f64),
 ) -> Result<Vec<CurveId>, String> {
     let chain = use_loop(s, items)?;
-    let made = offset(s, &chain, distance, left, label)?;
+    let made = offset(s, &chain, distance, left, label, OffsetOptions::default())?;
     for c in &made {
         if let Some(c) = s.curves.get_mut(*c) {
             c.construction = false;
