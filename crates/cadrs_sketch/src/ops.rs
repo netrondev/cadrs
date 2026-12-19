@@ -635,6 +635,14 @@ impl SketchOp {
                     }
                 }
             }
+            // Two lines crossing at their middles: the second moves to the first.
+            SketchOp::AddConstraints(specs) => {
+                for c in specs {
+                    if let ConstraintOf::Midpoint(PointSpec::Midpoint(l), _) = *c {
+                        out.push(ConstraintOf::FixCurve(CurveRef::Curve(l)));
+                    }
+                }
+            }
             SketchOp::SetDimensionValue { id, .. } => {
                 if let Some(crate::Dimension {
                     kind: crate::DimensionKind::Offset { source, .. },
@@ -1057,7 +1065,7 @@ impl SketchOp {
             }
             SketchOp::AddConstraints(specs) => {
                 for spec in specs {
-                    // A midpoint a spec refers to gets a point if it has none.
+                    // A midpoint a spec refers to gets a point held there.
                     let mut mids = Vec::new();
                     spec.map(
                         |p| {
@@ -1069,15 +1077,7 @@ impl SketchOp {
                         Some,
                     );
                     for c in mids {
-                        if let Some(m) = s.curve_mid(c)
-                            && s.point_at(m, crate::MERGE_EPS).is_none()
-                        {
-                            let p = s.add_point(m);
-                            s.add_constraint(ConstraintOf::Midpoint(
-                                PointRef::Point(p),
-                                CurveRef::Curve(c),
-                            ));
-                        }
+                        s.hold_midpoint(c);
                     }
                     if let Some(c) = spec.resolve(s) {
                         s.add_constraint(c);

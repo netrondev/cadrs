@@ -559,12 +559,13 @@ pub fn pick_for_constraint(
         Some((base, ext)) => ext.fit_op(base, kind, sel, at),
         None => fit_op(kind, sketch, sel, at),
     };
-    // Symmetric's axis is kept for the next pair, unless it was outside the sketch (it is a
-    // used curve of the sketch now).
+    // Symmetric's axis (whichever pick it was) is kept for the next pair, unless it was outside
+    // the sketch (it is a used curve of the sketch now).
     let kept_axis = |selection: &SketchSelection| {
         (kind == ConstraintKind::Symmetric)
-            .then(|| selection.0.first().copied())
+            .then(|| cadrs_sketch::constraint::symmetric_axis(sketch, &selection.0))
             .flatten()
+            .and_then(|i| selection.0.get(i).copied())
             .filter(|e| !ext.is_some_and(|(base, ext)| ext.is_outside(base, *e)))
     };
     if matches!(
