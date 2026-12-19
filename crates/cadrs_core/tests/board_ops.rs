@@ -333,6 +333,7 @@ fn the_export_dialog_path_writes_a_board_and_its_components() {
         .iter()
         .filter(|p| p.feature == DERIVED)
         .map(|p| ExportItem {
+            id: None,
             features: features.clone(),
             part: p.id,
             name: p.name.clone(),
@@ -440,6 +441,7 @@ fn an_assembly_export_places_the_board_instance() {
         .into_iter()
         .filter(|o| o.top == bi)
         .map(|o| ExportItem {
+            id: None,
             features: pcb.clone(),
             part: o.part,
             name: format!("{:?}", o.part),
@@ -535,6 +537,7 @@ fn a_board_in_a_derived_part_studio_exports_its_components_models() {
         .find(|p| p.name.starts_with("J4 "))
         .expect("J4 comes along");
     let items = vec![ExportItem {
+        id: None,
         features: features.clone(),
         part: j4.id,
         name: "J4".into(),

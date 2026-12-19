@@ -531,6 +531,8 @@ shell-app-menu-workspace = Workspace
 shell-app-menu-all-documents = All documents
 shell-app-menu-rename-document = Rename document…
 shell-app-menu-export-document = Export document…
+# Writes a configured Part Studio as a package for a CPQ (configure, price, quote) tool.
+shell-app-menu-product-package = Publish product package…
 shell-app-menu-create-version = Create version…
 # Opens the dialog with the document's default units.
 shell-app-menu-workspace-units = Workspace units…
@@ -6021,6 +6023,20 @@ io-native-export-title = Export document
 io-native-export-format = cadrs native document (*.cadrs)
 io-native-export-contents = All current tabs and embedded assets. Saved versions and undo history are excluded.
 io-native-export-missing = Enter a file name and destination folder
+# The dialog that writes a configured Part Studio as a product package for a CPQ tool.
+io-product-title = Publish product package
+# The file type written (cadrs is the app's name; *.cadrs-product its file extension).
+io-product-format = cadrs product package (*.cadrs-product)
+# { $studio } is the Part Studio's name; { $inputs } how many configuration inputs it has.
+io-product-contents = { $studio } with its { $inputs } configuration inputs, their defaults and limits, a model and parts list for every combination, and the whole document.
+io-product-none = Open the Part Studio or Assembly to publish
+io-product-prebuilding = Pre-building every combination for the product package…
+# { $error } is why (an English technical message, e.g. too many combinations).
+io-product-not-prebuilt = Publishing without pre-built combinations: { $error }
+io-product-no-floor = No plane named { $plane }: the CPQ's room stands the product on the lowest point of its box
+# Shown in the Publish product package dialog. { $property } is the property's name ("Price code for CPQ"); { $parts } lists the parts.
+io-product-uncoded = These models don't have "{ $property }" fully defined: { $parts }
+io-product-unpriced = The CPQ can't price these, with no Price code for CPQ or part number: { $parts }
 # { $path } is the file (or folder) that was written.
 io-exported-path = Exported { $path }
 # { $error } is why it failed.

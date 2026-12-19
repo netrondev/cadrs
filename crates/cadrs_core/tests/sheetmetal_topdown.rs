@@ -218,6 +218,7 @@ fn sheet_metal_parts_are_parts_through_refolds() {
     // It exports like any part.
     let features = Arc::new(doc.element(td::STUDIO).unwrap().active_features());
     let item = ExportItem {
+        id: None,
         features,
         part: enc.id,
         name: "Enclosure".into(),

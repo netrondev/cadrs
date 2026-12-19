@@ -80,6 +80,7 @@ pub fn step(r: &mut Rebuilder) -> Result<Vec<u8>, String> {
     let [p0, p1, p2] = placements();
     let item = |features: &Arc<Vec<Feature>>, part, name: &str, pose, source, source_name: &str| {
         ExportItem {
+            id: None,
             features: features.clone(),
             part,
             name: name.into(),

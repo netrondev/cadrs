@@ -64,6 +64,9 @@ pub struct ExportItem {
     /// Its colour, for formats that keep one (GLB); `None`: grey.
     #[serde(default)]
     pub color: Option<crate::appearance::Appearance>,
+    /// An id for formats that keep one (GLB's `extras.partId`).
+    #[serde(default)]
+    pub id: Option<String>,
 }
 
 /// What to export.
@@ -416,6 +419,11 @@ impl Rebuilder {
                         .iter()
                         .filter_map(|it| Some((it.name.as_str(), crate::glb::color_of(it.color?))))
                         .collect();
+                    let ids: std::collections::HashMap<&str, &str> = req
+                        .items
+                        .iter()
+                        .filter_map(|it| Some((it.name.as_str(), it.id.as_deref()?)))
+                        .collect();
                     let write =
                         |group: &[(String, cadrs_kernel::TriMesh)], name: &str| -> Vec<u8> {
                             match req.format {
@@ -459,6 +467,7 @@ impl Rebuilder {
                                                 .get(n.as_str())
                                                 .copied()
                                                 .unwrap_or([0.6, 0.6, 0.6, 1.0]),
+                                            id: ids.get(n.as_str()).copied(),
                                         })
                                         .collect();
                                     crate::glb::write(&parts, &format!("cadrs {name}"))

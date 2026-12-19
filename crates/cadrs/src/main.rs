@@ -19,6 +19,9 @@
 //! [--sketch <name>]` rebuilds a stored
 //! document and reports the features in error or warning, in detail (see [`check`]).
 //!
+//! `cadrs --prebuild <file or document> --out <dir> [--tab <name>] [--spec <file.json>]` builds
+//! every combination of a configurable product to a model and a BOM (see [`prebuild`]).
+//!
 //! `cadrs --public-seed [--data-dir <dir>] [--peer <cadrs ID>]…` runs a seed peer for public
 //! documents, with no window (see [`seed`]).
 //!
@@ -54,6 +57,8 @@ mod check;
 #[cfg(not(target_arch = "wasm32"))]
 mod install;
 #[cfg(not(target_arch = "wasm32"))]
+mod prebuild;
+#[cfg(not(target_arch = "wasm32"))]
 mod public_cli;
 #[cfg(not(target_arch = "wasm32"))]
 mod seed;
@@ -87,6 +92,12 @@ Usage:
   cadrs --document <name or id> --check [--data-dir <dir>] [--part-studio <name>] [--sketch <name>]
         [--feature <name>] [--steps] [--dof]
       Rebuilds a stored document without a window and reports its features in error or warning.
+  cadrs --prebuild <file.cadrs or document> --out <dir> [--tab <name>] [--spec <file.json>] [--max <n>]
+        [--data-dir <dir>]
+      Builds every combination of a tab's configuration inputs without a window: <dir>/<key>/model.glb
+      (metres, +Y up), <dir>/<key>/bom.json and <dir>/manifest.json. The tab defaults to the last
+      one with configuration inputs; the spec file gives Value inputs' values ({\"values\": {\"Length\":
+      [1200, 1600]}}) or lists the combinations ({\"combinations\": [{\"Table\": \"600 × 900\"}]}).
   cadrs --headless --jobs N (--scenarios a,b,... | --all)
       Renders many scenarios, N at a time, each in its own process.
   cadrs --public-seed [--data-dir <dir>] [--peer <cadrs ID>]...
@@ -208,6 +219,16 @@ fn main() -> AppExit {
     if let Some(c) = check::parse(&args) {
         return match c {
             Ok(c) => AppExit::from_code(check::run(&c)),
+            Err(e) => {
+                eprintln!("{e}");
+                AppExit::from_code(2)
+            }
+        };
+    }
+    // `--prebuild`: every combination of a configurable product, no window.
+    if let Some(p) = prebuild::parse(&args) {
+        return match p {
+            Ok(p) => AppExit::from_code(prebuild::run(&p)),
             Err(e) => {
                 eprintln!("{e}");
                 AppExit::from_code(2)

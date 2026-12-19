@@ -16,17 +16,81 @@ impl Plugin for NativeDocumentPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(activate)
             .add_observer(submit)
-            .add_systems(Update, folder_picked);
+            .add_systems(Update, (folder_picked, finish_products));
     }
 }
+/// The open export dialog; `product`: the Part Studio it publishes as a product package.
 #[derive(Component)]
-struct NativeExport;
+struct NativeExport {
+    product: Option<cadrs_core::ElementId>,
+}
 
 pub fn open_export(world: &mut World) {
+    open(world, None);
+}
+
+/// The document menu's Publish product package…: the active Part Studio or Assembly, configured
+/// or not, else the document's first configured one.
+pub fn open_product_export(world: &mut World) {
+    let Some(doc) = world.get_resource::<ActiveDocument>() else {
+        return;
+    };
+    let studio = doc
+        .active
+        .and_then(|id| doc.doc.element(id))
+        .filter(|e| e.is_studio())
+        .or(cadrs_core::product_package::studios(&doc.doc)
+            .first()
+            .copied())
+        .map(|e| e.id);
+    match studio {
+        Some(id) => open(world, Some(id)),
+        None => notify(world, Notification::warning(tr("io-product-none"))),
+    }
+}
+
+fn open(world: &mut World, product: Option<cadrs_core::ElementId>) {
     let Some(doc) = world.get_resource::<ActiveDocument>() else {
         return;
     };
     let base = doc.doc.name.clone();
+    let uncoded: Vec<String> = product
+        .map(|id| cadrs_core::product_package::priced_parts(&doc.doc, id))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| !p.missing.is_empty())
+        .map(|p| p.name)
+        .collect();
+    let uncoded = (!uncoded.is_empty()).then(|| {
+        tr_with(
+            "io-product-uncoded",
+            &[
+                ("property", cadrs_core::product_package::PRICE_CODE),
+                ("parts", &uncoded.join(", ")),
+            ],
+        )
+    });
+    let no_floor = product
+        .and_then(|id| doc.doc.element(id))
+        .is_some_and(|e| cadrs_core::product_package::floor_plane(e).is_none());
+    let (title, format, contents) = match product.and_then(|id| doc.doc.element(id)) {
+        Some(studio) => (
+            tr("io-product-title"),
+            tr("io-product-format"),
+            tr_with(
+                "io-product-contents",
+                &[
+                    ("studio", &studio.name),
+                    ("inputs", &studio.configuration.inputs.len().to_string()),
+                ],
+            ),
+        ),
+        None => (
+            tr("io-native-export-title"),
+            tr("io-native-export-format"),
+            tr("io-native-export-contents"),
+        ),
+    };
     let dir = crate::export_dir(world)
         .map(|p| p.display().to_string())
         .unwrap_or_default();
@@ -34,7 +98,7 @@ pub fn open_export(world: &mut World) {
     let (body, footer) = (theme.clone(), theme.clone());
     world.commands().spawn((
         Dialog::new("native-export-dialog")
-            .title(tr("io-native-export-title"))
+            .title(title)
             .width(460.0)
             .body(move |b| {
                 let t = &body;
@@ -63,33 +127,19 @@ pub fn open_export(world: &mut World) {
                             .height(26.0)
                             .build(t),
                     );
-                    g.spawn((
-                        t.text(
-                            tr("io-native-export-format"),
-                            t.font_base,
-                            FontWeight::NORMAL,
-                            t.foreground,
-                        ),
-                        Translated("io-native-export-format"),
-                    ));
-                    g.spawn(t.text(
-                        tr("io-native-export-contents"),
-                        t.font_sm,
-                        FontWeight::NORMAL,
-                        t.muted_foreground,
-                    ))
-                    .insert((
-                        Translated("io-native-export-contents"),
-                        TextLayout::new(
-                            bevy::text::Justify::Left,
-                            bevy::text::LineBreak::WordBoundary,
-                        ),
-                        Node {
-                            width: Val::Percent(100.0),
-                            min_width: Val::Px(0.0),
-                            ..default()
-                        },
-                    ));
+                    g.spawn(t.text(format, t.font_base, FontWeight::NORMAL, t.foreground));
+                    g.spawn(t.text(contents, t.font_sm, FontWeight::NORMAL, t.muted_foreground))
+                        .insert((
+                            TextLayout::new(
+                                bevy::text::Justify::Left,
+                                bevy::text::LineBreak::WordBoundary,
+                            ),
+                            Node {
+                                width: Val::Percent(100.0),
+                                min_width: Val::Px(0.0),
+                                ..default()
+                            },
+                        ));
                     g.spawn((
                         t.text(
                             tr("common-folder"),
@@ -112,6 +162,47 @@ pub fn open_export(world: &mut World) {
                             .outline()
                             .build(t),
                     );
+                    // Parts without a Price code for CPQ as they are or in any of their
+                    // configurations: a notice only, the codes are set in the parts.
+                    if let Some(text) = &uncoded {
+                        g.spawn(t.text(text.clone(), t.font_sm, FontWeight::NORMAL, t.danger))
+                            .insert((
+                                Name::new("product-uncoded"),
+                                TextLayout::new(
+                                    bevy::text::Justify::Left,
+                                    bevy::text::LineBreak::WordBoundary,
+                                ),
+                                Node {
+                                    width: Val::Percent(100.0),
+                                    min_width: Val::Px(0.0),
+                                    ..default()
+                                },
+                            ));
+                    }
+                    // The plane the CPQ stands the product on, else a warning.
+                    if no_floor {
+                        g.spawn(t.text(
+                            tr_with(
+                                "io-product-no-floor",
+                                &[("plane", cadrs_core::product_package::FLOOR_PLANE)],
+                            ),
+                            t.font_sm,
+                            FontWeight::NORMAL,
+                            t.danger,
+                        ))
+                        .insert((
+                            Name::new("product-no-floor"),
+                            TextLayout::new(
+                                bevy::text::Justify::Left,
+                                bevy::text::LineBreak::WordBoundary,
+                            ),
+                            Node {
+                                width: Val::Percent(100.0),
+                                min_width: Val::Px(0.0),
+                                ..default()
+                            },
+                        ));
+                    }
                 });
             })
             .footer(move |f| {
@@ -128,7 +219,7 @@ pub fn open_export(world: &mut World) {
                 );
             })
             .build(&theme),
-        NativeExport,
+        NativeExport { product },
         DespawnOnExit(AppState::Document),
     ));
     world.flush();
@@ -162,9 +253,18 @@ fn export(world: &mut World) {
         notify(world, Notification::warning(tr("io-native-export-missing")));
         return;
     }
+    let product = {
+        let mut q = world.query::<&NativeExport>();
+        q.iter(world).find_map(|d| d.product)
+    };
+    let ext = match product {
+        Some(_) => cadrs_core::product_package::EXTENSION,
+        None => "cadrs",
+    };
     let base = name.trim();
-    let base = if base.to_ascii_lowercase().ends_with(".cadrs") {
-        &base[..base.len() - 6]
+    let suffix = format!(".{ext}");
+    let base = if base.to_ascii_lowercase().ends_with(&suffix) {
+        &base[..base.len() - suffix.len()]
     } else {
         base
     };
@@ -176,15 +276,91 @@ fn export(world: &mut World) {
     // document as it is now (issue #232: a document exported before it was ever closed had the
     // placeholder).
     close(world);
-    crate::thumbnail::then(world, move |world| write_package(world, &base, &folder));
+    crate::thumbnail::then(world, move |world| match product {
+        Some(studio) => start_product(world, base, folder, studio),
+        None => write_package(world, &base, &folder, None, &[]),
+    });
 }
 
-/// Writes the open document's package into `folder` as `<base>.cadrs`, and says so.
-fn write_package(world: &mut World, base: &str, folder: &str) {
+/// A product package waiting for its combinations to be pre-built on the rebuild worker.
+#[derive(Component)]
+struct RunningProduct {
+    pending:
+        cadrs_core::rebuild::PendingJob<Result<Vec<cadrs_core::product_package::Prebuilt>, String>>,
+    base: String,
+    folder: String,
+    studio: cadrs_core::ElementId,
+}
+
+/// Pre-builds `studio`'s combinations, then writes its package ([`finish_products`]); with too
+/// many combinations, writes it without them and says so.
+fn start_product(world: &mut World, base: String, folder: String, studio: cadrs_core::ElementId) {
+    let Some(doc) = world.get_resource::<ActiveDocument>() else {
+        return;
+    };
+    match cadrs_core::product_package::prebuild_job(&doc.doc, studio) {
+        Ok(pending) => {
+            notify(world, Notification::info(tr("io-product-prebuilding")));
+            world.spawn((
+                RunningProduct {
+                    pending,
+                    base,
+                    folder,
+                    studio,
+                },
+                DespawnOnExit(AppState::Document),
+            ));
+        }
+        Err(why) => {
+            notify(
+                world,
+                Notification::warning(tr_with("io-product-not-prebuilt", &[("error", &why)])),
+            );
+            write_package(world, &base, &folder, Some(studio), &[]);
+        }
+    }
+}
+
+fn finish_products(world: &mut World) {
+    let mut q = world.query::<(Entity, &RunningProduct)>();
+    let done: Vec<_> = q
+        .iter(world)
+        .filter_map(|(e, run)| run.pending.poll().map(|r| (e, r)))
+        .collect();
+    for (e, result) in done {
+        let Some(run) = world.entity_mut(e).take::<RunningProduct>() else {
+            continue;
+        };
+        world.despawn(e);
+        match result.unwrap_or_else(|| Err(tr("io-kernel-stopped"))) {
+            Ok(prebuilt) => {
+                write_package(world, &run.base, &run.folder, Some(run.studio), &prebuilt)
+            }
+            Err(why) => notify(
+                world,
+                Notification::warning(tr_with("io-export-failed", &[("error", &why)])),
+            ),
+        }
+    }
+}
+
+/// Writes the open document's package into `folder` as `<base>.cadrs` (or, with `product`, that
+/// Part Studio's product package as `<base>.cadrs-product`), and says so.
+fn write_package(
+    world: &mut World,
+    base: &str,
+    folder: &str,
+    product: Option<cadrs_core::ElementId>,
+    prebuilt: &[cadrs_core::product_package::Prebuilt],
+) {
+    let ext = match product {
+        Some(_) => cadrs_core::product_package::EXTENSION,
+        None => "cadrs",
+    };
     let path = cadrs_core::export::unique_path_ext(
         Path::new(folder),
         &cadrs_core::export::sanitize(base),
-        "cadrs",
+        ext,
     );
     let Some(doc) = world.get_resource::<ActiveDocument>() else {
         return;
@@ -195,8 +371,17 @@ fn write_package(world: &mut World, base: &str, folder: &str) {
             world.resource::<AppClock>().now(),
         )
     });
-    let result =
-        cadrs_core::native::export(&path, &doc.doc, &meta, &world.resource::<DocumentStore>().0);
+    let store = &world.resource::<DocumentStore>().0;
+    let result = match product {
+        Some(studio) => cadrs_core::product_package::pack(&doc.doc, &meta, store, studio, prebuilt)
+            .and_then(|bytes| cadrs_core::native::write_new(&path, &bytes)),
+        None => cadrs_core::native::export(&path, &doc.doc, &meta, store),
+    };
+    // Parts the CPQ can't price, by combination, so the gap shows when publishing.
+    let unpriced = product
+        .and_then(|s| doc.doc.element(s))
+        .map(|el| cadrs_core::product_package::unpriced(el, prebuilt))
+        .unwrap_or_default();
     match result {
         Ok(()) => {
             notify(
@@ -206,6 +391,28 @@ fn write_package(world: &mut World, base: &str, folder: &str) {
                     &[("path", &path.display().to_string())],
                 )),
             );
+            if product.is_some()
+                && prebuilt
+                    .first()
+                    .is_some_and(|p| p.combination.floor.is_none())
+            {
+                notify(
+                    world,
+                    Notification::warning(tr_with(
+                        "io-product-no-floor",
+                        &[("plane", cadrs_core::product_package::FLOOR_PLANE)],
+                    )),
+                );
+            }
+            if !unpriced.is_empty() {
+                notify(
+                    world,
+                    Notification::warning(tr_with(
+                        "io-product-unpriced",
+                        &[("parts", &unpriced.join("; "))],
+                    )),
+                );
+            }
         }
         Err(e) => notify(
             world,

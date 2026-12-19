@@ -151,6 +151,12 @@ fn document_entries(workspaces: Vec<MenuEntry>, social: bool) -> Vec<MenuEntry> 
             .icon("file-export")
             .into(),
         MenuItem::new(
+            "document-menu-product-package",
+            tr("shell-app-menu-product-package"),
+        )
+        .icon("file-export")
+        .into(),
+        MenuItem::new(
             "document-menu-create-version",
             tr("shell-app-menu-create-version"),
         )
@@ -251,6 +257,9 @@ fn on_app_menu_action(
         "app-report-problem" => commands.queue(crate::crash::report_problem),
         "app-documents" => commands.queue(crate::thumbnail::close_document),
         "document-menu-export" => commands.queue(crate::native_document::open_export),
+        "document-menu-product-package" => {
+            commands.queue(crate::native_document::open_product_export)
+        }
         "document-menu-units" => commands.queue(crate::units_dialog::open_units_dialog),
         "document-menu-request-quote" => {
             commands.queue(|world: &mut World| crate::social_area::run(world, |c| c.request_quote))

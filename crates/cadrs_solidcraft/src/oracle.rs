@@ -382,6 +382,7 @@ fn step_round_trip(
         .iter()
         .filter(|p| pick.takes(p))
         .map(|p| ExportItem {
+            id: None,
             features: features.clone(),
             part: p.id,
             name: p.name.clone(),

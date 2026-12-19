@@ -121,6 +121,8 @@ pub struct GlbPart<'a> {
     pub normals: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
     pub color: [f32; 4],
+    /// Written as the node's `extras.partId`.
+    pub id: Option<&'a str>,
 }
 
 /// A `.glb` file of `parts`, each a node with its mesh and a material of its colour (parts of
@@ -221,7 +223,11 @@ pub fn write(parts: &[GlbPart], generator: &str) -> Vec<u8> {
             "name": part.name,
             "primitives": [{ "attributes": attributes, "indices": indices, "material": material }],
         }));
-        nodes.push(json!({ "name": part.name, "mesh": meshes.len() - 1 }));
+        let mut node = json!({ "name": part.name, "mesh": meshes.len() - 1 });
+        if let Some(id) = part.id {
+            node["extras"] = json!({ "partId": id });
+        }
+        nodes.push(node);
     }
     while bin.len() % 4 != 0 {
         bin.push(0);
@@ -322,6 +328,7 @@ mod tests {
             normals: Vec::new(),
             indices,
             color: [0.5, 0.25, 0.125, 1.0],
+            id: None,
         };
         let bytes = write(&[part], "cadrs test");
         assert_eq!(&bytes[..4], b"glTF");
