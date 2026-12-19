@@ -70,7 +70,7 @@ impl Plugin for SketchPlugin {
                     sync_sketch_dialog.after(crate::sketch_constrain::update_analysis),
                     sync_connector_button,
                     sync_sketch_status,
-                    sync_sketch_toolbar,
+                    (sync_sketch_toolbar, name_held_tools).chain(),
                     sync_sketch_final,
                     draw_sketch_plane.after(crate::viewport::apply_view_to_camera),
                 )
@@ -294,14 +294,16 @@ impl SketchTool {
     /// The toolbar button a tool belongs to (variants share their group's button).
     pub fn family(self) -> Self {
         match self {
-            SketchTool::MidpointLine => SketchTool::Line,
+            SketchTool::MidpointLine
+            | SketchTool::Arc
+            | SketchTool::TangentArc
+            | SketchTool::CenterArc => SketchTool::Line,
             SketchTool::CenterRectangle | SketchTool::AlignedRectangle => {
                 SketchTool::CornerRectangle
             }
             SketchTool::ThreePointCircle | SketchTool::Ellipse | SketchTool::EllipseAxes => {
                 SketchTool::Circle
             }
-            SketchTool::TangentArc | SketchTool::CenterArc => SketchTool::Arc,
             SketchTool::CircumscribedPolygon => SketchTool::Polygon,
             SketchTool::Bezier => SketchTool::Spline,
             SketchTool::Chamfer | SketchTool::CurvatureFillet => SketchTool::Fillet,
@@ -1710,6 +1712,27 @@ fn tool_variants(family: SketchTool) -> &'static [Variant] {
                 "midpoint-line",
                 "",
             ),
+            (
+                "sketch-variant-3-point-arc",
+                Some(SketchTool::Arc),
+                "sketch-tool-3-point-arc",
+                "three-point-arc",
+                "A",
+            ),
+            (
+                "sketch-variant-tangent-arc",
+                Some(SketchTool::TangentArc),
+                "sketch-tool-tangent-arc",
+                "tangent-arc",
+                "",
+            ),
+            (
+                "sketch-variant-center-arc",
+                Some(SketchTool::CenterArc),
+                "sketch-tool-center-arc",
+                "center-arc",
+                "",
+            ),
         ],
         SketchTool::CornerRectangle => &[
             (
@@ -1761,29 +1784,6 @@ fn tool_variants(family: SketchTool) -> &'static [Variant] {
                 Some(SketchTool::EllipseAxes),
                 "sketch-tool-ellipse-axes",
                 "ellipse-axes",
-                "",
-            ),
-        ],
-        SketchTool::Arc => &[
-            (
-                "sketch-variant-3-point-arc",
-                Some(SketchTool::Arc),
-                "sketch-tool-3-point-arc",
-                "three-point-arc",
-                "A",
-            ),
-            (
-                "sketch-variant-tangent-arc",
-                Some(SketchTool::TangentArc),
-                "sketch-tool-tangent-arc",
-                "tangent-arc",
-                "",
-            ),
-            (
-                "sketch-variant-center-arc",
-                Some(SketchTool::CenterArc),
-                "sketch-tool-center-arc",
-                "center-arc",
                 "",
             ),
         ],
@@ -2193,7 +2193,6 @@ fn group_submenu(family: SketchTool) -> Option<cadrs_ui::ToolSubmenu> {
         SketchTool::Line => || of(SketchTool::Line),
         SketchTool::CornerRectangle => || of(SketchTool::CornerRectangle),
         SketchTool::Circle => || of(SketchTool::Circle),
-        SketchTool::Arc => || of(SketchTool::Arc),
         SketchTool::Polygon => || of(SketchTool::Polygon),
         SketchTool::Spline => || of(SketchTool::Spline),
         SketchTool::Fillet => || of(SketchTool::Fillet),
@@ -2788,186 +2787,228 @@ fn sync_sketch_final(
     }
 }
 
-/// The sketch toolbar (`reference/onshape/screens/08a`, `08b`): greyed out until the sketch has
-/// a plane. (A button's tooltip is a catalog key.)
-pub fn sketch_toolbar(tb: &mut ChildSpawnerCommands, t: &Theme) {
+/// A button of the sketch toolbar: (name, icon, whether it has a menu, tooltip's catalog key,
+/// what it does).
+type ToolSpec = (
+    &'static str,
+    &'static str,
+    bool,
+    &'static str,
+    SketchToolButton,
+);
+
+/// The sketch toolbar's groups, from left to right, all in its one tab, **Draw**: a group's name
+/// (`toolbar-group-<name>`; empty: it stands without one), how many of its tools show, the
+/// others being in its menu, and its tools.
+const TOOL_GROUPS: &[(&str, usize, &[ToolSpec])] = {
     use SketchTool as T;
     use SketchToolButton as B;
-    type Spec = (
-        &'static str,
-        &'static str,
-        bool,
-        &'static str,
-        SketchToolButton,
-    );
-    let groups: [&[Spec]; 4] = [
-        &[
-            (
-                "sketch-use",
-                "use",
-                false,
-                "sketch-toolbar-use",
-                B::Tool(T::Use),
-            ),
-            (
-                "sketch-intersection",
-                "intersection",
-                false,
-                "sketch-toolbar-intersection",
-                B::Tool(T::Intersection),
-            ),
-        ],
-        &[
-            (
-                "sketch-line",
-                "line",
-                true,
-                "sketch-toolbar-line",
-                B::Tool(T::Line),
-            ),
-            (
-                "sketch-rectangle",
-                "corner-rectangle",
-                true,
-                "sketch-toolbar-rectangle",
-                B::Tool(T::CornerRectangle),
-            ),
-            (
-                "sketch-circle",
-                "center-circle",
-                true,
-                "sketch-toolbar-circle",
-                B::Tool(T::Circle),
-            ),
-            (
-                "sketch-arc",
-                "three-point-arc",
-                true,
-                "sketch-toolbar-arc",
-                B::Tool(T::Arc),
-            ),
-            (
-                "sketch-polygon",
-                "inscribed-polygon",
-                true,
-                "sketch-tool-inscribed-polygon",
-                B::Tool(T::Polygon),
-            ),
-            (
-                "sketch-spline",
-                "spline",
-                true,
-                "sketch-tool-bezier",
-                B::Tool(T::Bezier),
-            ),
-            (
-                "sketch-point",
-                "point",
-                false,
-                "sketch-toolbar-point",
-                B::Tool(T::Point),
-            ),
-            (
-                "sketch-text",
-                "text",
-                false,
-                "common-text",
-                B::Tool(T::Text),
-            ),
-            (
-                "sketch-construction",
-                "construction",
-                // A ▾ like Onshape's (`screens/08a`).
-                true,
-                "sketch-toolbar-construction",
-                B::Construction,
-            ),
-            (
-                "sketch-image",
-                "image",
-                false,
-                "sketch-toolbar-insert-image",
-                B::Other("Inserting images"),
-            ),
-        ],
-        &[
-            (
-                "sketch-fillet",
-                "sketch-fillet",
-                true,
-                "sketch-toolbar-fillet",
-                B::Tool(T::Fillet),
-            ),
-            (
-                "sketch-trim",
-                "trim",
-                true,
-                "sketch-toolbar-trim",
-                B::Tool(T::Trim),
-            ),
-            (
-                "sketch-offset",
-                "offset",
-                true,
-                "sketch-toolbar-offset",
-                B::Tool(T::Offset),
-            ),
-            (
-                "sketch-mirror",
-                "mirror",
-                false,
-                "sketch-tool-mirror",
-                B::Tool(T::Mirror),
-            ),
-            (
-                "sketch-pattern",
-                "sketch-pattern",
-                true,
-                "sketch-toolbar-linear-pattern",
-                B::Tool(T::Pattern),
-            ),
-            (
-                "sketch-dxf",
-                "dxf-import",
-                true,
-                "sketch-toolbar-insert-dxf",
-                B::InsertDxf,
-            ),
-        ],
-        &[(
-            "sketch-dimension",
-            "dimension",
-            false,
-            "sketch-toolbar-dimension",
-            B::Tool(T::Dimension),
-        )],
-    ];
-    // (Dimension and the constraints stand alone, without a group's name.)
-    let group_names = ["project", "draw", "modify", ""];
-    // The tabs: Draw (what is projected and drawn), Modify, and Constrain.
-    let sections = [Some(0), None, Some(1), Some(2)];
-    for (i, group) in groups.into_iter().enumerate() {
-        match sections[i] {
-            Some(section) => tb.spawn(cadrs_ui::toolbar_section(section, t)),
-            None => tb.spawn(toolbar_separator(t)),
-        };
-        if !group_names[i].is_empty() {
-            crate::document::tool_group(tb, t, group_names[i], 4);
+    &[
+        (
+            "draw",
+            3,
+            &[
+                // (The arcs are in its menu.)
+                (
+                    "sketch-line",
+                    "line",
+                    true,
+                    "sketch-toolbar-line",
+                    B::Tool(T::Line),
+                ),
+                (
+                    "sketch-rectangle",
+                    "corner-rectangle",
+                    true,
+                    "sketch-toolbar-rectangle",
+                    B::Tool(T::CornerRectangle),
+                ),
+                (
+                    "sketch-circle",
+                    "center-circle",
+                    true,
+                    "sketch-toolbar-circle",
+                    B::Tool(T::Circle),
+                ),
+                (
+                    "sketch-polygon",
+                    "inscribed-polygon",
+                    true,
+                    "sketch-tool-inscribed-polygon",
+                    B::Tool(T::Polygon),
+                ),
+                (
+                    "sketch-spline",
+                    "spline",
+                    true,
+                    "sketch-tool-bezier",
+                    B::Tool(T::Bezier),
+                ),
+                (
+                    "sketch-point",
+                    "point",
+                    false,
+                    "sketch-toolbar-point",
+                    B::Tool(T::Point),
+                ),
+                (
+                    "sketch-text",
+                    "text",
+                    false,
+                    "common-text",
+                    B::Tool(T::Text),
+                ),
+                (
+                    "sketch-construction",
+                    "construction",
+                    // A ▾ like Onshape's (`screens/08a`).
+                    true,
+                    "sketch-toolbar-construction",
+                    B::Construction,
+                ),
+                (
+                    "sketch-image",
+                    "image",
+                    false,
+                    "sketch-toolbar-insert-image",
+                    B::Other("Inserting images"),
+                ),
+            ],
+        ),
+        (
+            "modify",
+            4,
+            &[
+                (
+                    "sketch-fillet",
+                    "sketch-fillet",
+                    true,
+                    "sketch-toolbar-fillet",
+                    B::Tool(T::Fillet),
+                ),
+                (
+                    "sketch-trim",
+                    "trim",
+                    true,
+                    "sketch-toolbar-trim",
+                    B::Tool(T::Trim),
+                ),
+                (
+                    "sketch-offset",
+                    "offset",
+                    true,
+                    "sketch-toolbar-offset",
+                    B::Tool(T::Offset),
+                ),
+                (
+                    "sketch-mirror",
+                    "mirror",
+                    false,
+                    "sketch-tool-mirror",
+                    B::Tool(T::Mirror),
+                ),
+                (
+                    "sketch-pattern",
+                    "sketch-pattern",
+                    true,
+                    "sketch-toolbar-linear-pattern",
+                    B::Tool(T::Pattern),
+                ),
+                (
+                    "sketch-dxf",
+                    "dxf-import",
+                    true,
+                    "sketch-toolbar-insert-dxf",
+                    B::InsertDxf,
+                ),
+            ],
+        ),
+        (
+            "project",
+            2,
+            &[
+                (
+                    "sketch-use",
+                    "use",
+                    false,
+                    "sketch-toolbar-use",
+                    B::Tool(T::Use),
+                ),
+                (
+                    "sketch-intersection",
+                    "intersection",
+                    false,
+                    "sketch-toolbar-intersection",
+                    B::Tool(T::Intersection),
+                ),
+            ],
+        ),
+        // (Dimension and the constraints stand alone, without a group's name.)
+        (
+            "",
+            2,
+            &[
+                (
+                    "sketch-dimension",
+                    "dimension",
+                    false,
+                    "sketch-toolbar-dimension",
+                    B::Tool(T::Dimension),
+                ),
+                (
+                    "sketch-constraints",
+                    "constraint-coincident",
+                    true,
+                    "sketch-toolbar-constraints",
+                    B::Tool(T::Constrain(ConstraintKind::Coincident)),
+                ),
+            ],
+        ),
+    ]
+};
+
+/// The catalog key of a sketch button's name under its icon: one short word. A button with
+/// variants is named after the kind it holds (Line's says Arc while it holds one of the arcs),
+/// and its tooltip and its menu say which of them exactly.
+fn button_label(button: SketchToolButton) -> &'static str {
+    use SketchTool as T;
+    match button {
+        SketchToolButton::Tool(t) => match t {
+            T::MidpointLine => T::Line.label_key(),
+            T::Arc | T::TangentArc | T::CenterArc => "sketch-label-arc",
+            T::CornerRectangle | T::CenterRectangle | T::AlignedRectangle => {
+                "sketch-label-rectangle"
+            }
+            T::Circle | T::ThreePointCircle => "sketch-label-circle",
+            T::EllipseAxes => T::Ellipse.label_key(),
+            T::Polygon | T::CircumscribedPolygon => "sketch-label-polygon",
+            T::Bezier => "sketch-label-bezier",
+            T::CurvatureFillet => T::Fillet.label_key(),
+            T::Pattern | T::CircularPattern => "sketch-tool-pattern",
+            T::Constrain(_) => "sketch-label-constraints",
+            t => t.label_key(),
+        },
+        SketchToolButton::Construction => "sketch-construction",
+        SketchToolButton::Other(_) => "sketch-label-image",
+        SketchToolButton::InsertDxf => "sketch-label-dxf",
+    }
+}
+
+/// The sketch toolbar ([`TOOL_GROUPS`]): greyed out until the sketch has a plane.
+pub fn sketch_toolbar(tb: &mut ChildSpawnerCommands, t: &Theme) {
+    for (i, (group, featured, tools)) in TOOL_GROUPS.iter().enumerate() {
+        if i == 0 {
+            tb.spawn(cadrs_ui::toolbar_section(0, t));
+        } else {
+            tb.spawn(toolbar_separator(t));
         }
-        for (name, icon_name, dropdown, tip, button) in group.iter() {
+        if !group.is_empty() {
+            crate::document::tool_group(tb, t, group, *featured);
+        }
+        for (name, icon_name, dropdown, tip, button) in tools.iter() {
             spawn_sketch_tool(tb, t, name, icon_name, *dropdown, tip, *button);
         }
     }
-    tb.spawn(toolbar_separator(t));
-    spawn_sketch_tool(
-        tb,
-        t,
-        "sketch-constraints",
-        "constraint-coincident",
-        true,
-        "sketch-toolbar-constraints",
-        B::Tool(T::Constrain(ConstraintKind::Coincident)),
-    );
 }
 
 fn spawn_sketch_tool(
@@ -2991,6 +3032,7 @@ fn spawn_sketch_tool(
             .dropdown(dropdown)
             .disabled(true)
             .tooltip(tr(tip))
+            .caption(tr(button_label(button)))
             .build(t),
         button,
     ));
@@ -3004,6 +3046,27 @@ fn spawn_sketch_tool(
         && let Some(submenu) = group_submenu(tool.family())
     {
         spawned.insert(submenu).observe(on_group_menu_pick);
+    }
+}
+
+/// Names a button after the variant it now holds, as its icon shows it: its name
+/// ([`button_label`]) and the variant's own key.
+fn name_held_tools(
+    mut q: Query<(&SketchToolButton, &mut cadrs_ui::ToolFace), Changed<SketchToolButton>>,
+) {
+    for (b, mut face) in &mut q {
+        let SketchToolButton::Tool(tool) = *b else {
+            continue;
+        };
+        // (A tool without variants keeps its name and key.)
+        let Some((.., key)) = tool_variants(tool.family())
+            .iter()
+            .find(|v| v.1 == Some(tool))
+        else {
+            continue;
+        };
+        face.label = tr(button_label(*b));
+        face.shortcut = (!key.is_empty()).then(|| key.to_string());
     }
 }
 
@@ -4067,7 +4130,6 @@ mod toolbar_tests {
             T::Line,
             T::CornerRectangle,
             T::Circle,
-            T::Arc,
             T::Polygon,
             T::Fillet,
             T::Trim,
@@ -4154,6 +4216,125 @@ mod toolbar_tests {
         }
     }
 
+    /// The one Draw tab's groups and tools, from left to right, and which of them show.
+    #[test]
+    fn the_draw_tab_is_in_order() {
+        let shown: Vec<(&str, Vec<&str>)> = TOOL_GROUPS
+            .iter()
+            .map(|(group, featured, tools)| {
+                (*group, tools.iter().take(*featured).map(|t| t.0).collect())
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (
+                    "draw",
+                    vec!["sketch-line", "sketch-rectangle", "sketch-circle"]
+                ),
+                (
+                    "modify",
+                    vec![
+                        "sketch-fillet",
+                        "sketch-trim",
+                        "sketch-offset",
+                        "sketch-mirror"
+                    ]
+                ),
+                ("project", vec!["sketch-use", "sketch-intersection"]),
+                ("", vec!["sketch-dimension", "sketch-constraints"]),
+            ]
+        );
+        // The arcs are in Line's menu, and every other tool is in a group with a menu.
+        let line: Vec<_> = tool_variants(SketchTool::Line)
+            .iter()
+            .filter_map(|v| v.1)
+            .collect();
+        for arc in [
+            SketchTool::Arc,
+            SketchTool::TangentArc,
+            SketchTool::CenterArc,
+        ] {
+            assert!(line.contains(&arc), "{arc:?}");
+        }
+        for (group, featured, tools) in TOOL_GROUPS {
+            assert!(!group.is_empty() || tools.len() <= *featured);
+        }
+    }
+
+    /// Every button's name is one word, whichever of its variants it holds.
+    #[test]
+    fn the_sketch_buttons_names_are_one_word() {
+        for (name, _, _, _, button) in TOOL_GROUPS.iter().flat_map(|g| g.2) {
+            let held = match button {
+                SketchToolButton::Tool(t) => tool_variants(t.family())
+                    .iter()
+                    .filter_map(|v| v.1)
+                    .chain([*t])
+                    .map(SketchToolButton::Tool)
+                    .collect(),
+                b => vec![*b],
+            };
+            for b in held {
+                let label = tr(button_label(b));
+                assert!(!label.contains([' ', '-']), "{name}: {label:?}");
+            }
+        }
+    }
+
+    /// A button is named after the variant it holds, with that one's key: Line's says Arc once
+    /// an arc was drawn.
+    #[test]
+    fn a_button_is_named_after_the_tool_it_holds() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(Theme::default())
+            .init_resource::<ActiveSketchTool>()
+            .add_systems(Update, (sync_sketch_toolbar, name_held_tools).chain());
+        let theme = Theme::default();
+        app.world_mut()
+            .commands()
+            .spawn(Node::default())
+            .with_children(|tb| sketch_toolbar(tb, &theme));
+        app.world_mut().flush();
+        let mut face = |tool: SketchTool, button: &str| {
+            app.world_mut().resource_mut::<ActiveSketchTool>().tool = tool;
+            app.update();
+            let mut q = app.world_mut().query::<(&Name, &cadrs_ui::ToolFace)>();
+            let (_, f) = q
+                .iter(app.world())
+                .find(|(n, _)| n.as_str() == button)
+                .expect("the button");
+            (f.label.clone(), f.shortcut.clone())
+        };
+        let named = |label: &str, key: &str| {
+            let key = (!key.is_empty()).then(|| key.to_string());
+            (label.to_string(), key)
+        };
+        assert_eq!(face(SketchTool::Select, "sketch-line"), named("Line", "L"));
+        assert_eq!(face(SketchTool::Arc, "sketch-line"), named("Arc", "A"));
+        assert_eq!(
+            face(SketchTool::TangentArc, "sketch-line"),
+            named("Arc", "")
+        );
+        assert_eq!(face(SketchTool::Line, "sketch-line"), named("Line", "L"));
+        assert_eq!(
+            face(SketchTool::Chamfer, "sketch-fillet"),
+            named("Chamfer", "")
+        );
+        assert_eq!(
+            face(
+                SketchTool::Constrain(ConstraintKind::Equal),
+                "sketch-constraints"
+            ),
+            named("Constraints", "E")
+        );
+        assert_eq!(
+            face(SketchTool::Select, "sketch-point"),
+            named("Point", "Shift+S")
+        );
+    }
+
     /// #911: a group's menu lists a button's variants (the button's [`cadrs_ui::ToolSubmenu`]),
     /// and one picked there becomes the tool.
     #[test]
@@ -4201,7 +4382,7 @@ mod toolbar_tests {
                 pattern = Some(e);
             }
         }
-        assert_eq!(grouped, 10);
+        assert_eq!(grouped, 9);
         let pattern = pattern.expect("the Pattern button");
         app.world_mut().trigger(cadrs_ui::ToolMenuPick {
             entity: pattern,

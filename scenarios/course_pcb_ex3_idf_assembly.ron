@@ -88,7 +88,7 @@ Scenario(
         Screenshot("03b-dimension-0-375-in"),
         Key("Enter"),
         Key("Escape"),
-        // Sketch fillet R0.25 in at the profile's inner corner.
+        // Fillet R0.25 in at the profile's inner corner.
         Key("Shift+F"),
         Click(xyz(7.49028, -13.21838, 0.84)),
         Key("Ctrl+A"),

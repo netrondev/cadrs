@@ -73,8 +73,8 @@ pub fn icons() -> Vec<Def> {
         def("image", Sketch, "Image", image),
         def("use", Sketch, "Use", use_),
         def("intersection", Sketch, "Intersection", intersection),
-        def("sketch-fillet", Sketch, "Sketch fillet", sketch_fillet),
-        def("sketch-chamfer", Sketch, "Sketch chamfer", sketch_chamfer),
+        def("sketch-fillet", Sketch, "Fillet", sketch_fillet),
+        def("sketch-chamfer", Sketch, "Chamfer", sketch_chamfer),
         def(
             "sketch-curvature-fillet",
             Sketch,

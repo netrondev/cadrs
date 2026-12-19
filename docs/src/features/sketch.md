@@ -70,7 +70,18 @@ the last feature, **Final** shows the Part Studio's final result while you work.
 
 ## Drawing
 
-The sketch toolbar's tools are grouped under buttons; a button with ▾ holds related tools.
+While you edit a sketch the toolbar has one tab, **Draw**, with every sketch tool. From left to
+right:
+
+- **Draw**: **Line**, with the arcs in its menu, **Rectangle** and **Circle**;
+- **Modify**: **Fillet**, **Trim**, **Offset** and **Mirror**;
+- **Project**: **Use** and **Intersection**;
+- **Dimension** and **Constraints**.
+
+Point at a button with a mark in its corner for its menu of related tools; the button then shows
+the one you used last (after an arc, **Line** reads **Arc**). Point at a group's name for a menu
+of everything in it, also what has no button of its own: polygons, the Bézier curve, **Point**,
+**Text** and **Construction** under **Draw**, patterns and **DXF** under **Modify**.
 
 | Tool | How it draws |
 | --- | --- |
@@ -83,7 +94,7 @@ The sketch toolbar's tools are grouped under buttons; a button with ▾ holds re
 | **3 point circle** | Three points on the circle. |
 | **Ellipse** | Under the Circle button. The centre, the end of the major axis, then the minor radius. |
 | **Ellipse with axes** | Under the Circle button. Drawn as the Ellipse, and adds its major and minor axes as construction lines, held to the ellipse by ordinary constraints (the centre is the midpoint of each, the axes are perpendicular, an axis end is on the ellipse): they move with it, and you can dimension or constrain them (an axis parallel to an edge, the length of an axis) or use one as a mirror line. Trim removes the ellipse whole, as it does an ellipse nothing crosses. Deleting the ellipse keeps its axes, still perpendicular. |
-| **3 point arc** (<kbd>A</kbd>) | Start, end, then a point on the arc. |
+| **3 point arc** (<kbd>A</kbd>) | Start, end, then a point on the arc. Like the other arcs, under the Line button. |
 | **Tangent arc** | Click the end of a line or arc, then the arc's end. |
 | **Center point arc** | The centre, then the arc's ends. |
 | **Inscribed polygon**, **Circumscribed polygon** | The centre, then the size. Move up or right for more sides, down or left for fewer. |
@@ -113,19 +124,13 @@ a shape placed with clicks alone gets none.
 | **Ellipse** | The major axis, then the minor axis |
 | **Inscribed polygon**, **Circumscribed polygon** | Diameter, then the number of sides |
 
-**Insert DXF, DWG, SVG, EPS or PDF** brings a 2D drawing into the sketch. Pick a file from the
-**Current folder** or **Other folders** tabs, or **Import…**. **Units** applies to DXF and DWG
-files; **Use file origin position** keeps the drawing where it is relative to its own origin
-(untick it to centre it on the sketch origin). Lines, arcs, circles, polylines and splines come
-in joined at their ends, so they close regions.
+**Insert DXF, DWG, SVG, EPS or PDF** (**DXF** in the **Modify** menu) brings a 2D drawing into the
+sketch. Pick a file from the **Current folder** or **Other folders** tabs, or **Import…**.
+**Units** applies to DXF and DWG files; **Use file origin position** keeps the drawing where it is
+relative to its own origin (untick it to centre it on the sketch origin). Lines, arcs, circles,
+polylines and splines come in joined at their ends, so they close regions.
 
-**Intersection** (beside **Use**) takes a plane: one of the default planes or a Plane feature
-made before the sketch, clicked in the feature list, or in the view where it is seen at an
-angle. It adds the line where that plane cuts the sketch plane. The line stays on the plane and
-follows it when it moves; its two ends are free to slide along it, so it can be dimensioned or
-trimmed to length. A plane parallel to the sketch has no such line.
-
-**Spline** and **Insert image** are on the toolbar but not available yet.
+**Spline** and **Insert image** (**Image**) are in the **Draw** menu but not available yet.
 
 | Tool | Status |
 | --- | --- |
@@ -174,8 +179,8 @@ dimensions hold while you drag.
 
 | Tool | What it does |
 | --- | --- |
-| **Sketch fillet** (<kbd>Shift</kbd>+<kbd>F</kbd>) | Click a corner where two lines meet (or the two lines) and type the radius, or drag from the corner to size it. Further corners in the same use get fillets equal to the first. Two lines that don't touch can be picked too: a line that stops short of where they would meet is extended there, and a line that runs past it is cut there, losing its shorter piece (whichever side you clicked), in the same undo step. Parallel lines are refused, and so is a line that would have to grow from an end joined to another curve or held by a constraint or dimension, and a crossing where another curve already ends. |
-| **Sketch chamfer** | The same picks, two lines that don't touch included; two equal distances by default. |
+| **Fillet** (<kbd>Shift</kbd>+<kbd>F</kbd>) | Click a corner where two lines meet (or the two lines) and type the radius, or drag from the corner to size it. Further corners in the same use get fillets equal to the first. Two lines that don't touch can be picked too: a line that stops short of where they would meet is extended there, and a line that runs past it is cut there, losing its shorter piece (whichever side you clicked), in the same undo step. Parallel lines are refused, and so is a line that would have to grow from an end joined to another curve or held by a constraint or dimension, and a crossing where another curve already ends. |
+| **Chamfer** | The same picks, two lines that don't touch included; two equal distances by default. |
 | **Trim** (<kbd>M</kbd>) | Click a curve to remove the piece between its nearest crossings, or the whole curve if nothing crosses it. Drag a trail across curves to trim every piece it crosses. |
 | **Extend** (<kbd>X</kbd>) | Click a line or arc near the end to grow, then click where it should end; it stops at the first curve in the way. |
 | **Split** | Click a curve to cut it in two there. A circle takes two clicks. |
@@ -307,7 +312,7 @@ pointer; click to place it. What it measures depends on the picks:
 - a point and a construction line, placed across the line: a diameter (twice the distance), as a
   revolve about that line will have.
 
-A **Sketch fillet** or **Sketch chamfer** keeps the corner it took away as a small hollow point,
+A **Fillet** or **Chamfer** keeps the corner it took away as a small hollow point,
 the virtual sharp, where the two lines would still meet: pick it as a point to dimension to the
 corner. For two lines that never met, place a **Point** and make it **Coincident** with each
 line. Two lines filleted or chamfered by picking both, without touching, get one too, where they
@@ -358,6 +363,14 @@ normal. Used curves are fixed in place and drawn black, with a link glyph you ca
 remove the link.
 
 Used curves follow their source: when the part or sketch they came from changes, they update.
+
+## Intersection
+
+**Intersection** (beside **Use**) takes a plane: one of the default planes or a Plane feature
+made before the sketch, clicked in the feature list, or in the view where it is seen at an
+angle. It adds the line where that plane cuts the sketch plane. The line stays on the plane and
+follows it when it moves; its two ends are free to slide along it, so it can be dimensioned or
+trimmed to length. A plane parallel to the sketch has no such line.
 
 ## Insert DXF, DWG, SVG, EPS or PDF
 
