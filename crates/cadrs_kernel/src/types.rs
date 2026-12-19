@@ -2,7 +2,7 @@
 //! (profiles, feature specs) and what comes out (ids, face and edge info, meshes, mass
 //! properties, history). Lengths are mm and angles radians throughout.
 
-use crate::native::tol;
+use crate::tol;
 use nalgebra::{Isometry3, Matrix3, Point2, Point3, Unit, Vector3};
 use serde::{Deserialize, Serialize};
 
@@ -171,30 +171,42 @@ pub enum Curve2 {
     },
 }
 
-/// The B-spline of a [`Curve2::Spline`] (in the plane z = 0), or None when its knots, poles and
-/// weights don't make one.
-pub fn spline_nurbs(
+/// The point of a B-spline at the fraction `s` of its domain `[knots[degree], knots[poles]]`, by
+/// de Boor's algorithm on the poles in homogeneous coordinates (rational when `weights` are given,
+/// one each). None when the knots, poles and weights don't make a B-spline.
+pub fn spline_point(
     degree: usize,
     knots: &[f64],
     poles: &[Point2<f64>],
     weights: &[f64],
-) -> Option<crate::native::nurbs::NurbsCurve> {
-    if !(weights.is_empty() || weights.len() == poles.len()) {
+    s: f64,
+) -> Option<Point2<f64>> {
+    let (p, n) = (degree, poles.len());
+    if p == 0 || n <= p || knots.len() != n + p + 1 || !(weights.is_empty() || weights.len() == n) {
         return None;
     }
-    let cps = poles
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
+    let (a, b) = (knots[p], knots[n]);
+    if !(b > a) {
+        return None;
+    }
+    let t = a + (b - a) * s.clamp(0.0, 1.0);
+    let k = (p..n).rev().find(|&k| knots[k] <= t)?;
+    let mut d: Vec<[f64; 3]> = (k - p..=k)
+        .map(|i| {
             let w = weights.get(i).copied().unwrap_or(1.0);
-            crate::native::nurbs::hom(&Point3::new(p.x, p.y, 0.0), w)
+            [poles[i].x * w, poles[i].y * w, w]
         })
         .collect();
-    // (Clamped: a periodic curve's uniform knots run past its domain, and the kernel works on
-    // curves that start on their first pole and end on their last.)
-    crate::native::nurbs::NurbsCurve::new(degree, knots.to_vec(), cps)
-        .ok()
-        .map(|c| c.clamped())
+    for r in 1..=p {
+        for j in (r..=p).rev() {
+            let i = k - p + j;
+            let span = knots[i + p + 1 - r] - knots[i];
+            let f = if span > 0.0 { (t - knots[i]) / span } else { 0.0 };
+            d[j] = std::array::from_fn(|c| d[j - 1][c] * (1.0 - f) + d[j][c] * f);
+        }
+    }
+    let [x, y, w] = d[p];
+    (w != 0.0).then(|| Point2::new(x / w, y / w))
 }
 
 /// The point at `t` of the cubic Bézier curve with these poles.
@@ -288,14 +300,8 @@ impl Curve2 {
                 ref poles,
                 ref weights,
                 ..
-            } => match spline_nurbs(degree, knots, poles, weights) {
-                Some(n) => {
-                    let (a, b) = n.range();
-                    let q = n.point(a + (b - a) * s);
-                    Point2::new(q.x, q.y)
-                }
-                None => poles.first().copied().unwrap_or_else(Point2::origin),
-            },
+            } => spline_point(degree, knots, poles, weights, s)
+                .unwrap_or_else(|| poles.first().copied().unwrap_or_else(Point2::origin)),
         }
     }
 
@@ -366,7 +372,7 @@ pub fn offset_ellipse_point(
 ) -> Point2<f64> {
     let (x, y) = (major * t.cos(), minor * t.sin());
     let (gx, gy) = (x / (major * major), y / (minor * minor));
-    let l = (gx * gx + gy * gy).sqrt().max(tol::TINY);
+    let l = (gx * gx + gy * gy).sqrt().max(f64::MIN_POSITIVE);
     let (x, y) = (x + offset * gx / l, y + offset * gy / l);
     let (s, c) = rotation.sin_cos();
     Point2::new(center.x + c * x - s * y, center.y + s * x + c * y)
@@ -2041,8 +2047,8 @@ pub struct OffsetSpec {
 pub struct FaceReplacement {
     /// The face to change.
     pub face: FaceId,
-    /// Its new surface (the native kernel's exact surface type).
-    pub surface: crate::native::surface::Surface,
+    /// Its new surface.
+    pub surface: BsplineSurface,
     /// The part of the surface the face lies on, in the surface's own parameters
     /// `((u0, u1), (v0, v1))` (radians for angles): where the surface meets a neighbour more
     /// than once (a cylinder crossing a side's plane twice), each edge is the crossing inside

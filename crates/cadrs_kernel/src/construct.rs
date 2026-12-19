@@ -4,10 +4,8 @@
 //! is (a rectangle on the Top plane, extruded; a screw of a turn and a half) and not as its
 //! fields. Lengths are mm and angles radians, as everywhere in the kernel.
 
-use crate::native::nurbs::NurbsSurface;
-use crate::native::surface::Surface;
 use crate::*;
-use nalgebra::{Point2, Point3, Unit, Vector3, Vector4};
+use nalgebra::{Point2, Point3, Unit, Vector3};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::TAU;
 
@@ -316,7 +314,7 @@ impl Outline {
     /// The loop: closed with a segment back to the start, where the outline hasn't come back
     /// to it.
     pub fn close(mut self) -> Loop {
-        if (self.at - self.start).norm() > crate::native::tol::point() {
+        if (self.at - self.start).norm() > crate::tol::POINT {
             self.curves.push(Curve2::line(self.at, self.start));
         }
         Loop {
@@ -450,34 +448,6 @@ impl Helix {
             height,
             ..Helix::new(axis, r0, 0.0, start_angle, turns)
         }
-    }
-
-    /// The helix or conical spiral the points `pts` (with their unit tangents `tans`, in order)
-    /// lie on within `tol`, running from the first point to the last, its axis pointing the way
-    /// it rises: a sampled helix (a fitted spline, a path a file or another system gives as
-    /// points) as the exact one. None when they don't lie on one, or it doesn't rise.
-    pub fn through(pts: &[P3], tans: &[V3], tol: f64) -> Option<Helix> {
-        if pts.len() < 4 || pts.len() != tans.len() {
-            return None;
-        }
-        crate::native::sweep::frames::helix_through(pts, tans, tol)
-            .or_else(|| crate::native::sweep::frames::spiral_through(pts, tans, tol))
-    }
-
-    /// [`Helix::through`] for points alone, their tangents taken along the polyline through
-    /// them (central differences; one-sided at the ends).
-    pub fn through_points(pts: &[P3], tol: f64) -> Option<Helix> {
-        let n = pts.len();
-        if n < 4 {
-            return None;
-        }
-        let tans: Option<Vec<V3>> = (0..n)
-            .map(|i| {
-                let (a, b) = (pts[i.saturating_sub(1)], pts[(i + 1).min(n - 1)]);
-                (b - a).try_normalize(f64::EPSILON)
-            })
-            .collect();
-        Helix::through(pts, &tans?, tol)
     }
 
     fn frame(&self) -> (V3, V3, V3) {
@@ -622,15 +592,6 @@ impl SolidMotion {
     /// Moved by `steps` applied in order at each instant ([`SolidMotion::Rigid`]).
     pub fn rigid(steps: Vec<RigidStep>) -> Self {
         SolidMotion::Rigid { steps }
-    }
-
-    /// Where a rigid motion's steps carry the body at `t` (0 at the motion's start, 1 at its
-    /// end): the turn `R` and the shift `d` of `x ↦ R·x + d`. None of the other motions.
-    pub fn place_at(&self, t: f64) -> Option<(nalgebra::Matrix3<f64>, V3)> {
-        match self {
-            SolidMotion::Rigid { steps } => Some(crate::native::rigid_place(steps, t)),
-            _ => None,
-        }
     }
 
     /// Carried along `path` by the frame riding it upright: its z axis `up`
@@ -931,7 +892,7 @@ impl FaceInput {
 
 impl FaceReplacement {
     /// `face` given `surface`, its edges the crossings nearest the old ones.
-    pub fn new(face: FaceId, surface: Surface) -> Self {
+    pub fn new(face: FaceId, surface: BsplineSurface) -> Self {
         FaceReplacement {
             face,
             surface,
@@ -1046,37 +1007,3 @@ impl FaceInfo {
     }
 }
 
-impl NurbsSurface {
-    /// The B-spline surface of degrees `du` × `dv` on the knots `ku` × `kv` through the control
-    /// points `points[i][j]` (i along u), with the weights `weights[i][j]` (or none: a
-    /// polynomial surface).
-    pub fn from_points(
-        du: usize,
-        dv: usize,
-        ku: Vec<f64>,
-        kv: Vec<f64>,
-        points: &[Vec<[f64; 3]>],
-        weights: Option<&[Vec<f64>]>,
-    ) -> Result<Self> {
-        let cps = points
-            .iter()
-            .enumerate()
-            .map(|(i, row)| {
-                row.iter()
-                    .enumerate()
-                    .map(|(j, p)| {
-                        let w = weights.map_or(1.0, |w| w[i][j]);
-                        Vector4::new(p[0] * w, p[1] * w, p[2] * w, w)
-                    })
-                    .collect()
-            })
-            .collect();
-        NurbsSurface::new(du, dv, ku, kv, cps)
-    }
-}
-
-impl From<NurbsSurface> for Surface {
-    fn from(s: NurbsSurface) -> Self {
-        Surface::Nurbs(std::sync::Arc::new(s))
-    }
-}

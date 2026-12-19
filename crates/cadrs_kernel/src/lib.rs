@@ -1,8 +1,8 @@
 //! The solid-modeling layer of cadrs.
 //!
 //! The rest of cadrs talks to the B-rep kernel only through the [`Kernel`] trait and the types in
-//! [`types`]. The kernel is [`native`]: exact curves and surfaces, booleans, features,
-//! tessellation, hidden-line removal and STEP/IGES exchange in pure Rust (no C or C++).
+//! [`types`]. The kernel behind it is cadrt, a separate program that [`cadrt::CadrtKernel`]
+//! starts and talks to; cadrs shares no code with it.
 //! See `crates/cadrs_kernel/README.md` ("Using the kernel").
 //!
 //! # Using the kernel
@@ -12,7 +12,7 @@
 //! the input faces (for persistent naming, [`naming`]). Faces and edges are picked by the ids
 //! [`Kernel::faces`] and [`Kernel::edges`] report. Lengths are mm, angles radians.
 //!
-//! ```
+//! ```no_run
 //! use cadrs_kernel::{BoolOp, Curve2, DefaultKernel, Extent, Kernel, Loop, Plane, Profile, Region};
 //! use nalgebra::Point2;
 //!
@@ -35,37 +35,15 @@
 
 #![warn(missing_docs)]
 
-/// Kernel backends by name (`backend::native::NativeKernel`, the only one).
-pub mod backend;
-#[cfg(feature = "cadquery")]
-pub mod cadquery;
+pub mod cadrt;
 mod construct;
 pub mod exchange;
-pub mod loft;
 pub mod naming;
-/// The native kernel: [`DefaultKernel`] and the curated B-rep API (data model, geometry,
-/// tolerances, body format) it re-exports; its other modules are internal.
-// With `testkit`, every internal module is public too, and not all of their items are documented.
-#[cfg_attr(feature = "testkit", allow(missing_docs))]
-pub mod native;
 mod pick;
 pub mod projection;
 pub mod query;
-pub mod thin;
+pub mod tol;
 pub mod types;
-
-/// The kernel's internals for its own tests and tools (the `testkit` feature, which the crate's
-/// tests turn on): not part of the API, and free to change. The B-rep data model and geometry
-/// are in [`native`]'s stable re-exports.
-#[cfg(feature = "testkit")]
-#[allow(missing_docs)]
-pub mod testkit {
-    pub use crate::native::{
-        blend, boolean, brep_occt, classify, curve, draw, evolved, exchange, face_build, features,
-        iges, kernel, local, mass, math, nurbs, offset, profile, silhouette, ssi, ssi_numeric,
-        step, surface, surfacing, tess, topo, unify, xbuild,
-    };
-}
 
 pub use construct::{Helix, Outline, bezier_knots};
 pub use naming::{BodyNames, EdgeName, FaceName, FaceOrigin, OpId, VertexName};
@@ -80,14 +58,11 @@ pub use query::{
 };
 pub use types::*;
 
-/// The kernel cadrs builds with: the native (pure Rust) B-rep kernel.
-pub use native::NativeKernel as DefaultKernel;
-pub use native::sweep_envelope::band::SweptBand;
-pub use native::sweep_flat::sweep_profile;
+/// The kernel cadrs builds with: cadrt, run as its own program ([`cadrt::CadrtKernel`]).
+pub use cadrt::CadrtKernel as DefaultKernel;
 
 use std::fmt;
 
-use crate::native::tol;
 use nalgebra::{Point3, Vector3};
 
 /// Why an operation failed. Each variant carries a message in words for the user; the variant
@@ -401,17 +376,17 @@ pub enum HealOp {
 ///   geometry can't hold, `InvalidGeometry`, `BooleanFailed`, `BlendFailed`,
 ///   `BudgetExhausted`, `InvalidResult` or `OperationFailed`) when the algorithm gives up, and
 ///   [`KernelError::OpenResult`] when faces didn't close into a solid. An operation never
-///   returns a body it found invalid: results pass the native kernel's `Body::check`.
-/// - **Tolerance**: exact geometry is within `native::tol::point()` (1e-6 mm); vertices and edges
+///   returns a body it found invalid.
+/// - **Tolerance**: exact geometry is within [`tol::POINT`] (1e-6 mm); vertices and edges
 ///   carry their own tolerance when an operation had to merge within more (read files, healed
-///   shapes). Models must fit in the size box `native::tol::SIZE` (±1e8 mm).
+///   shapes). Models must fit in the size box [`tol::SIZE`] (±1e8 mm).
 /// - **History**: [`OpResult::history`] lists each result face as `generated` (with an
 ///   [`Origin`]: a profile curve, a cap, an input edge or vertex) or `modified` (continuing an
 ///   input face, maybe trimmed or split), and the input faces that are gone as `deleted`.
 ///
 /// A backend implements every operation; the few provided methods are built on the others
 /// (the dialog forms such as [`Kernel::extrude_with`] on the plain ones, the topology queries on
-/// [`Kernel::edges`]), and the native kernel overrides those too.
+/// [`Kernel::edges`]), and a backend may override those too.
 pub trait Kernel {
     /// Short backend name, for diagnostics.
     fn name(&self) -> &'static str;
@@ -427,7 +402,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{DefaultKernel, Extent, Kernel, Origin};
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
     /// # fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Profile {
@@ -454,7 +429,7 @@ pub trait Kernel {
     /// plane normal, from the plane, regions only) and refuses the rest.
     fn extrude_with(&mut self, profile: &Profile, spec: &ExtrudeSpec) -> Result<OpResult> {
         let along = spec.direction.dot(&profile.plane.normal);
-        let normal = (along.abs() - 1.0).abs() < tol::ANGULAR_FINE;
+        let normal = (along.abs() - 1.0).abs() < tol::ANGULAR;
         let simple = spec.body == BodyKind::Solid
             && spec.start_offset == 0.0
             && spec.faces.is_empty()
@@ -482,7 +457,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{Axis, DefaultKernel, Kernel};
     /// # use nalgebra::{Point3, Vector3};
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
@@ -524,7 +499,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{BodyKind, DefaultKernel, Kernel, PathCurve, SweepControl, SweepSpec};
     /// # use nalgebra::{Point2, Point3, Vector3};
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
@@ -725,7 +700,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{BodyKind, DefaultKernel, Kernel, LoftEnd, LoftSection, LoftSpec};
     /// # use nalgebra::Point3;
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
@@ -829,7 +804,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{Curve2, DefaultKernel, Kernel, Loop, PathCurve, Plane, Region};
     /// # use nalgebra::Point2;
     /// let line = |a: (f64, f64), b: (f64, f64)| Curve2::Line { a: Point2::new(a.0, a.1), b: Point2::new(b.0, b.1), source: None };
@@ -875,7 +850,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{BoolOp, DefaultKernel, Extent, Kernel, KernelError};
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
     /// # fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Profile {
@@ -909,7 +884,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{DefaultKernel, Extent, Kernel};
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
     /// # fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Profile {
@@ -988,7 +963,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{DefaultKernel, Extent, Kernel, PointClass};
     /// # use nalgebra::Point3;
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
@@ -1031,7 +1006,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{DefaultKernel, Extent, Kernel, Origin};
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
     /// # fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Profile {
@@ -1058,7 +1033,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{ChamferSpec, DefaultKernel, Extent, Kernel};
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
     /// # fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Profile {
@@ -1101,7 +1076,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{DefaultKernel, Extent, Kernel};
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
     /// # fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Profile {
@@ -1135,7 +1110,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{DefaultKernel, Extent, HealOp, Kernel};
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
     /// # fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Profile {
@@ -1217,7 +1192,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{DefaultKernel, DraftSpec, Extent, Kernel};
     /// # use nalgebra::{Point3, Vector3};
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
@@ -1248,7 +1223,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{DefaultKernel, Extent, Kernel, OffsetSpec};
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
     /// # fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Profile {
@@ -1596,7 +1571,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{DefaultKernel, Extent, Kernel};
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
     /// # fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Profile {
@@ -1624,7 +1599,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{DefaultKernel, Extent, Kernel, Tessellation};
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
     /// # fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Profile {
@@ -1660,14 +1635,14 @@ pub trait Kernel {
 
     /// How exact the body is: the largest tolerance of its vertices and edges (mm), the
     /// distance its curves, their p-curves and its faces may stray from one another.
-    /// [`native::tol::CONFUSION`] for exact geometry; a body read from a file with gaps, healed, or
+    /// Its own precision for exact geometry; a body read from a file with gaps, healed, or
     /// built by an operation that had to fit or merge more loosely says so here, and its
     /// measures are only known to about its area times this.
     ///
     /// # Examples
     ///
-    /// ```
-    /// # use cadrs_kernel::{DefaultKernel, Extent, Kernel, native::tol};
+    /// ```no_run
+    /// # use cadrs_kernel::{DefaultKernel, Extent, Kernel, tol};
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
     /// # fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Profile {
     /// #     let c = [nalgebra::Point2::new(x0, y0), nalgebra::Point2::new(x1, y0), nalgebra::Point2::new(x1, y1), nalgebra::Point2::new(x0, y1)];
@@ -1676,7 +1651,7 @@ pub trait Kernel {
     /// # }
     /// let mut k = DefaultKernel::new();
     /// let block = k.extrude(&rect(0.0, 0.0, 20.0, 10.0), Extent::Blind(5.0))?.bodies[0];
-    /// assert_eq!(k.max_tolerance(block)?, tol::CONFUSION);
+    /// assert!(k.max_tolerance(block)? <= tol::POINT);
     /// # Ok::<(), cadrs_kernel::KernelError>(())
     /// ```
     fn max_tolerance(&self, body: BodyId) -> Result<f64>;
@@ -1743,7 +1718,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{DefaultKernel, Extent, Kernel};
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
     /// # fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Profile {
@@ -1768,7 +1743,7 @@ pub trait Kernel {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// # use cadrs_kernel::{DefaultKernel, Extent, Kernel};
     /// # use cadrs_kernel::exchange::ExchangeFormat;
     /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
