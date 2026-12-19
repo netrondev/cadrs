@@ -17,6 +17,11 @@ build; then link it to https://github.com/netrondev/cadrs/releases/latest/downlo
 
 [cadrs.net](https://cadrs.net) presents cadrs in twelve languages. You can [use cadrs in the browser](https://cadrs.net/app/) or read the [documentation](https://cadrs.net/docs/).
 
+> **Licence notice.** `cadrs_kernel` contains code derived from
+> [Open CASCADE Technology (OCCT)](https://github.com/Open-Cascade-SAS/OCCT), copyright OPEN CASCADE
+> SAS, Matra Datavision and other contributors. Those parts are licensed under
+> [LGPL-2.1](LICENSE-LGPL-2.1), not MIT / Apache-2.0. See [License](#license).
+
 **A parametric, feature-based CAD app written in Rust**, with a Bevy UI and its own pure-Rust
 B-rep modeling kernel. Its workflow is sketch on a plane, constrain and dimension,
 build parts from features, put them together in assemblies, and make drawings from them.
