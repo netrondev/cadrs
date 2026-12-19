@@ -15,9 +15,10 @@
 //!   the end of a line or arc, then the arc's end.
 //! - **T3 entity tools** (`reference/onshape/entity_tools.md`): Midpoint line (Line ▾; the first
 //!   click is the middle), Aligned rectangle (Rectangle ▾; the first side, then the width),
-//!   3 point circle and Ellipse (Circle ▾), Inscribed and Circumscribed polygon (Polygon ▾; the
-//!   center, the size, then up/right for more sides and down/left for fewer), and Point
-//!   (Shift+S). Slot, fillet and chamfer pick existing geometry (`sketch_entity_tools`).
+//!   3 point circle, Ellipse and Ellipse with axes (Circle ▾), Inscribed and Circumscribed
+//!   polygon (Polygon ▾; the center, the size, then up/right for more sides and down/left for
+//!   fewer), and Point (Shift+S). Slot, fillet and chamfer pick existing geometry
+//!   (`sketch_entity_tools`).
 //! - **Q** makes new geometry construction (dashed), or toggles the selected geometry.
 //! - **Selection (no tool):** hover highlights; a click toggles an entity in the selection
 //!   (Onshape's selection is additive); clicking empty space clears it. Dragging from empty
@@ -394,6 +395,7 @@ fn draws(tool: SketchTool) -> bool {
             | T::Circle
             | T::ThreePointCircle
             | T::Ellipse
+            | T::EllipseAxes
             | T::Arc
             | T::TangentArc
             | T::CenterArc
@@ -592,10 +594,11 @@ pub enum DrawState {
         p2: Option<SVec2>,
     },
     /// An ellipse (S8): its center, then the end of its major axis, then the cursor sets the
-    /// minor radius.
+    /// minor radius. With `axes` (Ellipse with axes, #791) its axes are drawn too.
     Ellipse {
         center: SVec2,
         major: Option<SVec2>,
+        axes: bool,
     },
     /// A polygon (S7.2): its center, then the size point (with where it was clicked on
     /// screen); moving up or right from there adds sides, down or left removes them, and a
@@ -1006,6 +1009,7 @@ pub fn places_points(tool: SketchTool) -> bool {
             | SketchTool::Circle
             | SketchTool::ThreePointCircle
             | SketchTool::Ellipse
+            | SketchTool::EllipseAxes
             | SketchTool::Arc
             | SketchTool::TangentArc
             | SketchTool::CenterArc
@@ -1041,6 +1045,7 @@ pub fn tool_context(state: DrawState, draw: &SketchDraw, suppress: bool) -> Tool
         DrawState::Ellipse {
             center,
             major: None,
+            ..
         } => (Some(center), false),
         DrawState::Bezier { last, .. } => (Some(last), false),
         DrawState::Polygon {
@@ -1957,9 +1962,10 @@ fn begin(
         SketchTool::MidpointLine => DrawState::MidLine { mid: p },
         SketchTool::AlignedRectangle => DrawState::AlignedRect { p0: p, p1: None },
         SketchTool::ThreePointCircle => DrawState::Circle3 { p1: p, p2: None },
-        SketchTool::Ellipse => DrawState::Ellipse {
+        SketchTool::Ellipse | SketchTool::EllipseAxes => DrawState::Ellipse {
             center: p,
             major: None,
+            axes: tool == SketchTool::EllipseAxes,
         },
         SketchTool::Bezier => DrawState::Bezier { start: p, last: p },
         SketchTool::Polygon | SketchTool::CircumscribedPolygon => DrawState::Polygon {
@@ -2629,6 +2635,7 @@ fn complete(
         DrawState::Ellipse {
             center,
             major: None,
+            axes,
         } => {
             if center.distance(p) < tiny {
                 return;
@@ -2637,11 +2644,13 @@ fn complete(
             draw.state = DrawState::Ellipse {
                 center,
                 major: Some(p),
+                axes,
             };
         }
         DrawState::Ellipse {
             center,
             major: Some(major),
+            axes,
         } => {
             let minor = ellipse_minor(center, major, p);
             if minor < tiny {
@@ -2657,6 +2666,7 @@ fn complete(
                     major,
                     minor,
                     construction,
+                    axes,
                 },
                 specs,
             );
@@ -4609,6 +4619,7 @@ mod tests {
             major: SVec2::new(30.0, 0.0),
             minor: 10.0,
             construction: false,
+            axes: false,
         }
         .apply(&mut s)
         .unwrap();

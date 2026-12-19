@@ -1261,6 +1261,7 @@ mod tests {
             major: v(3.0, 0.0),
             minor: 2.0,
             construction: false,
+            axes: false,
         }
         .apply(&mut s)
         .unwrap();
@@ -1612,6 +1613,7 @@ mod tests {
             major: v(3.0, 0.0),
             minor: 2.0,
             construction: false,
+            axes: false,
         }
         .apply(&mut s)
         .unwrap();

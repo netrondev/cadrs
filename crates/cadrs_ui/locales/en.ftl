@@ -2065,6 +2065,8 @@ sketch-tool-aligned-rectangle = Aligned rectangle
 sketch-tool-center-circle = Center point circle
 sketch-tool-3-point-circle = 3 point circle
 sketch-tool-ellipse = Ellipse
+# The Ellipse tool that also adds the ellipse's major and minor axes as construction lines.
+sketch-tool-ellipse-axes = Ellipse with axes
 sketch-tool-3-point-arc = 3 point arc
 sketch-tool-tangent-arc = Tangent arc
 sketch-tool-center-arc = Center point arc

@@ -2160,7 +2160,7 @@ fn rubber_polylines(state: DrawState, cursor: SVec2, pending: &[SVec2]) -> Vec<V
 /// The ellipse an ellipse tool shows: before the major axis is placed, one half as wide as
 /// long (`entity_tools/ellipse-02.png`).
 fn ellipse_preview(state: DrawState, cursor: SVec2) -> Option<cadrs_sketch::geom::EllipseGeom> {
-    let DrawState::Ellipse { center, major } = state else {
+    let DrawState::Ellipse { center, major, .. } = state else {
         return None;
     };
     let g = match major {
@@ -2691,15 +2691,26 @@ fn draw_rubber(
             }
             ring_at(cursor);
         }
-        DrawState::Ellipse { center, major } => {
+        DrawState::Ellipse {
+            center,
+            major,
+            axes,
+        } => {
             let Some(el) = ellipse_preview(state, cursor) else {
                 return;
             };
             let pts = el.tessellate(std::f64::consts::PI / 90.0, 32);
             stroke(g, &frame, &pts, color, construction, ppm as f64);
+            // Ellipse with axes (#791): the two construction lines it adds, end to end across it.
+            if axes {
+                let (a, b) = (el.u() * el.major(), el.u().perp() * el.minor);
+                for (p, q) in [(center + a, center - a), (center + b, center - b)] {
+                    stroke(g, &frame, &[p, q], color, true, ppm as f64);
+                }
+            }
             dot_at(center);
             // The radii along the axes, as they are set (`entity_tools/ellipse-02.png`): only
-            // the center dot and the values, no axis lines (`ellipse-01.png`, `ellipse-02.png`).
+            // the center dot and the values, no radius lines (`ellipse-01.png`, `ellipse-02.png`).
             // Each value beside its own radius, on the side away from the other radius.
             let axis_label = |dir: SVec2, r: f64, away: SVec2| {
                 let mid = map.to_screen(center + dir * (r * 0.6));

@@ -789,6 +789,7 @@ fn elliptic_cylinder() -> (Doc, FaceRef) {
             major: Vec2::new(30.0, 0.0),
             minor: 10.0,
             construction: false,
+            axes: false,
         }],
     );
     d.extrude(s, &[Vec2::ZERO], |e| {

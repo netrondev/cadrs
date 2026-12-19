@@ -1146,6 +1146,12 @@ fn scenario_sketch_pattern_arrows() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_ellipse_axes() {
+    run_scenario("sketch_ellipse_axes");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_copy_keeps_equal() {
     run_scenario("sketch_copy_keeps_equal");
 }

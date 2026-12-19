@@ -3939,6 +3939,7 @@ fn drawn(shape: &cadrs_sketch::ImprintShape) -> cadrs_sketch::SketchOp {
             major,
             minor,
             construction: false,
+            axes: false,
         },
     }
 }

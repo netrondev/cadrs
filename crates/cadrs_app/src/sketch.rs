@@ -167,6 +167,9 @@ pub enum SketchTool {
     Circle,
     ThreePointCircle,
     Ellipse,
+    /// The Ellipse with its major and minor axes as construction lines held to it (Circle ▾,
+    /// #791; [`cadrs_sketch::entity::ellipse_axes`]): drawn with the same three clicks.
+    EllipseAxes,
     Arc,
     TangentArc,
     CenterArc,
@@ -225,6 +228,7 @@ impl SketchTool {
             SketchTool::Circle => "sketch-tool-center-circle",
             SketchTool::ThreePointCircle => "sketch-tool-3-point-circle",
             SketchTool::Ellipse => "sketch-tool-ellipse",
+            SketchTool::EllipseAxes => "sketch-tool-ellipse-axes",
             SketchTool::Arc => "sketch-tool-3-point-arc",
             SketchTool::TangentArc => "sketch-tool-tangent-arc",
             SketchTool::CenterArc => "sketch-tool-center-arc",
@@ -294,7 +298,9 @@ impl SketchTool {
             SketchTool::CenterRectangle | SketchTool::AlignedRectangle => {
                 SketchTool::CornerRectangle
             }
-            SketchTool::ThreePointCircle | SketchTool::Ellipse => SketchTool::Circle,
+            SketchTool::ThreePointCircle | SketchTool::Ellipse | SketchTool::EllipseAxes => {
+                SketchTool::Circle
+            }
             SketchTool::TangentArc | SketchTool::CenterArc => SketchTool::Arc,
             SketchTool::CircumscribedPolygon => SketchTool::Polygon,
             SketchTool::Bezier => SketchTool::Spline,
@@ -1716,6 +1722,13 @@ fn tool_variants(family: SketchTool) -> &'static [Variant] {
                 Some(SketchTool::Ellipse),
                 "sketch-tool-ellipse",
                 "ellipse",
+                "",
+            ),
+            (
+                "sketch-variant-ellipse-axes",
+                Some(SketchTool::EllipseAxes),
+                "sketch-tool-ellipse-axes",
+                "ellipse-axes",
                 "",
             ),
         ],
@@ -3926,6 +3939,7 @@ mod toolbar_tests {
             T::AlignedRectangle,
             T::ThreePointCircle,
             T::Ellipse,
+            T::EllipseAxes,
             T::Polygon,
             T::CircumscribedPolygon,
             T::Slot,

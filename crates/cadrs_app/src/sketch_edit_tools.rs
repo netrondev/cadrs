@@ -1804,6 +1804,7 @@ mod tests {
             major: SVec2::new(86.0, 0.0),
             minor: 4.0,
             construction: false,
+            axes: false,
         }
         .apply(&mut s)
         .unwrap();

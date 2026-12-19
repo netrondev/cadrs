@@ -8681,6 +8681,7 @@ mod tests {
             major: cadrs_sketch::Vec2::new(0.0, major),
             minor,
             construction: false,
+            axes: false,
         };
         assert_side_and_bottom_shared(&extruded(ellipse(20.0, 12.0), &[10.0, 20.0]));
         // Sides 2 mm apart all round (an ellipse 2 mm smaller every way, inside): not on each
