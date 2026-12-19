@@ -59,7 +59,7 @@
 2 src/native/pattern.rs
 14 src/native/pcurve.rs
 29 src/native/polytope.rs
-10 src/native/profile.rs
+9 src/native/profile.rs
 8 src/native/recognize.rs
 1 src/native/region2.rs
 1 src/native/rim_blend.rs
@@ -88,7 +88,7 @@
 19 src/native/sweep_solid.rs
 39 src/native/sweep_tube.rs
 23 src/native/tess.rs
-39 src/native/tol.rs
+40 src/native/tol.rs
 35 src/native/topo.rs
 5 src/native/unify.rs
 18 src/native/xbuild.rs

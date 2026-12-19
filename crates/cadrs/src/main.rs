@@ -25,6 +25,10 @@
 //! `cadrs --kernel-process <port> <token>` is the geometry kernel the app starts for itself
 //! (`cadrs_core::rebuild::process`); `CADRS_KERNEL=thread` keeps the kernel in the app instead.
 //!
+//! Built with `--features protocol`, `CADRS_KERNEL_ADAPTER=<command>` builds parts with another
+//! kernel: the brep-conformance adapter the command starts
+//! (`docs/springcraft-backend-feasibility.md`).
+//!
 //! Documents live in `--data-dir`, else `CADRS_DATA_DIR`, else the platform data dir
 //! (`~/.local/share/cadrs/documents`, `%APPDATA%\cadrs\documents`). Scenarios use a fresh
 //! `<out dir>/data` instead, a fixed clock and a fixed user, so their screenshots are
@@ -203,6 +207,12 @@ fn main() -> AppExit {
     // `--list-documents`: the store's documents with their ids, no window.
     if let Some(code) = check::list_documents(&args) {
         return AppExit::from_code(code);
+    }
+    // Another kernel in place of cadrs's own: it must start before anything is built with it.
+    #[cfg(feature = "protocol")]
+    if let Err(e) = cadrs_core::rebuild::check_kernel() {
+        eprintln!("{e}");
+        return AppExit::from_code(2);
     }
     // `--document <name> --check`: a stored document's rebuild issues, no window.
     if let Some(c) = check::parse(&args) {

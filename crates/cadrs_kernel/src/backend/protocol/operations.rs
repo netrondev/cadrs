@@ -7,7 +7,7 @@ use nalgebra::{Matrix3, Point2, Point3, Unit, Vector3};
 use serde_json::{Value, json};
 
 use super::outline::{self, Axes};
-use super::trace::{Along, Place, Trace};
+use super::trace::{Place, Trace};
 use super::{ProtocolKernel, lock, one, point, rows};
 use crate::exchange::{ExchangeFormat, ExportInstance, ImportedModel};
 use crate::native::curve::Curve;
@@ -106,6 +106,39 @@ impl ProtocolKernel {
                 "a blend that stops where its edge runs on smoothly",
             ))
         }
+    }
+
+    /// A fillet's section and size, where its other options ask for what the protocol's fillets
+    /// do.
+    fn plain_fillet(
+        &self,
+        body: BodyId,
+        edges: &[EdgeId],
+        spec: &FilletSpec,
+    ) -> Result<(FilletProfile, FilletSize)> {
+        let FilletSpec {
+            size,
+            allow_overflow,
+            profile,
+            propagate,
+            ride_rims,
+        } = *spec;
+        if !allow_overflow {
+            return Err(KernelError::Unsupported("a fillet with overflow off"));
+        }
+        if ride_rims {
+            return Err(KernelError::Unsupported("a fillet that rides a face's rim"));
+        }
+        if !propagate {
+            self.chains_within(body, edges)?;
+        }
+        Ok((profile, size))
+    }
+
+    /// Whether three of the `edges` or more meet at a corner.
+    fn meet_at_a_corner(&self, body: BodyId, edges: &[EdgeId]) -> Result<bool> {
+        let of_them = |v: &VertexInfo| v.edges.iter().filter(|e| edges.contains(e)).count();
+        Ok(self.mirror.vertices(body)?.iter().any(|v| of_them(v) > 2))
     }
 
     /// One edge for each chain of `edges`, with the size `sizes` gives it: every edge of a chain
@@ -275,13 +308,21 @@ impl ProtocolKernel {
             .collect::<Result<Vec<_>>>()?;
         let made = self.make_union("extrude", &requests)?;
         let reach = self.reach();
-        let (start, end) = if up { (0.0, height) } else { (height, 0.0) };
+        let section = |up: f64| Axes {
+            o: axes.o + axes.z() * up,
+            ..axes
+        };
+        let mut ends = [section(0.0), section(height)];
+        if !up {
+            ends.reverse();
+        }
         self.traced(made, |k| {
             let back = |p: &P3| {
-                let q = axes.local(p);
-                vec![Place::new(P2::new(q.x, q.y), along(q.z, start, end, reach))]
+                let at = axes.local(p).xy().into();
+                vec![Place { at, segment: None }]
             };
-            Trace::new(k, &[], made)?.swept(k, &drawn, &back, reach)
+            let middle = [(None, section(0.5 * height))];
+            Trace::new(k, &[], made)?.swept(k, &drawn, Some(ends), &middle, &back, reach)
         })
     }
 
@@ -363,17 +404,24 @@ impl ProtocolKernel {
                         let phi = first + TAU * (turn as f64 - 1.0);
                         let slack = reach / out.max(reach);
                         if phi >= -slack && phi <= angle + slack {
-                            let at = if whole {
-                                Along::Between
-                            } else {
-                                along(phi * out, 0.0, angle * out, reach)
-                            };
-                            places.push(Place::new(P2::new(out, q.z - rise * phi), at));
+                            places.push(Place {
+                                at: P2::new(out, q.z - rise * phi),
+                                segment: None,
+                            });
                         }
                     }
                     places
                 };
-                t = t.swept(k, std::slice::from_ref(region), &back, reach)?;
+                // (The profile's y runs along the axis.)
+                let section = |phi: f64| Axes {
+                    o: frame.o + z * (rise * phi),
+                    x: frame.x * phi.cos() + frame.y * phi.sin(),
+                    y: z,
+                };
+                let ends = (!whole).then(|| [section(0.0), section(angle)]);
+                let middle = [(None, section(0.5 * angle))];
+                let regions = std::slice::from_ref(region);
+                t = t.swept(k, regions, ends, &middle, &back, reach)?;
             }
             Ok(t)
         })
@@ -381,13 +429,21 @@ impl ProtocolKernel {
 
     /// A sweep along one line or spline (`twist` in all), or along lines and arcs of one plane.
     fn piped(&mut self, profile: &Profile, spec: &SweepSpec, twist: f64) -> Result<OpResult> {
-        if spec.control != SweepControl::None {
+        let SweepSpec {
+            body,
+            path,
+            control,
+            faces,
+            // (No path with a sharp corner gets past here.)
+            corners: _,
+        } = spec;
+        if *control != SweepControl::None {
             return Err(KernelError::Unsupported("a sweep with a profile control"));
         }
-        let regions = Self::solid_regions(profile, spec.body, &spec.faces)?;
+        let regions = Self::solid_regions(profile, *body, faces)?;
         let plane = &profile.plane;
         let n = plane.normal.into_inner();
-        let (mut segs, _) = path::chain(path::path_segments(&self.mirror, &spec.path)?)?;
+        let (mut segs, _) = path::chain(path::path_segments(&self.mirror, path)?)?;
         let starts = |s: &path::Seg| {
             (s.start() - plane.origin).dot(&n).abs() <= tol::point()
                 && s.dir(0.0).cross(&n).norm() <= tol::ANGULAR_POINT
@@ -452,7 +508,7 @@ impl ProtocolKernel {
                     }
                 };
                 pieces.push((at, bend));
-                at = bend.end(&at);
+                at = bend.after(bend.run, &at);
             }
             let drawn: Vec<Region2> = regions
                 .iter()
@@ -467,29 +523,29 @@ impl ProtocolKernel {
                 .collect::<Result<Vec<_>>>()?;
             let made = self.make_union("sweep", &requests)?;
             return self.traced(made, |k| {
-                let last = pieces.len() - 1;
+                // (A path of one piece has no pieces to number.)
+                let segment = |i: usize| (pieces.len() > 1).then_some(i as u32);
                 let back = |p: &P3| {
                     let mut out = Vec::new();
                     for (i, (axes, bend)) in pieces.iter().enumerate() {
                         let (q, at, run) = bend.back(&axes.local(p));
-                        let end = along(at, 0.0, run, reach);
-                        let inside = at >= -reach && at <= run + reach;
-                        let open = match end {
-                            Along::Start => i == 0,
-                            Along::End => i == last,
-                            Along::Between => true,
-                        };
-                        if inside {
+                        if at >= -reach && at <= run + reach {
                             out.push(Place {
                                 at: q,
-                                along: if open { end } else { Along::Between },
-                                segment: (last > 0).then_some(i as u32),
+                                segment: segment(i),
                             });
                         }
                     }
                     out
                 };
-                Trace::new(k, &[], made)?.swept(k, &drawn, &back, reach)
+                let middles: Vec<_> = pieces
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (axes, bend))| (segment(i), bend.after(0.5 * bend.run, axes)))
+                    .collect();
+                // (`at` is the frame the last piece ended in.)
+                let ends = Some([axes, at]);
+                Trace::new(k, &[], made)?.swept(k, &drawn, ends, &middles, &back, reach)
             });
         }
         let [s] = &segs[..] else {
@@ -621,17 +677,17 @@ struct Bend {
 }
 
 impl Bend {
-    /// The frame at its end.
-    fn end(&self, a: &Axes) -> Axes {
+    /// The frame `run` along it (or `run` round it) from its start's, `a`.
+    fn after(&self, run: f64, a: &Axes) -> Axes {
         let z = a.z();
         match self.radius {
             None => Axes {
-                o: a.o + z * self.run,
+                o: a.o + z * run,
                 ..*a
             },
             Some(r) => {
                 // (z turns toward x about y.)
-                let (sin, cos) = self.run.sin_cos();
+                let (sin, cos) = run.sin_cos();
                 let x = a.x * cos - z * sin;
                 Axes {
                     o: a.o + a.x * r - x * r,
@@ -666,17 +722,6 @@ impl Bend {
                 )
             }
         }
-    }
-}
-
-/// Where `at` is along a motion from `start` to `end` (either way round).
-fn along(at: f64, start: f64, end: f64, reach: f64) -> Along {
-    if (at - start).abs() <= reach {
-        Along::Start
-    } else if (at - end).abs() <= reach {
-        Along::End
-    } else {
-        Along::Between
     }
 }
 
@@ -737,18 +782,30 @@ impl Kernel for ProtocolKernel {
     }
 
     fn extrude_with(&mut self, profile: &Profile, spec: &ExtrudeSpec) -> Result<OpResult> {
-        let regions = Self::solid_regions(profile, spec.body, &spec.faces)?;
-        let d = spec.direction.into_inner();
+        // (Every spec is taken apart in full, so that an option added to one is an error here,
+        // not an option passed over.)
+        let ExtrudeSpec {
+            body,
+            direction,
+            start_offset,
+            end,
+            symmetric,
+            second,
+            scene,
+            faces,
+        } = spec;
+        let regions = Self::solid_regions(profile, *body, faces)?;
+        let d = direction.into_inner();
         if d.cross(&profile.plane.normal).norm() > tol::ANGULAR {
             return Err(KernelError::Unsupported("an oblique extrude"));
         }
-        let o = profile.plane.origin + d * spec.start_offset;
-        let (forward, backward) = if spec.symmetric {
-            match spec.end {
+        let o = profile.plane.origin + d * *start_offset;
+        let (forward, backward) = if *symmetric {
+            match *end {
                 ExtrudeEnd::Blind(t) => (0.5 * t, 0.5 * t),
                 ExtrudeEnd::ThroughAll => {
                     // Both ways as far as the farthest part on either side.
-                    let far = |dir: &V3| self.extrude_end(spec.end, &o, dir, &spec.scene);
+                    let far = |dir: &V3| self.extrude_end(*end, &o, dir, scene);
                     let f = match (far(&d), far(&-d)) {
                         (Ok(a), Ok(b)) => a.max(b),
                         (a, b) => a.or(b)?,
@@ -762,14 +819,13 @@ impl Kernel for ProtocolKernel {
                 }
             }
         } else {
-            let forward = self.extrude_end(spec.end, &o, &d, &spec.scene)?;
-            let backward = spec
-                .second
-                .map(|e| self.extrude_end(e, &o, &-d, &spec.scene))
+            let forward = self.extrude_end(*end, &o, &d, scene)?;
+            let backward = second
+                .map(|e| self.extrude_end(e, &o, &-d, scene))
                 .transpose()?;
             (forward, backward.unwrap_or(0.0))
         };
-        let s = spec.start_offset;
+        let s = *start_offset;
         self.prism(&profile.plane, &regions, d, (s - backward, s + forward))
     }
 
@@ -778,22 +834,33 @@ impl Kernel for ProtocolKernel {
     }
 
     fn revolve_with(&mut self, profile: &Profile, spec: &RevolveSpec) -> Result<OpResult> {
-        let regions = Self::solid_regions(profile, spec.body, &spec.faces)?;
+        let RevolveSpec {
+            body,
+            axis,
+            full,
+            end,
+            symmetric,
+            second,
+            // (Asked only by ends this refuses.)
+            scene: _,
+            faces,
+        } = spec;
+        let regions = Self::solid_regions(profile, *body, faces)?;
         let turn = |e: RevolveEnd| match e {
             RevolveEnd::Angle(a) => Ok(a),
             _ => Err(KernelError::Unsupported("a revolve up to a face or part")),
         };
-        let span = if spec.full {
+        let span = if *full {
             (0.0, TAU)
-        } else if spec.symmetric {
-            let half = 0.5 * turn(spec.end)?.abs();
+        } else if *symmetric {
+            let half = 0.5 * turn(*end)?.abs();
             (-half, half)
         } else {
-            let a = turn(spec.end)?;
-            let b = spec.second.map(turn).transpose()?.map_or(0.0, |b| -b);
+            let a = turn(*end)?;
+            let b = second.map(turn).transpose()?.map_or(0.0, |b| -b);
             (a.min(b), a.max(b))
         };
-        self.turned("revolve", &profile.plane, &regions, &spec.axis, span, 0.0)
+        self.turned("revolve", &profile.plane, &regions, axis, span, 0.0)
     }
 
     fn screw(&mut self, profile: &Profile, spec: &ScrewSpec) -> Result<OpResult> {
@@ -909,10 +976,16 @@ impl Kernel for ProtocolKernel {
         spec: &SweepSpec,
         law: &SweepLaw,
     ) -> Result<OpResult> {
-        if law.scale != 1.0 {
+        let SweepLaw {
+            twist,
+            scale,
+            // (Only of a sweep that scales.)
+            spiral: _,
+        } = *law;
+        if scale != 1.0 {
             return Err(KernelError::Unsupported("a sweep that scales"));
         }
-        self.piped(profile, spec, law.twist)
+        self.piped(profile, spec, twist)
     }
 
     fn path_length(&mut self, path: &[PathCurve]) -> Result<f64> {
@@ -920,17 +993,23 @@ impl Kernel for ProtocolKernel {
     }
 
     fn loft_with(&mut self, spec: &LoftSpec) -> Result<OpResult> {
-        if [spec.start, spec.end]
+        let LoftSpec {
+            body,
+            sections,
+            start,
+            end,
+            source,
+        } = spec;
+        if [start, end]
             .iter()
             .any(|e| e.condition != LoftCondition::Default)
         {
             return Err(KernelError::Unsupported("a loft with an end condition"));
         }
-        if spec.body != BodyKind::Solid {
+        if *body != BodyKind::Solid {
             return Err(KernelError::Unsupported("a loft that is not a solid"));
         }
-        let profiles = spec
-            .sections
+        let profiles = sections
             .iter()
             .map(|s| match s {
                 LoftSection::Profile(p) if p.regions.len() == 1 => Ok(p),
@@ -963,16 +1042,16 @@ impl Kernel for ProtocolKernel {
             y: if up { y } else { -y },
         };
         let z = axes.z();
-        let mut sections = Vec::new();
+        let mut regions = Vec::new();
         for p in &profiles {
             let region = profile::regions(p)?.remove(0);
-            sections.push(outline::drawn(&region, &p.plane, &axes));
+            regions.push(outline::drawn(&region, &p.plane, &axes));
         }
         let heights: Vec<f64> = profiles
             .iter()
             .map(|p| (p.plane.origin - o).dot(&z))
             .collect();
-        let drawn = sections
+        let drawn = regions
             .iter()
             .map(|s| outline::profile_json(s, false))
             .collect::<Result<Vec<_>>>()?;
@@ -980,11 +1059,11 @@ impl Kernel for ProtocolKernel {
         let made = self.make("loft_through", &[], &|_| fields.clone())?;
         let reach = self.reach();
         // Its faces are named for the loft's own region.
-        for s in &mut sections {
-            s.source = spec.source;
+        for s in &mut regions {
+            s.source = *source;
             for p in s.outer.iter_mut().chain(s.holes.iter_mut().flatten()) {
                 if let Src::Curve { region, .. } = &mut p.src {
-                    *region = spec.source;
+                    *region = *source;
                 }
             }
         }
@@ -992,7 +1071,7 @@ impl Kernel for ProtocolKernel {
             o: o + z * heights[heights.len() - 1],
             ..axes
         };
-        let (a, b) = (&sections[..1], &sections[sections.len() - 1..]);
+        let (a, b) = (&regions[..1], &regions[regions.len() - 1..]);
         self.traced(made, |k| {
             Trace::new(k, &[], made)?.through(k, (&axes, a), (&end, Some(b)), reach)
         })
@@ -1113,6 +1192,17 @@ impl Kernel for ProtocolKernel {
         self.traced(made, |k| Trace::kept(k, &bodies, made, reach))
     }
 
+    fn overlaps(&mut self, a: BodyId, b: BodyId) -> Result<bool> {
+        match self.boolean(BoolOp::Intersect, a, &[b]) {
+            Ok(r) => {
+                r.bodies.into_iter().for_each(|b| self.release(b));
+                Ok(true)
+            }
+            Err(KernelError::EmptyResult(_)) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     fn transform(&mut self, body: BodyId, transform: &Transform) -> Result<OpResult> {
         let m = Motion::from_isometry(transform);
         let m = Affine {
@@ -1158,14 +1248,9 @@ impl Kernel for ProtocolKernel {
         edges: &[EdgeId],
         spec: &FilletSpec,
     ) -> Result<OpResult> {
-        if !spec.allow_overflow {
-            return Err(KernelError::Unsupported("a fillet with overflow off"));
-        }
-        if !spec.propagate {
-            self.chains_within(body, edges)?;
-        }
+        let (profile, size) = self.plain_fillet(body, edges, spec)?;
         let at = self.edge_points(body, edges)?;
-        let (function, fields) = match (spec.profile, spec.size) {
+        let (function, fields) = match (profile, size) {
             (FilletProfile::Circular, FilletSize::Radius(r)) => {
                 ("fillet", json!({"edges": at, "radius": r}))
             }
@@ -1244,20 +1329,15 @@ impl Kernel for ProtocolKernel {
         spec: &FilletSpec,
         setback: f64,
     ) -> Result<OpResult> {
-        let function = match spec.profile {
+        let (profile, size) = self.plain_fillet(body, edges, spec)?;
+        let function = match profile {
             FilletProfile::Circular => "fillet_setback",
             FilletProfile::Thumbweight { center: None } => "fillet_setback_g2",
             _ => return Err(KernelError::Unsupported("this set-back fillet's section")),
         };
-        let FilletSize::Radius(radius) = spec.size else {
+        let FilletSize::Radius(radius) = size else {
             return Err(KernelError::Unsupported("a set-back fillet by width"));
         };
-        if !spec.allow_overflow {
-            return Err(KernelError::Unsupported("a fillet with overflow off"));
-        }
-        if !spec.propagate {
-            self.chains_within(body, edges)?;
-        }
         let at = self.edge_points(body, edges)?;
         let fields = json!({"edges": at, "radius": radius, "setback": setback});
         self.blended(function, body, edges, fields)
@@ -1309,32 +1389,55 @@ impl Kernel for ProtocolKernel {
         edges: &[EdgeId],
         opts: &ChamferOpts,
     ) -> Result<OpResult> {
-        if !opts.propagate {
+        let ChamferOpts {
+            spec,
+            measurement,
+            // (Which face is first: `first_face`.)
+            flip: _,
+            flipped: _,
+            first_on: _,
+            corners,
+            // (On or off, the protocol leaves a chamfer wider than its face to the kernel.)
+            overflow: _,
+            propagate,
+        } = opts;
+        if !propagate {
             self.chains_within(body, edges)?;
         }
         let chains = self.chains(body, edges)?;
-        for e in chains.iter().flatten() {
-            if !self.straight_measure(body, *e, opts.measurement)? {
+        let all = chains.concat();
+        for e in &all {
+            if !self.straight_measure(body, *e, *measurement)? {
                 return Err(KernelError::Unsupported(
                     "a chamfer measured round a curved face",
                 ));
             }
         }
-        if let ChamferSpec::EqualDistance(d) = opts.spec {
+        // (Chamfers made at once may close a corner of three at a point or flat; made one after
+        // another, at a point.)
+        let corner = self.meet_at_a_corner(body, &all)?;
+        if corner && *corners == ChamferCorners::Flat {
+            return Err(KernelError::Unsupported("a chamfer's flattened corners"));
+        }
+        if let (ChamferSpec::EqualDistance(d), false) = (spec, corner) {
             let at = self.edge_points(body, edges)?;
             return self.blended("chamfer", body, edges, json!({"edges": at, "distance": d}));
         }
         // One chain at a time, each cut from what the last left (the edges' middles and the
         // faces' insides are named as they were before the first).
-        let mut cuts = Vec::new();
+        let mut cuts: Vec<(&'static str, Value)> = Vec::new();
         let mut seen: Vec<EdgeId> = Vec::new();
         for (e, chain) in edges.iter().zip(&chains) {
             if seen.contains(e) {
                 continue;
             }
             seen.extend(chain);
-            let (d1, d2) = match opts.spec {
-                ChamferSpec::EqualDistance(d) => (d, d),
+            let at = outline::at(&self.edge_info(body, *e)?.mid);
+            let (d1, d2) = match *spec {
+                ChamferSpec::EqualDistance(d) => {
+                    cuts.push(("chamfer", json!({"edges": [at], "distance": d})));
+                    continue;
+                }
                 ChamferSpec::TwoDistances(a, b) => (a, b),
                 ChamferSpec::DistanceAngle { distance, angle } => {
                     // The section's triangle: its angles are the edge's, the given one and what
@@ -1356,30 +1459,28 @@ impl Kernel for ProtocolKernel {
                 }
             };
             let [first, _] = self.first_face(body, *e, opts)?;
-            cuts.push(json!({
-                "edge": outline::at(&self.edge_info(body, *e)?.mid),
-                "face": self.face_point(body, first)?,
-                "d1": d1,
-                "d2": d2,
-            }));
+            let face = self.face_point(body, first)?;
+            cuts.push((
+                "chamfer_two",
+                json!({"edge": at, "face": face, "d1": d1, "d2": d2}),
+            ));
         }
         let made = self.settled(|k| {
             let mut last: Option<super::Held> = None;
-            for cut in &cuts {
+            for (function, cut) in &cuts {
                 let fields = |s: &[u64]| {
                     let mut f = cut.clone();
                     f["s"] = s[0].into();
                     f
                 };
                 let next = match &last {
-                    None => k.ask_solids("chamfer_two", &[body], &fields)?,
-                    Some(h) => k.worker.make("chamfer_two", &[h], &fields)?,
+                    None => k.ask_solids(function, &[body], &fields)?,
+                    Some(h) => k.worker.make(function, &[h], &fields)?,
                 };
-                last = Some(one("chamfer_two", next)?);
+                last = Some(one(function, next)?);
             }
-            let made =
-                last.ok_or_else(|| KernelError::InvalidParameter("No edges to chamfer".into()))?;
-            k.adopt(made)
+            let none = || KernelError::InvalidParameter("No edges to chamfer".into());
+            k.adopt(last.ok_or_else(none)?)
         })?;
         let reach = self.reach();
         self.traced(made, |k| {
@@ -1425,18 +1526,43 @@ impl Kernel for ProtocolKernel {
     }
 
     fn shell_with(&mut self, body: BodyId, spec: &ShellSpec) -> Result<OpResult> {
-        if spec.outward {
+        let ShellSpec {
+            remove,
+            thickness,
+            outward,
+            hollow,
+            sharp,
+            // (A wall that leaves no cavity is refused, as the protocol has it.)
+            nothing_hollowed: _,
+        } = spec;
+        if *outward {
             return Err(KernelError::Unsupported("a shell whose walls grow outward"));
         }
-        let open: &[FaceId] = if spec.hollow { &[] } else { &spec.remove };
-        if open.is_empty() && !spec.hollow {
+        let open: &[FaceId] = if *hollow { &[] } else { remove };
+        if open.is_empty() && !hollow {
             return Err(KernelError::InvalidParameter(
                 "A shell needs a face to open, or to be hollow".into(),
             ));
         }
-        let fields = json!({"open": self.face_points(body, open)?, "thickness": spec.thickness});
+        // The protocol's cavity has a sharp corner inside each concave edge between two walls.
+        let walls = |e: &EdgeInfo| e.faces.iter().flatten().all(|f| !open.contains(f));
+        let b = &self.mirror.entry(body)?.body;
+        let concave =
+            |e: &EdgeInfo| crate::native::fillet::edge_convexity(b, e.id.0 as usize) == Some(false);
+        if !sharp
+            && self
+                .mirror
+                .edges(body)?
+                .iter()
+                .any(|e| walls(e) && concave(e))
+        {
+            return Err(KernelError::Unsupported(
+                "a shell rounded inside a concave edge",
+            ));
+        }
+        let fields = json!({"open": self.face_points(body, open)?, "thickness": thickness});
         // Every wall's face again, a thickness in.
-        let mut moved = vec![-spec.thickness; self.mirror.face_count(body)?];
+        let mut moved = vec![-thickness; self.mirror.face_count(body)?];
         open.iter().for_each(|f| moved[f.0 as usize] = f64::NAN);
         self.changed("shell", body, fields, |k, t| {
             t.offset(k, body, &moved, false)
@@ -1467,18 +1593,23 @@ impl Kernel for ProtocolKernel {
     }
 
     fn draft(&mut self, body: BodyId, spec: &DraftSpec) -> Result<OpResult> {
-        let pull = spec.pull.into_inner();
-        if spec
-            .neutral_normal
-            .is_some_and(|n| n.cross(&pull).norm() > tol::ANGULAR)
-        {
+        let DraftSpec {
+            faces,
+            angle,
+            pull,
+            neutral,
+            neutral_normal,
+            tangent_propagation,
+        } = spec;
+        let pull = pull.into_inner();
+        if neutral_normal.is_some_and(|n| n.cross(&pull).norm() > tol::ANGULAR) {
             return Err(KernelError::Unsupported(
                 "a draft about a plane not square to its pull",
             ));
         }
         // The faces tangent to a picked one, and to those.
-        let mut faces = spec.faces.clone();
-        if spec.tangent_propagation {
+        let mut faces = faces.clone();
+        if *tangent_propagation {
             let edges = self.mirror.edges(body)?;
             let mut at = 0;
             while let Some(&f) = faces.get(at) {
@@ -1494,12 +1625,12 @@ impl Kernel for ProtocolKernel {
             }
         }
         // Leaning out along the pull is leaning in against it.
-        let toward = if spec.angle < 0.0 { -pull } else { pull };
+        let toward = if *angle < 0.0 { -pull } else { pull };
         let fields = json!({
             "faces": self.face_points(body, &faces)?,
-            "origin": outline::at(&spec.neutral),
+            "origin": outline::at(neutral),
             "pull": outline::along(&toward),
-            "angle": spec.angle.abs(),
+            "angle": angle.abs(),
         });
         let reach = self.reach();
         self.changed("draft", body, fields, |k, t| {
@@ -1515,27 +1646,32 @@ impl Kernel for ProtocolKernel {
                 };
                 // (A point of the face's plane at the neutral plane's height.)
                 let up = pull - plane.z * pull.dot(&plane.z);
-                let on = plane.o + up * ((spec.neutral - plane.o).dot(&pull) / up.norm_squared());
+                let on = plane.o + up * ((neutral - plane.o).dot(&pull) / up.norm_squared());
                 (on - p).dot(n).abs() <= reach && line.dot(n).abs() < tol::ANGULAR_POINT
             })
         })
     }
 
     fn offset(&mut self, body: BodyId, spec: &OffsetSpec) -> Result<OpResult> {
+        let OffsetSpec {
+            distance,
+            faces: own,
+            sharp,
+        } = spec;
         let n = self.mirror.face_count(body)?;
-        let mut moved = vec![spec.distance; n];
-        for (f, d) in &spec.faces {
+        let mut moved = vec![*distance; n];
+        for (f, d) in own {
             *moved
                 .get_mut(f.0 as usize)
                 .ok_or_else(|| KernelError::InvalidParameter(format!("unknown {f:?}")))? = *d;
         }
-        if !spec.sharp {
-            if !spec.faces.is_empty() || !(spec.distance > 0.0) {
+        if !sharp {
+            if !own.is_empty() || !(*distance > 0.0) {
                 return Err(KernelError::Unsupported(
                     "a rounded offset but outward by one distance",
                 ));
             }
-            let d = spec.distance;
+            let d = *distance;
             let made = self.make("offset", &[body], &|s| json!({"s": s[0], "distance": d}))?;
             return self.traced(made, |k| {
                 Trace::new(k, &[body], made)?.offset(k, body, &moved, true)
@@ -1566,26 +1702,35 @@ impl Kernel for ProtocolKernel {
     }
 
     fn thicken_surfaces(&mut self, spec: &ThickenSpec) -> Result<OpResult> {
-        let one_solid = spec.faces.windows(2).all(|w| w[0].body == w[1].body);
+        let ThickenSpec {
+            bodies,
+            faces: picked,
+            profiles,
+            along,
+            against,
+            sharp,
+            source,
+        } = spec;
+        let one_solid = picked.windows(2).all(|w| w[0].body == w[1].body);
         let (Some(first), true, true, true) = (
-            spec.faces.first(),
+            picked.first(),
             one_solid,
-            spec.bodies.is_empty(),
-            spec.profiles.is_empty(),
+            bodies.is_empty(),
+            profiles.is_empty(),
         ) else {
             return Err(KernelError::Unsupported(
                 "thickening anything but faces of one solid",
             ));
         };
-        if spec.faces.len() > 1 && !spec.sharp {
+        if picked.len() > 1 && !sharp {
             return Err(KernelError::Unsupported(
                 "thickening several faces with rounded joints",
             ));
         }
         let body = first.body;
-        let faces: Vec<FaceId> = spec.faces.iter().map(|f| f.face).collect();
+        let faces: Vec<FaceId> = picked.iter().map(|f| f.face).collect();
         let at = self.face_points(body, &faces)?;
-        let sides: Vec<f64> = [spec.along, -spec.against]
+        let sides: Vec<f64> = [*along, -against]
             .into_iter()
             .filter(|d| *d != 0.0)
             .collect();
@@ -1601,10 +1746,7 @@ impl Kernel for ProtocolKernel {
             }
             k.adopt(one("thicken", made)?)
         })?;
-        self.traced(
-            made,
-            |k| Ok(Trace::new(k, &[], made)?.by_place(spec.source)),
-        )
+        self.traced(made, |k| Ok(Trace::new(k, &[], made)?.by_place(*source)))
     }
 
     fn split_solids(&mut self, body: BodyId) -> Result<Vec<OpResult>> {
@@ -1649,6 +1791,10 @@ impl Kernel for ProtocolKernel {
     }
 
     into_mirror! {
+        // (A wire and a point body hold the curves and the points they are given: there is
+        // nothing for a kernel to make, and no operation here takes one for a solid.)
+        fn create_wire(&mut self, curves: &[PathCurve]) -> Result<OpResult>;
+        fn create_points(&mut self, points: &[Point3<f64>]) -> Result<OpResult>;
         fn import_step(&mut self, bytes: &[u8]) -> Result<Vec<BodyId>>;
         fn mesh_solid(&mut self, triangles: &[[Point3<f64>; 3]], tol: f64) -> Result<BodyId>;
         fn read_body(&mut self, bytes: &[u8]) -> Result<BodyId>;
@@ -1681,8 +1827,6 @@ impl Kernel for ProtocolKernel {
         "patches between curves": fn curve_patches(spec: &CurvePatchesSpec) -> Result<OpResult>;
         "sewing bodies": fn sew_solid(bodies: &[BodyId], tol: f64) -> Result<OpResult>;
         "sewing sheets": fn sew_sheets(bodies: &[BodyId], tol: f64) -> Result<OpResult>;
-        "a wire body": fn create_wire(curves: &[PathCurve]) -> Result<OpResult>;
-        "a point body": fn create_points(points: &[Point3<f64>]) -> Result<OpResult>;
         "sweeping a body": fn sweep_body(body: BodyId, sweep: &BodySweep) -> Result<OpResult>;
         "a face from a surface": fn face_from_surface(body: BodyId, face: FaceId, domain: Option<UvRect>) -> Result<OpResult>;
         "a spline face": fn bspline_face(surface: &BsplineSurface, domain: Option<UvRect>) -> Result<OpResult>;

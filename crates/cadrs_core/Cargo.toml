@@ -15,6 +15,9 @@ brep = []
 # GPU compute in the kernel (mass properties of B-spline faces on Vulkan/Metal/DX12; the CPU
 # when there is no GPU).
 gpu = ["cadrs_kernel/gpu"]
+# Parts may be rebuilt by another kernel: the brep-conformance adapter `CADRS_KERNEL_ADAPTER`
+# names (see cadrs_kernel's `protocol` feature and docs/springcraft-backend-feasibility.md).
+protocol = ["cadrs_kernel/protocol"]
 # Import reads other CAD programs' files (SolidWorks, Fusion, …) through cadmpeg. Off here and on
 # in the app (`cadrs`'s default features): cadmpeg is a large build, which the kernel's, the
 # scenarios' and the browser's builds go without.

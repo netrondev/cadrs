@@ -243,6 +243,10 @@ pub const JOIN_STEPS: usize = 8;
 /// at its middle, and with four steps each half is seen inside too.
 pub const CANAL_SECTION_STEPS: usize = 4;
 
+/// How closely a loop's polygon follows it when testing which loop holds a point (a share of
+/// the profile's size).
+pub(crate) const POLY_REL: f64 = 1e-4;
+
 /// How many times its tolerance a conformance adapter's geometry may be off by: the margin
 /// `brep-conformance`'s contract gives every check and every point that names an edge or a face.
 #[cfg(feature = "protocol")]

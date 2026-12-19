@@ -2630,7 +2630,7 @@ pub fn serving() -> usize {
 }
 
 /// A peer's first message to another's [`serve`]: the cadrs release and the geometry it builds
-/// (`CADRS_GEOMETRY_FINGERPRINT`, a hash of the kernel's and the features' source and the
+/// ([`super::geometry_fingerprint`], a hash of the kernel's and the features' source and the
 /// compiler). The kernel's messages carry the document's types, and a result must be the one
 /// this machine would have built, so both must be the same. (A struct of its own, not a
 /// [`Request`]: any two releases read each other's.)
@@ -2644,7 +2644,7 @@ impl Hello {
     fn ours() -> Hello {
         Hello {
             version: env!("CARGO_PKG_VERSION").into(),
-            geometry: env!("CADRS_GEOMETRY_FINGERPRINT").into(),
+            geometry: super::geometry_fingerprint().into(),
         }
     }
 }

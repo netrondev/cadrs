@@ -653,7 +653,7 @@ pub(super) fn write_outputs(
     }
     let snapshot = Snapshot {
         format: FORMAT,
-        fingerprint: super::GEOMETRY_FINGERPRINT.into(),
+        fingerprint: super::geometry_fingerprint().into(),
         solids: w.solids.into_items(),
         names: w.names.into_items(),
         op_geoms: w.op_geoms.into_items(),
@@ -692,7 +692,7 @@ pub(super) fn read_outputs(
     skip: impl Fn(u64) -> bool,
 ) -> Result<Vec<(u64, u64, Output)>, String> {
     let (snapshot, bodies) = parse(blob)?;
-    if snapshot.format != FORMAT || snapshot.fingerprint != super::GEOMETRY_FINGERPRINT {
+    if snapshot.format != FORMAT || snapshot.fingerprint != super::geometry_fingerprint() {
         return Err("the snapshot is from another build".into());
     }
     let n = bodies.len();

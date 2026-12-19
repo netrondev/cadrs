@@ -7,3 +7,12 @@ pub mod native {
 }
 #[cfg(feature = "protocol")]
 pub mod protocol;
+#[cfg(feature = "protocol")]
+mod session;
+
+/// The kernel of a session that takes the one the program was started with: the native one,
+/// but with the `protocol` feature the adapter's that `CADRS_KERNEL_ADAPTER` names.
+#[cfg(not(feature = "protocol"))]
+pub use crate::native::NativeKernel as SessionKernel;
+#[cfg(feature = "protocol")]
+pub use session::SessionKernel;

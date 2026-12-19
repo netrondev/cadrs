@@ -3,10 +3,11 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
+use nalgebra::Complex;
 use serde_json::{Value, json};
 
 use crate::native::curve::Curve;
-use crate::native::math::{Affine, P2, P3, V3};
+use crate::native::math::{Affine, P2, P3, V2, V3};
 use crate::native::nurbs::{NurbsCurve, dehom};
 use crate::native::profile::{self, Loop2, Piece, Region2};
 use crate::native::tol;
@@ -51,6 +52,11 @@ impl Axes {
     }
 
     /// A point in this frame's coordinates (with z).
+    /// Where the place `q` of a profile drawn in the frame is.
+    pub fn place(&self, q: &P2) -> P3 {
+        self.o + self.x * q.x + self.y * q.y
+    }
+
     pub fn local(&self, p: &P3) -> V3 {
         let d = p - self.o;
         V3::new(d.dot(&self.x), d.dot(&self.y), d.dot(&self.z()))
@@ -102,6 +108,7 @@ pub(super) fn profile_json(region: &Region2, axis: bool) -> Result<Value> {
 fn loop_json(l: &Loop2, axis: bool) -> Result<Value> {
     let n = l.len();
     let is_line = |p: &Piece| matches!(p.c, Curve::Line { .. });
+    let is_circle = |p: &Piece| matches!(p.c, Curve::Circle { .. });
     let on_axis = |p: P2| {
         if axis && p.x.abs() < tol::point() {
             P2::new(0.0, p.y)
@@ -109,26 +116,42 @@ fn loop_json(l: &Loop2, axis: bool) -> Result<Value> {
             p
         }
     };
+    // The corner after each piece: one point for both, where a sketch leaves a gap of its
+    // solver's. A line ends on its neighbour's end, and an arc on any curve's but a line's; two
+    // arcs meet halfway.
+    let corner = |i: usize| {
+        let (p, next) = (&l[i % n], &l[(i + 1) % n]);
+        if is_line(next) || (is_circle(next) && !is_line(p) && !is_circle(p)) {
+            p.end()
+        } else if is_circle(p) && is_circle(next) {
+            nalgebra::center(&p.end(), &next.start())
+        } else {
+            next.start()
+        }
+    };
     let mut out = Vec::new();
     for (i, p) in l.iter().enumerate() {
+        let (a, b) = (corner(i + n - 1), corner(i));
         if is_line(p) {
-            // (Ended on its neighbours' ends, to the digit.)
-            let (before, after) = (&l[(i + n - 1) % n], &l[(i + 1) % n]);
-            let a = on_axis(before.end());
-            let b = on_axis(if is_line(after) {
-                p.end()
-            } else {
-                after.start()
-            });
+            let (a, b) = (on_axis(a), on_axis(b));
             out.push(json!({"line": [[a.x, a.y], [b.x, b.y]]}));
         } else {
-            curved(p, n == 1, &mut out)?;
+            curved(p, (n > 1).then_some((a, b)), &mut out)?;
         }
     }
     Ok(Value::Array(out))
 }
 
-fn curved(p: &Piece, whole: bool, out: &mut Vec<Value>) -> Result<()> {
+/// The turn and scale (one complex number) that take the chord from `a` to `b` to the one from
+/// `to_a` to `to_b`.
+fn chord_map(a: P2, b: P2, to_a: P2, to_b: P2) -> Option<Complex<f64>> {
+    let c = |p: P2, q: P2| Complex::new(q.x - p.x, q.y - p.y);
+    let by = c(to_a, to_b) / c(a, b);
+    by.is_finite().then_some(by)
+}
+
+/// `p` as segments; `ends`, the corners it runs between (none: it is the whole of its loop).
+fn curved(p: &Piece, ends: Option<(P2, P2)>, out: &mut Vec<Value>) -> Result<()> {
     let sweep = |x: &V3, y: &V3| {
         // Which way the curve's parameter runs in the plane, and the piece along it.
         let ccw = x.x * y.y - x.y * y.x > 0.0;
@@ -138,10 +161,22 @@ fn curved(p: &Piece, whole: bool, out: &mut Vec<Value>) -> Result<()> {
         Curve::Line { .. } => {}
         Curve::Circle { c, x, y, r } => {
             let s = p.start();
+            // An arc moved with its ends onto the corners is an arc still.
+            let (mut c, mut r, mut start) = (P2::new(c.x, c.y), *r, (s - c.xy()).to_owned());
+            let moved = ends.and_then(|(a, b)| Some((a, chord_map(s, p.end(), a, b)?)));
+            if let Some((a, by)) = moved {
+                let turned = |v: V2| {
+                    let v = by * Complex::new(v.x, v.y);
+                    V2::new(v.re, v.im)
+                };
+                c = a - turned(start);
+                r *= by.norm();
+                start = turned(start);
+            }
             out.push(json!({"arc": {
                 "center": [c.x, c.y],
                 "radius": r,
-                "start": (s.y - c.y).atan2(s.x - c.x),
+                "start": start.y.atan2(start.x),
                 "sweep": sweep(x, y).clamp(-TAU, TAU),
             }}));
         }
@@ -168,7 +203,7 @@ fn curved(p: &Piece, whole: bool, out: &mut Vec<Value>) -> Result<()> {
                 n.piece(p.t0, p.t1)
             };
             let n = if p.rev { n.reversed() } else { n };
-            spline(&n, whole, out)?;
+            spline(&n, ends.is_none(), out)?;
         }
     }
     Ok(())
@@ -301,6 +336,50 @@ mod tests {
         }
     }
 
+    /// Arcs a sketch leaves a gap between are written with their ends on one another.
+    #[test]
+    fn arcs_close_on_each_other() {
+        let source = crate::native::profile::Src::Curve {
+            region: 0,
+            curve: 0,
+        };
+        let arc = |c: P2, r: f64, start: f64, sweep: f64| {
+            let c = crate::Curve2::Arc {
+                center: c,
+                radius: r,
+                start_angle: start,
+                sweep,
+                source: None,
+            };
+            profile::piece_of(&c, source).unwrap()
+        };
+        // A lens, its corners at (±3, 0), one arc a micron aside.
+        let half = (3.0f64 / 5.0).asin();
+        let (up, down) = (FRAC_PI_2 - half, -FRAC_PI_2 - half);
+        let gap = tol::point();
+        let lens = vec![
+            arc(P2::new(0.0, -4.0), 5.0, up, 2.0 * half),
+            arc(P2::new(gap, 4.0), 5.0, down, 2.0 * half),
+        ];
+        let v = loop_json(&lens, false).unwrap();
+        let ends: Vec<[P2; 2]> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                let a = &s["arc"];
+                let (c, r) = (floats(&a["center"]), a["radius"].as_f64().unwrap());
+                let (t, w) = (a["start"].as_f64().unwrap(), a["sweep"].as_f64().unwrap());
+                [t, t + w].map(|t| P2::new(c[0] + r * t.cos(), c[1] + r * t.sin()))
+            })
+            .collect();
+        assert_eq!(ends.len(), 2);
+        for (i, p) in ends.iter().enumerate() {
+            assert!((p[1] - ends[1 - i][0]).norm() < tol::REL_FINE, "{ends:?}");
+            assert!((p[0] - lens[i].start()).norm() <= gap);
+        }
+    }
+
     /// Every point of an ellipse's conics is on the ellipse.
     #[test]
     fn an_ellipse_is_conics() {
@@ -324,7 +403,7 @@ mod tests {
             more: Vec::new(),
         };
         let mut out = Vec::new();
-        curved(&piece, false, &mut out).unwrap();
+        curved(&piece, Some((piece.start(), piece.end())), &mut out).unwrap();
         assert_eq!(out.len(), 3);
         for v in &out {
             let q = ["a", "apex", "b"].map(|k| floats(&v["conic"][k]));

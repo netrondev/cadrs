@@ -329,6 +329,29 @@ fn regions_that_touch_make_one_solid() {
     assert_eq!(k.solid_count(b).unwrap(), 1);
 }
 
+/// Two regions level with one another: each face the solid has is made of both, its middle on the
+/// line the regions shared, where there is no side.
+#[test]
+fn a_face_of_two_regions_is_not_named_for_the_line_between_them() {
+    with!(k: "extrude", "union_all");
+    let two = top(vec![
+        region(rect((0.0, 0.0), (10.0, 10.0), 1), vec![], 7),
+        region(rect((10.0, 0.0), (10.0, 10.0), 11), vec![], 8),
+    ]);
+    for h in [5.0, -5.0] {
+        let b = same_names(&mut k, |m| {
+            m.step(|k| k.extrude(&two, Extent::Blind(h)));
+        });
+        near(volume(&k, b), 1000.0);
+        let r = k.extrude(&two, Extent::Blind(h)).unwrap();
+        // (The lines between them, region 7's right and region 8's left, made nothing.)
+        for (region, curve) in [(7, 2), (8, 14)] {
+            let between = Origin::ProfileCurve { region, curve };
+            assert!(r.history.generated.iter().all(|(_, o)| *o != between));
+        }
+    }
+}
+
 /// Simpson's rule over `n` panels, for outlines no formula here measures.
 fn enclosed(curves: &[Curve2], n: usize) -> f64 {
     let step = 1.0 / n as f64;
@@ -760,7 +783,7 @@ fn a_union_and_an_intersection_hold_what_their_operands_do() {
     let none = k.boolean(BoolOp::Intersect, a, &[far]);
     assert!(matches!(none, Err(KernelError::EmptyResult(_))), "{none:?}");
     assert!(k.joins(a, rod).unwrap() && !k.joins(a, far).unwrap());
-    assert!(k.overlaps(a, rod).unwrap());
+    assert!(k.overlaps(a, rod).unwrap() && !k.overlaps(a, far).unwrap());
 }
 
 #[test]
@@ -948,6 +971,88 @@ fn chamfers_take_their_triangles_from_the_right_faces() {
         near(sizes([0.0, 7.0, 5.0]), 120.0);
         assert_eq!(r.history.generated.len(), 2);
     }
+}
+
+#[test]
+fn a_corner_of_three_chamfers_closes_at_a_point() {
+    with!(k: "extrude", "chamfer");
+    let a = block(&mut k, (0.0, 0.0), (20.0, 15.0), 10.0);
+    let e = [[0.0, 0.0, 5.0], [0.0, 7.0, 10.0], [9.0, 0.0, 10.0]].map(|p| edge_at(&k, a, p));
+    let d = 2.0;
+    let opts = ChamferOpts::new(ChamferSpec::EqualDistance(d));
+    let b = k.chamfer_with(a, &e, &opts).unwrap().bodies[0];
+    // Three prisms of d²/2, less what they share by the corner: what is cut of its cube of side
+    // d lies under x + y, y + z or z + x = d, which leaves a quarter of it.
+    let along = 10.0 + 15.0 + 20.0 - 3.0 * d;
+    near(
+        volume(&k, b),
+        3000.0 - 0.5 * d * d * along - 0.75 * d * d * d,
+    );
+    let flat = ChamferOpts {
+        corners: ChamferCorners::Flat,
+        ..opts
+    };
+    let flat = k.chamfer_with(a, &e, &flat);
+    assert!(matches!(flat, Err(KernelError::Unsupported(_))), "{flat:?}");
+}
+
+/// The protocol's shell is sharp inside a concave edge: one asked to be round there is refused,
+/// where there is such an edge.
+#[test]
+fn a_shell_rounded_inside_a_corner_is_refused() {
+    with!(k: "extrude", "shell");
+    let corners = [
+        (0.0, 0.0),
+        (30.0, 0.0),
+        (30.0, 10.0),
+        (10.0, 10.0),
+        (10.0, 30.0),
+        (0.0, 30.0),
+    ]
+    .map(|(x, y)| p2(x, y));
+    let l = Loop {
+        curves: (0..6)
+            .map(|i| line(corners[i], corners[(i + 1) % 6], i as u64))
+            .collect(),
+    };
+    let a = k
+        .extrude(&top(vec![region(l, vec![], 7)]), Extent::Blind(10.0))
+        .unwrap()
+        .bodies[0];
+    let lid = face_at(&k, a, [5.0, 5.0, 10.0]);
+    let round = k.shell(a, &[lid], 1.0);
+    assert!(
+        matches!(round, Err(KernelError::Unsupported(_))),
+        "{round:?}"
+    );
+    let sharp = ShellSpec {
+        remove: vec![lid],
+        thickness: 1.0,
+        outward: false,
+        hollow: false,
+        sharp: true,
+        nothing_hollowed: NothingHollowed::Refuse,
+    };
+    let b = k.shell_with(a, &sharp).unwrap().bodies[0];
+    // (Where the walls' insides meet at the L's corner, an adapter whose `join` is an arc leaves
+    // its wall round: the cadrs one does.)
+    let sharp = 5000.0 - 9.0 * (28.0 * 8.0 + 8.0 * 20.0);
+    let v = volume(&k, b);
+    assert!(
+        v <= sharp + 1e-6 && v >= sharp - ROUND * 9.0 - 1e-6,
+        "{v} of {sharp}"
+    );
+}
+
+#[test]
+fn a_wire_holds_its_curves() {
+    with!(k: "extrude", "union");
+    let w = k.create_wire(&bent_path()).unwrap().bodies[0];
+    assert_eq!(k.body_class(w).unwrap(), BodyClass::Wire);
+    assert_eq!(k.edges(w).unwrap().len(), 3);
+    let a = block(&mut k, (0.0, 0.0), (20.0, 15.0), 10.0);
+    let r = k.boolean(BoolOp::Union, a, &[w]);
+    assert!(matches!(r, Err(KernelError::Unsupported(_))), "{r:?}");
 }
 
 #[test]

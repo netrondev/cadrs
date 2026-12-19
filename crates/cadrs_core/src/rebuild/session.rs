@@ -24,7 +24,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::{GEOMETRY_FINGERPRINT, Rebuilder, final_key, persist};
+use super::{Rebuilder, final_key, geometry_fingerprint, persist};
 use crate::blob_store::{BlobKey, BlobStore};
 use crate::document::Feature;
 
@@ -56,7 +56,7 @@ pub fn save_after() -> Duration {
 pub fn studio_key(first: crate::ids::FeatureId) -> BlobKey {
     BlobKey::of(&[
         b"cadrs latest snapshot of a Part Studio",
-        GEOMETRY_FINGERPRINT.as_bytes(),
+        geometry_fingerprint().as_bytes(),
         &persist::FORMAT.to_le_bytes(),
         first.0.as_bytes(),
     ])
@@ -107,7 +107,7 @@ pub fn snapshot_key(features: &[Feature]) -> BlobKey {
 fn snapshot_key_of(final_key: u64) -> BlobKey {
     BlobKey::of(&[
         b"cadrs session snapshot",
-        GEOMETRY_FINGERPRINT.as_bytes(),
+        geometry_fingerprint().as_bytes(),
         &persist::FORMAT.to_le_bytes(),
         &final_key.to_le_bytes(),
     ])

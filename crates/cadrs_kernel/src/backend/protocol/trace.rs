@@ -300,35 +300,65 @@ impl Trace {
     }
 
     /// The faces of a profile swept by a motion `back` undoes: it maps a point of the solid to
-    /// every place of the profile that could have made it, each with where along the motion it
-    /// was. A face whose points come from a profile curve is that curve's side; one whose points
-    /// come from inside a region at an end of the motion is that end's cap.
+    /// every place of the profile that could have made it. The faces in the sections at the
+    /// motion's two `ends` (none for one that closes) are its caps. Any other comes from the
+    /// profile curves its points map back to, and from those whose middles it holds in the
+    /// sections `between`, one for each piece of the path. (Asked both ways, as in
+    /// [`Self::kept`].)
     pub fn swept(
         mut self,
         k: &NativeKernel,
         regions: &[Region2],
+        ends: Option<[Axes; 2]>,
+        between: &[(Option<u32>, Axes)],
         back: &dyn Fn(&P3) -> Vec<Place>,
         reach: f64,
     ) -> Result<Self> {
         let out = Skin::of(k, self.result)?;
-        for f in self.new_faces() {
-            let places: Vec<Place> = out.samples(f).iter().flat_map(|(p, _)| back(p)).collect();
-            let mut sides: Vec<Origin> = Vec::new();
-            for q in &places {
+        for (axes, end) in ends.iter().flatten().zip([End::Start, End::End]) {
+            self.capped(&out, axes, regions, end, reach);
+        }
+        let new = self.new_faces();
+        let mut sides: Vec<(usize, Option<u32>, Origin)> = Vec::new();
+        for &f in &new {
+            for q in out.samples(f).iter().flat_map(|(p, _)| back(p)) {
                 let curves = curves_at(regions, &q.at, reach);
-                if let (false, Some(segment)) = (curves.is_empty(), q.segment) {
-                    sides.push(Origin::PathSegment { segment });
-                }
-                sides.extend(curves);
-            }
-            if sides.is_empty() {
-                sides = caps_at(regions, &places);
-            }
-            for o in sides {
-                self.generate(f, o);
+                sides.extend(curves.into_iter().map(|o| (f, q.segment, o)));
             }
         }
+        for (segment, axes) in between {
+            for (f, o) in sides_at(&out, &new, axes, regions, reach) {
+                sides.push((f, *segment, o));
+            }
+        }
+        for (f, segment, o) in sides {
+            if let Some(segment) = segment {
+                self.generate(f, Origin::PathSegment { segment });
+            }
+            self.generate(f, o);
+        }
         Ok(self)
+    }
+
+    /// The new faces in the section `axes` at an end of a motion: the caps of the `regions`
+    /// drawn there.
+    fn capped(&mut self, out: &Skin, axes: &Axes, regions: &[Region2], end: End, reach: f64) {
+        for f in self.new_faces() {
+            if !out.lies_in(f, axes, reach) {
+                continue;
+            }
+            let points: Vec<P2> = out
+                .samples(f)
+                .iter()
+                .map(|(p, _)| axes.local(p).xy().into())
+                .collect();
+            for r in regions {
+                let held = |q: &P2| out.holds(f, &axes.place(q), reach).is_some();
+                if points.iter().any(|q| inside(r, q)) || insides(r).iter().any(held) {
+                    self.generate(f, end.cap(r.source));
+                }
+            }
+        }
     }
 
     /// The faces of a solid through sections whose walls between them no formula here gives: the
@@ -342,46 +372,17 @@ impl Trace {
         reach: f64,
     ) -> Result<Self> {
         let out = Skin::of(k, self.result)?;
-        let ends = [
-            (first.0, Some(first.1), Along::Start),
-            (last.0, last.1, Along::End),
-        ];
-        for (axes, regions, end) in ends {
-            for f in self.new_faces() {
-                if !out.lies_in(f, axes, reach) {
-                    continue;
-                }
-                let found = match (regions, first.1) {
-                    (Some(regions), _) => {
-                        let inside = out.samples(f);
-                        let at = inside
-                            .iter()
-                            .map(|(p, _)| Place::new(axes.local(p).xy().into(), end));
-                        caps_at(regions, &at.collect::<Vec<_>>())
-                    }
-                    // (Where the end's section lies isn't known, but there is only one.)
-                    (None, [one]) => vec![cap(one.source, end)],
-                    (None, _) => Vec::new(),
-                };
-                for o in found {
-                    self.generate(f, o);
-                }
+        self.capped(&out, first.0, first.1, End::Start, reach);
+        match (last.1, first.1) {
+            (Some(regions), _) => self.capped(&out, last.0, regions, End::End, reach),
+            // (Where the end's section lies isn't known, but there is only one.)
+            (None, [one]) => {
+                self = self.lying_in(k, last.0, End::End.cap(one.source), reach)?;
             }
+            (None, _) => {}
         }
-        for f in self.new_faces() {
-            for l in first
-                .1
-                .iter()
-                .flat_map(|r| std::iter::once(&r.outer).chain(&r.holes))
-            {
-                for piece in l {
-                    let q = piece.at(0.5);
-                    let p = first.0.o + first.0.x * q.x + first.0.y * q.y;
-                    if out.holds(f, &p, reach).is_some() {
-                        self.generate(f, piece.src.origin());
-                    }
-                }
-            }
+        for (f, o) in sides_at(&out, &self.new_faces(), first.0, first.1, reach) {
+            self.generate(f, o);
         }
         Ok(self)
     }
@@ -437,12 +438,20 @@ impl Trace {
     }
 }
 
-/// Where along a sweep's motion a point was made.
+/// An end of a sweep's motion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Along {
+enum End {
     Start,
-    Between,
     End,
+}
+
+impl End {
+    fn cap(self, region: u64) -> Origin {
+        match self {
+            Self::Start => Origin::StartCap { region },
+            Self::End => Origin::EndCap { region },
+        }
+    }
 }
 
 /// Where a point of a swept solid was made.
@@ -450,59 +459,68 @@ pub(super) enum Along {
 pub(super) struct Place {
     /// The place of the profile.
     pub at: P2,
-    /// When.
-    pub along: Along,
     /// The piece of the path it was made on, for a path of several.
     pub segment: Option<u32>,
 }
 
-impl Place {
-    pub fn new(at: P2, along: Along) -> Self {
-        Self {
-            at,
-            along,
-            segment: None,
+/// The region's curves.
+fn pieces(r: &Region2) -> impl Iterator<Item = &profile::Piece> {
+    std::iter::once(&r.outer).chain(&r.holes).flatten()
+}
+
+fn origins(piece: &profile::Piece) -> impl Iterator<Item = Origin> {
+    std::iter::once(&piece.src)
+        .chain(&piece.more)
+        .map(profile::Src::origin)
+}
+
+/// The faces among `new` that hold the middles of the regions' curves in the section `axes`.
+fn sides_at(
+    out: &Skin,
+    new: &[usize],
+    axes: &Axes,
+    regions: &[Region2],
+    reach: f64,
+) -> Vec<(usize, Origin)> {
+    let mut sides = Vec::new();
+    for piece in regions.iter().flat_map(pieces) {
+        let p = axes.place(&piece.at(0.5));
+        for &f in new {
+            if out.holds(f, &p, reach).is_some() {
+                sides.extend(origins(piece).map(|o| (f, o)));
+            }
         }
     }
+    sides
 }
 
-fn cap(region: u64, end: Along) -> Origin {
-    if end == Along::End {
-        Origin::EndCap { region }
-    } else {
-        Origin::StartCap { region }
-    }
+/// Whether the region holds `q`.
+fn inside(r: &Region2, q: &P2) -> bool {
+    profile::in_loop(&r.outer, q) && !r.holes.iter().any(|h| profile::in_loop(h, q))
 }
 
-/// The origins of the profile curves `q` lies on, to `reach`.
+/// Points inside the region.
+fn insides(r: &Region2) -> Vec<P2> {
+    let fine = profile::loop_area(&r.outer).abs().sqrt() * tol::POLY_REL;
+    let polys: Vec<_> = std::iter::once(&r.outer)
+        .chain(&r.holes)
+        .map(|l| profile::loop_polygon(l, fine))
+        .collect();
+    let mut points = interior_points_of_polys(&polys);
+    points.retain(|q| inside(r, q));
+    points
+}
+
+/// The profile curves that run through the place `q`. (Not one that only ends there: where two
+/// curves along one face meet, so may a third that leaves it.)
 fn curves_at(regions: &[Region2], q: &P2, reach: f64) -> Vec<Origin> {
     let p = P3::new(q.x, q.y, 0.0);
     let mut out = Vec::new();
-    for piece in regions
-        .iter()
-        .flat_map(|r| std::iter::once(&r.outer).chain(&r.holes))
-        .flatten()
-    {
+    for piece in regions.iter().flat_map(pieces) {
         let t = piece.c.closest(&p, piece.t0, piece.t1);
-        if (piece.c.point(t) - p).norm() <= reach {
-            out.push(piece.src.origin());
-            out.extend(piece.more.iter().map(profile::Src::origin));
-        }
-    }
-    out
-}
-
-/// The caps of the regions that hold the places made at an end of the motion.
-fn caps_at(regions: &[Region2], places: &[Place]) -> Vec<Origin> {
-    let mut out = Vec::new();
-    for Place { at: q, along, .. } in places.iter().filter(|x| x.along != Along::Between) {
-        for r in regions {
-            let inside =
-                profile::in_loop(&r.outer, q) && !r.holes.iter().any(|h| profile::in_loop(h, q));
-            let o = cap(r.source, *along);
-            if inside && !out.contains(&o) {
-                out.push(o);
-            }
+        let ends = [piece.start(), piece.end()];
+        if (piece.c.point(t) - p).norm() <= reach && ends.iter().all(|e| (e - q).norm() > reach) {
+            out.extend(origins(piece));
         }
     }
     out
