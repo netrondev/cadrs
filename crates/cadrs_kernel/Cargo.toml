@@ -18,6 +18,8 @@ ttf-parser = { workspace = true, optional = true }
 rustc-hash.workspace = true
 spade = "2.15"
 cadrs_gpu = { path = "../cadrs_gpu", optional = true }
+# (The protocol feature's messages.)
+serde_json = { workspace = true, optional = true }
 web-time.workspace = true
 
 [lints.rust]
@@ -46,6 +48,9 @@ gpu = ["dep:cadrs_gpu"]
 # A CadQuery-compatible modelling layer (`cadquery`): Workplane, selectors and shapes on the
 # native kernel, for running CadQuery programs (crates/cadrs_py exposes it to Python).
 cadquery = ["dep:ttf-parser"]
+# Any kernel with a brep-conformance adapter as a backend (`backend::protocol`): solids made by
+# the adapter's process, mirrored here by their STEP files.
+protocol = ["dep:serde_json"]
 
 [[test]]
 name = "kernel"
@@ -68,3 +73,9 @@ name = "onshape_rules"
 # Its own program: it sets the merge distance (`Tolerances`), the whole process's.
 [[test]]
 name = "fine_tolerances"
+
+# Its own program: it starts adapters (the one `CADRS_KERNEL_ADAPTER` names, and small scripts
+# that misbehave).
+[[test]]
+name = "protocol"
+required-features = ["protocol"]

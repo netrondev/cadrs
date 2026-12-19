@@ -243,6 +243,16 @@ pub const JOIN_STEPS: usize = 8;
 /// at its middle, and with four steps each half is seen inside too.
 pub const CANAL_SECTION_STEPS: usize = 4;
 
+/// How many times its tolerance a conformance adapter's geometry may be off by: the margin
+/// `brep-conformance`'s contract gives every check and every point that names an edge or a face.
+#[cfg(feature = "protocol")]
+pub const ADAPTER_SLACK: f64 = 10.0;
+
+/// How long a conformance adapter may take over one call (s): the protocol's own default limit,
+/// after which the worker is taken as hung.
+#[cfg(feature = "protocol")]
+pub const ADAPTER_CALL_SECONDS: u64 = 120;
+
 /// What a length that is absolute for a part of a millimetre or more is scaled by for a
 /// smaller part: 1 from a millimetre up, the part's size in mm below. A nudge of 1e-5 mm, a
 /// shortest edge of 1e-3 mm, a floor of 1e-7 are fixed for ordinary parts and shrink with a
