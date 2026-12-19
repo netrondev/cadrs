@@ -3,7 +3,9 @@
 //!
 //! - **Copy sketch**: the sketch's geometry, constraints and dimensions go to the sketch
 //!   clipboard; **Ctrl+V** while editing a sketch pastes them (one undo step), centred on the
-//!   pointer when it is over the sketch plane.
+//!   pointer when it is over the sketch plane. **Ctrl+C** and **Ctrl+X** while editing a
+//!   sketch (or the sketch menu's Copy and Cut) put the selected curves and points there
+//!   instead ([`copy_selection`], #804).
 //! - **Show dimensions** / **Hide dimensions**: a sketch that isn't being edited shows its
 //!   dimensions in the view.
 //! - **Show** / **Hide** a sketch (a Plane or Form too), **Show all sketches** and **Hide all
@@ -22,8 +24,8 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
-use cadrs_core::FeatureId;
 use cadrs_core::commands::{EditSketch, SetSketchVisibility};
+use cadrs_core::{ElementId, FeatureId};
 use cadrs_sketch::{Sketch, SketchOp, Vec2 as SVec2};
 use cadrs_ui::{Notification, Theme, show_notification};
 
@@ -49,9 +51,55 @@ impl Plugin for FeatureMenuPlugin {
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct ShownDimensions(pub HashSet<FeatureId>);
 
-/// What Copy sketch took: the sketch's geometry and its name.
+/// What Copy sketch, or Ctrl+C on a selection in a sketch, took.
 #[derive(Resource, Debug, Default, Clone)]
-pub struct SketchClipboard(pub Option<(String, Sketch)>);
+pub struct SketchClipboard(pub Option<CopiedSketch>);
+
+/// A sketch on the clipboard.
+#[derive(Debug, Clone)]
+pub struct CopiedSketch {
+    /// The sketch's name (a copied selection goes by the name of the sketch it is from).
+    pub name: String,
+    /// The sketch's geometry, or the selection's part of it.
+    pub sketch: Sketch,
+    /// Where a copied selection came from. `None` for a whole sketch, which leaves nothing
+    /// behind to stay tied to.
+    pub source: Option<CopySource>,
+}
+
+/// The sketch a selection was copied from, and what ties it to the curves left behind there.
+#[derive(Debug, Clone)]
+pub struct CopySource {
+    pub element: ElementId,
+    pub feature: FeatureId,
+    /// Copied curves Equal to one left behind ([`cadrs_sketch::edit::left_behind_equals`]).
+    pub equal_to: Vec<(cadrs_sketch::CurveId, cadrs_sketch::CurveId)>,
+}
+
+impl CopiedSketch {
+    /// A whole sketch.
+    pub fn whole(name: String, sketch: Sketch) -> Self {
+        Self {
+            name,
+            sketch,
+            source: None,
+        }
+    }
+
+    /// The edit that pastes it into the sketch `feature` of `element`, moved by `offset`. Into
+    /// the sketch it came from, the copies stay Equal to the curves there its originals are
+    /// Equal to; into any other, that tie is left behind.
+    pub fn paste_op(&self, element: ElementId, feature: FeatureId, offset: SVec2) -> SketchOp {
+        SketchOp::Paste {
+            sketch: Box::new(self.sketch.clone()),
+            offset,
+            equal_to: match &self.source {
+                Some(s) if (s.element, s.feature) == (element, feature) => s.equal_to.clone(),
+                _ => Vec::new(),
+            },
+        }
+    }
+}
 
 /// Copy sketch: the sketch goes to the clipboard.
 pub fn copy_sketch(world: &mut World, id: FeatureId) {
@@ -61,7 +109,7 @@ pub fn copy_sketch(world: &mut World, id: FeatureId) {
             .and_then(|f| Some((f.name.clone(), f.sketch()?.geometry.clone())))
     });
     let Some((name, sketch)) = found else { return };
-    world.resource_mut::<SketchClipboard>().0 = Some((name.clone(), sketch));
+    world.resource_mut::<SketchClipboard>().0 = Some(CopiedSketch::whole(name.clone(), sketch));
     if let Some(mut tabs) = world.get_resource_mut::<crate::tab_clipboard::TabClipboard>() {
         tabs.local_copy = true;
     }
@@ -75,6 +123,111 @@ pub fn copy_sketch(world: &mut World, id: FeatureId) {
             &[("name", &name)],
         ))
         .name("sketch-copied-toast"),
+    );
+    world.flush();
+}
+
+/// What Ctrl+C and Ctrl+X take of the selection in sketch `s` (#804): its curves and points,
+/// as far as they can be copied ([`cadrs_sketch::edit::copyable`]).
+pub fn copyable_selection(
+    s: &Sketch,
+    selection: &[cadrs_sketch::SketchEntity],
+) -> (Vec<cadrs_sketch::CurveId>, Vec<cadrs_sketch::PointId>) {
+    use cadrs_sketch::SketchEntity as E;
+    let curves: Vec<_> = selection
+        .iter()
+        .filter_map(|e| match *e {
+            E::Curve(c) => Some(c),
+            _ => None,
+        })
+        .collect();
+    let points: Vec<_> = selection
+        .iter()
+        .filter_map(|e| match *e {
+            E::Point(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    cadrs_sketch::edit::copyable(s, &curves, &points)
+}
+
+/// Ctrl+C (or with `cut` Ctrl+X) while a sketch is edited, and the sketch menu's Copy and
+/// Cut (#804): the selected curves and points, with the constraints and dimensions among them
+/// ([`cadrs_sketch::edit::extract`]), go to the sketch clipboard for Ctrl+V. Cut then deletes
+/// those curves and points, as one undo step (the clipboard is only set once it has); selected
+/// dimensions and constraints go only with their geometry, and points that hold curves left
+/// behind stay. Texts and sketch patterns in the selection are left out; with no curve or point
+/// to copy, nothing happens.
+pub fn copy_selection(world: &mut World, cut: bool) {
+    let Some(session) = world.get_resource::<SketchSession>() else {
+        return;
+    };
+    if session.waiting_for_plane {
+        return;
+    }
+    let (element, feature) = (session.element, session.feature);
+    let Some(sketch) = crate::sketch_tools::world_sketch(world) else {
+        return;
+    };
+    let selection = &world.resource::<crate::sketch_tools::SketchSelection>().0;
+    let (curves, points) = copyable_selection(sketch, selection);
+    if curves.is_empty() && points.is_empty() {
+        return;
+    }
+    let copy = cadrs_sketch::edit::extract(sketch, &curves, &points);
+    let source = CopySource {
+        element,
+        feature,
+        equal_to: cadrs_sketch::edit::left_behind_equals(sketch, &curves),
+    };
+    if cut {
+        let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
+            return;
+        };
+        let mark = doc.history.undo_len();
+        if let Err(e) = doc.execute(&EditSketch {
+            element,
+            feature,
+            op: SketchOp::Delete {
+                curves,
+                points,
+                dimensions: vec![],
+                constraints: vec![],
+            },
+        }) {
+            warn!("cannot cut the selection: {e}");
+            return;
+        }
+        // Already one step: this names it "Cut" in the undo history, not "Delete".
+        doc.squash_since(mark, "Cut");
+        world
+            .resource_mut::<crate::sketch_tools::SketchSelection>()
+            .0
+            .clear();
+    }
+    let name = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| Some(d.doc.element(element)?.feature(feature)?.name.clone()))
+        .unwrap_or_default();
+    world.resource_mut::<SketchClipboard>().0 = Some(CopiedSketch {
+        name,
+        sketch: copy,
+        source: Some(source),
+    });
+    if let Some(mut tabs) = world.get_resource_mut::<crate::tab_clipboard::TabClipboard>() {
+        tabs.local_copy = true;
+    }
+    let theme = world.resource::<Theme>().clone();
+    let key = if cut {
+        "model-sketch-selection-cut"
+    } else {
+        "model-sketch-selection-copied"
+    };
+    let mut commands = world.commands();
+    show_notification(
+        &mut commands,
+        &theme,
+        Notification::info(cadrs_ui::i18n::tr(key)).name("sketch-copied-toast"),
     );
     world.flush();
 }
@@ -106,30 +259,28 @@ fn paste_shortcut(
         {
             continue;
         }
-        let (Some(s), Some((_, sketch))) = (session.as_ref(), clipboard.0.as_ref()) else {
+        let (Some(s), Some(copied)) = (session.as_ref(), clipboard.0.as_ref()) else {
             continue;
         };
         if s.waiting_for_plane {
             continue;
         }
-        let sketch = sketch.clone();
+        let copied = copied.clone();
         let (element, feature) = (s.element, s.feature);
         commands.queue(move |world: &mut World| {
             // Centred on the pointer when it is over the plane; else where it was.
             let cursor = world.resource::<crate::sketch_tools::SketchDraw>().cursor;
             let offset = cursor
-                .and_then(|c| bounds_center(&sketch).map(|m| c - m))
+                .and_then(|c| bounds_center(&copied.sketch).map(|m| c - m))
                 .unwrap_or(SVec2::ZERO);
-            let before: Vec<cadrs_sketch::CurveId> = crate::sketch_tools::world_sketch(world)
-                .map(|g| g.curves.keys().collect())
-                .unwrap_or_default();
+            let (before, before_points): (Vec<cadrs_sketch::CurveId>, Vec<cadrs_sketch::PointId>) =
+                crate::sketch_tools::world_sketch(world)
+                    .map(|g| (g.curves.keys().collect(), g.points.keys().collect()))
+                    .unwrap_or_default();
             let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
                 return;
             };
-            let op = SketchOp::Paste {
-                sketch: Box::new(sketch),
-                offset,
-            };
+            let op = copied.paste_op(element, feature, offset);
             if let Err(e) = doc.execute(&EditSketch {
                 element,
                 feature,
@@ -138,13 +289,18 @@ fn paste_shortcut(
                 warn!("cannot paste the sketch: {e}");
                 return;
             }
-            // The pasted curves are selected.
+            // The pasted curves are selected, and pasted points of no curve (#804: a copied
+            // selection may have lone points).
             let pasted: Vec<cadrs_sketch::SketchEntity> = crate::sketch_tools::world_sketch(world)
                 .map(|g| {
-                    g.curves
+                    let curves = g.curves.keys().filter(|k| !before.contains(k));
+                    let points = g
+                        .points
                         .keys()
-                        .filter(|k| !before.contains(k))
+                        .filter(|p| !before_points.contains(p) && g.curves_at(*p).next().is_none());
+                    curves
                         .map(cadrs_sketch::SketchEntity::Curve)
+                        .chain(points.map(cadrs_sketch::SketchEntity::Point))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -428,4 +584,54 @@ pub fn zoom_to_feature(world: &mut World, id: FeatureId) {
     let mut view = world.resource_mut::<crate::viewport::ViewportView>();
     let to = view.target().fitted_beside(&pts, size, 0.6, inset);
     view.animate_to(to);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #804: the clipboard remembers the sketch a selection came from: only a paste into that
+    /// one ties the copies to the curves left behind. A whole sketch has no such ties.
+    #[test]
+    fn only_a_paste_into_the_source_sketch_keeps_its_equals() {
+        let mut s = Sketch::new();
+        let holes = [0.0, 30.0].map(|x| {
+            let center = s.add_point(SVec2::new(x, 0.0));
+            s.curves.insert(cadrs_sketch::Curve {
+                kind: cadrs_sketch::CurveKind::Circle {
+                    center,
+                    radius: 5.0,
+                },
+                construction: false,
+            })
+        });
+        s.add_constraint(cadrs_sketch::ConstraintOf::Equal(
+            cadrs_sketch::CurveRef::Curve(holes[0]),
+            cadrs_sketch::CurveRef::Curve(holes[1]),
+        ));
+        let (element, feature) = (ElementId::new(), FeatureId::new());
+        let copied = CopiedSketch {
+            name: "Sketch 1".into(),
+            sketch: cadrs_sketch::edit::extract(&s, &[holes[1]], &[]),
+            source: Some(CopySource {
+                element,
+                feature,
+                equal_to: cadrs_sketch::edit::left_behind_equals(&s, &[holes[1]]),
+            }),
+        };
+        let constraints = |copied: &CopiedSketch, element, feature| {
+            let mut t = s.clone();
+            copied
+                .paste_op(element, feature, SVec2::new(0.0, 40.0))
+                .apply(&mut t)
+                .unwrap();
+            t.constraints.len()
+        };
+        assert_eq!(constraints(&copied, element, feature), 2);
+        assert_eq!(constraints(&copied, element, FeatureId::new()), 1);
+        assert_eq!(constraints(&copied, ElementId::new(), feature), 1);
+        // A whole sketch's own Equal comes along, tied to nothing here.
+        let whole = CopiedSketch::whole("Sketch 1".into(), s.clone());
+        assert_eq!(constraints(&whole, element, feature), 2);
+    }
 }

@@ -225,7 +225,7 @@ impl Command for DeleteInstances {
         let mut gone = self.instances.clone();
         if let Some(asm) = doc.element(self.element).and_then(|e| e.assembly_model()) {
             gone.extend(
-                super::structure::occurrences(doc, asm)
+                super::structure::every_occurrence(doc, asm)
                     .into_iter()
                     .filter(|o| self.instances.contains(&o.top))
                     .map(|o| o.id),
@@ -402,6 +402,8 @@ impl Command for SetInstancesHidden {
                 i.hidden = self.hidden;
             }
         }
+        // (One the features work on shows as the studio's own parts.)
+        super::placed::hide_worked(doc, self.element, &self.instances, self.hidden);
         Ok(())
     }
 }
@@ -475,7 +477,15 @@ fn ground_named(doc: &mut Document, element: ElementId, f: &MateFeature) {
     let own: Vec<crate::ids::PartId> = el
         .part_features()
         .iter()
-        .flat_map(|f| (0..OWN_PARTS_MOST).map(|k| crate::ids::PartId::new(f.id, k)))
+        .flat_map(|f| {
+            // (A placed part's bodies go by its instance's id, the pieces a feature splits off
+            // by that feature's.)
+            let maker = match &f.kind {
+                crate::FeatureKind::Placed(p) => p.part_feature(),
+                _ => f.id,
+            };
+            (0..OWN_PARTS_MOST).map(move |k| crate::ids::PartId::new(maker, k))
+        })
         .filter(|p| missing.contains(&super::structure::own_part_instance(*p)))
         .collect();
     if let Some(asm) = doc.element_mut(element).and_then(|e| e.assembly_slot_mut()) {
@@ -494,7 +504,7 @@ fn check_feature(doc: &Document, element: ElementId, f: &MateFeature) -> Result<
     match &f.kind {
         MateKind::Mate(m) => {
             let occ: std::collections::HashSet<InstanceId> =
-                super::structure::occurrences(doc, asm)
+                super::structure::every_occurrence(doc, asm)
                     .into_iter()
                     .map(|o| o.id)
                     .collect();
@@ -676,10 +686,11 @@ impl Command for SetLocalConnector {
             .and_then(|e| e.studio_assembly())
             .ok_or_else(|| CommandError::Invalid("not an assembly".into()))?;
         let owner = self.connector.connector.instance;
-        let occ: std::collections::HashSet<InstanceId> = super::structure::occurrences(doc, asm)
-            .into_iter()
-            .map(|o| o.id)
-            .collect();
+        let occ: std::collections::HashSet<InstanceId> =
+            super::structure::every_occurrence(doc, asm)
+                .into_iter()
+                .map(|o| o.id)
+                .collect();
         if !occ.contains(&owner) && asm.instance(owner).is_none() {
             return Err(CommandError::Invalid(format!("instance {owner} not found")));
         }

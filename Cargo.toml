@@ -124,9 +124,12 @@ directories = "6"
 # The system's file dialogs (cadrs_ui::file_picker, issue #136): on Linux through the desktop
 # portal (zenity when there is none), pure Rust.
 rfd = "0.17"
-# Wayland file drops (`cadrs_app::file_drop`): winit has no Wayland drag-and-drop, so the app
-# reads drops off winit's own Wayland connection. The versions winit already pulls in.
+# Wayland file drops (`cadrs_app::file_drop`) and touchpad pinches (`cadrs_app::pinch`): winit
+# 0.30 reads neither on Wayland, so the app reads them off winit's own Wayland connection. The
+# versions (and features) winit already pulls in. (winit 0.31 sends the pinches: drop
+# `cadrs_app::pinch` when Bevy moves to it.)
 wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 wayland-backend = { version = "0.3", features = ["client_system"] }
 raw-window-handle = "0.6"
 # The window icon (cadrs_app::app_icon); the version Bevy uses.

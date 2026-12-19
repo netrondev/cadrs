@@ -11,6 +11,7 @@
 //! two tangent surfaces. The pieces are glued at their common sections.
 
 use super::blend::{FaceSrc, SectionKind, Tool, along_face, edge_sides, out_dist};
+use super::curve::Curve;
 use super::features::Tagged;
 use super::math::*;
 use super::profile::{Piece, Src};
@@ -67,6 +68,28 @@ impl Chain<'_> {
     fn edge_at(&self, s: f64) -> usize {
         let k = self.starts.iter().rposition(|&st| st <= s).unwrap_or(0);
         k.min(self.chain.len() - 1)
+    }
+
+    /// The parameter of chain edge `k` at position `s` (past its ends outside it).
+    fn param(&self, k: usize, s: f64) -> f64 {
+        let (e, fwd) = self.chain[k];
+        let fr = (s - self.starts[k]) / self.lens[k].max(tol::TINY);
+        let fr = if fwd { fr } else { 1.0 - fr };
+        let [a, b] = self.b.edges[e].t;
+        a + (b - a) * fr
+    }
+
+    /// How far along the chain position `s` is, by length. (Positions follow each edge's
+    /// parameter, whose speed may jump from one edge to the next, where a surface lofted by them
+    /// would wave.)
+    fn along(&self, s: f64) -> f64 {
+        let k = self.edge_at(s);
+        let from = self.starts[k];
+        let (a, t) = (self.param(k, from), self.param(k, s));
+        let run = self.b.edges[self.chain[k].0]
+            .curve
+            .length(a.min(t), a.max(t));
+        from + run.copysign(s - from)
     }
 
     fn polys(&self, fi: usize) -> std::sync::Arc<Vec<Vec<P2>>> {
@@ -152,11 +175,9 @@ impl Chain<'_> {
     fn section(&self, s: f64, faces: [(usize, bool); 2]) -> Result<(Vec<Piece>, Plane, [bool; 2])> {
         let b = self.b;
         let k = self.edge_at(s);
-        let fr = (s - self.starts[k]) / self.lens[k].max(tol::TINY);
         let (e, fwd) = self.chain[k];
         let ed = &b.edges[e];
-        let fr = if fwd { fr } else { 1.0 - fr };
-        let t = ed.t[0] + (ed.t[1] - ed.t[0]) * fr;
+        let t = self.param(k, s);
         let p = ed.curve.point(t);
         let tan = ed.curve.tangent(t).normalize() * if fwd { 1.0 } else { -1.0 };
         let (f1, f2) = (&b.faces[faces[0].0], &b.faces[faces[1].0]);
@@ -243,6 +264,10 @@ impl Chain<'_> {
         let size = q1.coords.norm().max(q2.coords.norm());
         // The corner pushed out of the body, so the tool's straight sides cross the faces.
         let pc = nalgebra::Point2::origin() - bis * (size * 0.5 + 1e-3);
+        let ball = match mid {
+            Mid::Arc(x) => Some(x),
+            Mid::Line => None,
+        };
         let (midc, q1, q2) = match mid {
             // A chamfer's line runs on past both contacts, so its face crosses the body's faces
             // there and no edge of the tool lies along them: a lofted rail only keeps near its
@@ -263,24 +288,7 @@ impl Chain<'_> {
                 )
             }
             Mid::Arc(center) => {
-                let cc = to2(&center);
-                let r = ((q1 - cc).norm() + (q2 - cc).norm()) * 0.5;
-                let a1 = (q1.y - cc.y).atan2(q1.x - cc.x);
-                let a2 = (q2.y - cc.y).atan2(q2.x - cc.x);
-                let mut sw = a2 - a1;
-                while sw > PI {
-                    sw -= TAU;
-                }
-                while sw < -PI {
-                    sw += TAU;
-                }
-                let arc = Curve2::Arc {
-                    center: cc,
-                    radius: r,
-                    start_angle: a1,
-                    sweep: sw,
-                    source: Some(1),
-                };
+                let arc = arc_about(to2(&center), q1, q2);
                 let (s0, s1) = (arc.start(), arc.end());
                 (arc, s0, s1)
             }
@@ -298,7 +306,7 @@ impl Chain<'_> {
                 source: Some(2),
             },
         ];
-        let pieces = curves
+        let mut pieces = curves
             .iter()
             .enumerate()
             .map(|(i, c)| {
@@ -311,8 +319,88 @@ impl Chain<'_> {
                 )
             })
             .collect::<Result<Vec<_>>>()?;
+        if let Some(x) = ball {
+            let to3 = |q: &P3| P3::new((q - p).dot(&xd), (q - p).dot(&yd), (q - p).dot(&nrm));
+            if let Some(arc) = rolled_arc(to3(&x), to3(&c1), to3(&c2), pieces[1].src) {
+                pieces[1] = arc;
+            }
+        }
         Ok((pieces, plane, inside))
     }
+}
+
+/// The arc a ball centred at `c` touches what it rolls out along, between its contacts `q1` and
+/// `q2`, in the coordinates of a section's plane (the contacts in it, at height 0): about the
+/// ball's centre, in the plane through it and both contacts, which is square to the way the
+/// centre goes. The section's own plane, through the contacts and the edge, holds the centre
+/// only where the edge runs alongside that way; where they lean apart (the rim of a hole off a
+/// ball's axis) an arc in the section's plane lies inside the blend by about half the lean
+/// squared times the radius. None where the centre is in the section's plane, or the contacts
+/// opposite each other.
+fn rolled_arc(c: P3, q1: P3, q2: P3, src: Src) -> Option<Piece> {
+    let (a, z) = (q1 - c, q2 - c);
+    let r = 0.5 * (a.norm() + z.norm());
+    if c.z.abs() <= tol::ROUNDOFF * (1.0 + r) {
+        return None;
+    }
+    let x = a.try_normalize(tol::DEGENERATE)?;
+    let y = (z - x * z.dot(&x)).try_normalize(tol::TANGENT * r)?;
+    Some(Piece {
+        c: Curve::Circle { c, x, y, r },
+        t0: 0.0,
+        t1: z.dot(&y).atan2(z.dot(&x)),
+        rev: false,
+        src,
+        more: vec![],
+    })
+}
+
+/// A section as an end of its tool has it, flat: a [`rolled_arc`] through the same contacts in
+/// the section's plane.
+fn flat(pieces: &[Piece]) -> Result<Vec<Piece>> {
+    let flat = |x: &Piece| match &x.c {
+        Curve::Circle { c, .. } if c.z != 0.0 => {
+            let to2 = |q: P3| nalgebra::Point2::new(q.x, q.y);
+            let ends = [x.c.point(x.t0), x.c.point(x.t1)].map(to2);
+            super::profile::piece_of(&arc_about(to2(*c), ends[0], ends[1]), x.src)
+        }
+        _ => Ok(x.clone()),
+    };
+    pieces.iter().map(flat).collect()
+}
+
+/// The short arc from `q1` to `q2` about `c` (as far from either as from the other, to the
+/// contacts' round-off or the lean of the ball's centre from the section's plane).
+fn arc_about(
+    c: nalgebra::Point2<f64>,
+    q1: nalgebra::Point2<f64>,
+    q2: nalgebra::Point2<f64>,
+) -> Curve2 {
+    let a1 = (q1.y - c.y).atan2(q1.x - c.x);
+    let a2 = (q2.y - c.y).atan2(q2.x - c.x);
+    let mut sweep = a2 - a1;
+    while sweep > PI {
+        sweep -= TAU;
+    }
+    while sweep < -PI {
+        sweep += TAU;
+    }
+    Curve2::Arc {
+        center: c,
+        radius: ((q1 - c).norm() + (q2 - c).norm()) * 0.5,
+        start_angle: a1,
+        sweep,
+        source: Some(1),
+    }
+}
+
+/// A section's contact on each face and its corner on the edge.
+fn contacts_of(pieces: &[Piece], plane: &Plane) -> [P3; 3] {
+    let w =
+        |q: P3| plane.origin + plane.x_dir.into_inner() * q.x + plane.y_dir().into_inner() * q.y;
+    let end = |x: &Piece| x.c.point(if x.rev { x.t0 } else { x.t1 });
+    let start = |x: &Piece| x.c.point(if x.rev { x.t1 } else { x.t0 });
+    [w(end(&pieces[0])), w(start(&pieces[2])), plane.origin]
 }
 
 /// One blend tool along a chain of edges (each run forwards or backwards). On each edge the
@@ -421,7 +509,7 @@ pub fn chain_tool(
     let total_lo = ra - if extend.0 { ext_len } else { 0.0 };
     let total_hi = rb + if extend.1 { ext_len } else { 0.0 };
     // A station: the contacts on the faces they lie on (the edge's own, or the neighbour the
-    // contact moved onto; outside the chain's ends, the end edge's own faces).
+    // contact moved onto; outside the chain's ends, the faces they lie on at that end, run on).
     let within = |s: f64| (-tol::ROUNDOFF..=len + tol::ROUNDOFF).contains(&s);
     let station = |s: f64, prefer: Option<[usize; 2]>| -> Result<Station> {
         let k = ch.edge_at(s);
@@ -449,18 +537,26 @@ pub fn chain_tool(
                 let mut cands = vec![own[side].0];
                 cands.extend(neighbours(faces[side].0));
                 cands.extend(neighbours(own[side].0));
+                // The one it touches nearest the edge: a face further round may hold a ball of
+                // the same size too, at its far side.
+                let mut nearest = f64::INFINITY;
+                let from = faces;
                 for g in cands {
-                    if g == faces[side].0 {
+                    if g == from[side].0 {
                         continue;
                     }
-                    let mut f2 = faces;
+                    let mut f2 = from;
                     f2[side].0 = g;
-                    if let Ok((_, _, ins)) = ch.section(s, f2)
+                    if let Ok((pieces, plane, ins)) = ch.section(s, f2)
                         && ins[side]
                     {
-                        faces = f2;
-                        moved = true;
-                        break;
+                        let [q0, q1, corner] = contacts_of(&pieces, &plane);
+                        let off = ([q0, q1][side] - corner).norm();
+                        if off < nearest {
+                            nearest = off;
+                            faces = f2;
+                            moved = true;
+                        }
                     }
                 }
             }
@@ -493,20 +589,7 @@ pub fn chain_tool(
         .collect();
     breaks.push(total_hi);
     breaks.sort_by(f64::total_cmp);
-    let contacts = |st: &Station| -> [P3; 3] {
-        let w = |q: P3| {
-            st.plane.origin
-                + st.plane.x_dir.into_inner() * q.x
-                + st.plane.y_dir().into_inner() * q.y
-        };
-        let end = |x: &Piece| x.c.point(if x.rev { x.t0 } else { x.t1 });
-        let start = |x: &Piece| x.c.point(if x.rev { x.t1 } else { x.t0 });
-        [
-            w(end(&st.pieces[0])),
-            w(start(&st.pieces[2])),
-            st.plane.origin,
-        ]
-    };
+    let contacts = |st: &Station| contacts_of(&st.pieces, &st.plane);
     // The worst c·θ³ over the rails (and the edge's own points) between three stations.
     let bend = |a: &[P3; 3], b: &[P3; 3], c: &[P3; 3]| -> f64 {
         (0..3)
@@ -521,7 +604,42 @@ pub fn chain_tool(
             })
             .fold(0.0, f64::max)
     };
-    let mut stations: Vec<Station> = vec![station(total_lo, None)?];
+    // Past an end the tool runs on over the faces the contacts are on at that end: on the end
+    // edge's own faces instead, where the contacts have moved off them, its section there would
+    // be another than the blend's, and the step between the two stay on the solid as a sliver.
+    // Only over faces that run on more along the edge than across it, though: round a small
+    // round the contact would turn off the tool's way, and the edge's own faces take it.
+    let normals = |st: &Station| -> [V3; 2] {
+        let at = contacts_of(&st.pieces, &st.plane);
+        [0, 1].map(|i| {
+            let s = &b.faces[st.faces[i]].surf;
+            let (u, v) = s.project(&at[i], None);
+            s.normal(u, v)
+        })
+    };
+    let past_end = |end: f64, far: f64| -> Result<Option<[usize; 2]>> {
+        let at_end = station(end, None)?;
+        let own = sides[ch.edge_at(end)].map(|x| x.0);
+        let along = at_end.faces == own
+            || station(far, Some(at_end.faces)).is_ok_and(|st| {
+                let turn = normals(&at_end).into_iter().zip(normals(&st));
+                turn.into_iter()
+                    .all(|(n, m)| n.dot(&m) > std::f64::consts::FRAC_1_SQRT_2)
+            });
+        Ok(along.then_some(at_end.faces))
+    };
+    let before = if within(total_lo) {
+        None
+    } else {
+        past_end(0.0, total_lo)?
+    };
+    let after = if within(total_hi) {
+        None
+    } else {
+        past_end(len, total_hi)?
+    };
+    let first = station(total_lo, before)?;
+    let mut stations: Vec<Station> = vec![first];
     let mut step = max_step;
     let mut bi = 0;
     // A bound on the march (a path that never settles fails instead of hanging): in stations
@@ -561,7 +679,16 @@ pub fn chain_tool(
         loop {
             let s1 = s0 + h;
             solved += 1;
-            let st = station(s1, prev.filter(|_| within(s1)))?;
+            let st = station(
+                s1,
+                if within(s1) {
+                    prev
+                } else if s1 < 0.0 {
+                    before
+                } else {
+                    after
+                },
+            )?;
             // Against the station before the last (the turn of the rails at the last one), or
             // before there is one, the half step.
             let err = if stations.len() >= 2 {
@@ -572,7 +699,7 @@ pub fn chain_tool(
                     &contacts(&st),
                 )
             } else {
-                let mid = station(s0 + 0.5 * h, prev)?;
+                let mid = station(s0 + 0.5 * h, prev.or(before))?;
                 bend(&contacts(&stations[0]), &contacts(&mid), &contacts(&st))
             };
             if err <= RAIL_TOL || h <= min_step {
@@ -600,7 +727,7 @@ pub fn chain_tool(
     for st in stations {
         let last = groups.last().unwrap().last().map(|x: &Station| x.faces);
         match last {
-            // Past an end the contacts are back on the end edge's own faces, a jump from where
+            // Past an end the contacts may be back on the end edge's own faces, a jump from where
             // they had moved to: a loft through it folds, so the extension is a piece of its own.
             Some(f)
                 if f != st.faces
@@ -721,18 +848,27 @@ pub fn chain_tool(
         group_edges.push(chain[ch.edge_at(mid)].0);
         let region = group_edges.len() as u64;
         let mut secs: Vec<(Vec<Piece>, Plane)> = Vec::new();
+        let mut at: Vec<f64> = Vec::new();
         let mut last_s = f64::NEG_INFINITY;
         for st in g {
             if st.s - last_s < tol::point() {
                 continue;
             }
             last_s = st.s;
+            // (A closed chain's last piece run on into its first lies a length back.)
+            let back = if closed && st.s < 0.0 { len } else { 0.0 };
+            at.push(ch.along(st.s + back) - back);
             secs.push((st.pieces.clone(), st.plane));
         }
         if secs.len() < 2 {
             continue;
         }
-        let built = super::loft_build::loft_pieces(&tk, &secs, region)?;
+        // (Round a closed chain the last section is the first, and there are no ends.)
+        let round = closed && groups.len() == 1;
+        if let ([first, .., last], false) = (&mut secs[..], round) {
+            (first.0, last.0) = (flat(&first.0)?, flat(&last.0)?);
+        }
+        let built = super::loft_build::loft_pieces(&tk, &secs, &at, region)?;
         let t = Tagged::from_built(built);
         acc = Some(match acc {
             None => t,

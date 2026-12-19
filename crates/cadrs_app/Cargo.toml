@@ -69,8 +69,9 @@ naga = { version = "30", default-features = false, features = ["wgsl-in"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 wayland-client.workspace = true
 wayland-backend.workspace = true
+wayland-protocols.workspace = true
 raw-window-handle.workspace = true
-# `poll` on the Wayland socket and the file-drop listener's stop pipe (`file_drop`).
+# `poll` on the Wayland socket and a listener's stop pipe (`wayland`).
 libc.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]

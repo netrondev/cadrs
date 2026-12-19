@@ -7,20 +7,11 @@
 //! missing half (after the robot2 `substrate` crate's `filedrop`), and writes the same
 //! [`FileDragAndDrop::DroppedFile`] messages, so a drop takes one path from there on.
 //!
-//! - **winit's connection, not a new one.** A drag offer goes to the client that owns the
-//!   surface under the pointer; a second `wl_display` connection would be a second client and
-//!   hear nothing. So the `wl_display` is taken from the window's raw display handle and wrapped
-//!   with `Backend::from_foreign_display`, sharing winit's socket. Events are read on an event
-//!   queue of this module's own: a proxy belongs to the queue it was made on, so neither side
-//!   consumes the other's events.
-//! - **A thread.** `wl_data_offer.receive` hands the source a pipe and the paths arrive when the
-//!   source writes them, so reading a drop blocks; it happens on this module's thread, and the
-//!   paths cross back over a channel.
-//! - **Stopped before winit lets go of the display.** The connection is winit's: when its event
-//!   loop ends it disconnects the `wl_display` and frees it. A thread still reading it then reads
-//!   freed memory (an `Io error` and a segfault as the app closed, which the next start reported
-//!   as a crash). So the thread waits on the socket and on a stop pipe together, and the frame
-//!   that writes [`AppExit`] stops it and waits for it to end.
+//! - **winit's connection, not a new one**, read on a thread that stops before winit lets go of
+//!   it (`crate::wayland`).
+//! - **A thread of its own.** `wl_data_offer.receive` hands the source a pipe and the paths
+//!   arrive when the source writes them, so reading a drop blocks; it happens on this module's
+//!   thread, and the paths cross back over a channel.
 //! - **Where it was dropped.** The drag's `enter` and `motion` events carry the pointer's
 //!   position on the window, which the window's own cursor position doesn't follow during a
 //!   drag; [`DropPosition`] keeps the last one for whoever places what was dropped.
@@ -49,7 +40,7 @@ impl Plugin for FileDropPlugin {
                 .chain()
                 .before(track_drag),
         )
-        .add_systems(Last, wayland::stop_on_exit);
+        .add_systems(Last, crate::wayland::stop_on_exit::<wayland::Event>);
         #[cfg(target_arch = "wasm32")]
         app.add_systems(PreUpdate, page::deliver.before(track_drag));
     }
@@ -157,18 +148,13 @@ fn percent_decode(uri: &str) -> String {
 
 #[cfg(target_os = "linux")]
 mod wayland {
-    use std::io::{Read, Write};
-    use std::os::fd::AsRawFd;
+    use std::io::Read;
     use std::os::unix::net::UnixStream;
     use std::path::PathBuf;
-    use std::sync::Mutex;
-    use std::sync::mpsc::{Receiver, Sender, channel};
-    use std::time::Duration;
+    use std::sync::mpsc::Sender;
 
     use bevy::prelude::*;
     use bevy::window::{FileDragAndDrop, PrimaryWindow, RawHandleWrapper};
-    use raw_window_handle::RawDisplayHandle;
-    use wayland_client::backend::Backend;
     use wayland_client::protocol::wl_data_device::{self, WlDataDevice};
     use wayland_client::protocol::wl_data_device_manager::{self, WlDataDeviceManager};
     use wayland_client::protocol::wl_data_offer::{self, WlDataOffer};
@@ -177,13 +163,14 @@ mod wayland {
     use wayland_client::{Connection, Dispatch, QueueHandle};
 
     use super::DropPosition;
+    use crate::wayland::{Listener, pump};
 
     /// The type a file manager offers dragged files as. Only this one is asked for: some
     /// sources offer the same paths as `text/plain` too, and taking both would drop twice.
     const URI_LIST: &str = "text/uri-list";
 
     /// What the listener thread tells the app.
-    enum Event {
+    pub(super) enum Event {
         /// The pointer is over the window at this position during a drag.
         At(Vec2),
         /// A drag of files came over the window (`true`) or left it, or was dropped.
@@ -192,94 +179,34 @@ mod wayland {
         Dropped(Vec<PathBuf>),
     }
 
-    /// The channel from the listener thread (and the mark that it runs), and what stops it.
-    #[derive(Resource)]
-    pub(super) struct Drops {
-        events: Mutex<Receiver<Event>>,
-        /// A byte written here ends the thread's wait.
-        stop: UnixStream,
-        /// Closed (it sends nothing) when the thread has ended.
-        ended: Mutex<Receiver<()>>,
-    }
-
-    /// How long closing waits for the thread: it answers at once unless a drop's source is
-    /// still writing the paths, which a closing app needn't wait for.
-    const STOP_WAIT: Duration = Duration::from_millis(500);
-
-    /// Starts the listener once there is a window on Wayland (at build time there is none).
+    /// Starts the listener once there is a window on Wayland (at build time there is none;
+    /// elsewhere winit delivers drops itself).
     pub(super) fn listen(
         window: Query<&RawHandleWrapper, With<PrimaryWindow>>,
-        existing: Option<Res<Drops>>,
+        existing: Option<Res<Listener<Event>>>,
         mut commands: Commands,
     ) {
         if existing.is_some() {
             return;
         }
         let Ok(handle) = window.single() else { return };
-        // Elsewhere winit delivers drops itself.
-        let RawDisplayHandle::Wayland(wayland) = handle.get_display_handle() else {
-            return;
-        };
-        // Only used to open a second view onto the connection the window owns, which outlives
-        // the thread as long as [`stop_on_exit`] ends it first.
-        let display = wayland.display.as_ptr() as usize;
-        let (stop, wake) = match UnixStream::pair() {
-            Ok(pair) => pair,
-            Err(e) => {
-                warn!("file drop: cannot start the Wayland listener: {e}");
-                return;
-            }
-        };
-        let (tx, rx) = channel();
-        let (ended_tx, ended_rx) = channel::<()>();
-        if let Err(e) = std::thread::Builder::new()
-            .name("wayland-file-drop".into())
-            .spawn(move || {
-                run(display, tx, wake);
-                drop(ended_tx);
-            })
-        {
-            warn!("file drop: cannot start the Wayland listener: {e}");
-            return;
-        }
-        commands.insert_resource(Drops {
-            events: Mutex::new(rx),
-            stop,
-            ended: Mutex::new(ended_rx),
-        });
-        info!("file drop: listening for Wayland drags");
-    }
-
-    /// Ends the listener in the frame the app is told to close, while winit's display is still
-    /// there (the event loop disconnects it once the frame is done).
-    pub(super) fn stop_on_exit(mut exits: MessageReader<AppExit>, drops: Option<Res<Drops>>) {
-        if exits.read().count() == 0 {
-            return;
-        }
-        let Some(drops) = drops else { return };
-        if (&drops.stop).write_all(&[1]).is_err() {
-            return;
-        }
-        if let Ok(ended) = drops.ended.lock() {
-            // Disconnected: the thread has returned. A timeout: it is reading a drop.
-            if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = ended.recv_timeout(STOP_WAIT) {
-                warn!("file drop: the Wayland listener didn't stop in time");
-            }
+        if let Some(listener) = Listener::on_window("file drop", handle, run) {
+            commands.insert_resource(listener);
+            info!("file drop: listening for Wayland drags");
         }
     }
 
     /// Turns what the listener heard into [`FileDragAndDrop`] messages.
     pub(super) fn deliver(
-        drops: Option<Res<Drops>>,
+        drops: Option<Res<Listener<Event>>>,
         window: Query<Entity, With<PrimaryWindow>>,
         mut position: ResMut<DropPosition>,
         mut drag: ResMut<super::FileDrag>,
         mut out: MessageWriter<FileDragAndDrop>,
     ) {
         let Some(drops) = drops else { return };
-        let Ok(rx) = drops.events.lock() else { return };
         let window = window.single().unwrap_or(Entity::PLACEHOLDER);
-        for event in rx.try_iter() {
+        for event in drops.heard() {
             match event {
                 Event::At(at) => position.0 = Some(at),
                 Event::Over(over) => {
@@ -294,14 +221,9 @@ mod wayland {
         }
     }
 
-    /// The listener: a data device on winit's connection, read on a queue of its own, until the
-    /// connection fails or a byte comes on `wake` ([`stop_on_exit`]).
-    fn run(display: usize, tx: Sender<Event>, wake: UnixStream) {
-        // SAFETY: `display` is the `wl_display` winit created (the window's raw display handle).
-        // `from_foreign_display` borrows it (it doesn't disconnect it when dropped), so winit
-        // stays its only owner.
-        let backend = unsafe { Backend::from_foreign_display(display as *mut _) };
-        let connection = Connection::from_backend(backend);
+    /// The listener: a data device on winit's connection, read until the connection fails or a
+    /// byte comes on `wake`.
+    fn run(connection: Connection, tx: Sender<Event>, wake: UnixStream) {
         let mut queue = connection.new_event_queue();
         let handle = queue.handle();
         // A registry of our own: the compositor announces every global to each registry, so
@@ -314,55 +236,7 @@ mod wayland {
             offer: None,
             tx,
         };
-        loop {
-            if queue.dispatch_pending(&mut state).is_err() {
-                return;
-            }
-            state.arm(&handle);
-            if queue.flush().is_err() {
-                return;
-            }
-            // None: events came in meanwhile, to dispatch first.
-            let Some(guard) = queue.prepare_read() else {
-                continue;
-            };
-            let mut fds = [
-                libc::pollfd {
-                    fd: guard.connection_fd().as_raw_fd(),
-                    events: libc::POLLIN,
-                    revents: 0,
-                },
-                libc::pollfd {
-                    fd: wake.as_raw_fd(),
-                    events: libc::POLLIN,
-                    revents: 0,
-                },
-            ];
-            // SAFETY: two valid pollfds, both descriptors open while `guard` and `wake` live.
-            let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
-            if ready < 0 {
-                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return;
-            }
-            // The app is closing (or the stop pipe's other end is gone with it). Dropping the
-            // guard cancels the read while the display is still there.
-            if fds[1].revents != 0 {
-                return;
-            }
-            if fds[0].revents & libc::POLLIN != 0 {
-                match guard.read() {
-                    Ok(_) => {}
-                    Err(wayland_client::backend::WaylandError::Io(e))
-                        if e.kind() == std::io::ErrorKind::WouldBlock => {}
-                    // The connection is gone.
-                    Err(_) => return,
-                }
-            } else if fds[0].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
-                return;
-            }
-        }
+        pump(&mut queue, &mut state, &wake, |state| state.arm(&handle));
     }
 
     struct State {

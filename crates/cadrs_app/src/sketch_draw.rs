@@ -1353,6 +1353,12 @@ fn draw_sketches(
         // Points coincident with something are solid squares (they have no glyph).
         let squares = crate::sketch_glyphs::coincident_points(sketch);
         let reference_points = sketch.reference_points();
+        // With Show points off (#797), what keeps its points.
+        let kept = if settings.show_points {
+            Default::default()
+        } else {
+            points_kept_shown(sketch, &selection.0)
+        };
         for (id, p) in &sketch.points {
             if any_ellipse && sketch.hidden_point(id) || hidden_touch.contains(&id) {
                 continue;
@@ -1360,15 +1366,18 @@ fn draw_sketches(
             let e = SketchEntity::Point(id);
             let hovered =
                 hover.0 == Some(e) || hot_points.contains(&id) || pattern_hot_points.contains(&id);
-            if reference_points.contains(&id) && !hovered && !selection.contains(e) && !picked(e) {
+            let in_selection = sel_points.contains(&id) || pattern_sel_points.contains(&id);
+            let marker = PointMarker {
+                reference: reference_points.contains(&id),
+                kept: in_selection || kept.contains(&id),
+                highlighted: hovered || selection.contains(e) || picked(e),
+            };
+            if !point_marker_shown(&settings, marker) {
                 continue;
             }
             let (color, r) = if hovered {
                 (hover_core(), POINT)
-            } else if selection.contains(e)
-                || sel_points.contains(&id)
-                || pattern_sel_points.contains(&id)
-            {
+            } else if selection.contains(e) || in_selection {
                 (selected(), SELECTED_POINT)
             } else if sketch.point_is_orphaned(id) {
                 (conflict(), POINT)
@@ -1693,14 +1702,16 @@ fn draw_sketches(
         glyphs.append(&mut new_overlay.glyphs);
         new_overlay.glyphs = glyphs;
         // Dimensions (a dragged label where it is being dragged to).
-        // Dimension values knock out what is under them: the region fill, or the plane.
+        // Dimension values knock out what is under them: the region fill (unless Show regions
+        // hides it), or the plane.
         let plane_rect = session.as_ref().map(|s| (s.plane_center, s.plane_extent));
-        let regs: &[cadrs_sketch::Region] =
-            if sketch.dimensions.is_empty() && dim_tool.preview.is_none() {
-                &[]
-            } else {
-                region_cache.get(sketch)
-            };
+        let regs: &[cadrs_sketch::Region] = if !settings.show_regions
+            || (sketch.dimensions.is_empty() && dim_tool.preview.is_none())
+        {
+            &[]
+        } else {
+            region_cache.get(sketch)
+        };
         let knock = |p: SVec2| {
             if regs.iter().any(|r| r.contains(p)) {
                 fill()
@@ -2160,7 +2171,7 @@ fn rubber_polylines(state: DrawState, cursor: SVec2, pending: &[SVec2]) -> Vec<V
 /// The ellipse an ellipse tool shows: before the major axis is placed, one half as wide as
 /// long (`entity_tools/ellipse-02.png`).
 fn ellipse_preview(state: DrawState, cursor: SVec2) -> Option<cadrs_sketch::geom::EllipseGeom> {
-    let DrawState::Ellipse { center, major } = state else {
+    let DrawState::Ellipse { center, major, .. } = state else {
         return None;
     };
     let g = match major {
@@ -2691,15 +2702,26 @@ fn draw_rubber(
             }
             ring_at(cursor);
         }
-        DrawState::Ellipse { center, major } => {
+        DrawState::Ellipse {
+            center,
+            major,
+            axes,
+        } => {
             let Some(el) = ellipse_preview(state, cursor) else {
                 return;
             };
             let pts = el.tessellate(std::f64::consts::PI / 90.0, 32);
             stroke(g, &frame, &pts, color, construction, ppm as f64);
+            // Ellipse with axes (#791): the two construction lines it adds, end to end across it.
+            if axes {
+                let (a, b) = (el.u() * el.major(), el.u().perp() * el.minor);
+                for (p, q) in [(center + a, center - a), (center + b, center - b)] {
+                    stroke(g, &frame, &[p, q], color, true, ppm as f64);
+                }
+            }
             dot_at(center);
             // The radii along the axes, as they are set (`entity_tools/ellipse-02.png`): only
-            // the center dot and the values, no axis lines (`ellipse-01.png`, `ellipse-02.png`).
+            // the center dot and the values, no radius lines (`ellipse-01.png`, `ellipse-02.png`).
             // Each value beside its own radius, on the side away from the other radius.
             let axis_label = |dir: SVec2, r: f64, away: SVec2| {
                 let mid = map.to_screen(center + dir * (r * 0.6));
@@ -2867,7 +2889,8 @@ fn dim_text_width(text: &str) -> f64 {
 /// label): the value is centered on the cursor, on the dimension line (`screens/16a`), except
 /// that it never covers an arrowhead or an extension line. There it moves along the line to
 /// the nearer clear place: inside, short of the arrowhead, or outside, past the extension line.
-/// Angles, radii and diameters are left alone.
+/// Angles, radii, diameters and an arc's length and angle (drawn round its centre) are left
+/// alone.
 pub(crate) fn clear_of_arrows(
     s: &Sketch,
     map: &ScreenMap,
@@ -2878,7 +2901,11 @@ pub(crate) fn clear_of_arrows(
     use cadrs_sketch::dimension::{LayoutStyle, layout};
     if matches!(
         d.kind,
-        K::Angle { .. } | K::Radius { .. } | K::Diameter { .. }
+        K::Angle { .. }
+            | K::Radius { .. }
+            | K::Diameter { .. }
+            | K::ArcLength { .. }
+            | K::ArcAngle { .. }
     ) {
         return d;
     }
@@ -3381,6 +3408,82 @@ fn draw_accepted(
     }
 }
 
+/// What [`point_marker_shown`] decides on, for one point of the edited sketch.
+#[derive(Debug, Clone, Copy, Default)]
+struct PointMarker {
+    /// Outside geometry's point (brought in with Use or by a constraint).
+    reference: bool,
+    /// Hovered (itself, or through a hovered constraint or pattern), selected itself, or picked
+    /// by a tool.
+    highlighted: bool,
+    /// Not hidden by Show points: used by a selected constraint or pattern, or one of
+    /// [`points_kept_shown`].
+    kept: bool,
+}
+
+/// Whether a point of the edited sketch is drawn. A highlighted point always is, so a hidden
+/// point can still be found and picked. Outside geometry's points are drawn only then. The
+/// sketch's own points are drawn while Show points is on; with it off (#797), only those kept.
+fn point_marker_shown(settings: &SketchViewSettings, m: PointMarker) -> bool {
+    if m.highlighted {
+        return true;
+    }
+    !m.reference && (settings.show_points || m.kept)
+}
+
+/// The points that stay drawn with Show points off (#797): Bézier curves' control points, which
+/// belong to their control polygons, and the points of what is selected, to see and drag them: a
+/// curve's own points, the corners of a text's box, the points a dimension measures between and
+/// those a constraint holds.
+fn points_kept_shown(
+    s: &Sketch,
+    selection: &[SketchEntity],
+) -> std::collections::HashSet<cadrs_sketch::PointId> {
+    let mut out = bezier_control_points(s);
+    for e in selection {
+        match *e {
+            SketchEntity::Curve(k) if s.curves.contains_key(k) => out.extend(s.curve_points(k)),
+            SketchEntity::Text(t) => {
+                if let Some(t) = s.texts.get(t) {
+                    out.extend(t.lines.iter().flat_map(|k| s.curve_points(*k)));
+                }
+            }
+            SketchEntity::Dimension(d) => {
+                if let Some(d) = s.dimensions.get(d) {
+                    out.extend(d.kind.points());
+                }
+            }
+            SketchEntity::Constraint(c) => {
+                if let Some(c) = s.constraints.get(c) {
+                    out.extend(c.points().into_iter().filter_map(|p| match p {
+                        PointRef::Point(p) => Some(p),
+                        PointRef::Origin => None,
+                    }));
+                }
+            }
+            // (A selected pattern's copies are worked out where it is drawn; a point is
+            // selected itself.)
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The Bézier curves' control points: every point of one but its ends.
+fn bezier_control_points(s: &Sketch) -> std::collections::HashSet<cadrs_sketch::PointId> {
+    let mut out = std::collections::HashSet::new();
+    for (k, c) in &s.curves {
+        if let cadrs_sketch::CurveKind::Bezier { a, b, .. } = c.kind {
+            out.extend(
+                s.kind_points(k, &c.kind)
+                    .into_iter()
+                    .filter(|p| *p != a && *p != b),
+            );
+        }
+    }
+    out
+}
+
 /// The points drawn as hollow rings: centre-point rectangle centres (a Center constraint) and
 /// [`Sketch::hollow_point`]s, found in one pass over the curves and constraints.
 fn ring_points(s: &Sketch) -> std::collections::HashSet<cadrs_sketch::PointId> {
@@ -3405,15 +3508,7 @@ fn ring_points(s: &Sketch) -> std::collections::HashSet<cadrs_sketch::PointId> {
     }
     out.extend(holds.into_iter().filter(|(_, n)| *n >= 2).map(|(p, _)| p));
     // A Bézier curve's control points (S12.14).
-    for (k, c) in &s.curves {
-        if let cadrs_sketch::CurveKind::Bezier { a, b, .. } = c.kind {
-            out.extend(
-                s.kind_points(k, &c.kind)
-                    .into_iter()
-                    .filter(|p| *p != a && *p != b),
-            );
-        }
-    }
+    out.extend(bezier_control_points(s));
     out
 }
 
@@ -3464,7 +3559,8 @@ struct SketchFill;
 pub(crate) const FILL_BIAS: f32 = 16.0;
 
 /// Keeps one grey fill mesh per sketch of the active Part Studio, rebuilt when its geometry
-/// changes.
+/// changes. With Show regions off (#797), the edited sketch's fill and its copy over the parts
+/// are hidden.
 #[allow(clippy::too_many_arguments)]
 fn sync_fills(
     doc: Option<Res<ActiveDocument>>,
@@ -3474,6 +3570,8 @@ fn sync_fills(
     mut materials: ResMut<Assets<StandardMaterial>>,
     session: Option<Res<SketchSession>>,
     text_editing: Res<crate::sketch_text::TextEditing>,
+    settings: Res<SketchViewSettings>,
+    mut q_visibility: Query<&mut Visibility, With<SketchFill>>,
     mut commands: Commands,
 ) {
     let Some(doc) = doc else {
@@ -3528,6 +3626,11 @@ fn sync_fills(
             })
         })
         .clone();
+    // Show regions off (#797): the edited sketch's fill and its copy over the parts are hidden.
+    // The meshes are kept, so turning it on again shows them at once.
+    let hidden = (!settings.show_regions)
+        .then(|| session.as_deref().map(|s| s.feature))
+        .flatten();
     let mut live: Vec<FeatureId> = Vec::new();
     if let Some(el) = doc.active_element() {
         for f in parts.shown_sketches(el.features(), session.as_deref().map(|s| s.feature)) {
@@ -3599,6 +3702,7 @@ fn sync_fills(
                     Mesh3d(handle.clone()),
                     MeshMaterial3d(fill_material),
                     Transform::IDENTITY,
+                    fill_visibility(hidden, f.id),
                     RenderLayers::layer(layer),
                     DespawnOnExit(AppState::Document),
                 ))
@@ -3629,6 +3733,7 @@ fn sync_fills(
                         Mesh3d(handle),
                         MeshMaterial3d(overlay_material.clone()),
                         Transform::IDENTITY,
+                        fill_visibility(hidden, f),
                         RenderLayers::layer(OVERLAY_LAYER),
                         DespawnOnExit(AppState::Document),
                     ))
@@ -3650,6 +3755,22 @@ fn sync_fills(
             commands.entity(e).try_despawn();
         }
     }
+    // The fills spawned before this frame follow Show regions (new ones are spawned with it).
+    let fills = cache.fills.iter().map(|(f, (.., e, _))| (*f, *e));
+    for (f, e) in fills.chain(cache.overlay) {
+        if let Ok(mut v) = q_visibility.get_mut(e) {
+            v.set_if_neq(fill_visibility(hidden, f));
+        }
+    }
+}
+
+/// A sketch fill's visibility: hidden for the sketch whose regions Show regions hides (#797).
+fn fill_visibility(hidden: Option<FeatureId>, sketch: FeatureId) -> Visibility {
+    if hidden == Some(sketch) {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    }
 }
 
 /// The tint over the closed regions of the sketch under the pointer in the view.
@@ -3662,11 +3783,18 @@ struct SketchHoverFill;
 fn sync_hover_fill(
     highlight: Res<crate::viewport::PlaneHighlight>,
     cache: Res<FillCache>,
+    session: Option<Res<SketchSession>>,
+    settings: Res<SketchViewSettings>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut q: Query<(Entity, &mut Mesh3d, &mut Visibility, &RenderLayers), With<SketchHoverFill>>,
     mut commands: Commands,
 ) {
     let target = highlight.viewport.and_then(|p| p.sketch()).and_then(|f| {
+        // No tint over a fill Show regions hides (#797).
+        let editing = session.as_deref().is_some_and(|s| s.feature == f);
+        if editing && !settings.show_regions {
+            return None;
+        }
         let (.., mesh) = cache.fills.get(&f)?;
         let layer = cache
             .layers
@@ -3844,7 +3972,15 @@ fn sync_labels(
     )>,
     q_children: Query<&Children>,
     mut q_icon: Query<(&mut Node, &mut ImageNode), (With<SketchLabelIcon>, Without<SketchLabel>)>,
-    mut q_text: Query<(&mut Text, &mut TextColor, &mut TextFont), With<SketchLabelText>>,
+    mut q_text: Query<
+        (
+            &mut Text,
+            &mut TextColor,
+            &mut TextFont,
+            Option<&cadrs_ui::symbols::SymbolSource>,
+        ),
+        With<SketchLabelText>,
+    >,
     mut commands: Commands,
 ) {
     // In the viewport area, or the flat view while a sketch on the flat is edited (P3I.6): a
@@ -3880,8 +4016,11 @@ fn sync_labels(
                     image.color = spec.color;
                 }
             }
-            if let Ok((mut text, mut color, mut font)) = q_text.get_mut(*c) {
-                if text.0 != spec.text {
+            if let Ok((mut text, mut color, mut font, source)) = q_text.get_mut(*c) {
+                // An arc length's "⌒" is split off into a span of its own (#799): compare the
+                // whole string, or it is written again every frame.
+                let shown = source.map_or(&text.0, |s| &s.0);
+                if *shown != spec.text {
                     text.0 = spec.text.clone();
                 }
                 color.set_if_neq(TextColor(spec.color));
@@ -4064,6 +4203,250 @@ fn sync_box_select(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #797: with Show points off a point is drawn only while highlighted (hovered, selected
+    /// or picked) or kept by what it belongs to; outside geometry's points show only while
+    /// highlighted, whatever the switch.
+    #[test]
+    fn show_points_hides_markers_but_not_highlights() {
+        let on = SketchViewSettings::default();
+        let off = SketchViewSettings {
+            show_points: false,
+            ..on
+        };
+        let own = PointMarker::default();
+        let highlighted = PointMarker {
+            highlighted: true,
+            ..own
+        };
+        let kept = PointMarker { kept: true, ..own };
+        let reference = PointMarker {
+            reference: true,
+            ..own
+        };
+        // An own point.
+        assert!(point_marker_shown(&on, own));
+        assert!(!point_marker_shown(&off, own));
+        assert!(point_marker_shown(&off, highlighted));
+        // What is selected keeps its points, and a Bézier curve its control points.
+        assert!(point_marker_shown(&off, kept));
+        // Outside geometry's: only while highlighted, never through what is selected.
+        for s in [on, off] {
+            assert!(!point_marker_shown(&s, reference));
+            assert!(!point_marker_shown(
+                &s,
+                PointMarker {
+                    kept: true,
+                    ..reference
+                }
+            ));
+            assert!(point_marker_shown(
+                &s,
+                PointMarker {
+                    highlighted: true,
+                    ..reference
+                }
+            ));
+        }
+    }
+
+    /// #797: with Show points off, what is selected keeps its points, whatever it is, and a
+    /// Bézier curve its control points.
+    #[test]
+    fn what_is_selected_keeps_its_points() {
+        use cadrs_sketch::{ConstraintOf, Dimension, DimensionKind, SketchOp};
+        let v = SVec2::new;
+        let mut s = Sketch::new();
+        for op in [
+            SketchOp::AddPolyline {
+                points: vec![v(0.0, 0.0), v(20.0, 5.0)],
+                closed: false,
+                construction: false,
+                label: "Add line",
+            },
+            SketchOp::AddCircle {
+                center: v(50.0, 0.0),
+                radius: 5.0,
+                construction: false,
+            },
+            SketchOp::AddText {
+                origin: v(0.0, -30.0),
+                dir: v(1.0, 0.0),
+                height: 10.0,
+                style: cadrs_sketch::text::TextStyle::new("A"),
+            },
+        ] {
+            op.apply(&mut s).unwrap();
+        }
+        let at = |s: &Sketch, x: f64, y: f64| s.point_at(v(x, y), 1e-9).unwrap();
+        let (a, b, center) = (at(&s, 0.0, 0.0), at(&s, 20.0, 5.0), at(&s, 50.0, 0.0));
+        let curve = |s: &Sketch, p: cadrs_sketch::PointId| s.curves_at(p).next().unwrap();
+        let (line, circle) = (curve(&s, a), curve(&s, center));
+        let dimension = s.dimensions.insert(Dimension::new(
+            DimensionKind::Aligned { a, b: center },
+            50.0,
+            8.0,
+        ));
+        let constraint = s.constraints.insert(ConstraintOf::PointOnCurve(
+            PointRef::Point(b),
+            CurveRef::Curve(circle),
+        ));
+        let on_origin = s.constraints.insert(ConstraintOf::Coincident(
+            PointRef::Point(a),
+            PointRef::Origin,
+        ));
+        let (text, corners) = {
+            let (k, t) = s.texts.iter().next().unwrap();
+            let corners: std::collections::HashSet<_> =
+                t.lines.iter().flat_map(|c| s.curve_points(*c)).collect();
+            (k, corners)
+        };
+        assert_eq!(corners.len(), 4);
+        use SketchEntity as E;
+        for (selected, kept) in [
+            (vec![], vec![]),
+            (vec![E::Curve(line)], vec![a, b]),
+            (vec![E::Curve(circle)], vec![center]),
+            (vec![E::Dimension(dimension)], vec![a, center]),
+            (vec![E::Constraint(constraint)], vec![b]),
+            (vec![E::Constraint(on_origin)], vec![a]),
+            (vec![E::Text(text)], corners.into_iter().collect()),
+            (vec![E::Curve(line), E::Curve(circle)], vec![a, b, center]),
+        ] {
+            assert_eq!(
+                points_kept_shown(&s, &selected),
+                kept.into_iter().collect(),
+                "{selected:?}"
+            );
+        }
+        // A Bézier curve: its control points always, its ends only while it is selected.
+        let poles = [v(0.0, 60.0), v(5.0, 70.0), v(15.0, 70.0), v(20.0, 60.0)];
+        let [p0, c1, c2, p3] = poles.map(|p| s.add_point(p));
+        let bezier = s.curves.insert(cadrs_sketch::Curve {
+            kind: cadrs_sketch::CurveKind::Bezier {
+                a: p0,
+                c1,
+                c2,
+                b: p3,
+            },
+            construction: false,
+        });
+        assert_eq!(points_kept_shown(&s, &[]), [c1, c2].into());
+        assert_eq!(
+            points_kept_shown(&s, &[E::Curve(bezier)]),
+            [p0, c1, c2, p3].into()
+        );
+        // What is gone keeps nothing.
+        s.curves.remove(line);
+        assert_eq!(points_kept_shown(&s, &[E::Curve(line)]), [c1, c2].into());
+    }
+
+    /// #797: `sync_fills` keeps the edited sketch's fill and its copy over the parts hidden
+    /// while Show regions is off, whether they are spawned with it off or it is turned off
+    /// later, and shows them again when it is turned on; another sketch's fill stays shown, and
+    /// the edited one's shows once the sketch is left.
+    #[test]
+    fn show_regions_hides_the_edited_sketchs_fills() {
+        use cadrs_core::Document;
+        use cadrs_core::commands::EditSketch;
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::state::app::StatesPlugin,
+            AssetPlugin::default(),
+        ));
+        app.init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_state::<AppState>()
+            .add_sub_state::<crate::sketch::PartStudioMode>()
+            .init_resource::<crate::viewport::Selection>()
+            .init_resource::<ViewportView>()
+            .init_resource::<ViewportRect>()
+            .init_resource::<ActiveSketchTool>()
+            .init_resource::<crate::parts::PartCache>()
+            .init_resource::<crate::sketch_text::TextEditing>()
+            .init_resource::<FillCache>()
+            .insert_resource(SketchViewSettings {
+                show_regions: false,
+                ..default()
+            })
+            .insert_resource(Theme::default())
+            .insert_resource(ActiveDocument::new(Document::new("Doc")))
+            .add_systems(Update, sync_fills);
+        // A closed rectangle in a new sketch on Top; returns the sketch.
+        let rectangle_sketch = |app: &mut App| -> FeatureId {
+            let w = app.world_mut();
+            crate::sketch::begin_sketch_on(w, Some(PlaneRef::Top));
+            let s = w.resource::<SketchSession>().clone();
+            w.resource_mut::<ActiveDocument>()
+                .execute(&EditSketch {
+                    element: s.element,
+                    feature: s.feature,
+                    op: cadrs_sketch::SketchOp::AddPolyline {
+                        points: vec![
+                            SVec2::new(0.0, 0.0),
+                            SVec2::new(20.0, 0.0),
+                            SVec2::new(20.0, 10.0),
+                            SVec2::new(0.0, 10.0),
+                        ],
+                        closed: true,
+                        construction: false,
+                        label: "Add rectangle",
+                    },
+                })
+                .unwrap();
+            s.feature
+        };
+        // Another sketch, left before the edited one is begun.
+        let other = rectangle_sketch(&mut app);
+        app.world_mut().remove_resource::<SketchSession>();
+        let edited = rectangle_sketch(&mut app);
+        // (The other sketch's fill, the edited one's, and its copy over the parts if it has one.)
+        let fills = |app: &App| {
+            let (fills, overlay) = {
+                let cache = app.world().resource::<FillCache>();
+                let fill = |f: FeatureId| cache.fills.get(&f).map(|(.., e, _)| *e);
+                (
+                    [fill(other).unwrap(), fill(edited).unwrap()],
+                    cache.overlay.map(|(_, e)| e),
+                )
+            };
+            let w = app.world();
+            let vis = |e: Entity| *w.get::<Visibility>(e).unwrap();
+            (vis(fills[0]), vis(fills[1]), overlay.map(vis))
+        };
+        use Visibility::{Hidden, Inherited};
+        // Spawned with Show regions off.
+        app.update();
+        assert_eq!(fills(&app), (Inherited, Hidden, Some(Hidden)));
+        // Turned on, then off again.
+        app.world_mut()
+            .resource_mut::<SketchViewSettings>()
+            .show_regions = true;
+        app.update();
+        assert_eq!(fills(&app), (Inherited, Inherited, Some(Inherited)));
+        app.world_mut()
+            .resource_mut::<SketchViewSettings>()
+            .show_regions = false;
+        app.update();
+        assert_eq!(fills(&app), (Inherited, Hidden, Some(Hidden)));
+        // The other sketch edited instead, the switch still off: its fill and the new copy
+        // over the parts are hidden, and the one left shows.
+        let session = app.world().resource::<SketchSession>().clone();
+        app.world_mut().insert_resource(SketchSession {
+            feature: other,
+            ..session.clone()
+        });
+        app.update();
+        assert_eq!(fills(&app), (Hidden, Inherited, Some(Hidden)));
+        app.world_mut().insert_resource(session);
+        app.update();
+        assert_eq!(fills(&app), (Inherited, Hidden, Some(Hidden)));
+        // The sketch left: its fill shows (the copy over the parts is gone), the switch still off.
+        app.world_mut().remove_resource::<SketchSession>();
+        app.update();
+        assert_eq!(fills(&app), (Inherited, Inherited, None));
+    }
 
     /// A point's square is as tall (its line's width) as it is long, and as wide as the round
     /// dot of a point that is not coincident.

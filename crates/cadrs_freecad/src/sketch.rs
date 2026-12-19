@@ -353,6 +353,7 @@ impl Importer<'_> {
                             major: v2(m),
                             minor: *minor,
                             construction,
+                            axes: false,
                         },
                     )?
                     .ok_or("the ellipse was not drawn")?;

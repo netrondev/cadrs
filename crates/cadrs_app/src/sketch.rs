@@ -167,6 +167,9 @@ pub enum SketchTool {
     Circle,
     ThreePointCircle,
     Ellipse,
+    /// The Ellipse with its major and minor axes as construction lines held to it (Circle ▾,
+    /// #791; [`cadrs_sketch::entity::ellipse_axes`]): drawn with the same three clicks.
+    EllipseAxes,
     Arc,
     TangentArc,
     CenterArc,
@@ -225,6 +228,7 @@ impl SketchTool {
             SketchTool::Circle => "sketch-tool-center-circle",
             SketchTool::ThreePointCircle => "sketch-tool-3-point-circle",
             SketchTool::Ellipse => "sketch-tool-ellipse",
+            SketchTool::EllipseAxes => "sketch-tool-ellipse-axes",
             SketchTool::Arc => "sketch-tool-3-point-arc",
             SketchTool::TangentArc => "sketch-tool-tangent-arc",
             SketchTool::CenterArc => "sketch-tool-center-arc",
@@ -294,7 +298,9 @@ impl SketchTool {
             SketchTool::CenterRectangle | SketchTool::AlignedRectangle => {
                 SketchTool::CornerRectangle
             }
-            SketchTool::ThreePointCircle | SketchTool::Ellipse => SketchTool::Circle,
+            SketchTool::ThreePointCircle | SketchTool::Ellipse | SketchTool::EllipseAxes => {
+                SketchTool::Circle
+            }
             SketchTool::TangentArc | SketchTool::CenterArc => SketchTool::Arc,
             SketchTool::CircumscribedPolygon => SketchTool::Polygon,
             SketchTool::Bezier => SketchTool::Spline,
@@ -358,6 +364,10 @@ pub struct ActiveSketchTool {
 
 /// The sketch dialog's display options. Like Onshape, they are remembered between dialogs
 /// (not saved with the feature); "Show expressions" resets whenever a dialog opens.
+///
+/// They only change what the edited sketch shows: nothing is solved again, and what they hide
+/// still does its job (a hidden point still holds its constraints, a hidden region can still
+/// be extruded).
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SketchViewSettings {
     pub show_constraints: bool,
@@ -365,6 +375,14 @@ pub struct SketchViewSettings {
     /// Each dimension led by its name ("D2: 40"), as Configure ▸ lists it.
     pub show_names: bool,
     pub show_errors: bool,
+    /// The point markers (#797). Off, a point still shows while it is hovered, selected or
+    /// picked by a tool, so it can still be found and picked; so do the points of what is
+    /// selected (a curve, text, dimension, constraint or pattern), and a Bézier curve's control
+    /// points (with its handles).
+    pub show_points: bool,
+    /// The grey shading of the closed regions (#797). Off, a dimension value knocks out the
+    /// plane under it instead of the shading.
+    pub show_regions: bool,
     /// Curvature combs on the sketch's curves ([`crate::sketch_combs`]).
     pub show_combs: bool,
 }
@@ -376,8 +394,19 @@ impl Default for SketchViewSettings {
             show_expressions: false,
             show_names: false,
             show_errors: true,
+            show_points: true,
+            show_regions: true,
             show_combs: false,
         }
+    }
+}
+
+impl SketchViewSettings {
+    /// After a drawing is inserted into the edited sketch: the constraint glyphs and the point
+    /// markers off, since every shared corner of an imported drawing has one of each.
+    pub fn declutter_for_drawing(&mut self) {
+        self.show_constraints = false;
+        self.show_points = false;
     }
 }
 
@@ -428,6 +457,8 @@ enum SketchOption {
     ShowExpressions,
     ShowNames,
     ShowErrors,
+    ShowPoints,
+    ShowRegions,
     ShowCombs,
 }
 
@@ -530,8 +561,9 @@ pub fn begin_sketch(world: &mut World) {
     // A selected plane, or a selected planar face (sketch on face), becomes the sketch plane.
     let selection = world.resource::<Selection>().clone();
     let face_plane = selection.face().and_then(|(f, tag)| {
-        let el = world.get_resource::<ActiveDocument>()?.active_element()?;
-        crate::parts::face_plane_of(el, f.feature, tag)
+        let doc = world.get_resource::<ActiveDocument>()?;
+        let el = doc.active_element()?;
+        crate::parts::face_plane_of(&doc.doc, el, f.feature, tag)
     });
     // Or a selected Plane feature (P3.7).
     let feature_plane = selection.feature().and_then(|f| {
@@ -1339,7 +1371,8 @@ fn pick_plane(world: &mut World, pick: Pick) {
 /// The plane `pick` is: a default plane, a Plane feature (P3.7, PS12.3), a Mate connector
 /// feature's XY plane (#616) or a part's flat face.
 fn plane_of_pick(world: &mut World, pick: Pick) -> Option<PlaneRef> {
-    let el = world.get_resource::<ActiveDocument>()?.active_element()?;
+    let doc = world.get_resource::<ActiveDocument>()?;
+    let el = doc.active_element()?;
     match pick {
         Pick::Plane(k) => Some(k.plane_ref()),
         Pick::Feature(f) => {
@@ -1350,7 +1383,7 @@ fn plane_of_pick(world: &mut World, pick: Pick) -> Option<PlaneRef> {
                 cadrs_core::parts::plane_feature_ref(&features, f)
             }
         }
-        Pick::Face(f, tag) => crate::parts::face_plane_of(el, f.feature, tag),
+        Pick::Face(f, tag) => crate::parts::face_plane_of(&doc.doc, el, f.feature, tag),
         _ => None,
     }
 }
@@ -1644,6 +1677,8 @@ fn on_checkbox(
         SketchOption::ShowExpressions => settings.show_expressions = ev.checked,
         SketchOption::ShowNames => settings.show_names = ev.checked,
         SketchOption::ShowErrors => settings.show_errors = ev.checked,
+        SketchOption::ShowPoints => settings.show_points = ev.checked,
+        SketchOption::ShowRegions => settings.show_regions = ev.checked,
         SketchOption::ShowCombs => settings.show_combs = ev.checked,
     }
 }
@@ -1719,6 +1754,13 @@ fn tool_variants(family: SketchTool) -> &'static [Variant] {
                 Some(SketchTool::Ellipse),
                 "sketch-tool-ellipse",
                 "ellipse",
+                "",
+            ),
+            (
+                "sketch-variant-ellipse-axes",
+                Some(SketchTool::EllipseAxes),
+                "sketch-tool-ellipse-axes",
+                "ellipse-axes",
                 "",
             ),
         ],
@@ -2348,6 +2390,8 @@ fn sync_sketch_dialog(
                 SketchOption::ShowExpressions => settings.show_expressions,
                 SketchOption::ShowNames => settings.show_names,
                 SketchOption::ShowErrors => settings.show_errors,
+                SketchOption::ShowPoints => settings.show_points,
+                SketchOption::ShowRegions => settings.show_regions,
                 SketchOption::ShowCombs => settings.show_combs,
             };
             if c.checked != checked {
@@ -2523,6 +2567,18 @@ fn sketch_card(
                             "sketch-show-errors",
                             SketchOption::ShowErrors,
                             settings.show_errors,
+                        ),
+                        (
+                            "sketch-show-points",
+                            "sketch-show-points",
+                            SketchOption::ShowPoints,
+                            settings.show_points,
+                        ),
+                        (
+                            "sketch-show-regions",
+                            "sketch-show-regions",
+                            SketchOption::ShowRegions,
+                            settings.show_regions,
                         ),
                         (
                             "sketch-show-curvature-combs",
@@ -2974,15 +3030,32 @@ fn tool_visuals(t: &Theme) -> Visuals {
     }
 }
 
+/// Whether the Construction button is lit: in the Offset tool for its own Construction option
+/// (#802; its selection is the chain it copies, see
+/// [`crate::sketch_tools::toggle_construction`]), else for a selection (`curves`) that is all
+/// construction geometry, else for the mode new geometry is drawn in.
+pub(crate) fn construction_lit(
+    tool: &ActiveSketchTool,
+    offset: Option<&crate::sketch_edit_tools::OffsetTool>,
+    sketch: Option<&cadrs_sketch::Sketch>,
+    curves: &[cadrs_sketch::CurveId],
+) -> bool {
+    if tool.tool == SketchTool::Offset {
+        return offset.is_some_and(|o| o.construction);
+    }
+    crate::sketch_tools::all_construction(sketch, curves).unwrap_or(tool.construction)
+}
+
 /// Enables the sketch tools once the sketch has a plane and marks the active tool. Like
 /// Onshape, the Construction button is lit for a selection that is all construction geometry,
-/// else for the mode new geometry is drawn in.
+/// else for the mode new geometry is drawn in ([`construction_lit`]).
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn sync_sketch_toolbar(
     session: Option<Res<SketchSession>>,
     doc: Option<Res<ActiveDocument>>,
     selection: Option<Res<crate::sketch_tools::SketchSelection>>,
     tool: Res<ActiveSketchTool>,
+    offset: Option<Res<crate::sketch_edit_tools::OffsetTool>>,
     mut q: Query<(
         Entity,
         &mut SketchToolButton,
@@ -3001,7 +3074,7 @@ pub(crate) fn sync_sketch_toolbar(
         let curves = selection
             .as_deref()
             .map_or_else(Vec::new, |s| crate::sketch_tools::curve_ids(&s.0));
-        crate::sketch_tools::all_construction(sketch, &curves).unwrap_or(tool.construction)
+        construction_lit(&tool, offset.as_deref(), sketch, &curves)
     };
     // One disabled grey for unavailable tools in both toolbars (`screens/05a`, `08a`: #999);
     // the whole toolbar is lighter only while the sketch waits for its plane.
@@ -3357,6 +3430,52 @@ mod tests {
         app
     }
 
+    /// #797: an inserted drawing turns off the constraint glyphs and the point markers, and
+    /// nothing else.
+    #[test]
+    fn an_inserted_drawing_turns_off_glyphs_and_points() {
+        let mut s = SketchViewSettings::default();
+        s.declutter_for_drawing();
+        assert_eq!(
+            s,
+            SketchViewSettings {
+                show_constraints: false,
+                show_points: false,
+                ..SketchViewSettings::default()
+            }
+        );
+    }
+
+    /// #797: the Show points and Show regions rows set their switches, on by default, and
+    /// leave the others as they were.
+    #[test]
+    fn show_points_and_regions_rows_set_their_switches() {
+        let mut app = app();
+        app.add_observer(on_checkbox);
+        assert!(app.world().resource::<SketchViewSettings>().show_points);
+        assert!(app.world().resource::<SketchViewSettings>().show_regions);
+        let points = app.world_mut().spawn(SketchOption::ShowPoints).id();
+        let regions = app.world_mut().spawn(SketchOption::ShowRegions).id();
+        for (entity, checked) in [(points, false), (regions, false)] {
+            app.world_mut().trigger(CheckboxChange { entity, checked });
+        }
+        let s = *app.world().resource::<SketchViewSettings>();
+        assert_eq!(
+            s,
+            SketchViewSettings {
+                show_points: false,
+                show_regions: false,
+                ..SketchViewSettings::default()
+            }
+        );
+        app.world_mut().trigger(CheckboxChange {
+            entity: regions,
+            checked: true,
+        });
+        let s = *app.world().resource::<SketchViewSettings>();
+        assert!(!s.show_points && s.show_regions);
+    }
+
     fn draw_line(world: &mut World) {
         let s = world.resource::<SketchSession>().clone();
         world
@@ -3671,6 +3790,47 @@ mod tests {
         assert!(!is_construction(w));
     }
 
+    /// #802: the Construction button is lit for the Offset tool's own Construction option
+    /// there, whatever the selection (its picked chain) or the drawing mode is; elsewhere for an
+    /// all-construction selection, else the mode.
+    #[test]
+    fn the_construction_button_follows_the_offset_tools_option() {
+        use crate::sketch_edit_tools::OffsetTool;
+        let mut sketch = cadrs_sketch::Sketch::new();
+        cadrs_sketch::SketchOp::AddCircle {
+            center: cadrs_sketch::Vec2::new(0.0, 0.0),
+            radius: 5.0,
+            construction: true,
+        }
+        .apply(&mut sketch)
+        .unwrap();
+        let curves: Vec<_> = sketch.curves.keys().collect();
+        let tool = |tool, construction| ActiveSketchTool { tool, construction };
+        let off = |construction| {
+            let mut off = OffsetTool::default();
+            off.construction = construction;
+            off
+        };
+        let lit = |t: &ActiveSketchTool, o: &OffsetTool, c: &[_]| {
+            construction_lit(t, Some(o), Some(&sketch), c)
+        };
+        let offset = tool(SketchTool::Offset, true);
+        assert!(
+            !lit(&offset, &off(false), &curves),
+            "the mode and selection don't count"
+        );
+        assert!(lit(&tool(SketchTool::Offset, false), &off(true), &[]));
+        let line = tool(SketchTool::Line, false);
+        assert!(
+            lit(&line, &off(false), &curves),
+            "an all-construction selection"
+        );
+        assert!(
+            !lit(&line, &off(true), &[]),
+            "the Offset option only counts in Offset"
+        );
+    }
+
     #[test]
     fn cancel_is_undoable() {
         let mut app = app();
@@ -3878,6 +4038,7 @@ mod toolbar_tests {
             T::AlignedRectangle,
             T::ThreePointCircle,
             T::Ellipse,
+            T::EllipseAxes,
             T::Polygon,
             T::CircumscribedPolygon,
             T::Slot,

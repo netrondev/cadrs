@@ -464,6 +464,7 @@ pub fn import(
                     major: xf.apply([c[0] + axis[0] / len * major, c[1] + axis[1] / len * major]),
                     minor: minor * 1000.0,
                     construction,
+                    axes: false,
                 }
             }
             "skPoint" => continue,
@@ -3817,6 +3818,7 @@ fn make_native_unchecked(
             equal_spacing: true,
             // (Onshape turns the copies with the pattern.)
             rotate: true,
+            centered: false,
         },
     };
     let seeds: Vec<CurveId> = n.seeds.iter().map(|x| x.1).collect();

@@ -361,6 +361,7 @@ impl<'a> Replay<'a, '_> {
                         major: to2(o.0 + m[0] / len * r, o.1 + m[1] / len * r),
                         minor: num(c, "minor_axis_radius")? * CM,
                         construction,
+                        axes: false,
                     }])
                 })(),
                 // (anticlockwise from its start to its end, as an arc)
