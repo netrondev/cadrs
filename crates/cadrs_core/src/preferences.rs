@@ -396,7 +396,8 @@ macro_rules! coded_choice {
     };
 }
 
-/// How the ground grid under the 3D view looks (Preferences › Interface › Grid).
+/// How the 3D view's grid looks (Preferences › Interface › Grid): the one on the ground, and the
+/// one an orthographic side view shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum GridStyle {
     /// No grid.

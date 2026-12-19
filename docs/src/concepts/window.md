@@ -347,6 +347,10 @@ the standard views, the camera and the shading.
   **Translucent**, or a line drawing with **Hidden edges removed** or **Hidden edges visible**.
 - **Section view…** cuts the model by a plane.
 
+The grid lies on the ground, the XY plane. In an orthographic view from the front, back, right or
+left it is on the Front or Right plane instead, behind the model. **Grid** in the preferences
+(Interface, Grid and origin) sets its look or turns it off.
+
 The shading is kept for each tab on its own. In walk mode <kbd>W</kbd> and <kbd>S</kbd> walk
 forward and back, <kbd>A</kbd> and <kbd>D</kbd> to the sides, <kbd>Q</kbd> and <kbd>E</kbd> go
 down and up, and the mouse looks round; <kbd>Esc</kbd> leaves it. The keys for the standard
