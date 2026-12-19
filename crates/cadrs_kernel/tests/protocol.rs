@@ -329,6 +329,35 @@ fn regions_that_touch_make_one_solid() {
     assert_eq!(k.solid_count(b).unwrap(), 1);
 }
 
+/// A part's own face, with a hole in it, extruded onward: its walls are named for the edges they
+/// rise from.
+#[test]
+fn a_face_of_a_part_is_extruded() {
+    with!(k: "extrude", "union");
+    let plate = top(vec![region(
+        rect((0.0, 0.0), (40.0, 20.0), 1),
+        vec![circle((10.0, 10.0), 4.0, 9)],
+        7,
+    )]);
+    let b = same_names(&mut k, |m| {
+        let a = m.step(|k| k.extrude(&plate, Extent::Blind(5.0)));
+        let lid = face_at(m.k, a, [30.0, 10.0, 5.0]);
+        let mut empty = top(vec![]);
+        empty.plane.origin.z = 5.0;
+        let spec = ExtrudeSpec {
+            faces: vec![FaceInput {
+                body: a,
+                face: lid,
+                source: 8,
+            }],
+            ..ExtrudeSpec::blind(Vector3::z_axis(), 3.0)
+        };
+        let more = m.step(|k| k.extrude_with(&empty, &spec));
+        m.step(|k| k.boolean(BoolOp::Union, a, &[more]));
+    });
+    near(volume(&k, b), (800.0 - 16.0 * PI) * 8.0);
+}
+
 /// Two regions level with one another: each face the solid has is made of both, its middle on the
 /// line the regions shared, where there is no side.
 #[test]

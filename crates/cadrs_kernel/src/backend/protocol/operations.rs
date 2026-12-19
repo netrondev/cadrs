@@ -209,22 +209,31 @@ impl ProtocolKernel {
     }
 
     /// The profile's regions, validated, for a solid (a thin wall's are the bands along its
-    /// curves).
+    /// curves), and the flat faces drawn with them, as their mirrors outline them.
     fn solid_regions(
+        &self,
         profile: &Profile,
         kind: BodyKind,
         faces: &[FaceInput],
     ) -> Result<Vec<Region2>> {
-        if !faces.is_empty() {
-            return Err(KernelError::Unsupported("a feature drawn from faces"));
-        }
-        let regions = match kind {
+        let mut regions = match kind {
             BodyKind::Solid => profile::regions(profile)?,
+            BodyKind::Thin { .. } if !faces.is_empty() => {
+                return Err(KernelError::Unsupported("a thin feature along a face"));
+            }
             BodyKind::Thin { left, right } => {
                 profile::regions(&thin::thin_profile(profile, left, right)?)?
             }
             BodyKind::Surface => return Err(KernelError::Unsupported("a surface body")),
         };
+        for input in faces {
+            let face = crate::native::features::face_as_profile(&self.mirror, profile, input)?;
+            regions.push(Region2 {
+                outer: face.outer,
+                holes: face.holes,
+                source: input.source,
+            });
+        }
         if regions.is_empty() {
             return Err(KernelError::InvalidProfile("no regions".into()));
         }
@@ -440,7 +449,7 @@ impl ProtocolKernel {
         if *control != SweepControl::None {
             return Err(KernelError::Unsupported("a sweep with a profile control"));
         }
-        let regions = Self::solid_regions(profile, *body, faces)?;
+        let regions = self.solid_regions(profile, *body, faces)?;
         let plane = &profile.plane;
         let n = plane.normal.into_inner();
         let (mut segs, _) = path::chain(path::path_segments(&self.mirror, path)?)?;
@@ -771,7 +780,7 @@ impl Kernel for ProtocolKernel {
     }
 
     fn extrude(&mut self, profile: &Profile, extent: Extent) -> Result<OpResult> {
-        let regions = Self::solid_regions(profile, BodyKind::Solid, &[])?;
+        let regions = self.solid_regions(profile, BodyKind::Solid, &[])?;
         let n = profile.plane.normal.into_inner();
         let (dir, span) = match extent {
             Extent::Blind(d) => (n * d.signum(), (0.0, d.abs())),
@@ -794,7 +803,7 @@ impl Kernel for ProtocolKernel {
             scene,
             faces,
         } = spec;
-        let regions = Self::solid_regions(profile, *body, faces)?;
+        let regions = self.solid_regions(profile, *body, faces)?;
         let d = direction.into_inner();
         if d.cross(&profile.plane.normal).norm() > tol::ANGULAR {
             return Err(KernelError::Unsupported("an oblique extrude"));
@@ -845,7 +854,7 @@ impl Kernel for ProtocolKernel {
             scene: _,
             faces,
         } = spec;
-        let regions = Self::solid_regions(profile, *body, faces)?;
+        let regions = self.solid_regions(profile, *body, faces)?;
         let turn = |e: RevolveEnd| match e {
             RevolveEnd::Angle(a) => Ok(a),
             _ => Err(KernelError::Unsupported("a revolve up to a face or part")),
@@ -864,7 +873,7 @@ impl Kernel for ProtocolKernel {
     }
 
     fn screw(&mut self, profile: &Profile, spec: &ScrewSpec) -> Result<OpResult> {
-        let regions = Self::solid_regions(profile, BodyKind::Solid, &[])?;
+        let regions = self.solid_regions(profile, BodyKind::Solid, &[])?;
         let span = (0.0, spec.angle);
         self.turned(
             "screw",

@@ -1,4 +1,4 @@
-# Can a springcraft adapter be a cadrs kernel backend?
+# A springcraft adapter as a cadrs kernel backend
 
 The question: can `cadrs_kernel::Kernel` be implemented by a client of the
 [brep-conformance](https://github.com/springcraft-ai/brep-conformance) line protocol (version
@@ -6,25 +6,86 @@ The question: can `cadrs_kernel::Kernel` be implemented by a client of the
 OpenCASCADE, …)? It is the reverse of `brep-conformance-cadrs`, which puts `cadrs_kernel` behind
 that protocol.
 
-## Verdict: partially feasible
+## Verdict: partially feasible, and built
 
-**Solid modelling works. Surface, wire and Onshape-dialog features do not.**
+**Solid modelling works. Surfacing does not.**
 
-- **Works**: extrude, revolve, screw, sweep, loft and primitives of solids; booleans; transforms;
-  the usual fillets and chamfers; shell, draft, offset, thicken, delete and move face; split by a
-  plane; STEP import; and every query, with faces, edges, display meshes and persistent names.
-- **Doesn't**: anything that makes or uses a sheet or a wire body, thin features, "up to" ends,
-  swept solids, face splits, simplify and heal, and open splines in a profile. These return
-  `KernelError::Unsupported`. There is no silent fallback to the native kernel.
+- **Works**: extrude, revolve, screw, sweep, loft and primitives of solids, and thin ones; booleans;
+  transforms; the usual fillets and chamfers; shell, draft, offset, thicken, delete and move face;
+  split by a plane; STEP import; and every query, with faces, edges, display meshes and persistent
+  names.
+- **Doesn't**: sheet bodies and what is made of them, "up to" a part or a face at an angle, sweeps of
+  solids, sweeps that scale or follow joined splines, guided lofts, face splits, simplify and heal,
+  and open splines in a profile. These return `KernelError::Unsupported`. There is no silent
+  fallback to the native kernel.
 - **The condition**: the adapter must offer `write_step`. Every adapter tried here does.
 
 The protocol alone is not enough. It has no face or edge ids, no history and no exact geometry in
 any reply but `write_step`'s. What makes it work is keeping a **mirror** of each solid: the STEP
 file the adapter writes, read by cadrs's own reader into an ordinary native body.
 
-## How it would work
+## Using it
 
-Each body is a pair: the adapter's handle and its mirror in a private `NativeKernel`.
+It is behind the cargo feature `protocol` of `cadrs_kernel`, `cadrs_core` and `cadrs`. Builds without
+it are unchanged.
+
+```sh
+cargo build -r -p cadrs --features protocol
+CADRS_KERNEL_ADAPTER=/path/to/kentron-adapter target/release/cadrs
+```
+
+`CADRS_KERNEL_ADAPTER` is the command that starts the adapter: words separated by spaces, or a JSON
+list of them where a path holds a space. Without it the native kernel runs. An adapter that doesn't
+start stops the program with the reason. Geometry cached between sessions is kept apart by the
+adapter's name, version and settings.
+
+In code, `cadrs_kernel::backend::protocol::ProtocolKernel::open(&command)` is a `Kernel` like any
+other, and `cadrs_kernel::SessionKernel` is the one the environment names. The tests run against any
+adapter:
+
+```sh
+CADRS_KERNEL_ADAPTER=/path/to/adapter \
+  cargo test -r -p cadrs_kernel --features protocol --test protocol
+```
+
+### What has been run
+
+On 2026-12-19, with each kernel behind its own adapter. "Backend" is the 34 tests above: closed forms
+and identities for what solids measure, the native kernel's names for what their faces are called,
+and workers that hang, die or lie. "App" is `cadrs_core`'s whole rebuild suite, written for the native
+kernel, with every solid made by the adapter.
+
+| Adapter | Backend | App, of 1069 |
+| --- | --- | --- |
+| (native) | | 1069 |
+| cadrs 0.2.13-beta | 34 | 979 |
+| springrep | 34 | 973 |
+| kentron 0.24.1 | 34 | 956 |
+| arris | 33 | not run |
+| leancad 0.1.0 | 31 | not run |
+
+Tests of a function the adapter doesn't offer are skipped, and count as passed: leancad and arris
+lack several, the first three none.
+
+Of the cadrs adapter's 90 app failures, 78 report an operation refused as unsupported: sheets, open
+splines in a profile, sweeps with a control. The other 12:
+
+- Three are its shell: it leaves a round inside a concave edge where the protocol's shell is sharp
+  (its adapter passes `ShellSpec::sharp` as false). springrep and kentron pass the two that check a
+  shell alone.
+- Two are its `union_all` leaving sheet metal walls open.
+- Two want the helix that STEP doesn't carry.
+- Three follow from a refusal that the test doesn't print.
+- Two compare a saved document with one built again, and were not traced.
+
+kentron has 35 such failures, most of them because it leaves flush faces apart (below) or shapes a
+loft its own way. Elsewhere: leancad's `classify` puts the middle of a bore made by `extrude` inside
+the solid, its `write_step` refuses some revolves and its `shell` an L-shaped block; arris refuses the
+third chamfer at a corner.
+
+## How it works
+
+Each solid is a pair: the adapter's handle and its mirror in a private `NativeKernel`.
 
 | Need | Where it comes from |
 | --- | --- |
@@ -42,7 +103,11 @@ not a wrong part.
 
 The mirror also covers what the protocol's session lacks. A body without a handle (an imported
 part, one read from the cache, or any body after the worker crashed) is sent by `read_step` when an
-operation first needs it.
+operation first needs it. A request has 120 s, the protocol's own default limit; a worker that takes
+longer, or dies, fails that operation and is started again for the next.
+
+Where a cadrs option has no counterpart the operation is refused, not approximated: each spec is
+taken apart in full in the code, so an option added later can't be passed over.
 
 ### Measured
 
@@ -82,16 +147,23 @@ refuses blends there.
 | Shell, draft, offset, move and delete face | The moved face lies on the input face's surface, moved as asked |
 
 A face no rule explains is left out of the history, and cadrs names it by position (`Unnamed`). Such
-a name may not survive an edit upstream; that is the one quality cadrs loses on a foreign kernel.
-Two inputs with coincident faces both count as the result face's origin, as in the native kernel.
+a name may not survive an edit upstream. Two inputs with coincident faces both count as the result
+face's origin, as in the native kernel. On the tests' models the names are the native kernel's own.
+
+**Faces left apart.** The protocol doesn't say whether flush faces that meet become one. The native
+kernel, cadrs's adapter and springrep merge them after a boolean; kentron doesn't, so a part built
+with it has more faces, each with its name.
+
+**Helices.** STEP has no helix, so a thread's edge comes back as a spline. A feature that reads the
+lead off the edge (a CAM rotary operation) asks for it to be typed.
 
 **Display: resolved** by tessellating the mirror.
 
 **Speed.** Each result costs a `write_step` and a read on top of the operation. That is under a
 millisecond for analytic parts, and tens of milliseconds where long fitted splines are written.
 
-**Memory.** The protocol frees solids only all at once (`reset`), so a long session grows the
-worker.
+**Memory.** The protocol frees solids only all at once (`reset`), which the backend sends when it
+holds none. A session with a part in it grows the worker.
 
 ## Every method of the trait
 
@@ -103,12 +175,12 @@ worker.
 | --- | --- | --- |
 | `primitive` | Adapter: `box`, `cylinder`, `cone`, `sphere`, `torus` | No self-crossing torus |
 | `extrude` | Composed: `extrude` for each region, `union_all` | Profile limits below |
-| `extrude_with` | As `extrude` | Solid, square to the sketch, blind ends (both sides, symmetric, offset start). Not: surface, thin, up to, through all, oblique, faces |
-| `revolve`, `revolve_with` | Composed: `revolve` for each region, `union_all` | Solid, full or by angle, symmetric, second angle. Not: surface, thin, up to, faces |
+| `extrude_with` | As `extrude`; the ends are measured on the mirrors | Solid or thin, square to the sketch; of a profile or flat faces; blind, through all, up to a vertex or a parallel face; both sides, symmetric, offset start. Not: surface, up to a part or next, oblique |
+| `revolve`, `revolve_with` | Composed: `revolve` for each region, `union_all` | Solid or thin, full or by angle, symmetric, second angle. Not: surface, up to |
 | `screw`, `slab` | Adapter | |
-| `sweep_with` | Adapter: `sweep` (lines and arcs in one plane, tangent), `sweep_path` (one spline) | Solid, profile square to the path's start, no control |
+| `sweep_with` | Adapter: `sweep` (lines and arcs in one plane, tangent), `sweep_path` (one spline) | Solid or thin, profile square to the path's start, every bend to one side, no sharp corner, no control |
 | `sweep_with_law` | Adapter: `sweep_path` with `twist` | No scale |
-| `loft_with` | Adapter: `loft_through` | Profiles in parallel planes, no end conditions, no points or faces |
+| `loft_with` | Adapter: `loft_through` | Profiles of one region in parallel planes, no end conditions, no points or faces. How the side runs between them is the kernel's own |
 | `cylindrical_box` | Adapter: `revolve` | |
 | `sweep_solid`, `cut_swept*`, `sweep_sections`, `sweep_auxiliary`, `sweep_chain`, `loft_guided`, `loft_path`, `evolved`, `extrude_faces` | Impossible | |
 
@@ -126,24 +198,24 @@ spline. An open spline among other curves, a rational spline and an offset ellip
 | `transform_affine`, `scale_axes` | Adapter: `affine` | |
 | `split` | Adapter: `split` | By a plane only |
 | `split_solids`, `compound` | Mirror; the pieces go back by `read_step` | Without `read_step`, only bodies of one solid can be worked on further |
-| `fillet`, `fillet_with` | Adapter: `fillet`, `fillet_conic`, `fillet_g2` | Radius, or conic by setback. Not: width, the quintic sections, overflow off, propagation off |
+| `fillet`, `fillet_with` | Adapter: `fillet`, `fillet_conic`, `fillet_g2` | Radius, or conic by setback or (between planes) radius. Not: width, the other quintic sections, overflow off, rounds that ride a rim, stopping where the edge runs on smoothly |
 | `fillet_variable` | Adapter: `fillet_radii` (constant laws), `fillet_variable` (one edge, linear) | |
 | `fillet_setback`, `fillet_faces`, `full_round` | Adapter | |
-| `chamfer`, `chamfer_with`, `chamfer_distances` | Adapter: `chamfer`, `chamfer_two`, `chamfer_distances` | Two distances on one edge at a time; the distance is straight, the same as cadrs's on flat faces |
-| `shell`, `shell_with` | Adapter: `shell` | Inward or closed, not outward |
-| `draft` | Adapter: `draft` | Flat faces; angle above 0 |
+| `chamfer`, `chamfer_with`, `chamfer_distances` | Adapter: `chamfer`, `chamfer_two`, `chamfer_distances` | The protocol's distance is straight: cadrs's other measures only where they agree with it (flat faces, rims). Corners of three close at a point, by cutting one edge after another; flattened ones are refused |
+| `shell`, `shell_with` | Adapter: `shell` | Inward or closed, not outward; not rounded inside a concave edge |
+| `draft` | Adapter: `draft` | Flat faces, hinged on a plane square to the pull; either way |
 | `offset` | Adapter: `offset` (rounded, outward), `offset_faces` (sharp) | One distance |
 | `move_faces`, `delete_faces` | Adapter | |
-| `thicken_surfaces` | Adapter: `thicken` | Faces of one solid, to one side |
+| `thicken_surfaces` | Adapter: `thicken` | Faces of one solid, to either side or both; several faces with sharp joints |
 | `simplify`, `heal`, `split_faces`, `face_tool`, `replace_faces`, `cells`, `dome`, `offset_meshed`, `fillet_variable_smooth`, `fillet_partial`, `fillet_smooth`, `chamfer_variable` | Impossible | |
 
 ### Sheets, wires and points
 
-A `Solid` of the protocol is a closed set of points with volume, so it has no sheet or wire bodies.
-Impossible: `loft_curves`, `sweep_curves`, `extrude_curves`, `face_blend`, `fill`, `curve_patches`,
-`sew_solid`, `sew_sheets`, `mesh_sheet`, `create_wire`, `create_points`, `sweep_body`, `copy_faces`,
-`face_from_surface`, `bspline_face`, `wrap_sheet`. So are the features built on them: surfacing,
-wrap, published faces, and sheet metal (which folds and thickens sheets).
+Wire and point bodies (`create_wire`, `create_points`) only hold the curves and points they are given,
+so the mirror keeps them. A `Solid` of the protocol is a closed set of points with volume, so there
+are no sheets. Impossible: `loft_curves`, `sweep_curves`, `extrude_curves`, `face_blend`, `fill`, `curve_patches`,
+`sew_solid`, `sew_sheets`, `mesh_sheet`, `sweep_body`, `copy_faces`, `face_from_surface`,
+`bspline_face`, `wrap_sheet`. So are the features built on them: surfacing, wrap and published faces.
 
 ### Files and queries
 
@@ -153,8 +225,8 @@ wrap, published faces, and sheet metal (which folds and thickens sheets).
 | `sew_step` | Adapter: `sew` |
 | `export_step`, `export_model`, `export_brep`, `write_body` | Mirror |
 | `mass_properties` | Adapter: `volume`, `area`, `centroid`, `inertia`, each where offered |
-| `classify*`, `boundary_normals`, `curvatures_at`, `plane_section`, `section_area`, `betti_numbers`, `interference` | Adapter where offered, else mirror |
-| `faces`, `edges*`, `vertices`, `tessellate*`, `project`, `silhouettes`, `min_distance`, `max_distance`, `ray_hits`, `tangent_chain`, `bounding_box`, `edge_bspline`, `project_curve`, `face_normals_at`, colours and the rest | Mirror (their answers name faces and edges, or are asked too often for a round trip) |
+| `classify*` (at the protocol's tolerance), `curvatures_at`, `section_area`, `betti_numbers`, `interference` | Adapter where offered, else mirror |
+| `faces`, `edges*`, `vertices`, `tessellate*`, `project`, `silhouettes`, `min_distance`, `max_distance`, `ray_hits`, `tangent_chain`, `bounding_box`, `edge_bspline`, `project_curve`, `face_normals_at`, `boundary_normals`, `plane_section`, colours and the rest | Mirror (their answers name faces and edges, or are asked too often for a round trip) |
 
 ## What the protocol could add
 
