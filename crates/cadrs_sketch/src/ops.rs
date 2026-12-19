@@ -334,8 +334,15 @@ pub enum SketchOp {
         shown: Vec<Vec2>,
     },
     /// Pastes a copied sketch's geometry, constraints and dimensions (P3D.1, the feature
-    /// menu's Copy sketch), moved by `offset` (see [`crate::edit::paste`]).
-    Paste { sketch: Box<Sketch>, offset: Vec2 },
+    /// menu's Copy sketch), moved by `offset` (see [`crate::edit::paste`]). Pasting part of a
+    /// sketch back into it, `equal_to` has the copied curves to keep Equal to one that stayed
+    /// behind, by their ids there ([`crate::edit::left_behind_equals`], #804).
+    Paste {
+        sketch: Box<Sketch>,
+        offset: Vec2,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        equal_to: Vec<(CurveId, CurveId)>,
+    },
     /// P3D.4 (IR6.10): offsets a part face's outer loop (see [`crate::face_offset`]): the
     /// loop is used as construction geometry and offset like [`SketchOp::Offset`].
     OffsetLoop {
@@ -635,6 +642,13 @@ impl SketchOp {
                     }
                 }
             }
+            // A copy takes the size of the original it is Equal to, not the other way round.
+            SketchOp::Paste { equal_to, .. } => out.extend(
+                equal_to
+                    .iter()
+                    .filter(|(_, c)| s.curves.contains_key(*c))
+                    .map(|(_, c)| ConstraintOf::FixCurve(CurveRef::Curve(*c))),
+            ),
             // Two lines crossing at their middles: the second moves to the first.
             SketchOp::AddConstraints(specs) => {
                 for c in specs {
@@ -1407,11 +1421,15 @@ impl SketchOp {
                 crate::modify::extend(s, *curve, *end, *to, *by)
             }
             SketchOp::Split { curve, at } => crate::modify::split(s, *curve, at).map(|_| ()),
-            SketchOp::Paste { sketch, offset } => {
+            SketchOp::Paste {
+                sketch,
+                offset,
+                equal_to,
+            } => {
                 if sketch.curves.is_empty() && sketch.points.is_empty() {
                     return Err("nothing to paste".into());
                 }
-                crate::edit::paste(s, sketch, *offset);
+                crate::edit::paste(s, sketch, *offset, equal_to);
                 Ok(())
             }
             SketchOp::OffsetLoop {

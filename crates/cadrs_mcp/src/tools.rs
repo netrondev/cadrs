@@ -522,7 +522,9 @@ pub struct EditSketch {
     ///
     /// Links and projections (for references to other features): normal_to_plane {line, trace: [pos,
     /// pos], link}; use {items: [[projected, link]]}; use_construction {items}; offset_loop {items,
-    /// distance, left, label}; paste {sketch, offset} (a copied sketch as get_feature shows it).
+    /// distance, left, label}; paste {sketch, offset, equal_to?}
+    /// (a copied sketch as get_feature shows it; equal_to: [copied curve, curve here] pairs to
+    /// keep Equal).
     pub op: serde_json::Value,
     /// The Part Studio tab's name; omitted: the active tab.
     #[serde(default)]

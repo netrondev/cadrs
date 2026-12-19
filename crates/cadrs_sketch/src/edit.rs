@@ -15,7 +15,7 @@
 //! - **Scale** ([`scale`]): the whole sketch about a point (the first dimension of a sketch
 //!   scales it, S13.3).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::constraint::{ConstraintOf, CurveRef, PointRef};
 use crate::geom::{ArcGeom, mirror_point};
@@ -1814,12 +1814,29 @@ mod tests {
 
 /// Pastes `src`'s points, curves, constraints and dimensions into `dst`, moved by `offset`
 /// (P3D.1: the feature menu's Copy sketch, then Ctrl+V in another sketch). The copies get new
-/// ids; Use and Pierce links and text boxes stay behind (the pasted geometry is free), as do
-/// imprints. Returns the new curves.
-pub fn paste(dst: &mut Sketch, src: &Sketch, offset: Vec2) -> Vec<CurveId> {
+/// ids, and what is drawn without glyphs ([`Sketch::quiet`]) stays so; Use and Pierce links
+/// and text boxes stay behind (the pasted geometry is free), as do imprints and the formulas
+/// typed into dimensions (their values stay). Returns the new curves.
+///
+/// `equal_to` pairs curves of `src` with curves of `dst` their copies stay Equal to: those a
+/// copied selection left behind, when it is pasted back where it came from (#804,
+/// [`left_behind_equals`]). A pair that says nothing new is left out (the copies, or the curves
+/// left behind, may be Equal to one another already), as is one whose curve is gone. A pasted
+/// dimension that says again what such an Equal holds is driven, as any dimension that would
+/// over-define the sketch is created.
+pub fn paste(
+    dst: &mut Sketch,
+    src: &Sketch,
+    offset: Vec2,
+    equal_to: &[(CurveId, CurveId)],
+) -> Vec<CurveId> {
     let mut points: HashMap<PointId, PointId> = HashMap::new();
     for (k, p) in &src.points {
-        points.insert(k, dst.add_point(p.pos + offset));
+        let new = dst.add_point(p.pos + offset);
+        if src.quiet.points.contains(&k) {
+            dst.quiet.points.insert(new);
+        }
+        points.insert(k, new);
     }
     let pt = |p: PointId| points.get(&p).copied();
     let mut curves: HashMap<CurveId, CurveId> = HashMap::new();
@@ -1906,7 +1923,7 @@ pub fn paste(dst: &mut Sketch, src: &Sketch, offset: Vec2) -> Vec<CurveId> {
         CurveRef::Curve(k) => cv(k).map(CurveRef::Curve),
         other => Some(other),
     };
-    for c in src.constraints.values() {
+    for (k, c) in &src.constraints {
         if matches!(
             c,
             ConstraintOf::Use(..)
@@ -1920,15 +1937,251 @@ pub fn paste(dst: &mut Sketch, src: &Sketch, offset: Vec2) -> Vec<CurveId> {
             continue;
         }
         if let Some(m) = c.map(pref, cref) {
-            dst.constraints.insert(m);
+            let new = dst.constraints.insert(m);
+            // A slot's or polygon's own constraints stay without glyphs.
+            if src.quiet.constraints.contains(&k) {
+                dst.quiet.constraints.insert(new);
+            }
+        }
+    }
+    let mut tied = false;
+    for (copied, original) in equal_to {
+        if let Some(new) = cv(*copied)
+            && same_class(dst, new, *original)
+            && !already_equal(dst, new, *original)
+        {
+            tied |= dst.add_constraint(ConstraintOf::Equal(
+                CurveRef::Curve(*original),
+                CurveRef::Curve(new),
+            ));
         }
     }
     for d in src.dimensions.values() {
         if let Some(kind) = d.kind.map_ids(pt, cv) {
-            dst.dimensions.insert(crate::Dimension { kind, ..*d });
+            let mut d = crate::Dimension { kind, ..*d };
+            d.driven |= tied && crate::dimension::over_defines(dst, &d);
+            dst.dimensions.insert(d);
         }
     }
     curves.values().copied().collect()
+}
+
+/// True if Equal can tie the two curves: both lines, both circles or arcs, or both ellipses or
+/// elliptical arcs.
+fn same_class(s: &Sketch, a: CurveId, b: CurveId) -> bool {
+    use CurveKind as K;
+    let (Some(a), Some(b)) = (s.curves.get(a), s.curves.get(b)) else {
+        return false;
+    };
+    matches!(
+        (a.kind, b.kind),
+        (K::Line { .. }, K::Line { .. })
+            | (
+                K::Circle { .. } | K::Arc { .. },
+                K::Circle { .. } | K::Arc { .. }
+            )
+            | (
+                K::Ellipse { .. } | K::EllipseArc { .. },
+                K::Ellipse { .. } | K::EllipseArc { .. }
+            )
+    )
+}
+
+/// True if a chain of Equal constraints makes the two curves equal.
+fn already_equal(s: &Sketch, a: CurveId, b: CurveId) -> bool {
+    let mut reached = HashSet::from([a]);
+    let mut next = vec![a];
+    while let Some(c) = next.pop() {
+        for x in s.constraints.values() {
+            if let ConstraintOf::Equal(CurveRef::Curve(p), CurveRef::Curve(q)) = *x
+                && (p == c || q == c)
+            {
+                let other = if p == c { q } else { p };
+                if reached.insert(other) {
+                    next.push(other);
+                }
+            }
+        }
+    }
+    reached.contains(&b)
+}
+
+/// The Equal constraints between the curves of `src` a copy takes ([`copyable`]'s of `curves`)
+/// and those it leaves behind, as (copied, left behind): [`extract`] drops them, and a paste
+/// into the same sketch keeps them ([`paste`]'s `equal_to`), so a copied hole keeps the size of
+/// the hole it was made equal to (#804), and a copied fillet the radius of the first fillet made
+/// with it. The quiet ones ([`Sketch::quiet`]) too, such as that fillet's: the paste shows them.
+pub fn left_behind_equals(src: &Sketch, curves: &[CurveId]) -> Vec<(CurveId, CurveId)> {
+    let copied: HashSet<CurveId> = copyable(src, curves, &[]).0.into_iter().collect();
+    src.constraints
+        .values()
+        .filter_map(|c| match *c {
+            ConstraintOf::Equal(CurveRef::Curve(a), CurveRef::Curve(b)) => {
+                match (copied.contains(&a), copied.contains(&b)) {
+                    (true, false) => Some((a, b)),
+                    (false, true) => Some((b, a)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// What of the picked `curves` and `points` can be copied out of `src` (#804; see
+/// [`extract`]), and so what Cut deletes: the curves that exist, but not a text's box (the text
+/// isn't copied, and would go with its box) or hidden reference geometry
+/// ([`Sketch::references`], which Ctrl+A selects too); and the points that exist, aren't
+/// references and hold no curve left behind (a box select picks the end of a line that leaves
+/// the box: copying it would paste a stray point, and deleting it would delete the line), with
+/// the hidden points of a copied composite that no curve holds (an inscribed polygon's touch
+/// points), picked or not.
+pub fn copyable(
+    src: &Sketch,
+    curves: &[CurveId],
+    points: &[PointId],
+) -> (Vec<CurveId>, Vec<PointId>) {
+    let boxes: HashSet<CurveId> = src.texts.values().flat_map(|t| t.lines).collect();
+    let curves: Vec<CurveId> = curves
+        .iter()
+        .copied()
+        .filter(|c| {
+            src.curves.contains_key(*c) && !boxes.contains(c) && !src.is_reference_curve(*c)
+        })
+        .collect();
+    let copied: HashSet<CurveId> = curves.iter().copied().collect();
+    let references = src.reference_points();
+    // Points on a curve left behind, and points on any curve.
+    let (mut held, mut on_curves) = (HashSet::new(), HashSet::new());
+    for (k, c) in &src.curves {
+        let pts = src.kind_points(k, &c.kind);
+        if !copied.contains(&k) {
+            held.extend(pts.iter().copied());
+        }
+        on_curves.extend(pts);
+    }
+    let mut points: Vec<PointId> = points
+        .iter()
+        .copied()
+        .filter(|p| src.points.contains_key(*p) && !references.contains(p) && !held.contains(p))
+        .collect();
+    // A composite's hidden points that no curve holds, tied only to the copy (an inscribed
+    // polygon's touch points, held on its sides and its circle): they come with the curves
+    // they belong to, picked or not.
+    let ours = |p: PointRef| match p {
+        PointRef::Point(k) => on_curves.contains(&k) && !held.contains(&k),
+        PointRef::Origin => false,
+    };
+    for &p in &src.quiet.points {
+        if on_curves.contains(&p) || points.contains(&p) {
+            continue;
+        }
+        let mut ties = src
+            .constraints
+            .values()
+            .filter(|c| constraint_points(c).contains(&PointRef::Point(p)));
+        let mut any = false;
+        let tied = ties.all(|c| {
+            any = true;
+            c.map(
+                |q| (q == PointRef::Point(p) || ours(q)).then_some(q),
+                |c| matches!(c, CurveRef::Curve(k) if copied.contains(&k)).then_some(c),
+            )
+            .is_some()
+        });
+        if any && tied {
+            points.push(p);
+        }
+    }
+    (curves, points)
+}
+
+/// The points a constraint refers to.
+fn constraint_points(c: &crate::Constraint) -> Vec<PointRef> {
+    let mut out = Vec::new();
+    let _ = c.map(
+        |p| {
+            out.push(p);
+            Some(p)
+        },
+        Some,
+    );
+    out
+}
+
+/// The part of `src` made of `curves` and `points` (those [`copyable`] keeps), as a sketch of
+/// its own, for the sketch clipboard (#804: Ctrl+C and Ctrl+X on a selection, pasted with
+/// [`paste`]). It keeps the curves with every point that defines them (a spline's through
+/// points too) and the points picked on their own, under the same ids, and the constraints and
+/// dimensions that refer to nothing else. Those that also refer to geometry left behind, to the
+/// origin or to a sketch axis are dropped, so the copy is free to be placed and constrained
+/// again (an Equal to a curve left behind too: [`left_behind_equals`] has those, for a paste
+/// into the same sketch). So are what [`paste`] leaves behind:
+/// Use and Pierce links, text boxes' aspect ties and sketch patterns; and a polygon's side
+/// count unless the whole polygon is copied. Formulas typed into the dimensions aren't copied
+/// either (their values are).
+pub fn extract(src: &Sketch, curves: &[CurveId], points: &[PointId]) -> Sketch {
+    let (curves, points) = copyable(src, curves, points);
+    let curves: HashSet<CurveId> = curves.into_iter().collect();
+    let points: HashSet<PointId> = points
+        .into_iter()
+        .chain(curves.iter().flat_map(|c| src.curve_points(*c)))
+        .collect();
+    // Only the copied geometry: the origin and the axes are outside it.
+    let pref = |p: PointRef| match p {
+        PointRef::Point(k) => points.contains(&k).then_some(p),
+        PointRef::Origin => None,
+    };
+    let cref = |c: CurveRef| match c {
+        CurveRef::Curve(k) => curves.contains(&k).then_some(c),
+        CurveRef::XAxis | CurveRef::YAxis => None,
+    };
+    let mut out = src.clone();
+    out.points.retain(|k, _| points.contains(&k));
+    out.curves.retain(|k, _| curves.contains(&k));
+    out.splines.retain(|k, _| curves.contains(&k));
+    out.constraints.retain(|_, c| {
+        !matches!(
+            c,
+            ConstraintOf::Use(..)
+                | ConstraintOf::Pierce(..)
+                | ConstraintOf::TextAspect(_)
+                | ConstraintOf::Patterned(..)
+                | ConstraintOf::PatternedRadius(..)
+        ) && c.map(pref, cref).is_some()
+    });
+    // A polygon's side count rebuilds the polygon from its constraints: only with all of it.
+    let whole_polygon = |circle: CurveId, inscribed: bool| {
+        crate::entity::polygon_parts(src, circle, inscribed).is_some_and(|parts| {
+            parts.sides.iter().all(|c| curves.contains(c))
+                && parts
+                    .corners
+                    .iter()
+                    .chain(&parts.touch)
+                    .all(|p| points.contains(p))
+        })
+    };
+    out.dimensions.retain(|_, d| {
+        d.kind.map_refs(pref, cref).is_some()
+            && match d.kind {
+                DimensionKind::Sides { circle, inscribed } => whole_polygon(circle, inscribed),
+                _ => true,
+            }
+    });
+    let constraints = &out.constraints;
+    out.quiet
+        .constraints
+        .retain(|k| constraints.contains_key(*k));
+    out.quiet.points.retain(|k| points.contains(k));
+    // The copy is free geometry: nothing of it is used from outside the sketch.
+    out.carriers.clear();
+    out.references = Default::default();
+    out.expressions.clear();
+    out.texts.clear();
+    out.patterns.clear();
+    out.imprint.clear();
+    out.broken.clear();
+    out
 }
 
 #[cfg(test)]
@@ -1992,6 +2245,7 @@ mod paste_tests {
         SketchOp::Paste {
             sketch: Box::new(src.clone()),
             offset: v(20.0, 0.0),
+            equal_to: vec![],
         }
         .apply(&mut dst)
         .unwrap();
@@ -2000,5 +2254,579 @@ mod paste_tests {
         assert_eq!(dst.dimensions.len(), 1);
         assert!(dst.point_at(v(30.0, 5.0), 1e-9).is_some());
         assert!(crate::solve::conflicts(&dst).is_empty());
+    }
+
+    /// #804: a rectangle copied out of a sketch keeps its own constraints and dimensions, and
+    /// drops what ties it to the circle left behind and to the origin; pasted back into the
+    /// same sketch, its width dimension drives the copy and not the original.
+    #[test]
+    fn extracted_rectangle_survives_a_round_trip() {
+        let v = Vec2::new;
+        let mut s = Sketch::new();
+        SketchOp::AddPolyline {
+            points: vec![v(0.0, 0.0), v(10.0, 0.0), v(10.0, 5.0), v(0.0, 5.0)],
+            closed: true,
+            construction: false,
+            label: "r",
+        }
+        .apply(&mut s)
+        .unwrap();
+        let rect: Vec<CurveId> = s.curves.keys().collect();
+        let bottom = rect[0];
+        let (a, b) = s.curve_ends(bottom).unwrap();
+        s.constraints
+            .insert(ConstraintOf::Horizontal(crate::Orient::Line(
+                CurveRef::Curve(bottom),
+            )));
+        s.constraints.insert(ConstraintOf::Coincident(
+            PointRef::Point(a),
+            PointRef::Origin,
+        ));
+        s.dimensions.insert(Dimension::new(
+            DimensionKind::Horizontal { a, b },
+            10.0,
+            -3.0,
+        ));
+        SketchOp::AddCircle {
+            center: v(30.0, 2.5),
+            radius: 2.0,
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let circle = s.curves.keys().find(|c| !rect.contains(c)).unwrap();
+        let center = s.curve_points(circle)[0];
+        s.dimensions.insert(Dimension::new(
+            DimensionKind::Horizontal { a: b, b: center },
+            20.0,
+            -3.0,
+        ));
+        s.dimensions.insert(Dimension::new(
+            DimensionKind::PointLine {
+                p: PointRef::Point(b),
+                line: CurveRef::YAxis,
+            },
+            10.0,
+            -6.0,
+        ));
+
+        let copy = extract(&s, &rect, &[]);
+        assert_eq!(copy.curves.len(), 4);
+        assert_eq!(copy.points.len(), 4, "the corners, shared by the lines");
+        assert_eq!(
+            copy.constraints.len(),
+            1,
+            "Horizontal stays; Coincident to the origin goes"
+        );
+        assert_eq!(
+            copy.dimensions.len(),
+            1,
+            "the width stays; to the circle and to the axis go"
+        );
+        assert!(copy.curves.contains_key(bottom), "ids are kept");
+
+        let mut dst = s.clone();
+        SketchOp::Paste {
+            sketch: Box::new(copy),
+            offset: v(0.0, 20.0),
+            equal_to: vec![],
+        }
+        .apply(&mut dst)
+        .unwrap();
+        assert_eq!(dst.curves.len(), 9);
+        assert_eq!(dst.dimensions.len(), 4);
+        assert!(crate::solve::conflicts(&dst).is_empty());
+        let pasted = dst
+            .dimensions
+            .iter()
+            .find(|(k, _)| !s.dimensions.contains_key(*k))
+            .map(|(k, _)| k)
+            .unwrap();
+        SketchOp::SetDimensionValue {
+            id: pasted,
+            value: 16.0,
+        }
+        .apply(&mut dst)
+        .unwrap();
+        assert_eq!(dst.line_length(bottom), Some(10.0), "the original stays");
+        let copied_bottom = dst
+            .curves
+            .keys()
+            .filter(|c| !s.curves.contains_key(*c))
+            .find(|c| dst.line_length(*c).is_some_and(|l| (l - 16.0).abs() < 1e-6));
+        assert!(copied_bottom.is_some(), "the copy is 16 wide");
+    }
+
+    /// #804: a spline comes with its through points, and a point picked on its own with
+    /// nothing else. What ties the copy to the rest stays behind: a box select's end of a line
+    /// that leaves the box (deleting it would delete the line), a text's box, an Equal to a
+    /// circle left behind and a point held on the X axis.
+    #[test]
+    fn extract_takes_defining_points_and_leaves_ties_behind() {
+        let v = Vec2::new;
+        let mut s = Sketch::new();
+        crate::SketchOp::AddText {
+            origin: v(0.0, -30.0),
+            dir: v(1.0, 0.0),
+            height: 10.0,
+            style: crate::text::TextStyle::new("A"),
+        }
+        .apply(&mut s)
+        .unwrap();
+        let text_box = s.texts.values().next().unwrap().lines;
+        let spline = s
+            .add_spline(
+                &[v(0.0, 0.0), v(5.0, 3.0), v(10.0, 0.0)],
+                false,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+        let lone = s.add_point(v(20.0, 20.0));
+        let end = s.add_point(v(30.0, 20.0));
+        let other = s.add_point(v(50.0, 20.0));
+        let line = s.curves.insert(Curve {
+            kind: CurveKind::Line { a: end, b: other },
+            construction: false,
+        });
+        s.constraints
+            .insert(ConstraintOf::Horizontal(crate::Orient::Line(
+                CurveRef::Curve(line),
+            )));
+        let circle = |s: &mut Sketch, x: f64| {
+            let center = s.add_point(v(x, 0.0));
+            s.curves.insert(Curve {
+                kind: CurveKind::Circle {
+                    center,
+                    radius: 2.0,
+                },
+                construction: false,
+            })
+        };
+        let (kept, left) = (circle(&mut s, 40.0), circle(&mut s, 60.0));
+        let kept_center = s.curve_points(kept)[0];
+        s.constraints.insert(ConstraintOf::Equal(
+            CurveRef::Curve(kept),
+            CurveRef::Curve(left),
+        ));
+        s.constraints.insert(ConstraintOf::PointOnCurve(
+            PointRef::Point(kept_center),
+            CurveRef::XAxis,
+        ));
+
+        let picked_curves = [spline, kept, text_box[0]];
+        let (curves, points) = copyable(&s, &picked_curves, &[lone, end]);
+        assert_eq!(curves, vec![spline, kept], "not the text's box");
+        assert_eq!(points, vec![lone], "not the line's end");
+        let copy = extract(&s, &picked_curves, &[lone, end]);
+        assert_eq!(copy.curves.len(), 2);
+        assert_eq!(
+            copy.points.len(),
+            5,
+            "the spline's three points, the circle's centre and the lone point"
+        );
+        assert!(copy.points.contains_key(lone) && !copy.points.contains_key(end));
+        assert!(copy.constraints.is_empty(), "{:?}", copy.constraints);
+        assert!(copy.texts.is_empty());
+
+        // Cut deletes what was copied: the line keeps its end.
+        let mut cut = s.clone();
+        SketchOp::Delete {
+            curves,
+            points,
+            dimensions: vec![],
+            constraints: vec![],
+        }
+        .apply(&mut cut)
+        .unwrap();
+        assert!(cut.curves.contains_key(line) && cut.points.contains_key(end));
+        assert_eq!(cut.texts.len(), 1);
+
+        let mut dst = Sketch::new();
+        paste(&mut dst, &copy, Vec2::ZERO, &[]);
+        assert_eq!(dst.curves.len(), 2);
+        assert_eq!(dst.points.len(), 5);
+        assert!(dst.point_at(v(5.0, 3.0), 1e-9).is_some());
+    }
+
+    /// Two circles Equal to a first one of Ø20, whose diameter is dimensioned.
+    fn equal_holes() -> (Sketch, [CurveId; 3]) {
+        let mut s = Sketch::new();
+        let holes = [0.0, 30.0, 60.0].map(|x| {
+            let center = s.add_point(Vec2::new(x, 0.0));
+            s.curves.insert(Curve {
+                kind: CurveKind::Circle {
+                    center,
+                    radius: 10.0,
+                },
+                construction: false,
+            })
+        });
+        for h in &holes[1..] {
+            s.constraints.insert(ConstraintOf::Equal(
+                CurveRef::Curve(holes[0]),
+                CurveRef::Curve(*h),
+            ));
+        }
+        s.dimensions.insert(Dimension::new(
+            DimensionKind::Diameter { curve: holes[0] },
+            20.0,
+            5.0,
+        ));
+        (s, holes)
+    }
+
+    fn radius(s: &Sketch, c: CurveId) -> f64 {
+        match s.curves[c].kind {
+            CurveKind::Circle { radius, .. } => radius,
+            _ => panic!("a circle"),
+        }
+    }
+
+    /// The curves of `s` that aren't in `before`, after pasting the copy of `curves` made in
+    /// `before`.
+    fn copy_paste(
+        before: &Sketch,
+        s: &mut Sketch,
+        curves: &[CurveId],
+        equal_to: Vec<(CurveId, CurveId)>,
+    ) -> Vec<CurveId> {
+        SketchOp::Paste {
+            sketch: Box::new(extract(before, curves, &[])),
+            offset: Vec2::new(0.0, 50.0),
+            equal_to,
+        }
+        .apply(s)
+        .unwrap();
+        s.curves
+            .keys()
+            .filter(|c| !before.curves.contains_key(*c))
+            .collect()
+    }
+
+    /// #804: pasted back into the same sketch, a copied hole stays Equal to the hole it was
+    /// equal to, and follows its dimension. The original keeps its size, even where the copy
+    /// was made before it changed.
+    #[test]
+    fn a_paste_into_the_same_sketch_stays_equal_to_the_original() {
+        let (s, [first, second, third]) = equal_holes();
+        let ties = left_behind_equals(&s, &[second]);
+        assert_eq!(ties, vec![(second, first)]);
+        let mut t = s.clone();
+        let pasted = copy_paste(&s, &mut t, &[second], ties.clone());
+        assert_eq!(pasted.len(), 1);
+        assert_eq!(t.constraints.len(), s.constraints.len() + 1);
+        assert_eq!(
+            crate::solve::analyze(&t).dof,
+            crate::solve::analyze(&s).dof + 2,
+            "only where the copy is stays free"
+        );
+        let (id, _) = t.dimensions.iter().next().unwrap();
+        SketchOp::SetDimensionValue { id, value: 34.0 }
+            .apply(&mut t)
+            .unwrap();
+        for c in [first, second, third, pasted[0]] {
+            assert!((radius(&t, c) - 17.0).abs() < 1e-9);
+        }
+        assert!(crate::solve::conflicts(&t).is_empty());
+        // Pasted once more from the copy of when the holes were Ø20: it takes today's size.
+        let before: Vec<CurveId> = t.curves.keys().collect();
+        copy_paste(&s, &mut t, &[second], ties);
+        let again = t.curves.keys().find(|c| !before.contains(c)).unwrap();
+        assert!((radius(&t, again) - 17.0).abs() < 1e-9);
+        // Without a dimension to hold it, too: the copy changes, not the original.
+        let mut free = s.clone();
+        free.dimensions.clear();
+        let ties = left_behind_equals(&free, &[second]);
+        let copy = extract(&free, &[second], &[]);
+        for h in [first, second, third] {
+            let CurveKind::Circle { radius, .. } = &mut free.curves[h].kind else {
+                unreachable!()
+            };
+            *radius = 4.0;
+        }
+        SketchOp::Paste {
+            sketch: Box::new(copy),
+            offset: Vec2::new(0.0, 50.0),
+            equal_to: ties,
+        }
+        .apply(&mut free)
+        .unwrap();
+        for c in free.curves.keys() {
+            assert!((radius(&free, c) - 4.0).abs() < 1e-9);
+        }
+    }
+
+    /// #804: in another sketch there is nothing to stay equal to, even where the curve ids mean
+    /// something there: the copy has its size and nothing else.
+    #[test]
+    fn a_paste_into_another_sketch_leaves_the_equal_behind() {
+        let (s, [_, second, _]) = equal_holes();
+        let mut other = Sketch::new();
+        let copy = extract(&s, &[second], &[]);
+        SketchOp::Paste {
+            sketch: Box::new(copy),
+            offset: Vec2::ZERO,
+            equal_to: vec![],
+        }
+        .apply(&mut other)
+        .unwrap();
+        assert_eq!((other.curves.len(), other.constraints.len()), (1, 0));
+        assert_eq!(radius(&other, other.curves.keys().next().unwrap()), 10.0);
+        // A tie whose curve isn't there, or is another kind of curve, is left out too.
+        let (a, b) = (
+            other.add_point(Vec2::ZERO),
+            other.add_point(Vec2::new(9.0, 0.0)),
+        );
+        let line = other.curves.insert(Curve {
+            kind: CurveKind::Line { a, b },
+            construction: false,
+        });
+        let before: Vec<CurveId> = other.curves.keys().collect();
+        let gone = {
+            let mut t = other.clone();
+            let k = t.curves.insert(Curve {
+                kind: CurveKind::Line { a, b },
+                construction: false,
+            });
+            t.curves.remove(k);
+            k
+        };
+        let copy = extract(&s, &[second], &[]);
+        paste(
+            &mut other,
+            &copy,
+            Vec2::ZERO,
+            &[(second, line), (second, gone)],
+        );
+        assert_eq!(other.curves.len(), before.len() + 1);
+        assert!(other.constraints.is_empty());
+    }
+
+    /// #804: copying the dimensioned hole itself. Its copy is equal to the original (through
+    /// the second hole), so the copied diameter says nothing new and comes in driven; ties that
+    /// repeat one another come in once. A slot's hidden Equal between its arcs isn't a tie.
+    #[test]
+    fn equals_kept_by_a_paste_over_define_nothing() {
+        let (s, [first, second, third]) = equal_holes();
+        let ties = left_behind_equals(&s, &[first]);
+        assert_eq!(ties, vec![(first, second), (first, third)]);
+        let mut t = s.clone();
+        let pasted = copy_paste(&s, &mut t, &[first], ties);
+        assert_eq!(t.constraints.len(), s.constraints.len() + 1, "one tie does");
+        let a = crate::solve::analyze(&t);
+        assert!(!a.has_conflicts() && a.redundant.is_empty());
+        let copied = t
+            .dimensions
+            .values()
+            .find(|d| d.kind == DimensionKind::Diameter { curve: pasted[0] })
+            .unwrap();
+        assert!(copied.driven);
+        // Cut, the original is gone: the paste drives the others again.
+        let mut cut = s.clone();
+        SketchOp::Delete {
+            curves: vec![first],
+            points: vec![],
+            dimensions: vec![],
+            constraints: vec![],
+        }
+        .apply(&mut cut)
+        .unwrap();
+        assert!(cut.dimensions.is_empty());
+        let ties = left_behind_equals(&s, &[first]);
+        SketchOp::Paste {
+            sketch: Box::new(extract(&s, &[first], &[])),
+            offset: Vec2::ZERO,
+            equal_to: ties,
+        }
+        .apply(&mut cut)
+        .unwrap();
+        let (id, d) = cut.dimensions.iter().next().unwrap();
+        assert!(!d.driven);
+        SketchOp::SetDimensionValue { id, value: 12.0 }
+            .apply(&mut cut)
+            .unwrap();
+        for c in cut.curves.keys() {
+            assert!((radius(&cut, c) - 6.0).abs() < 1e-9);
+        }
+    }
+
+    /// #804: the second fillet of one use of the tool is Equal to the first without a glyph.
+    /// Copied alone it stays so, and its Equal shows: the first one's radius drives all three.
+    #[test]
+    fn a_pasted_fillet_stays_equal_to_the_first() {
+        let mut s = Sketch::new();
+        SketchOp::AddPolyline {
+            points: [(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0)]
+                .map(|(x, y)| Vec2::new(x, y))
+                .to_vec(),
+            closed: true,
+            construction: false,
+            label: "Add lines",
+        }
+        .apply(&mut s)
+        .unwrap();
+        let corner = |s: &Sketch, x, y| s.point_at(Vec2::new(x, y), 1e-9).unwrap();
+        let at = corner(&s, 0.0, 0.0);
+        let first = crate::entity::fillet(&mut s, at, 5.0, None).unwrap();
+        let at = corner(&s, 40.0, 30.0);
+        let second = crate::entity::fillet(&mut s, at, 5.0, Some(first)).unwrap();
+        let ties = left_behind_equals(&s, &[second]);
+        assert_eq!(ties, vec![(second, first)]);
+        let mut t = s.clone();
+        let pasted = copy_paste(&s, &mut t, &[second], ties);
+        let shown = t.constraints.iter().any(|(k, c)| {
+            !t.quiet.constraints.contains(&k)
+                && c.same_as(&ConstraintOf::Equal(
+                    CurveRef::Curve(first),
+                    CurveRef::Curve(pasted[0]),
+                ))
+        });
+        assert!(shown);
+        let (id, _) = t.dimensions.iter().next().unwrap();
+        SketchOp::SetDimensionValue { id, value: 8.0 }
+            .apply(&mut t)
+            .unwrap();
+        for c in [first, second, pasted[0]] {
+            assert!((t.arc_geom(c).unwrap().radius - 8.0).abs() < 1e-9);
+        }
+        assert!(crate::solve::conflicts(&t).is_empty());
+    }
+
+    /// #804: what lies wholly among the copied curves comes along: an Equal between two
+    /// copied circles, a whole polygon's side count (box-selected, or its curves clicked: its
+    /// touch points come along; it then rebuilds the pasted polygon),
+    /// and a slot's constraints, still without glyphs. Hidden reference geometry doesn't.
+    #[test]
+    fn extract_keeps_what_lies_among_the_copy() {
+        let v = Vec2::new;
+        let mut s = Sketch::new();
+        for x in [0.0, 20.0] {
+            SketchOp::AddCircle {
+                center: v(x, 0.0),
+                radius: 3.0,
+                construction: false,
+            }
+            .apply(&mut s)
+            .unwrap();
+        }
+        let circles: Vec<CurveId> = s.curves.keys().collect();
+        s.constraints.insert(ConstraintOf::Equal(
+            CurveRef::Curve(circles[0]),
+            CurveRef::Curve(circles[1]),
+        ));
+        SketchOp::AddPolygon {
+            center: v(0.0, 40.0),
+            radius: 10.0,
+            angle: 0.0,
+            sides: 6,
+            inscribed: true,
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let polygon: Vec<CurveId> = s.curves.keys().filter(|c| !circles.contains(c)).collect();
+        let (a, b) = (s.add_point(v(40.0, 0.0)), s.add_point(v(60.0, 0.0)));
+        let source = s.curves.insert(Curve {
+            kind: CurveKind::Line { a, b },
+            construction: true,
+        });
+        let before: Vec<CurveId> = s.curves.keys().collect();
+        SketchOp::Slot {
+            source,
+            width: 6.0,
+            equal_to: None,
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let slot: Vec<CurveId> = s
+            .curves
+            .keys()
+            .filter(|c| !before.contains(c))
+            .chain([source])
+            .collect();
+        assert!(
+            !s.quiet.constraints.is_empty(),
+            "the slot's own constraints are quiet"
+        );
+        let (a, b) = (s.add_point(v(0.0, -40.0)), s.add_point(v(10.0, -40.0)));
+        let hidden = s.curves.insert(Curve {
+            kind: CurveKind::Line { a, b },
+            construction: false,
+        });
+        s.references.curves.insert(hidden);
+
+        // As a box select round everything: the curves and the points (a polygon's touch
+        // points are points of no curve).
+        let all: Vec<CurveId> = s.curves.keys().collect();
+        let all_points: Vec<PointId> = s.points.keys().collect();
+        let (curves, _) = copyable(&s, &all, &all_points);
+        assert!(!curves.contains(&hidden), "not the hidden reference");
+        let copy = extract(&s, &all, &all_points);
+        assert!(
+            copy.constraints
+                .values()
+                .any(|c| matches!(c, ConstraintOf::Equal(..)))
+        );
+        assert!(
+            copy.dimensions
+                .values()
+                .any(|d| matches!(d.kind, DimensionKind::Sides { .. })),
+            "the whole polygon keeps its side count"
+        );
+        // Its sides and circle clicked, no points: its touch points come along.
+        let clicked = extract(&s, &polygon, &[]);
+        assert!(
+            clicked
+                .dimensions
+                .values()
+                .any(|d| matches!(d.kind, DimensionKind::Sides { .. })),
+            "a clicked polygon keeps its side count"
+        );
+        let mut half = polygon.clone();
+        half.truncate(3);
+        let part = extract(&s, &half, &[]);
+        assert!(
+            part.dimensions
+                .values()
+                .all(|d| !matches!(d.kind, DimensionKind::Sides { .. })),
+            "half a polygon doesn't"
+        );
+
+        let mut dst = Sketch::new();
+        SketchOp::Paste {
+            sketch: Box::new(extract(&s, &[polygon, slot].concat(), &all_points)),
+            offset: v(100.0, 0.0),
+            equal_to: vec![],
+        }
+        .apply(&mut dst)
+        .unwrap();
+        assert!(
+            !dst.quiet.constraints.is_empty(),
+            "the pasted slot's stay quiet"
+        );
+        assert!(crate::solve::conflicts(&dst).is_empty());
+        let sides = dst
+            .dimensions
+            .iter()
+            .find(|(_, d)| matches!(d.kind, DimensionKind::Sides { .. }))
+            .map(|(k, _)| k)
+            .unwrap();
+        let count = |s: &Sketch| {
+            s.curves
+                .values()
+                .filter(|c| matches!(c.kind, CurveKind::Line { .. }))
+                .count()
+        };
+        let lines = count(&dst);
+        SketchOp::SetDimensionValue {
+            id: sides,
+            value: 8.0,
+        }
+        .apply(&mut dst)
+        .unwrap();
+        assert_eq!(count(&dst), lines + 2, "the pasted polygon has 8 sides");
     }
 }

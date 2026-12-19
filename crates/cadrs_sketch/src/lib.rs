@@ -962,20 +962,44 @@ impl DimensionKind {
         pt: impl Fn(PointId) -> Option<PointId>,
         cv: impl Fn(CurveId) -> Option<CurveId>,
     ) -> Option<Self> {
+        self.map_refs(
+            |p| match p {
+                PointRef::Point(k) => pt(k).map(PointRef::Point),
+                PointRef::Origin => Some(PointRef::Origin),
+            },
+            |c| match c {
+                CurveRef::Curve(k) => cv(k).map(CurveRef::Curve),
+                other => Some(other),
+            },
+        )
+    }
+
+    /// The dimension with everything it measures passed through `pref` and `cref` (`None` if
+    /// one isn't mapped): its points and the origin (which [`DimensionKind::OriginAligned`]
+    /// measures from) through `pref`, its curves and the sketch axes through `cref`. A field
+    /// that holds a point (or a curve) and not a reference is `None` if its point maps to the
+    /// origin (or its curve to an axis).
+    pub fn map_refs(
+        self,
+        pref: impl Fn(PointRef) -> Option<PointRef>,
+        cref: impl Fn(CurveRef) -> Option<CurveRef>,
+    ) -> Option<Self> {
         use DimensionKind as K;
-        let pref = |p: PointRef| match p {
-            PointRef::Point(k) => pt(k).map(PointRef::Point),
-            PointRef::Origin => Some(PointRef::Origin),
+        let pt = |p: PointId| match pref(PointRef::Point(p)) {
+            Some(PointRef::Point(q)) => Some(q),
+            _ => None,
         };
-        let cref = |c: CurveRef| match c {
-            CurveRef::Curve(k) => cv(k).map(CurveRef::Curve),
-            other => Some(other),
+        let cv = |c: CurveId| match cref(CurveRef::Curve(c)) {
+            Some(CurveRef::Curve(k)) => Some(k),
+            _ => None,
         };
         match self {
             K::Horizontal { a, b } => pt(a).zip(pt(b)).map(|(a, b)| K::Horizontal { a, b }),
             K::Vertical { a, b } => pt(a).zip(pt(b)).map(|(a, b)| K::Vertical { a, b }),
             K::Aligned { a, b } => pt(a).zip(pt(b)).map(|(a, b)| K::Aligned { a, b }),
-            K::OriginAligned { p } => pt(p).map(|p| K::OriginAligned { p }),
+            K::OriginAligned { p } => pref(PointRef::Origin)
+                .and(pt(p))
+                .map(|p| K::OriginAligned { p }),
             K::Diameter { curve } => cv(curve).map(|curve| K::Diameter { curve }),
             K::Radius { curve } => cv(curve).map(|curve| K::Radius { curve }),
             K::ArcLength { curve } => cv(curve).map(|curve| K::ArcLength { curve }),
@@ -2192,6 +2216,26 @@ pub(crate) fn curve_points(kind: &CurveKind) -> Vec<PointId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #804: `map_refs` sends the origin an `OriginAligned` dimension measures from through the
+    /// point mapper, and `map_ids` keeps it as before.
+    #[test]
+    fn origin_and_axes_go_through_the_mappers() {
+        let mut s = Sketch::new();
+        let p = s.add_point(Vec2::new(3.0, 4.0));
+        let d = DimensionKind::OriginAligned { p };
+        let no_origin = |r: PointRef| (r != PointRef::Origin).then_some(r);
+        let keep = |c: CurveRef| Some(c);
+        assert_eq!(d.map_refs(no_origin, keep), None);
+        assert_eq!(d.map_ids(Some, Some), Some(d));
+        let to_axis = DimensionKind::PointLine {
+            p: PointRef::Point(p),
+            line: CurveRef::XAxis,
+        };
+        let no_axes = |c: CurveRef| matches!(c, CurveRef::Curve(_)).then_some(c);
+        assert_eq!(to_axis.map_refs(Some, no_axes), None);
+        assert_eq!(to_axis.map_ids(Some, Some), Some(to_axis));
+    }
 
     #[test]
     fn add_and_remove_line() {

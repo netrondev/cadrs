@@ -398,6 +398,12 @@ pub fn open_sketch_menu(world: &mut World, at: Vec2) {
     };
     let name = feature_name(world, s.feature);
     let theme = world.resource::<Theme>().clone();
+    // Copy and Cut act on the selected curves and points (#804).
+    let nothing = crate::sketch_tools::world_sketch(world).is_none_or(|sk| {
+        let selection = &world.resource::<crate::sketch_tools::SketchSelection>().0;
+        let (curves, points) = crate::feature_menu::copyable_selection(sk, selection);
+        curves.is_empty() && points.is_empty()
+    });
     // Grouped like the dimension menu (`dimension/dimension-driven-01.png`).
     let menu = Menu::new("sketch-context-menu")
         .min_width(200.0)
@@ -408,6 +414,16 @@ pub fn open_sketch_menu(world: &mut World, at: Vec2) {
             tr_with("sketch-menu-confirm-named", &[("name", &name)]),
         ))
         .separator()
+        .item(
+            MenuItem::new("sketch-menu-copy-selection", tr("common-copy"))
+                .shortcut("Ctrl+C")
+                .disabled(nothing),
+        )
+        .item(
+            MenuItem::new("sketch-menu-cut-selection", tr("common-cut"))
+                .shortcut("Ctrl+X")
+                .disabled(nothing),
+        )
         .item(MenuItem::new("sketch-menu-copy", tr("sketch-menu-copy")).planned())
         .separator()
         .item(MenuItem::new(
@@ -609,6 +625,8 @@ fn act(world: &mut World, target: MenuTarget, item: &str) {
             crate::appearance::open_appearance_dialog(world, AppearanceTarget::Sketch(s));
         }
         ("sketch-menu-confirm", _) => crate::sketch::accept_sketch(world),
+        ("sketch-menu-copy-selection", _) => crate::feature_menu::copy_selection(world, false),
+        ("sketch-menu-cut-selection", _) => crate::feature_menu::copy_selection(world, true),
         ("sketch-menu-show-all", _) => {
             world
                 .resource_mut::<crate::sketch::SketchViewSettings>()
