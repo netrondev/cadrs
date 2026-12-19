@@ -877,12 +877,7 @@ fn class_of_name(geoms: &Geoms, name: &FaceName) -> Class {
             .position(|gr| gr.regions.iter().any(|(i, _)| *i == region))
             .map_or(Class::Unknown, |group| Class::Cap { group, end, region }),
         FaceOrigin::Side { region, curve } => {
-            let flags = kernel::thin::THIN_LEFT | kernel::thin::THIN_RIGHT;
-            let (base, offset) = if curve & flags != 0 && curve & !flags != 0 {
-                (curve & !flags, true)
-            } else {
-                (curve, false)
-            };
+            let (base, offset) = (curve, false);
             for (group, gr) in g.groups.iter().enumerate() {
                 for (ring, (r, pieces)) in gr.rings.iter().enumerate() {
                     if *r != region {

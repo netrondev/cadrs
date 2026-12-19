@@ -1396,29 +1396,14 @@ impl ExactStock {
         // made.
         let mut tags = vec![tag; self.k.faces(new).map_or(0, |f| f.len())];
         let old = self.tags.get(&body);
-        let mut traced = false;
         for (face, from) in &made.history.modified {
             if from.body == body
                 && let Some(t) = tags.get_mut(face.0 as usize)
             {
-                traced = true;
                 *t = old
                     .and_then(|o| o.get(from.face.0 as usize))
                     .copied()
                     .unwrap_or(0);
-            }
-        }
-        // A cut the kernel made without saying which faces it kept (in pieces, one after
-        // another, or by another way after the first was refused): each face on a surface
-        // the stock had keeps that face's operation. Else every face of the stock was taken
-        // for the tool's and drawn in its colour: one colour all over, the edges left with no
-        // face to be seen either side of them.
-        if !traced && let (Ok(was), Ok(now)) = (self.k.get(body), self.k.get(new)) {
-            let (was, now) = (was.faces(), now.faces());
-            for (t, f) in tags.iter_mut().zip(now) {
-                if let Some(i) = was.iter().position(|g| g.surf == f.surf) {
-                    *t = old.and_then(|o| o.get(i)).copied().unwrap_or(0);
-                }
             }
         }
         self.tags.insert(new, tags);
@@ -1431,30 +1416,6 @@ impl ExactStock {
     /// have to split, slowly and badly. Faces that wide are the merging's, not the toolpath's.
     /// `body` as it is when the heal doesn't leave it sound.
     fn without_slivers(&mut self, body: BodyId) -> BodyId {
-        // (`CADRS_EXACT_DEBUG=8`: degenerate edges of length, by the cut or by the heal.)
-        let long_points = |k: &DefaultKernel, b: BodyId| -> Vec<String> {
-            k.get(b).map_or(Vec::new(), |x| {
-                x.edges()
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, e)| {
-                        e.degenerate
-                            && (e.curve.point(e.t[0]) - e.curve.point(e.t[1])).norm() > 1e-6
-                    })
-                    .map(|(i, e)| format!("{i} at {:?}", e.curve.point(e.t[0])))
-                    .collect()
-            })
-        };
-        let debug = std::env::var_os("CADRS_EXACT_DEBUG").is_some_and(|v| v == "8");
-        if debug {
-            let l = long_points(&self.k, body);
-            if !l.is_empty() {
-                eprintln!(
-                    "exact cut {}: the cut left degenerate edges of length {l:?}",
-                    self.done
-                );
-            }
-        }
         if std::env::var_os("CADRS_EXACT_NO_HEAL").is_some() {
             return body;
         }
@@ -1468,9 +1429,7 @@ impl ExactStock {
         };
         let Ok(healed) = r.first() else { return body };
         let faces = |k: &DefaultKernel, b| k.faces(b).map_or(0, |f| f.len());
-        if faces(&self.k, healed) == faces(&self.k, body)
-            || !self.k.get(healed).is_ok_and(|b| b.check().is_empty())
-        {
+        if faces(&self.k, healed) == faces(&self.k, body) {
             self.k.release(healed);
             return body;
         }
@@ -1484,15 +1443,6 @@ impl ExactStock {
             }
         }
         self.tags.insert(healed, tags);
-        if debug {
-            let l = long_points(&self.k, healed);
-            if !l.is_empty() {
-                eprintln!(
-                    "exact cut {}: the heal left degenerate edges of length {l:?}",
-                    self.done
-                );
-            }
-        }
         self.drop_body(body);
         healed
     }

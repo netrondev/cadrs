@@ -21,12 +21,6 @@ cadrs-fusion summary <results.jsonl>   a sweep's or a replay's results again";
 fn main() -> ExitCode {
     // (No dialog shows a feature's preview here.)
     cadrs_core::rebuild::stages(false);
-    use cadrs_kernel::native::tol::{KernelRules, use_rules};
-    match std::env::var("CADRS_RULES").as_deref() {
-        Ok("parasolid") => use_rules(KernelRules::Parasolid),
-        Ok("fusion") => use_rules(KernelRules::Fusion),
-        _ => {}
-    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.split_first() {
         Some((c, rest)) if c == "import" => import(rest),
@@ -231,14 +225,6 @@ fn boolean(op: &str, target: &str, tool: &str) -> ExitCode {
         let faces = k.faces(b).map(|f| f.len()).unwrap_or(0);
         let volume = k.mass_properties(b).map(|m| m.volume).unwrap_or(f64::NAN);
         println!("{path}: {faces} faces, {volume:.6} mm³");
-        if std::env::var_os("CADRS_FUSION_DEBUG").is_some()
-            && let Ok(body) = k.get(b)
-        {
-            for (i, f) in body.faces().iter().enumerate() {
-                let s = format!("{:?}", f.surf);
-                println!("  face {i} sense {}: {}", f.sense, &s[..s.len().min(260)]);
-            }
-        }
         Ok::<_, String>(b)
     };
     let bodies = read(target).and_then(|a| Ok((a, read(tool)?)));

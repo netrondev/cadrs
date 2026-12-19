@@ -433,11 +433,7 @@ fn loops_of(curves: &[Curve2]) -> R<Vec<SketchLoop>> {
 
 impl Context {
     pub fn new() -> Context {
-        let mut kernel = DefaultKernel::new();
-        // FeatureScript is Onshape's: its unions and tolerances are Parasolid's (process-wide).
-        kernel
-            .set_rules(cadrs_kernel::native::tol::KernelRules::Onshape)
-            .expect("Onshape's tolerances are valid");
+        let kernel = DefaultKernel::new();
         Context {
             kernel,
             slots: Vec::new(),
@@ -2155,7 +2151,7 @@ fn geometry(cx: &mut Context, name: &str, args: &[Value]) -> R<Value> {
             Value::Undefined
         }
         "skFitSpline" => {
-            let Value::Sketch(s) = arg(0)? else {
+            let Value::Sketch(_) = arg(0)? else {
                 return Err("needs a sketch".into());
             };
             let def = definition(args, 2)?;
@@ -2178,43 +2174,7 @@ fn geometry(cx: &mut Context, name: &str, args: &[Value]) -> R<Value> {
             if pts.len() < 2 {
                 return Err("a spline through fewer than two points".into());
             }
-            // Through the points at their chord lengths, a cubic where there are enough.
-            let mut params = vec![0.0];
-            for w in pts.windows(2) {
-                params.push(params[params.len() - 1] + (w[1] - w[0]).norm());
-            }
-            use cadrs_kernel::native::NurbsCurve;
-            let curve = if closed {
-                params.push(params[params.len() - 1] + (pts[0] - pts[pts.len() - 1]).norm());
-                NurbsCurve::interpolate_periodic(&pts, &params, 3.min(pts.len() - 1))
-                    .ok_or("the closed spline through these points has no solution")?
-            } else {
-                let end = |name: &str| -> R<Option<Vector3<f64>>> {
-                    match def.get(name) {
-                        Some(Value::Undefined) | None => Ok(None),
-                        Some(v) => Ok(Some(p2(v)?)),
-                    }
-                };
-                NurbsCurve::interpolate(
-                    &pts,
-                    &params,
-                    3.min(pts.len() - 1),
-                    end("startDerivative")?,
-                    end("endDerivative")?,
-                )
-            };
-            cx.sketches[*s].curves.push(Curve2::Spline {
-                degree: curve.degree,
-                knots: curve.knots.clone(),
-                poles: curve
-                    .cps
-                    .iter()
-                    .map(|h| Point2::new(h.x / h.w, h.y / h.w))
-                    .collect(),
-                weights: Vec::new(),
-                source: None,
-            });
-            Value::Undefined
+            return Err("a spline through points: the kernel has no interpolation yet".into());
         }
         "opPolyline" => {
             let (id, def) = (id_of(arg(1)?)?, definition(args, 2)?);

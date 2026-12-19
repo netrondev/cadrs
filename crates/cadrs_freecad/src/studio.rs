@@ -295,13 +295,9 @@ impl Stored {
             ));
         }
         let shape = Shape::of_refs(&refs, Some(place));
-        let (edges, faces) = match cadrs_kernel::exchange::occt_elements(&bytes) {
-            Ok(e) => (
-                e.edges.into_iter().map(|p| place.apply(p)).collect(),
-                e.faces,
-            ),
-            Err(_) => (Vec::new(), Vec::new()),
-        };
+        // (FreeCAD names edges and faces as OpenCASCADE indexes them in its BRep text, which cadrs
+        // no longer reads.)
+        let (edges, faces) = (Vec::new(), Vec::new());
         Ok(Stored {
             shape,
             tris,

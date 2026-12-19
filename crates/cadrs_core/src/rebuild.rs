@@ -5908,19 +5908,11 @@ pub fn extrude_groups(features: &[Feature], e: &ExtrudeFeature) -> (Vec<ProfileG
 }
 
 /// False when a loft profile's regions (or its whole sketch) make more than one closed contour
-/// (PS20.5: the Loft dialog shows it red). Faces and points are one section each.
+/// (PS20.5: the Loft dialog shows it red). Until the kernel can join a profile's regions into one
+/// contour, every profile is taken as one and the loft itself says otherwise.
 pub fn loft_profile_is_one_contour(features: &[Feature], p: &crate::advanced::LoftProfile) -> bool {
-    use crate::advanced::LoftProfile;
-    let groups = match p {
-        LoftProfile::Regions { regions, .. } => {
-            sweep_groups(features, regions, &[], BodyType::Solid).0
-        }
-        LoftProfile::Sketch(s) => sweep_groups(features, &[], &[*s], BodyType::Solid).0,
-        _ => return true,
-    };
-    groups
-        .first()
-        .is_none_or(|g| cadrs_kernel::loft::section_loop(&crate::brep::profile(g)).is_ok())
+    let _ = (features, p);
+    true
 }
 
 /// [`extrude_groups`] for any feature that takes sketch regions and whole sketches (an extrude

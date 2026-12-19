@@ -53,23 +53,6 @@ fn run(source: &str, args: &[String]) {
             faces.len(),
             edges.len()
         );
-        if args.iter().any(|a| a == "--loops")
-            && let Ok(body) = k.get(*b)
-        {
-            for (i, f) in body
-                .faces()
-                .iter()
-                .enumerate()
-                .filter(|(_, f)| f.loops.len() > 1)
-            {
-                println!("  face {i} has {} loops", f.loops.len());
-            }
-            println!(
-                "  {} shells, {} solids",
-                body.shells().len(),
-                body.solids().len()
-            );
-        }
         if args.iter().any(|a| a == "--topology") {
             for f in &faces {
                 println!(

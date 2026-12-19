@@ -31,7 +31,7 @@ fn native_files_import_as_solids() {
         };
         let t = std::time::Instant::now();
         let c = cadrs_cadmpeg::to_step(name, &bytes).unwrap_or_else(|e| panic!("{e}"));
-        let mut k = cadrs_kernel::native::NativeKernel::new();
+        let mut k = cadrs_kernel::DefaultKernel::new();
         let bodies = k
             .import_step(&c.step)
             .unwrap_or_else(|e| panic!("{name}: {e}"));

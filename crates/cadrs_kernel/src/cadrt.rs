@@ -9,7 +9,7 @@
 //! protocol has no request for, and requests cadrt answers `no unsupported`, are
 //! [`KernelError::Unsupported`].
 
-use std::cell::RefCell;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
@@ -33,9 +33,10 @@ impl Drop for Link {
     }
 }
 
-/// A kernel session on a cadrt process of its own.
+/// A kernel session on a cadrt process. Its [`Self::fork`]s share the process, and so its
+/// bodies; requests from several threads take turns.
 pub struct CadrtKernel {
-    link: RefCell<std::result::Result<Link, String>>,
+    link: Arc<Mutex<std::result::Result<Link, String>>>,
 }
 
 impl Default for CadrtKernel {
@@ -67,7 +68,7 @@ impl CadrtKernel {
                 };
                 Ok(Link { child, input, output: BufReader::new(output) })
             });
-        let k = CadrtKernel { link: RefCell::new(link) };
+        let k = CadrtKernel { link: Arc::new(Mutex::new(link)) };
         let hello = k.ask("hello", "hello".to_string());
         let wanted = format!("cadrt {PROTOCOL}");
         match hello {
@@ -79,12 +80,47 @@ impl CadrtKernel {
     }
 
     fn fail(&self, why: String) {
-        *self.link.borrow_mut() = Err(why);
+        *self.lock() = Err(why);
+    }
+
+    fn lock(&self) -> MutexGuard<'_, std::result::Result<Link, String>> {
+        self.link.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A session for another thread on the same process: the same bodies, and the bodies it
+    /// makes are this session's too.
+    pub fn fork(&self) -> CadrtKernel {
+        CadrtKernel { link: Arc::clone(&self.link) }
+    }
+
+    /// Takes back what a [`Self::fork`] made: nothing to do, as they share the process.
+    pub fn absorb(&mut self, fork: CadrtKernel) {
+        drop(fork);
+    }
+
+    /// [`Kernel::joins`] (cadrt keeps no unions for a later Add, so every run is one run).
+    pub fn joins_once(&mut self, a: BodyId, b: BodyId) -> Result<bool> {
+        self.joins(a, b)
+    }
+
+    /// [`Kernel::overlaps`], like [`Self::joins_once`].
+    pub fn overlaps_once(&mut self, a: BodyId, b: BodyId) -> Result<bool> {
+        self.overlaps(a, b)
+    }
+
+    /// Whether cutting `b` from `a` takes any of it: whether they overlap.
+    pub fn cut_reaches(&mut self, a: BodyId, b: BodyId) -> Result<bool> {
+        self.overlaps(a, b)
+    }
+
+    /// [`Kernel::simplify`]; cadrt has no Fusion 360 way of merging faces of its own.
+    pub fn simplify_as_fusion(&mut self, body: BodyId) -> Result<OpResult> {
+        self.simplify(body)
     }
 
     /// Sends one request and reads its reply.
     fn ask(&self, op: &'static str, request: String) -> Result<Reply> {
-        let mut guard = self.link.borrow_mut();
+        let mut guard = self.lock();
         let link = guard.as_mut().map_err(|why| KernelError::OperationFailed(why.clone()))?;
         let lost = |e: std::io::Error| KernelError::OperationFailed(format!("cadrt was lost: {e}"));
         writeln!(link.input, "{request}").map_err(lost)?;
@@ -116,7 +152,7 @@ impl CadrtKernel {
     fn ask_lines(&self, op: &'static str, request: String) -> Result<Vec<String>> {
         let r = self.ask(op, request)?;
         let n: usize = r.head.parse().map_err(|_| garbled(op))?;
-        let mut guard = self.link.borrow_mut();
+        let mut guard = self.lock();
         let link = guard.as_mut().map_err(|why| KernelError::OperationFailed(why.clone()))?;
         let mut rows = Vec::with_capacity(n);
         for _ in 0..n {

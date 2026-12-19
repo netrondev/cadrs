@@ -92,80 +92,10 @@ impl Rebuilder {
         spec: &ExtrudeSpec,
         angle: f64,
     ) -> cadrs_kernel::Result<OpResult> {
-        let blind = |e: ExtrudeEnd| match e {
-            ExtrudeEnd::Blind(d) => Ok(d),
-            _ => Err(cadrs_kernel::KernelError::InvalidParameter(
-                "A taper in the profile's plane takes a blind depth".into(),
-            )),
-        };
-        let mut ends: Vec<(f64, Vector3<f64>, f64)> = Vec::new();
-        let dir = spec.direction.into_inner();
-        if spec.symmetric {
-            let d = blind(spec.end)? / 2.0;
-            ends.push((d, dir, spec.start_offset));
-            ends.push((d, -dir, -spec.start_offset));
-        } else {
-            ends.push((blind(spec.end)?, dir, spec.start_offset));
-            if let Some(second) = spec.second {
-                ends.push((blind(second)?, -dir, -spec.start_offset));
-            }
-        }
-        let mut made: Vec<cadrs_kernel::BodyId> = Vec::new();
-        let release = |k: &mut cadrs_kernel::DefaultKernel, made: &[cadrs_kernel::BodyId]| {
-            made.iter().for_each(|b| k.release(*b))
-        };
-        for (depth, d, start) in ends {
-            let mut base = profile.clone();
-            base.plane.origin += d * start;
-            let grow = -depth * angle.tan();
-            for (i, region) in base.regions.iter().enumerate() {
-                let one = Profile {
-                    regions: vec![region.clone()],
-                    ..base.clone()
-                };
-                let mut far = match cadrs_kernel::thin::offset_profile(&one, grow) {
-                    Ok(f) => f,
-                    Err(e) => {
-                        release(&mut self.kernel, &made);
-                        return Err(e);
-                    }
-                };
-                far.plane.origin += d * depth;
-                let loft = cadrs_kernel::LoftSpec {
-                    body: cadrs_kernel::BodyKind::Solid,
-                    sections: vec![
-                        cadrs_kernel::LoftSection::Profile(one),
-                        cadrs_kernel::LoftSection::Profile(far),
-                    ],
-                    start: Default::default(),
-                    end: Default::default(),
-                    source: region.source.unwrap_or(i as u64),
-                };
-                match self.kernel.loft_with(&loft) {
-                    Ok(r) => made.extend(r.bodies),
-                    Err(e) => {
-                        release(&mut self.kernel, &made);
-                        return Err(e);
-                    }
-                }
-            }
-        }
-        let Some((&first, rest)) = made.split_first() else {
-            return Err(cadrs_kernel::KernelError::InvalidProfile(
-                "nothing to extrude".into(),
-            ));
-        };
-        if rest.is_empty() {
-            return Ok(OpResult {
-                bodies: vec![first],
-                history: Default::default(),
-            });
-        }
-        let r = self
-            .kernel
-            .boolean(cadrs_kernel::BoolOp::Union, first, rest);
-        release(&mut self.kernel, &made);
-        r
+        let _ = (profile, spec, angle);
+        // The profile grown in its plane is an offset of its curves, which cadrt has no request
+        // for yet.
+        Err(cadrs_kernel::KernelError::Unsupported("a taper in the profile's plane"))
     }
 
     /// An extrude with Draft (PS4.9): each end extruded on its own, its side faces (the faces

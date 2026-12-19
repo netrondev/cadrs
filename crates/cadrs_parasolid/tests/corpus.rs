@@ -379,23 +379,6 @@ fn debug_one() {
     eprintln!("{:.2}s {:?}", t.elapsed().as_secs_f64(), s.notes);
     let t = std::time::Instant::now();
     eprintln!("names {:?}", s.names);
-    if let Ok(rm) = cadrs_kernel::native::step::read(s.step.as_bytes()) {
-        for w in rm.warnings.iter().take(20) {
-            eprintln!("warning: {w}");
-        }
-        for p in &rm.parts {
-            let mut colours: Vec<_> = p.colors.iter().flatten().collect();
-            let n = colours.len();
-            colours.sort_by_key(|c| format!("{c:?}"));
-            colours.dedup();
-            eprintln!(
-                "read part {:?}: {} faces coloured, colours {:?}",
-                p.name,
-                n,
-                colours.iter().take(4).collect::<Vec<_>>()
-            );
-        }
-    }
     {
         use cadrs_kernel::Kernel;
         let mut k = cadrs_kernel::DefaultKernel::new();
