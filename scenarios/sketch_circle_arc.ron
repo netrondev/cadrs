@@ -2,7 +2,7 @@
 // point on the circle, with the rubber-band circle and a live "Ø" value along the radius (a box
 // a size could be typed in); the click places it. A: start, end (the chord previews), then the
 // bulge, with a live "R" value. From a line chain, Shift+A turns the next piece into a tangent
-// arc, after which the tool goes back to Line. The Arc ▾ menu offers the tangent arc tool, which
+// arc, after which the tool goes back to Line. The Line ▾ menu offers the tangent arc tool, which
 // starts at the end of a line, and the center-point arc (center, start, then the sweep). Q then
 // makes new geometry construction: a dashed circle.
 Scenario(
@@ -46,7 +46,7 @@ Scenario(
         Wait(2),
         Screenshot("06-back-to-line-after-arc"),
         Key("Escape"),
-        Hover(ui("sketch-arc-caret")),
+        Hover(ui("sketch-line-caret")),
         WaitFor("sketch-variant-tangent-arc"),
         Screenshot("07-arc-menu"),
         Click(ui("sketch-variant-tangent-arc")),
@@ -55,7 +55,7 @@ Scenario(
         Wait(2),
         Screenshot("08-tangent-arc-tool-from-line-end"),
         ClickWorld(-72, -27),
-        Hover(ui("sketch-arc-caret")),
+        Hover(ui("sketch-line-caret")),
         WaitFor("sketch-variant-center-arc"),
         Click(ui("sketch-variant-center-arc")),
         ClickWorld(-7.5, 57),

@@ -1,0 +1,28 @@
+// The sketch's Draw tab in a window narrower than its tools: the toolbar scrolls sideways, as
+// the Part Studio's does (#305), and the tools keep their names and their order.
+Scenario(
+    start: Some("document"),
+    toolbar_tabs: true,
+    window_size: Some((700, 800)),
+    steps: [
+        WaitFor("document-shell"),
+        Click(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Click(ui("feature-top")),
+        WaitFor("toolbar-tabs-sketch-draw"),
+        Wait(10),
+        ExpectValue("tool-names-shown", 11),
+        ExpectValue("scroll-x toolbar", 0),
+        Screenshot("01-narrow"),
+        Scroll(ui_at("toolbar-strip", 0.5, 0.5), -200),
+        Wait(20),
+        ExpectValue("tool-place sketch-line", 1),
+        ExpectValue("tool-place sketch-constraints", 11),
+        Screenshot("02-scrolled-to-the-end"),
+        Click(ui("sketch-dimension")),
+        Wait(5),
+        MoveWorld(0, 0),
+        Wait(3),
+        ExpectValue("cursor-badge dimension", 1),
+    ],
+)

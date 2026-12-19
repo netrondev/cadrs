@@ -14,8 +14,8 @@ use super::{Example, Ghost, Ink, Line, Pane};
 
 type P = [f64; 2];
 
-/// The buttons that have a drawn example: the sketch toolbar's, and each constraint (the
-/// constraints' button names the one it holds, see [`super::key`]).
+/// What has a drawn example: the sketch toolbar's buttons, the arcs (in Line's menu), and each
+/// constraint (the constraints' button names the one it holds, see [`super::key`]).
 pub const TOOLS: &[&str] = &[
     "sketch-line",
     "sketch-rectangle",
@@ -437,7 +437,7 @@ fn construction(x: f64) -> Vec<Line> {
     ]
 }
 
-/// Sketch fillet: a corner rounded, with a growing radius.
+/// Fillet: a corner rounded, with a growing radius.
 fn fillet(x: f64) -> Vec<Line> {
     let corner: P = [12.0, 10.0];
     let (a, b): (P, P) = ([-16.0, 10.0], [12.0, -11.0]);

@@ -11,7 +11,7 @@
 //! - **Sizes typed while drawing** ([`crate::sketch_typed`]): after the first click the
 //!   shape's next value (width, diameter, length) shows in a box; typed values hold the shape at
 //!   that size and become its dimensions. A shape placed by clicks alone gets no boxes after it.
-//! - **3-point arc (A):** start, end, then a point on the arc; **tangent arc (Arc ▾):** click
+//! - **3-point arc (A):** start, end, then a point on the arc; **tangent arc (Line ▾):** click
 //!   the end of a line or arc, then the arc's end.
 //! - **T3 entity tools** (`reference/onshape/entity_tools.md`): Midpoint line (Line ▾; the first
 //!   click is the middle), Aligned rectangle (Rectangle ▾; the first side, then the width),

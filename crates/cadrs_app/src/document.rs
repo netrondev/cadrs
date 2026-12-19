@@ -2069,9 +2069,15 @@ impl ToolbarSet {
     fn tabs(self) -> &'static [&'static str] {
         match self {
             ToolbarSet::Model => &PART_STUDIO_TABS,
-            ToolbarSet::Sketch => &["sketch-draw", "sketch-modify", "sketch-constrain"],
+            ToolbarSet::Sketch => &["sketch-draw"],
             ToolbarSet::Sketch3d => &["sketch3d-curves", "sketch3d-edit"],
         }
+    }
+
+    /// Whether its tabs can be hidden and deleted: not a toolbar's only one, whose tools would
+    /// then be nowhere.
+    fn puts_tabs_away(self) -> bool {
+        self.tabs().len() > 1
     }
 }
 
@@ -2152,7 +2158,7 @@ fn all_tabs(
         .tabs()
         .iter()
         .enumerate()
-        .filter(|(_, tab)| !arranged.is_deleted(tab))
+        .filter(|(_, tab)| !set.puts_tabs_away() || !arranged.is_deleted(tab))
         .map(|(i, tab)| {
             let name = arranged
                 .name_of(tab)
@@ -2188,7 +2194,7 @@ fn shown_tabs(
 ) -> Vec<(usize, String, String)> {
     all_tabs(arranged, set)
         .into_iter()
-        .filter(|(_, key, _)| !arranged.is_hidden(key))
+        .filter(|(_, key, _)| !set.puts_tabs_away() || !arranged.is_hidden(key))
         .collect()
 }
 
@@ -2213,7 +2219,8 @@ fn arrange_tabs(
 }
 
 /// The menu of the + after the toolbar's tabs: Create tab, every tab with a tick while it shows
-/// (a click hides or shows it) and a × that deletes it, and Reset toolbar to default.
+/// (a click hides or shows it) and a × that deletes it, and Reset toolbar to default. A toolbar
+/// of one tab (a sketch's) has only the last.
 fn open_tabs_menu(
     ev: On<cadrs_ui::HoverMenuRequested>,
     names: Query<&Name>,
@@ -2238,7 +2245,13 @@ fn open_tabs_menu(
             .item(MenuItem::new("toolbar-tabs-create", tr("toolbar-tabs-create")).icon("plus"))
             .separator();
     }
-    for (_, key, label) in all_tabs(&arranged.0, set) {
+    let rows = if set.puts_tabs_away() {
+        all_tabs(&arranged.0, set)
+    } else {
+        Vec::new()
+    };
+    let ruled = !rows.is_empty();
+    for (_, key, label) in rows {
         menu = menu.item(
             MenuItem::new(format!("toolbar-tabs-show-{key}"), label)
                 .checked(!arranged.0.is_hidden(&key))
@@ -2249,7 +2262,10 @@ fn open_tabs_menu(
                 ),
         );
     }
-    menu = menu.separator().item(MenuItem::new(
+    if ruled {
+        menu = menu.separator();
+    }
+    menu = menu.item(MenuItem::new(
         "toolbar-tabs-reset",
         tr("toolbar-tabs-reset"),
     ));
@@ -7325,5 +7341,25 @@ mod toolbar_tab_tests {
         assert_eq!(tab.active[ToolbarSet::Model as usize], 3);
         tab.show_studio(assembling, true);
         assert_eq!(tab.active[ToolbarSet::Model as usize], 2);
+    }
+
+    /// A sketch's toolbar is its Draw tab, whatever was hidden or deleted when it had others:
+    /// its tools are nowhere else.
+    #[test]
+    fn a_sketch_always_has_its_one_tab() {
+        let mut arranged = cadrs_core::toolbar_tabs::ToolbarTabs::default();
+        let keys = |a: &_, set| -> Vec<String> {
+            shown_tabs(a, set)
+                .into_iter()
+                .map(|(_, key, _)| key)
+                .collect()
+        };
+        assert_eq!(keys(&arranged, ToolbarSet::Sketch), ["sketch-draw"]);
+        arranged.toggle_hidden("sketch-draw");
+        arranged.toggle_hidden("surface");
+        assert_eq!(keys(&arranged, ToolbarSet::Sketch), ["sketch-draw"]);
+        assert!(!keys(&arranged, ToolbarSet::Model).contains(&"surface".to_string()));
+        arranged.delete("sketch-draw");
+        assert_eq!(keys(&arranged, ToolbarSet::Sketch), ["sketch-draw"]);
     }
 }

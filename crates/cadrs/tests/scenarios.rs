@@ -1516,6 +1516,19 @@ fn scenario_toolbar_labels() {
     run_scenario("toolbar_labels");
 }
 
+/// The sketch toolbar is one tab, Draw, with its groups and tools in order.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_draw_tab() {
+    run_scenario("sketch_draw_tab");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_draw_tab_narrow() {
+    run_scenario("sketch_draw_tab_narrow");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_toolbar_tab_per_studio() {

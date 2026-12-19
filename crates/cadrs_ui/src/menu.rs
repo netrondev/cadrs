@@ -35,7 +35,7 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input_focus::{InputFocus, InputFocusSystems};
 use bevy::picking::hover::Hovered;
-use bevy::picking::pointer::PointerButton;
+use bevy::picking::pointer::{PointerButton, PointerId, PointerLocation};
 use bevy::prelude::*;
 use bevy::text::FontWeight;
 use bevy::ui::InteractionDisabled;
@@ -54,6 +54,7 @@ impl Plugin for MenuPlugin {
         app.init_resource::<LastPointerButton>()
             .init_resource::<MenuInsets>()
             .init_resource::<MenuKeys>()
+            .init_resource::<PointerRest>()
             .add_observer(record_pointer_button)
             .add_observer(on_item_activate)
             .add_observer(on_dismiss_press)
@@ -1409,6 +1410,22 @@ fn hover_menu_button_clicked(
     }
 }
 
+/// Where the pointer was when a menu's item was chosen, until it moves. What the menu covered is
+/// under the pointer once the menu is gone, and a [`HoverMenu`] button there must not open its
+/// own: nobody pointed at it, and its menu would take the next click.
+#[derive(Resource, Debug, Default)]
+struct PointerRest(Option<Vec2>);
+
+/// The mouse pointer's position, as picking has it (scripted runs move this one, not the
+/// window's cursor).
+fn mouse_position(pointers: &Query<(&PointerId, &PointerLocation)>) -> Option<Vec2> {
+    pointers
+        .iter()
+        .find(|(id, _)| id.is_mouse())
+        .and_then(|(_, at)| at.location.as_ref())
+        .map(|l| l.position)
+}
+
 #[allow(clippy::type_complexity)]
 fn request_hover_menus(
     q: Query<(Entity, &Hovered, Has<InteractionDisabled>), (With<HoverMenu>, Changed<Hovered>)>,
@@ -1418,8 +1435,16 @@ fn request_hover_menus(
         Option<Res<crate::gesture::FingerPointer>>,
         Option<Res<crate::gesture::Touching>>,
     ),
+    pointers: Query<(&PointerId, &PointerLocation)>,
+    mut rest: ResMut<PointerRest>,
     mut commands: Commands,
 ) {
+    if rest.0.is_some() {
+        if rest.0 == mouse_position(&pointers) {
+            return;
+        }
+        rest.0 = None;
+    }
     // A pointer a finger left behind opens nothing: a toolbar rebuilt after a tap puts a new
     // button under it.
     if finger.is_some_and(|f| f.0) && !touching.is_some_and(|t| t.fingers.any()) {
@@ -1443,10 +1468,7 @@ fn close_hover_menus(
     popups: Query<(Entity, &ChildOf), With<MenuPopup>>,
     nodes: Query<(&ComputedNode, &bevy::ui::UiGlobalTransform)>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    pointers: Query<(
-        &bevy::picking::pointer::PointerId,
-        &bevy::picking::pointer::PointerLocation,
-    )>,
+    pointers: Query<(&PointerId, &PointerLocation)>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     mut commands: Commands,
 ) {
@@ -1456,11 +1478,7 @@ fn close_hover_menus(
     // The picking pointer, which scripted runs move too (the window's cursor they don't), in
     // physical px as the nodes are.
     let scale = windows.single().map_or(1.0, |w| w.scale_factor());
-    let pointer = pointers
-        .iter()
-        .find(|(id, _)| id.is_mouse())
-        .and_then(|(_, at)| at.location.as_ref())
-        .map(|l| l.position * scale);
+    let pointer = mouse_position(&pointers).map(|p| p * scale);
     // (A node not laid out yet has no size: the pointer counts as over it.)
     let over = |e: Entity, margin: f32| {
         nodes.get(e).is_ok_and(|(n, t)| {
@@ -1533,6 +1551,8 @@ fn on_dismiss_press(
 fn on_item_activate(
     ev: On<Activate>,
     q_item: Query<(&MenuItemState, Has<InteractionDisabled>)>,
+    pointers: Query<(&PointerId, &PointerLocation)>,
+    mut rest: ResMut<PointerRest>,
     mut commands: Commands,
 ) {
     let Ok((item, disabled)) = q_item.get(ev.entity) else {
@@ -1545,6 +1565,7 @@ fn on_item_activate(
         entity: ev.entity,
         item: item.item.clone(),
     });
+    rest.0 = mouse_position(&pointers);
     commands.queue(close_all_menus);
 }
 
@@ -3220,6 +3241,63 @@ mod tests {
         assert!(seen(&mut app).is_empty());
         assert_eq!(app.world().get::<MenuNav>(popup).unwrap().filter(), "s");
         assert!(app.world().get::<MenuPopup>(popup).is_some());
+    }
+
+    // An item chosen, the menu closes, and the button it covered is under a pointer that hasn't
+    // moved: that button's menu stays shut. Its own opens once the pointer moves onto it.
+    #[test]
+    fn a_button_a_closed_menu_uncovers_does_not_open_its_menu() {
+        use bevy::camera::NormalizedRenderTarget;
+        use bevy::picking::hover::Hovered;
+        use bevy::picking::pointer::{Location, PointerId, PointerLocation, PointerMap};
+        use bevy::ui_widgets::Activate;
+
+        use super::MenuItemState;
+
+        #[derive(Resource, Default)]
+        struct Asked(u32);
+
+        let at = |x: f32| {
+            PointerLocation::new(Location {
+                target: NormalizedRenderTarget::None {
+                    width: 100,
+                    height: 100,
+                },
+                position: Vec2::new(x, 20.0),
+            })
+        };
+        let mut app = keyboard_app();
+        app.init_resource::<PointerMap>()
+            .init_resource::<Asked>()
+            .add_observer(
+                |_: On<super::HoverMenuRequested>, mut asked: ResMut<Asked>| asked.0 += 1,
+            );
+        let pointer = app.world_mut().spawn((PointerId::Mouse, at(30.0))).id();
+        let button = app
+            .world_mut()
+            .spawn((super::HoverMenu, Hovered(false)))
+            .id();
+        let popup = open(&mut app, false);
+        let item = {
+            let world = app.world_mut();
+            let mut q = world.query::<(Entity, &MenuItemState)>();
+            q.iter(world).find(|(_, i)| i.item == "rename").unwrap().0
+        };
+        app.world_mut().trigger(Activate { entity: item });
+        app.update();
+        assert!(app.world().get_entity(popup).is_err());
+        app.world_mut().entity_mut(button).insert(Hovered(true));
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Asked>().0, 0);
+        // Off it and back.
+        app.world_mut().entity_mut(pointer).insert(at(60.0));
+        app.world_mut().entity_mut(button).insert(Hovered(false));
+        app.update();
+        app.world_mut().entity_mut(pointer).insert(at(30.0));
+        app.world_mut().entity_mut(button).insert(Hovered(true));
+        app.update();
+        assert_eq!(app.world().resource::<Asked>().0, 1);
     }
 
     #[test]

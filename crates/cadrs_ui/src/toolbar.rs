@@ -108,6 +108,29 @@ pub fn key_glyphs(shortcut: &str) -> String {
         .collect()
 }
 
+/// Writes a tool's name and key anew under its icon and in its corner when its [`ToolFace`]
+/// changes: a button that holds several tools is named after the one it holds.
+pub(crate) fn show_faces(
+    faces: Query<(&ToolFace, &Children), Changed<ToolFace>>,
+    mut texts: Query<(&mut Text, Has<ToolKey>), Or<(With<ToolCaption>, With<ToolKey>)>>,
+) {
+    for (face, children) in &faces {
+        for child in children.iter() {
+            let Ok((mut text, key)) = texts.get_mut(child) else {
+                continue;
+            };
+            let want = if key {
+                face.shortcut.as_deref().map(key_glyphs).unwrap_or_default()
+            } else {
+                face.label.clone()
+            };
+            if text.0 != want {
+                text.0 = want;
+            }
+        }
+    }
+}
+
 impl ToolFace {
     /// Names the tool anew, from a text as a tooltip has it ("Fillet (Shift+F)").
     pub fn set(&mut self, text: &str) {
