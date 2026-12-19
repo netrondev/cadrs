@@ -2127,6 +2127,11 @@ sketch-show-expressions = Show expressions
 # A sketch option: each dimension's name before its value ("D2: 40"), the name Configure lists.
 sketch-show-names = Show dimension names
 sketch-show-errors = Show errors
+# Hides the edited sketch's point markers; a point still shows while hovered or selected,
+# and a selected curve's points show.
+sketch-show-points = Show points
+# Hides the grey shading of the edited sketch's closed regions (the regions still work).
+sketch-show-regions = Show regions
 # The sketch dialog's status line: how much of the sketch the constraints and dimensions pin.
 sketch-status-fully-defined = Fully defined
 # A degree of freedom is one way the sketch can still move.

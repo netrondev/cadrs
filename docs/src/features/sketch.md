@@ -37,17 +37,26 @@ is, turn off **View normal to the sketch plane** in
 
 ## The sketch dialog
 
-Besides the plane, the dialog has four options:
+Besides the plane, the dialog has these options:
 
 - **Disable imprinting:** on a part face, the face's edges normally become part of the sketch, so
   what you draw splits the face into regions. Tick this to keep the face's edges out.
 - **Show constraints:** shows the constraint glyphs beside the geometry.
 - **Show expressions:** shows a dimension's expression (such as `#width / 2`) instead of its
   value.
+- **Show dimension names:** puts each dimension's name before its value (`D2: 40`).
 - **Show errors:** highlights constraints that are in conflict.
+- **Show points:** shows the point markers. Turn it off to read a sketch with many points, such
+  as an inserted drawing. A point still shows while the pointer is over it or it is selected, so
+  you can still pick and drag it. Selecting a line or curve shows its points (its ends, a
+  circle's centre, a spline's through points), selecting a text shows its box's corners, and
+  selecting a dimension or constraint shows the points it measures or holds. A Bézier curve's
+  control points stay, with their handles.
+- **Show regions:** shades the closed regions grey. Turn it off to see the model clearly
+  through the sketch. The regions are still there: you can still extrude them.
 
-The display options are remembered from one sketch to the next, except **Show expressions**,
-which starts off each time.
+The display options only change what the sketch shows: nothing is solved again. They are
+remembered from one sketch to the next, except **Show expressions**, which starts off each time.
 
 Under the options, a status line says how well the sketch is
 [defined](#fully-and-under-defined-geometry): **Fully defined**, or **Under defined** with the
@@ -364,8 +373,8 @@ regions.
 
 **Units** starts at **Millimeter**, or at **Inch** in a document that works in inches. Set it
 and **Use file origin position** before you choose the file: inserting closes the panel. The
-insert is one undo step. It also turns **Show constraints** off, so the drawing isn't covered in
-constraint glyphs.
+insert is one undo step. It also turns **Show constraints** and **Show points** off, so the
+drawing isn't covered in constraint glyphs and point markers.
 
 SVG files are read directly. Curves that are circular arcs become arcs and circles, other curves
 become Bézier curves, and text is left out. EPS, PDF and Illustrator files need Ghostscript and

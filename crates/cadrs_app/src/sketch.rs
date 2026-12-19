@@ -364,6 +364,10 @@ pub struct ActiveSketchTool {
 
 /// The sketch dialog's display options. Like Onshape, they are remembered between dialogs
 /// (not saved with the feature); "Show expressions" resets whenever a dialog opens.
+///
+/// They only change what the edited sketch shows: nothing is solved again, and what they hide
+/// still does its job (a hidden point still holds its constraints, a hidden region can still
+/// be extruded).
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SketchViewSettings {
     pub show_constraints: bool,
@@ -371,6 +375,14 @@ pub struct SketchViewSettings {
     /// Each dimension led by its name ("D2: 40"), as Configure ▸ lists it.
     pub show_names: bool,
     pub show_errors: bool,
+    /// The point markers (#797). Off, a point still shows while it is hovered, selected or
+    /// picked by a tool, so it can still be found and picked; so do the points of what is
+    /// selected (a curve, text, dimension, constraint or pattern), and a Bézier curve's control
+    /// points (with its handles).
+    pub show_points: bool,
+    /// The grey shading of the closed regions (#797). Off, a dimension value knocks out the
+    /// plane under it instead of the shading.
+    pub show_regions: bool,
 }
 
 impl Default for SketchViewSettings {
@@ -380,7 +392,18 @@ impl Default for SketchViewSettings {
             show_expressions: false,
             show_names: false,
             show_errors: true,
+            show_points: true,
+            show_regions: true,
         }
+    }
+}
+
+impl SketchViewSettings {
+    /// After a drawing is inserted into the edited sketch: the constraint glyphs and the point
+    /// markers off, since every shared corner of an imported drawing has one of each.
+    pub fn declutter_for_drawing(&mut self) {
+        self.show_constraints = false;
+        self.show_points = false;
     }
 }
 
@@ -431,6 +454,8 @@ enum SketchOption {
     ShowExpressions,
     ShowNames,
     ShowErrors,
+    ShowPoints,
+    ShowRegions,
 }
 
 /// A button of the sketch toolbar: disabled until the sketch has a plane (and always, for a
@@ -1648,6 +1673,8 @@ fn on_checkbox(
         SketchOption::ShowExpressions => settings.show_expressions = ev.checked,
         SketchOption::ShowNames => settings.show_names = ev.checked,
         SketchOption::ShowErrors => settings.show_errors = ev.checked,
+        SketchOption::ShowPoints => settings.show_points = ev.checked,
+        SketchOption::ShowRegions => settings.show_regions = ev.checked,
     }
 }
 
@@ -2358,6 +2385,8 @@ fn sync_sketch_dialog(
                 SketchOption::ShowExpressions => settings.show_expressions,
                 SketchOption::ShowNames => settings.show_names,
                 SketchOption::ShowErrors => settings.show_errors,
+                SketchOption::ShowPoints => settings.show_points,
+                SketchOption::ShowRegions => settings.show_regions,
             };
             if c.checked != checked {
                 c.checked = checked;
@@ -2532,6 +2561,18 @@ fn sketch_card(
                             "sketch-show-errors",
                             SketchOption::ShowErrors,
                             settings.show_errors,
+                        ),
+                        (
+                            "sketch-show-points",
+                            "sketch-show-points",
+                            SketchOption::ShowPoints,
+                            settings.show_points,
+                        ),
+                        (
+                            "sketch-show-regions",
+                            "sketch-show-regions",
+                            SketchOption::ShowRegions,
+                            settings.show_regions,
                         ),
                     ] {
                         c.spawn((
@@ -3375,6 +3416,52 @@ mod tests {
             .set(AppState::Document);
         app.update();
         app
+    }
+
+    /// #797: an inserted drawing turns off the constraint glyphs and the point markers, and
+    /// nothing else.
+    #[test]
+    fn an_inserted_drawing_turns_off_glyphs_and_points() {
+        let mut s = SketchViewSettings::default();
+        s.declutter_for_drawing();
+        assert_eq!(
+            s,
+            SketchViewSettings {
+                show_constraints: false,
+                show_points: false,
+                ..SketchViewSettings::default()
+            }
+        );
+    }
+
+    /// #797: the Show points and Show regions rows set their switches, on by default, and
+    /// leave the others as they were.
+    #[test]
+    fn show_points_and_regions_rows_set_their_switches() {
+        let mut app = app();
+        app.add_observer(on_checkbox);
+        assert!(app.world().resource::<SketchViewSettings>().show_points);
+        assert!(app.world().resource::<SketchViewSettings>().show_regions);
+        let points = app.world_mut().spawn(SketchOption::ShowPoints).id();
+        let regions = app.world_mut().spawn(SketchOption::ShowRegions).id();
+        for (entity, checked) in [(points, false), (regions, false)] {
+            app.world_mut().trigger(CheckboxChange { entity, checked });
+        }
+        let s = *app.world().resource::<SketchViewSettings>();
+        assert_eq!(
+            s,
+            SketchViewSettings {
+                show_points: false,
+                show_regions: false,
+                ..SketchViewSettings::default()
+            }
+        );
+        app.world_mut().trigger(CheckboxChange {
+            entity: regions,
+            checked: true,
+        });
+        let s = *app.world().resource::<SketchViewSettings>();
+        assert!(!s.show_points && s.show_regions);
     }
 
     fn draw_line(world: &mut World) {
