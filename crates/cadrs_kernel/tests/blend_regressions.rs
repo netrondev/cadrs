@@ -5529,3 +5529,83 @@ fn rim_rounds_either_side_of_a_short_arc() {
         assert_eq!(small, 0, "{picks:?} r {r}");
     }
 }
+
+/// A rod through a ball off its axis, joined to it and cut from it, one rim rounded: the round
+/// is the tube about the way the ball's centre goes, on the rod's and the ball's surfaces each
+/// moved by the radius, and its every point lies the radius from that curve. (The sections'
+/// arcs, drawn square to the rim and not to the centre's way, lay up to 0.016 mm inside it.)
+#[test]
+fn the_round_of_a_rod_off_a_ball_s_axis_is_the_rolling_ball_s() {
+    use nalgebra::{Point3, Vector3};
+    let (ball, rod, aside, r) = (10.0, 3.0, 4.0, 1.0);
+    for (op, centres) in [(BoolOp::Union, ball + r), (BoolOp::Subtract, ball - r)] {
+        let mut k = NativeKernel::new();
+        let a = k
+            .primitive(&Primitive::Sphere {
+                center: Point3::origin(),
+                radius: ball,
+                axis: Vector3::z_axis(),
+                seam: Vector3::x_axis(),
+            })
+            .unwrap()
+            .bodies[0];
+        let b = k
+            .primitive(&Primitive::Cylinder {
+                base: Point3::new(aside, 0.0, -14.0),
+                axis: Vector3::z_axis(),
+                radius: rod,
+                height: 28.0,
+            })
+            .unwrap()
+            .bodies[0];
+        let c = k.boolean(op, a, &[b]).unwrap().bodies[0];
+        let on_both = |p: &Point3<f64>| {
+            let round = (p.x - aside).hypot(p.y);
+            (round - rod).abs() < 1e-5 && (p.coords.norm() - ball).abs() < 1e-5
+        };
+        let rim: Vec<EdgeId> = k
+            .edges(c)
+            .unwrap()
+            .iter()
+            .filter(|e| e.mid.z > 0.0 && on_both(&e.mid) && on_both(&e.start))
+            .map(|e| e.id)
+            .collect();
+        let out = k.fillet(c, &rim, r).unwrap().bodies[0];
+        let out = k.get(out).unwrap();
+        assert!(out.check_with(topo::CheckLevel::Full).is_empty(), "{op:?}");
+        // The centre's way by the angle round the rod, and how far from it a point is.
+        let way = |a: f64| {
+            let (x, y) = (aside + (rod + r) * a.cos(), (rod + r) * a.sin());
+            Point3::new(x, y, (centres * centres - x * x - y * y).sqrt())
+        };
+        let from_way = |p: &Point3<f64>| {
+            let mut a = p.y.atan2(p.x - aside);
+            let mut h = 0.1;
+            while h > 1e-12 {
+                let off = |a: f64| (way(a) - p).norm();
+                match [a + h, a - h].into_iter().find(|&b| off(b) < off(a)) {
+                    Some(b) => a = b,
+                    None => h *= 0.5,
+                }
+            }
+            (way(a) - p).norm()
+        };
+        let mut rounds = 0;
+        for f in &out.faces {
+            let surface::Surface::Nurbs(n) = &f.surf else {
+                continue;
+            };
+            rounds += 1;
+            let ((u0, u1), (v0, v1)) = n.range();
+            for i in 0..=300 {
+                for j in 0..=8 {
+                    let (x, y) = (i as f64 / 300.0, j as f64 / 8.0);
+                    let p = n.point(u0 + (u1 - u0) * y, v0 + (v1 - v0) * x);
+                    let off = (from_way(&p) - r).abs();
+                    assert!(off < 1e-5, "{op:?}: {p:?} is {off:e} off the round");
+                }
+            }
+        }
+        assert!(rounds > 0, "{op:?}");
+    }
+}

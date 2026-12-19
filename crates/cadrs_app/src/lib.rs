@@ -120,6 +120,8 @@ pub mod parts_list;
 pub mod pattern;
 pub mod pattern_dialog;
 pub mod picture;
+#[cfg(target_os = "linux")]
+mod pinch;
 pub mod plane_display;
 pub mod popup_toolbar;
 mod preferences_dialog;
@@ -193,6 +195,8 @@ pub mod view_options;
 pub mod viewport;
 pub mod viewport_menu;
 pub mod walk;
+#[cfg(target_os = "linux")]
+mod wayland;
 pub mod window_title;
 pub mod workspaces;
 
@@ -1204,6 +1208,8 @@ impl Plugin for CadrsAppPlugin {
                 solidworks_import::SolidWorksImportPlugin,
                 picture::PicturePlugin,
                 file_drop::FileDropPlugin,
+                #[cfg(target_os = "linux")]
+                pinch::PinchPlugin,
                 drop_import::DropImportPlugin,
                 image_dialog::ImageDialogPlugin,
                 app_icon::AppIconPlugin,

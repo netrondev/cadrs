@@ -2171,7 +2171,7 @@ fn rubber_polylines(state: DrawState, cursor: SVec2, pending: &[SVec2]) -> Vec<V
 /// The ellipse an ellipse tool shows: before the major axis is placed, one half as wide as
 /// long (`entity_tools/ellipse-02.png`).
 fn ellipse_preview(state: DrawState, cursor: SVec2) -> Option<cadrs_sketch::geom::EllipseGeom> {
-    let DrawState::Ellipse { center, major } = state else {
+    let DrawState::Ellipse { center, major, .. } = state else {
         return None;
     };
     let g = match major {
@@ -2702,15 +2702,26 @@ fn draw_rubber(
             }
             ring_at(cursor);
         }
-        DrawState::Ellipse { center, major } => {
+        DrawState::Ellipse {
+            center,
+            major,
+            axes,
+        } => {
             let Some(el) = ellipse_preview(state, cursor) else {
                 return;
             };
             let pts = el.tessellate(std::f64::consts::PI / 90.0, 32);
             stroke(g, &frame, &pts, color, construction, ppm as f64);
+            // Ellipse with axes (#791): the two construction lines it adds, end to end across it.
+            if axes {
+                let (a, b) = (el.u() * el.major(), el.u().perp() * el.minor);
+                for (p, q) in [(center + a, center - a), (center + b, center - b)] {
+                    stroke(g, &frame, &[p, q], color, true, ppm as f64);
+                }
+            }
             dot_at(center);
             // The radii along the axes, as they are set (`entity_tools/ellipse-02.png`): only
-            // the center dot and the values, no axis lines (`ellipse-01.png`, `ellipse-02.png`).
+            // the center dot and the values, no radius lines (`ellipse-01.png`, `ellipse-02.png`).
             // Each value beside its own radius, on the side away from the other radius.
             let axis_label = |dir: SVec2, r: f64, away: SVec2| {
                 let mid = map.to_screen(center + dir * (r * 0.6));
@@ -2878,7 +2889,8 @@ fn dim_text_width(text: &str) -> f64 {
 /// label): the value is centered on the cursor, on the dimension line (`screens/16a`), except
 /// that it never covers an arrowhead or an extension line. There it moves along the line to
 /// the nearer clear place: inside, short of the arrowhead, or outside, past the extension line.
-/// Angles, radii and diameters are left alone.
+/// Angles, radii, diameters and an arc's length and angle (drawn round its centre) are left
+/// alone.
 pub(crate) fn clear_of_arrows(
     s: &Sketch,
     map: &ScreenMap,
@@ -2889,7 +2901,11 @@ pub(crate) fn clear_of_arrows(
     use cadrs_sketch::dimension::{LayoutStyle, layout};
     if matches!(
         d.kind,
-        K::Angle { .. } | K::Radius { .. } | K::Diameter { .. }
+        K::Angle { .. }
+            | K::Radius { .. }
+            | K::Diameter { .. }
+            | K::ArcLength { .. }
+            | K::ArcAngle { .. }
     ) {
         return d;
     }
@@ -3956,7 +3972,15 @@ fn sync_labels(
     )>,
     q_children: Query<&Children>,
     mut q_icon: Query<(&mut Node, &mut ImageNode), (With<SketchLabelIcon>, Without<SketchLabel>)>,
-    mut q_text: Query<(&mut Text, &mut TextColor, &mut TextFont), With<SketchLabelText>>,
+    mut q_text: Query<
+        (
+            &mut Text,
+            &mut TextColor,
+            &mut TextFont,
+            Option<&cadrs_ui::symbols::SymbolSource>,
+        ),
+        With<SketchLabelText>,
+    >,
     mut commands: Commands,
 ) {
     // In the viewport area, or the flat view while a sketch on the flat is edited (P3I.6): a
@@ -3992,8 +4016,11 @@ fn sync_labels(
                     image.color = spec.color;
                 }
             }
-            if let Ok((mut text, mut color, mut font)) = q_text.get_mut(*c) {
-                if text.0 != spec.text {
+            if let Ok((mut text, mut color, mut font, source)) = q_text.get_mut(*c) {
+                // An arc length's "⌒" is split off into a span of its own (#799): compare the
+                // whole string, or it is written again every frame.
+                let shown = source.map_or(&text.0, |s| &s.0);
+                if *shown != spec.text {
                     text.0 = spec.text.clone();
                 }
                 color.set_if_neq(TextColor(spec.color));

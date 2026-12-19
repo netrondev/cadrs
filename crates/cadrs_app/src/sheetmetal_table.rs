@@ -2860,7 +2860,10 @@ fn copy_flat(world: &mut World) {
     };
     world
         .resource_mut::<crate::feature_menu::SketchClipboard>()
-        .0 = Some((name.clone(), sketch));
+        .0 = Some(crate::feature_menu::CopiedSketch::whole(
+        name.clone(),
+        sketch,
+    ));
     if let Some(mut tabs) = world.get_resource_mut::<crate::tab_clipboard::TabClipboard>() {
         tabs.local_copy = true;
     }

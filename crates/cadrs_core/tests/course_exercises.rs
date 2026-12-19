@@ -577,6 +577,8 @@ fn exercise_2_is_fully_defined_and_its_area_matches_the_drawing() {
         distance: 40.0,
         left: true,
         label: (PI / 2.0, 0.0),
+        symmetric: false,
+        construction: false,
     });
     let slot_head = b.curve(v(0.0, 235.0));
     // Steps 9–10: a vertical line; a tangent arc from its top to the offset arc's left end,

@@ -312,7 +312,7 @@ fn structured(
     depth: usize,
 ) -> Vec<Node> {
     let mut nodes: Vec<Node> = Vec::new();
-    for inst in asm.instances.iter().filter(|i| !i.suppressed) {
+    for inst in (asm.instances.iter()).filter(|i| !i.suppressed && !i.worked) {
         let owner = PropertyOwner::from(inst.source);
         let top_id = top.unwrap_or(inst.id);
         match inst.source {
@@ -481,7 +481,7 @@ fn flattened(
     depth: usize,
     nodes: &mut Vec<Node>,
 ) {
-    for inst in asm.instances.iter().filter(|i| !i.suppressed) {
+    for inst in (asm.instances.iter()).filter(|i| !i.suppressed && !i.worked) {
         let owner = PropertyOwner::from(inst.source);
         let top_id = top.unwrap_or(inst.id);
         match inst.source {
@@ -678,7 +678,7 @@ pub fn compute_with(
             instances: asm
                 .instances
                 .iter()
-                .filter(|i| !i.suppressed)
+                .filter(|i| !i.suppressed && !i.worked)
                 .map(|i| i.id)
                 .collect(),
             occurrences: occurrences(doc, asm).into_iter().map(|o| o.id).collect(),

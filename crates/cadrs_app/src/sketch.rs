@@ -167,6 +167,9 @@ pub enum SketchTool {
     Circle,
     ThreePointCircle,
     Ellipse,
+    /// The Ellipse with its major and minor axes as construction lines held to it (Circle ▾,
+    /// #791; [`cadrs_sketch::entity::ellipse_axes`]): drawn with the same three clicks.
+    EllipseAxes,
     Arc,
     TangentArc,
     CenterArc,
@@ -225,6 +228,7 @@ impl SketchTool {
             SketchTool::Circle => "sketch-tool-center-circle",
             SketchTool::ThreePointCircle => "sketch-tool-3-point-circle",
             SketchTool::Ellipse => "sketch-tool-ellipse",
+            SketchTool::EllipseAxes => "sketch-tool-ellipse-axes",
             SketchTool::Arc => "sketch-tool-3-point-arc",
             SketchTool::TangentArc => "sketch-tool-tangent-arc",
             SketchTool::CenterArc => "sketch-tool-center-arc",
@@ -294,7 +298,9 @@ impl SketchTool {
             SketchTool::CenterRectangle | SketchTool::AlignedRectangle => {
                 SketchTool::CornerRectangle
             }
-            SketchTool::ThreePointCircle | SketchTool::Ellipse => SketchTool::Circle,
+            SketchTool::ThreePointCircle | SketchTool::Ellipse | SketchTool::EllipseAxes => {
+                SketchTool::Circle
+            }
             SketchTool::TangentArc | SketchTool::CenterArc => SketchTool::Arc,
             SketchTool::CircumscribedPolygon => SketchTool::Polygon,
             SketchTool::Bezier => SketchTool::Spline,
@@ -551,8 +557,9 @@ pub fn begin_sketch(world: &mut World) {
     // A selected plane, or a selected planar face (sketch on face), becomes the sketch plane.
     let selection = world.resource::<Selection>().clone();
     let face_plane = selection.face().and_then(|(f, tag)| {
-        let el = world.get_resource::<ActiveDocument>()?.active_element()?;
-        crate::parts::face_plane_of(el, f.feature, tag)
+        let doc = world.get_resource::<ActiveDocument>()?;
+        let el = doc.active_element()?;
+        crate::parts::face_plane_of(&doc.doc, el, f.feature, tag)
     });
     // Or a selected Plane feature (P3.7).
     let feature_plane = selection.feature().and_then(|f| {
@@ -1360,7 +1367,8 @@ fn pick_plane(world: &mut World, pick: Pick) {
 /// The plane `pick` is: a default plane, a Plane feature (P3.7, PS12.3), a Mate connector
 /// feature's XY plane (#616) or a part's flat face.
 fn plane_of_pick(world: &mut World, pick: Pick) -> Option<PlaneRef> {
-    let el = world.get_resource::<ActiveDocument>()?.active_element()?;
+    let doc = world.get_resource::<ActiveDocument>()?;
+    let el = doc.active_element()?;
     match pick {
         Pick::Plane(k) => Some(k.plane_ref()),
         Pick::Feature(f) => {
@@ -1371,7 +1379,7 @@ fn plane_of_pick(world: &mut World, pick: Pick) -> Option<PlaneRef> {
                 cadrs_core::parts::plane_feature_ref(&features, f)
             }
         }
-        Pick::Face(f, tag) => crate::parts::face_plane_of(el, f.feature, tag),
+        Pick::Face(f, tag) => crate::parts::face_plane_of(&doc.doc, el, f.feature, tag),
         _ => None,
     }
 }
@@ -1741,6 +1749,13 @@ fn tool_variants(family: SketchTool) -> &'static [Variant] {
                 Some(SketchTool::Ellipse),
                 "sketch-tool-ellipse",
                 "ellipse",
+                "",
+            ),
+            (
+                "sketch-variant-ellipse-axes",
+                Some(SketchTool::EllipseAxes),
+                "sketch-tool-ellipse-axes",
+                "ellipse-axes",
                 "",
             ),
         ],
@@ -3003,15 +3018,32 @@ fn tool_visuals(t: &Theme) -> Visuals {
     }
 }
 
+/// Whether the Construction button is lit: in the Offset tool for its own Construction option
+/// (#802; its selection is the chain it copies, see
+/// [`crate::sketch_tools::toggle_construction`]), else for a selection (`curves`) that is all
+/// construction geometry, else for the mode new geometry is drawn in.
+pub(crate) fn construction_lit(
+    tool: &ActiveSketchTool,
+    offset: Option<&crate::sketch_edit_tools::OffsetTool>,
+    sketch: Option<&cadrs_sketch::Sketch>,
+    curves: &[cadrs_sketch::CurveId],
+) -> bool {
+    if tool.tool == SketchTool::Offset {
+        return offset.is_some_and(|o| o.construction);
+    }
+    crate::sketch_tools::all_construction(sketch, curves).unwrap_or(tool.construction)
+}
+
 /// Enables the sketch tools once the sketch has a plane and marks the active tool. Like
 /// Onshape, the Construction button is lit for a selection that is all construction geometry,
-/// else for the mode new geometry is drawn in.
+/// else for the mode new geometry is drawn in ([`construction_lit`]).
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn sync_sketch_toolbar(
     session: Option<Res<SketchSession>>,
     doc: Option<Res<ActiveDocument>>,
     selection: Option<Res<crate::sketch_tools::SketchSelection>>,
     tool: Res<ActiveSketchTool>,
+    offset: Option<Res<crate::sketch_edit_tools::OffsetTool>>,
     mut q: Query<(
         Entity,
         &mut SketchToolButton,
@@ -3030,7 +3062,7 @@ pub(crate) fn sync_sketch_toolbar(
         let curves = selection
             .as_deref()
             .map_or_else(Vec::new, |s| crate::sketch_tools::curve_ids(&s.0));
-        crate::sketch_tools::all_construction(sketch, &curves).unwrap_or(tool.construction)
+        construction_lit(&tool, offset.as_deref(), sketch, &curves)
     };
     // One disabled grey for unavailable tools in both toolbars (`screens/05a`, `08a`: #999);
     // the whole toolbar is lighter only while the sketch waits for its plane.
@@ -3746,6 +3778,47 @@ mod tests {
         assert!(!is_construction(w));
     }
 
+    /// #802: the Construction button is lit for the Offset tool's own Construction option
+    /// there, whatever the selection (its picked chain) or the drawing mode is; elsewhere for an
+    /// all-construction selection, else the mode.
+    #[test]
+    fn the_construction_button_follows_the_offset_tools_option() {
+        use crate::sketch_edit_tools::OffsetTool;
+        let mut sketch = cadrs_sketch::Sketch::new();
+        cadrs_sketch::SketchOp::AddCircle {
+            center: cadrs_sketch::Vec2::new(0.0, 0.0),
+            radius: 5.0,
+            construction: true,
+        }
+        .apply(&mut sketch)
+        .unwrap();
+        let curves: Vec<_> = sketch.curves.keys().collect();
+        let tool = |tool, construction| ActiveSketchTool { tool, construction };
+        let off = |construction| {
+            let mut off = OffsetTool::default();
+            off.construction = construction;
+            off
+        };
+        let lit = |t: &ActiveSketchTool, o: &OffsetTool, c: &[_]| {
+            construction_lit(t, Some(o), Some(&sketch), c)
+        };
+        let offset = tool(SketchTool::Offset, true);
+        assert!(
+            !lit(&offset, &off(false), &curves),
+            "the mode and selection don't count"
+        );
+        assert!(lit(&tool(SketchTool::Offset, false), &off(true), &[]));
+        let line = tool(SketchTool::Line, false);
+        assert!(
+            lit(&line, &off(false), &curves),
+            "an all-construction selection"
+        );
+        assert!(
+            !lit(&line, &off(true), &[]),
+            "the Offset option only counts in Offset"
+        );
+    }
+
     #[test]
     fn cancel_is_undoable() {
         let mut app = app();
@@ -3953,6 +4026,7 @@ mod toolbar_tests {
             T::AlignedRectangle,
             T::ThreePointCircle,
             T::Ellipse,
+            T::EllipseAxes,
             T::Polygon,
             T::CircumscribedPolygon,
             T::Slot,

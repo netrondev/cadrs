@@ -445,6 +445,7 @@ impl crate::command::Command for InsertVector {
         let op = cadrs_sketch::SketchOp::Paste {
             sketch: Box::new(self.geometry.clone()),
             offset: self.offset,
+            equal_to: Vec::new(),
         };
         crate::commands::EditSketch {
             element: self.element,

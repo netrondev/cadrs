@@ -214,8 +214,12 @@ fn factor(k: DimensionKind, v: f64, kind: Measured, value: f64) -> Option<f64> {
         (Measured::Angle, K::Angle { .. }) => {
             near(v.rem_euclid(360.0), value.rem_euclid(360.0)).then_some(1.0)
         }
-        (Measured::Length, K::Sides { .. } | K::Angle { .. } | K::Diameter { .. })
-        | (Measured::Length, K::Radius { .. }) => None,
+        // Not a straight length: an arc's angle (degrees) or its length round it (#799).
+        (
+            Measured::Length,
+            K::Sides { .. } | K::Angle { .. } | K::Diameter { .. } | K::ArcAngle { .. },
+        )
+        | (Measured::Length, K::Radius { .. } | K::ArcLength { .. }) => None,
         (Measured::Length, K::Diametral { .. } | K::EllipseRadius { .. }) => {
             near(v, value).then_some(1.0)
         }
@@ -307,6 +311,10 @@ mod tests {
         assert_eq!(factor(dia, 10.0, Measured::Radius, 5.0), Some(2.0));
         assert_eq!(factor(dia, 10.0, Measured::Length, 10.0), None);
         assert_eq!(factor(dia, 12.0, Measured::Diameter, 10.0), None);
+        let arc_length = DimensionKind::ArcLength { curve: c };
+        let arc_angle = DimensionKind::ArcAngle { curve: c };
+        assert_eq!(factor(arc_length, 10.0, Measured::Length, 10.0), None);
+        assert_eq!(factor(arc_angle, 10.0, Measured::Length, 10.0), None);
         let p = cadrs_sketch::PointId::default();
         let h = DimensionKind::Horizontal { a: p, b: p };
         assert_eq!(factor(h, -20.0, Measured::Length, 20.0), Some(-1.0));

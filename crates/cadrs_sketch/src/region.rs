@@ -1981,6 +1981,7 @@ mod tests {
                 major: Vec2::new(37.5, 0.0),
                 minor: 25.0,
                 construction: false,
+                axes: false,
             }
             .apply(&mut s)
             .unwrap();

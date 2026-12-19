@@ -92,8 +92,11 @@ In cadrs, **Shift+/** (or the app menu's **Keyboard shortcuts**) opens this list
 | <kbd>D</kbd> | Dimension |
 | <kbd>Q</kbd> | Construction |
 | <kbd>Ctrl</kbd>+<kbd>A</kbd> | Select all |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy the selection |
+| <kbd>Ctrl</kbd>+<kbd>X</kbd> | Cut the selection |
 | <kbd>U</kbd> | Use |
 | <kbd>O</kbd> | Offset |
+| <kbd>S</kbd> | Offset to one side or both sides (Offset tool) |
 | <kbd>M</kbd> | Trim |
 | <kbd>X</kbd> | Extend |
 | <kbd>Shift</kbd>+<kbd>F</kbd> | Sketch fillet |

@@ -322,6 +322,7 @@ fn ellipse_extrudes() {
         major: Vec2::new(23.0, 4.0),
         minor: 8.0,
         construction: false,
+        axes: false,
     }
     .apply(&mut s)
     .unwrap();

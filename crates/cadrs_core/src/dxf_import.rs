@@ -355,6 +355,7 @@ impl Command for InsertDxf {
         let op = SketchOp::Paste {
             sketch: Box::new(self.geometry.clone()),
             offset: Vec2::ZERO,
+            equal_to: Vec::new(),
         };
         crate::commands::EditSketch {
             element: self.element,

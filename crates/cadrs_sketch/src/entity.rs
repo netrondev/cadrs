@@ -14,7 +14,8 @@
 //! - **Slot** ([`slot`]): a line or arc becomes the spine of a slot: end arcs centred on its
 //!   ends, joined by tangent sides (lines along a line, concentric arcs along an arc), with a
 //!   Ø width on an end arc. Slots made together share one width (Equal).
-//! - **Ellipse**: [`crate::CurveKind::Ellipse`].
+//! - **Ellipse**: [`crate::CurveKind::Ellipse`], optionally with its axes ([`ellipse_axes`],
+//!   #791): its major and minor axes as construction lines through the center, held to it.
 //! - **Sketch fillet** ([`fillet`]): trims two lines meeting at a corner and joins them with a
 //!   tangent arc. The corner stays as a *virtual sharp* (a hollow point on both lines), so
 //!   dimensions and constraints to it hold. The first fillet gets the radius dimension, the
@@ -29,7 +30,7 @@
 
 use std::f64::consts::{PI, TAU};
 
-use crate::constraint::{ConstraintOf, CurveRef, PointRef};
+use crate::constraint::{Constraint, ConstraintOf, CurveRef, PointRef};
 use crate::{Curve, CurveId, CurveKind, Dimension, DimensionKind, PointId, Sketch, Vec2};
 
 /// The fewest and most sides a polygon has (S7.4).
@@ -37,6 +38,102 @@ pub const MIN_SIDES: u32 = 3;
 pub const MAX_SIDES: u32 = 50;
 /// The side count a new polygon starts with.
 pub const DEFAULT_SIDES: u32 = 6;
+
+// ---------------------------------------------------------------------------------------------
+// Ellipse axes
+
+/// Adds the axes of `ellipse` as construction lines (#791): the axis through the ellipse's
+/// major point (the line shares it) to the point opposite, and the axis square to it between
+/// the two minor ends. Returns the two lines, the one through the major point first (the major
+/// axis, unless the minor radius has grown past the major one). Their other three ends are new
+/// points, not merged with points already there.
+///
+/// Four ordinary constraints hold them (shown, and deletable like any): the center is the
+/// midpoint of both, they are perpendicular, and one minor end lies on the ellipse. The other
+/// ends follow by symmetry, so the axes add no freedom and no constraint is redundant (a
+/// point-on-curve at the opposite ends would be). The axes then move with the ellipse when it
+/// is dragged or dimensioned, can be dimensioned and constrained like any lines, and stay when
+/// the ellipse is deleted, still square to each other (and centred on its center if something
+/// else keeps that point).
+pub fn ellipse_axes(s: &mut Sketch, ellipse: CurveId) -> Result<[CurveId; 2], String> {
+    let Some(CurveKind::Ellipse {
+        center,
+        major,
+        minor,
+    }) = s.curves.get(ellipse).map(|c| c.kind)
+    else {
+        return Err("only a whole ellipse has axes".into());
+    };
+    let (c, m) = (s.pos(center), s.pos(major));
+    let half_minor = (m - c).normalize().perp() * minor;
+    let opposite = s.add_point(c * 2.0 - m);
+    let (n1, n2) = (s.add_point(c + half_minor), s.add_point(c - half_minor));
+    let line = |s: &mut Sketch, a, b| {
+        s.curves.insert(Curve {
+            kind: CurveKind::Line { a, b },
+            construction: true,
+        })
+    };
+    let major_axis = line(s, major, opposite);
+    let minor_axis = line(s, n1, n2);
+    let (pr, cr) = (PointRef::Point, CurveRef::Curve);
+    for k in [
+        ConstraintOf::Midpoint(pr(center), cr(major_axis)),
+        ConstraintOf::Midpoint(pr(center), cr(minor_axis)),
+        ConstraintOf::Perpendicular(cr(major_axis), cr(minor_axis)),
+        ConstraintOf::PointOnCurve(pr(n1), cr(ellipse)),
+    ] {
+        s.add_constraint(k);
+    }
+    Ok([major_axis, minor_axis])
+}
+
+/// The axes `ellipse` has from [`ellipse_axes`] (major, minor), while all four of their
+/// constraints hold them to it; empty otherwise. The major axis is a line through its major
+/// point and the minor one a line with an end on it, each with its center as midpoint, and the
+/// two perpendicular. Another ellipse's axes are not its own even where they share its center
+/// or major point: they are square to that ellipse's minor axis, not this one's.
+pub fn ellipse_axis_lines(s: &Sketch, ellipse: CurveId) -> Vec<CurveId> {
+    let Some(CurveKind::Ellipse { center, major, .. }) = s.curves.get(ellipse).map(|c| c.kind)
+    else {
+        return Vec::new();
+    };
+    let has = |c: Constraint| s.constraints.values().any(|x| x.same_as(&c));
+    let on_ellipse = |p| {
+        has(ConstraintOf::PointOnCurve(
+            PointRef::Point(p),
+            CurveRef::Curve(ellipse),
+        ))
+    };
+    let halved: Vec<(CurveId, PointId, PointId)> = s
+        .constraints
+        .values()
+        .filter_map(|c| match *c {
+            ConstraintOf::Midpoint(PointRef::Point(p), CurveRef::Curve(l)) if p == center => {
+                let (a, b) = s.curve_ends(l)?;
+                Some((l, a, b))
+            }
+            _ => None,
+        })
+        .collect();
+    for &(m, a, b) in &halved {
+        if a != major && b != major {
+            continue;
+        }
+        for &(n, c, d) in &halved {
+            if n != m
+                && (on_ellipse(c) || on_ellipse(d))
+                && has(ConstraintOf::Perpendicular(
+                    CurveRef::Curve(m),
+                    CurveRef::Curve(n),
+                ))
+            {
+                return vec![m, n];
+            }
+        }
+    }
+    Vec::new()
+}
 
 // ---------------------------------------------------------------------------------------------
 // Midpoint line and aligned rectangle
@@ -836,6 +933,8 @@ pub fn fillet(
     s.quiet.points.extend([p1, p2]);
     move_end(s, l1, corner, p1);
     move_end(s, l2, corner, p2);
+    crate::modify::drop_extent_dimensions(s, l1);
+    crate::modify::drop_extent_dimensions(s, l2);
     // Counter-clockwise, the short way round (toward the corner).
     let g = crate::ArcGeom::ccw(center, t1, t2);
     let (start, end) = if g.sweep <= PI { (p1, p2) } else { (p2, p1) };
@@ -1060,6 +1159,12 @@ pub struct ChamferParts {
     pub dims: Vec<crate::DimensionId>,
 }
 
+/// The extensions of the earlier chamfer `equal_to` names, if both are still there: what a
+/// chamfer is linked to.
+pub fn chamfer_link(s: &Sketch, equal_to: Option<[CurveId; 2]>) -> Option<[CurveId; 2]> {
+    equal_to.filter(|e| e.iter().all(|k| s.curves.contains_key(*k)))
+}
+
 /// Chamfers the corner where two lines meet (S9.2): `d1` along the first line, `d2` along the
 /// second. With `equal_to` (the extensions of a chamfer made earlier in the same use), its two
 /// distances are held equal to that chamfer's instead of getting dimensions of their own.
@@ -1074,7 +1179,7 @@ pub fn chamfer(
     // A linked chamfer takes each distance along the edge running the same way as the first
     // chamfer's (the horizontal distance along a horizontal edge, T3 judge).
     let (mut d1, mut d2, mut equal_to) = (d1, d2, equal_to);
-    if let Some(e) = equal_to.filter(|e| e.iter().all(|k| s.curves.contains_key(*k))) {
+    if let Some(e) = chamfer_link(s, equal_to) {
         let dir = |k: CurveId| {
             s.curve_ends(k)
                 .map(|(a, b)| (s.pos(b) - s.pos(a)).normalize())
@@ -1113,7 +1218,7 @@ pub fn chamfer(
         ));
     }
     let ext = [ext[0], ext[1]];
-    if let Some(e) = equal_to.filter(|e| e.iter().all(|k| s.curves.contains_key(*k))) {
+    if let Some(e) = chamfer_link(s, equal_to) {
         for i in 0..2 {
             s.add_quiet_constraint(ConstraintOf::Equal(
                 CurveRef::Curve(e[i]),
@@ -1748,7 +1853,18 @@ mod tests {
             t1.distance(v(60.0 - k, 0.0)) < 1e-9 && t2.distance(v(60.0 - 0.8 * k, 4.0)) < 1e-9,
             "{t1:?} {t2:?}"
         );
+        // The arc's angle (#799) goes: the fillet moves its end.
+        s.dimensions.insert(Dimension::new(
+            DimensionKind::ArcAngle { curve: arc },
+            90.0,
+            25.0,
+        ));
         let f = fillet(&mut s, p, 5.0, None).unwrap();
+        assert!(
+            !s.dimensions
+                .values()
+                .any(|d| matches!(d.kind, DimensionKind::ArcAngle { .. }))
+        );
         crate::solve::solve(&mut s);
         assert!(crate::solve::conflicts(&s).is_empty());
         let g = s.arc_geom(f).unwrap();
@@ -1989,6 +2105,7 @@ mod tests {
             major: v(40.0, 5.0),
             minor: 12.0,
             construction: false,
+            axes: false,
         }
         .apply(&mut s)
         .unwrap();
@@ -2043,5 +2160,605 @@ mod tests {
         let total: f64 = region::regions(&s).iter().map(|r| r.area()).sum();
         assert_eq!(region::regions(&s).len(), 2);
         assert!((total - PI * 25.0 * 8.0).abs() < 1e-3, "{total}");
+    }
+
+    /// The ends of a line, as positions.
+    fn ends(s: &Sketch, l: CurveId) -> (Vec2, Vec2) {
+        let (a, b) = s.curve_ends(l).unwrap();
+        (s.pos(a), s.pos(b))
+    }
+
+    /// An ellipse at 30° drawn with its axes: three curves, the axes on the ellipse's axes.
+    fn ellipse_with_axes() -> (Sketch, CurveId, [CurveId; 2]) {
+        let mut s = Sketch::new();
+        let (c, u) = (v(10.0, 5.0), Vec2::from_angle(PI / 6.0));
+        SketchOp::AddEllipse {
+            center: c,
+            major: c + u * 30.0,
+            minor: 12.0,
+            construction: false,
+            axes: true,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let e = s
+            .curves
+            .iter()
+            .find(|(_, k)| matches!(k.kind, CurveKind::Ellipse { .. }))
+            .unwrap()
+            .0;
+        let lines: Vec<CurveId> = s.curves.keys().filter(|k| *k != e).collect();
+        assert_eq!(lines.len(), 2);
+        let major = |l: &CurveId| s.line_length(*l).unwrap() > 40.0;
+        let axes = [
+            *lines.iter().find(|l| major(l)).unwrap(),
+            *lines.iter().find(|l| !major(l)).unwrap(),
+        ];
+        (s, e, axes)
+    }
+
+    /// Checks the axis lines lie on the ellipse's axes, end to end across it.
+    fn assert_on_axes(s: &Sketch, e: CurveId, [major, minor]: [CurveId; 2]) {
+        let g = s.ellipse_geom(e).unwrap();
+        let ((a, b), (c, d)) = (ends(s, major), ends(s, minor));
+        assert!(a.distance(g.center + g.a) < 1e-6 && b.distance(g.center - g.a) < 1e-6);
+        let n = g.a.normalize().perp() * g.minor;
+        let near = |p: Vec2, q: Vec2| p.distance(q) < 1e-6;
+        assert!(
+            near(c, g.center + n) && near(d, g.center - n)
+                || near(c, g.center - n) && near(d, g.center + n),
+            "{c:?} {d:?}"
+        );
+    }
+
+    #[test]
+    fn ellipse_axes_are_construction_lines_held_to_it() {
+        let (s, e, axes) = ellipse_with_axes();
+        assert_on_axes(&s, e, axes);
+        assert!(axes.iter().all(|l| s.curves[*l].construction));
+        // The axis shares the ellipse's major point, which is then drawn (no longer a hidden
+        // handle).
+        let Some(CurveKind::Ellipse { major, .. }) = s.curves.get(e).map(|c| c.kind) else {
+            unreachable!()
+        };
+        assert!(s.curve_points(axes[0]).contains(&major));
+        assert!(!s.hidden_point(major));
+        // Four ordinary constraints (shown), which add no freedom and none redundant: as free
+        // as a bare ellipse (center 2, major point 2, minor radius 1).
+        assert_eq!(s.constraints.len(), 4);
+        assert!(s.quiet.is_empty());
+        assert_eq!(ellipse_axis_lines(&s, e), axes.to_vec());
+        let a = solve::analyze(&s);
+        assert_eq!(a.dof, 5);
+        assert!(a.redundant.is_empty() && !a.has_conflicts());
+        // Construction lines don't split it: the ellipse is still one region.
+        assert_eq!(region::regions(&s).len(), 1);
+    }
+
+    #[test]
+    fn ellipse_axes_follow_the_ellipse_and_drive_it() {
+        let (mut s, e, axes) = ellipse_with_axes();
+        // Dimensioning the ellipse moves its axes.
+        for (major, value) in [(true, 50.0), (false, 16.0)] {
+            SketchOp::SetDimension {
+                dimension: Dimension::new(
+                    DimensionKind::EllipseRadius { curve: e, major },
+                    value,
+                    0.0,
+                ),
+                moves: vec![],
+                radii: vec![],
+            }
+            .apply(&mut s)
+            .unwrap();
+        }
+        assert_on_axes(&s, e, axes);
+        assert!((s.line_length(axes[0]).unwrap() - 50.0).abs() < 1e-6);
+        assert!((s.line_length(axes[1]).unwrap() - 16.0).abs() < 1e-6);
+        // Dragging the center carries the axes along.
+        let Some(CurveKind::Ellipse { center, .. }) = s.curves.get(e).map(|c| c.kind) else {
+            unreachable!()
+        };
+        let to = s.pos(center) + v(7.0, -3.0);
+        assert!(solve::drag(
+            &mut s,
+            &solve::Drag::Points(vec![(center, to)]),
+            &Default::default()
+        ));
+        assert!(s.pos(center).distance(to) < 1e-6);
+        assert_on_axes(&s, e, axes);
+        // Dragging the major point (the major axis's end) turns and stretches them all.
+        let Some(CurveKind::Ellipse { major, .. }) = s.curves.get(e).map(|c| c.kind) else {
+            unreachable!()
+        };
+        let to = s.pos(center) + v(0.0, 35.0);
+        assert!(solve::drag(
+            &mut s,
+            &solve::Drag::Points(vec![(major, to)]),
+            &Default::default()
+        ));
+        assert!(s.pos(major).distance(to) < 1e-6);
+        assert_on_axes(&s, e, axes);
+
+        // An axis line is an ordinary line: its length drives the ellipse.
+        let (mut s, e, axes) = ellipse_with_axes();
+        let (a, b) = s.curve_ends(axes[1]).unwrap();
+        SketchOp::SetDimension {
+            dimension: Dimension::new(DimensionKind::Aligned { a, b }, 10.0, 5.0),
+            moves: vec![],
+            radii: vec![],
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert!((s.ellipse_geom(e).unwrap().minor - 5.0).abs() < 1e-6);
+        assert_on_axes(&s, e, axes);
+    }
+
+    #[test]
+    fn ellipse_axes_stay_when_the_ellipse_goes() {
+        // Deleting the ellipse: its center goes with it (nothing else uses it), and so do the
+        // constraints on it and its center. The axes stay, square to each other.
+        let (mut s, e, axes) = ellipse_with_axes();
+        let before = axes.map(|l| ends(&s, l));
+        s.remove_curve(e);
+        assert_eq!(s.curves.len(), 2);
+        assert_eq!(axes.map(|l| ends(&s, l)), before);
+        assert_eq!(s.constraints.len(), 1);
+        assert!(matches!(
+            s.constraints.values().next(),
+            Some(ConstraintOf::Perpendicular(..))
+        ));
+        assert!(!solve::analyze(&s).has_conflicts());
+
+        // Deleting its center point takes the ellipse, and leaves the same.
+        let (mut s, e, axes) = ellipse_with_axes();
+        let Some(CurveKind::Ellipse { center, .. }) = s.curves.get(e).map(|c| c.kind) else {
+            unreachable!()
+        };
+        s.remove_point(center);
+        assert_eq!(s.curves.len(), 2);
+        assert!(axes.iter().all(|l| s.curves.contains_key(*l)));
+        assert_eq!(s.constraints.len(), 1);
+
+        // A center something else keeps (a line's end) stays, and the axes stay centred on it.
+        let (mut s, e, axes) = ellipse_with_axes();
+        let c = s.ellipse_geom(e).unwrap().center;
+        SketchOp::AddPolyline {
+            points: vec![c, c + v(0.0, -60.0)],
+            closed: false,
+            construction: false,
+            label: "Add line",
+        }
+        .apply(&mut s)
+        .unwrap();
+        s.remove_curve(e);
+        assert_eq!(s.curves.len(), 3);
+        assert_eq!(s.constraints.len(), 3);
+        assert!(!solve::analyze(&s).has_conflicts());
+        let p = s.point_at(c, 1e-9).unwrap();
+        for l in axes {
+            let (a, b) = ends(&s, l);
+            assert!(a.midpoint(b).distance(s.pos(p)) < 1e-9);
+        }
+
+        // Deleting one axis leaves the other held to the ellipse by what is left (shown); the
+        // pair is gone, so it is no longer an axis to trim through.
+        let (mut s, e, axes) = ellipse_with_axes();
+        s.remove_curve(axes[0]);
+        assert!(s.curves.contains_key(axes[1]));
+        assert!(ellipse_axis_lines(&s, e).is_empty());
+        assert_eq!(s.constraints.len(), 2);
+        assert!(!solve::analyze(&s).has_conflicts());
+
+        // Deleting the major point takes the ellipse and its major axis; the minor axis stays.
+        let (mut s, e, axes) = ellipse_with_axes();
+        let Some(CurveKind::Ellipse { major, .. }) = s.curves.get(e).map(|c| c.kind) else {
+            unreachable!()
+        };
+        s.remove_point(major);
+        assert_eq!(s.curves.keys().collect::<Vec<_>>(), vec![axes[1]]);
+    }
+
+    #[test]
+    fn ellipse_axes_belong_to_their_own_ellipse() {
+        // Two ellipses with axes round one center (the second snapped to the first's): each
+        // has its own two axes, and the larger one's axes cross the smaller one.
+        let (mut s, e1, axes1) = ellipse_with_axes();
+        let c = s.ellipse_geom(e1).unwrap().center;
+        SketchOp::AddEllipse {
+            center: c,
+            major: c + v(0.0, 50.0),
+            minor: 20.0,
+            construction: true,
+            axes: true,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let e2 = s
+            .curves
+            .iter()
+            .find(|(k, c)| *k != e1 && matches!(c.kind, CurveKind::Ellipse { .. }))
+            .unwrap()
+            .0;
+        assert_eq!(ellipse_axis_lines(&s, e1), axes1.to_vec());
+        let axes2 = ellipse_axis_lines(&s, e2);
+        assert_eq!(axes2.len(), 2);
+        assert!(axes2.iter().all(|l| !axes1.contains(l)));
+        // A construction ellipse's axes are construction lines too.
+        assert!(axes2.iter().all(|l| s.curves[*l].construction));
+        // The second shares the first's center: 2 more for its major point, 1 for its minor.
+        let a = solve::analyze(&s);
+        assert_eq!(a.dof, 5 + 3);
+        assert!(a.redundant.is_empty() && !a.has_conflicts());
+        // The other ellipse's axes cut the first: no trim.
+        let at = s.ellipse_geom(e1).unwrap().point_at(1.0);
+        assert_eq!(crate::modify::trim_plan(&s, e1, at), None);
+
+        // A third ellipse snapped to the first's center and major end (both visible points now)
+        // shares that point, and still gets, and keeps apart, its own axes.
+        let m = s.pos(s.curve_ends(axes1[0]).unwrap().0);
+        SketchOp::AddEllipse {
+            center: c,
+            major: m,
+            minor: 4.0,
+            construction: false,
+            axes: true,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let e3 = s
+            .curves
+            .iter()
+            .find(|(k, c)| *k != e1 && *k != e2 && matches!(c.kind, CurveKind::Ellipse { .. }))
+            .unwrap()
+            .0;
+        let axes3 = ellipse_axis_lines(&s, e3);
+        assert_eq!(axes3.len(), 2);
+        assert!(
+            axes3
+                .iter()
+                .all(|l| !axes1.contains(l) && !axes2.contains(l))
+        );
+        assert_eq!(ellipse_axis_lines(&s, e1), axes1.to_vec());
+    }
+
+    #[test]
+    fn trimming_an_ellipse_with_axes_deletes_it() {
+        // Its own axes end on it, but don't cut it: the trim takes the whole ellipse.
+        let (mut s, e, axes) = ellipse_with_axes();
+        let at = s.ellipse_geom(e).unwrap().point_at(1.0);
+        assert_eq!(
+            crate::modify::trim_plan(&s, e, at),
+            Some(crate::modify::TrimPlan::Delete)
+        );
+        crate::modify::trim(&mut s, e, at).unwrap();
+        assert_eq!(s.curves.len(), 2);
+        assert!(axes.iter().all(|l| s.curves.contains_key(*l)));
+        // Another curve across it still stops the trim (ellipse trims are not supported).
+        let (mut s, e, _) = ellipse_with_axes();
+        let g = s.ellipse_geom(e).unwrap();
+        s.add_line(g.center + v(0.0, -50.0), g.center + v(0.0, 50.0));
+        assert_eq!(crate::modify::trim_plan(&s, e, at), None);
+    }
+
+    #[test]
+    fn ellipse_axes_join_a_point_at_the_major_end() {
+        // A line ending where the major axis ends: the axis and the ellipse share its end.
+        let mut s = Sketch::new();
+        s.add_line(v(30.0, 0.0), v(30.0, 20.0));
+        SketchOp::AddEllipse {
+            center: v(0.0, 0.0),
+            major: v(30.0, 0.0),
+            minor: 10.0,
+            construction: false,
+            axes: true,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let end = s.point_at(v(30.0, 0.0), 1e-9).unwrap();
+        assert_eq!(s.points.len(), 2 + 1 + 3);
+        let users = s
+            .curves
+            .keys()
+            .filter(|k| s.curve_points(*k).contains(&end));
+        assert_eq!(users.count(), 3);
+        // But not a plain ellipse's hidden major handle: that stays its own.
+        let mut s = Sketch::new();
+        for axes in [false, true] {
+            SketchOp::AddEllipse {
+                center: v(0.0, 0.0),
+                major: v(30.0, 0.0),
+                minor: 10.0 + axes as u8 as f64,
+                construction: false,
+                axes,
+            }
+            .apply(&mut s)
+            .unwrap();
+        }
+        assert_eq!(s.points.len(), 2 + 1 + 3);
+        // Without axes the major point stays a hidden handle of its own.
+        let mut s = Sketch::new();
+        s.add_line(v(30.0, 0.0), v(30.0, 20.0));
+        SketchOp::AddEllipse {
+            center: v(0.0, 0.0),
+            major: v(30.0, 0.0),
+            minor: 10.0,
+            construction: false,
+            axes: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert_eq!(s.points.len(), 2 + 2);
+    }
+
+    #[test]
+    fn ellipse_axes_default_off_in_recorded_edits() {
+        // An edit as an assistant gives it (MCP `edit_sketch`, JSON), without the option.
+        let old = r#"{"type": "add_ellipse", "center": {"x": 0.0, "y": 0.0},
+            "major": {"x": 20.0, "y": 0.0}, "minor": 5.0, "construction": false}"#;
+        let op: SketchOp = serde_json::from_str(old).unwrap();
+        assert!(matches!(op, SketchOp::AddEllipse { axes: false, .. }));
+        // Written as before when off (so files saved now read in older versions too), and read
+        // back the same.
+        let json = serde_json::to_string(&op).unwrap();
+        assert!(!json.contains("axes"));
+        let text = ron::to_string(&op).unwrap();
+        assert!(!text.contains("axes"));
+        assert_eq!(ron::from_str::<SketchOp>(&text).unwrap(), op);
+        let mut s = Sketch::new();
+        op.apply(&mut s).unwrap();
+        assert_eq!(s.curves.len(), 1);
+    }
+
+    /// Two lines, as [`SketchOp::AddPolyline`] draws them: `(a, b)` each.
+    fn two_lines(s: &mut Sketch, l1: (Vec2, Vec2), l2: (Vec2, Vec2)) -> [CurveId; 2] {
+        [l1, l2].map(|(a, b)| {
+            SketchOp::AddPolyline {
+                points: vec![a, b],
+                closed: false,
+                construction: false,
+                label: "Add line",
+            }
+            .apply(s)
+            .unwrap();
+            let pa = s.point_at(a, 1e-9).unwrap();
+            s.curves_at(pa).last().unwrap()
+        })
+    }
+
+    #[test]
+    fn fillet_by_sides_brings_two_lines_to_their_corner() {
+        // An L with a gap at (50, 0): the lines are extended there and filleted.
+        let mut s = Sketch::new();
+        let lines = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(40.0, 0.0)),
+            (v(50.0, 10.0), v(50.0, 40.0)),
+        );
+        SketchOp::FilletLines {
+            lines,
+            radius: 5.0,
+            equal_to: None,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let arc = s
+            .curves
+            .iter()
+            .find(|(_, c)| matches!(c.kind, CurveKind::Arc { .. }))
+            .unwrap()
+            .0;
+        let g = s.arc_geom(arc).unwrap();
+        assert!((g.radius - 5.0).abs() < 1e-9);
+        assert!(g.center.distance(v(45.0, 5.0)) < 1e-9, "{:?}", g.center);
+        assert!((g.sweep - PI / 2.0).abs() < 1e-9);
+        // The lines run to the arc's ends, and the old corner is the virtual sharp.
+        assert_eq!(s.line_length(lines[0]), Some(45.0));
+        assert_eq!(s.line_length(lines[1]), Some(35.0));
+        let sharp = s.point_at(v(50.0, 0.0), 1e-9).unwrap();
+        assert!(s.hollow_point(sharp));
+        assert!(
+            s.dimensions
+                .values()
+                .any(|d| d.kind == DimensionKind::Radius { curve: arc })
+        );
+        assert!(solve::conflicts(&s).is_empty());
+
+        // Crossing lines: each is cut back at the crossing, losing its shorter piece.
+        let mut s = Sketch::new();
+        let lines = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(100.0, 0.0)),
+            (v(70.0, -10.0), v(70.0, 50.0)),
+        );
+        SketchOp::FilletLines {
+            lines,
+            radius: 5.0,
+            equal_to: None,
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert_eq!(s.line_length(lines[0]), Some(65.0));
+        assert_eq!(s.line_length(lines[1]), Some(45.0));
+        assert!(s.point_at(v(100.0, 0.0), 1e-9).is_none());
+        assert!(s.point_at(v(70.0, -10.0), 1e-9).is_none());
+
+        // Parallel lines are refused.
+        let mut s = Sketch::new();
+        let lines = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(40.0, 0.0)),
+            (v(0.0, 10.0), v(40.0, 10.0)),
+        );
+        let op = SketchOp::FilletLines {
+            lines,
+            radius: 2.0,
+            equal_to: None,
+        };
+        assert_eq!(op.apply(&mut s), Err("the lines are parallel".into()));
+    }
+
+    #[test]
+    fn chamfer_by_sides_takes_its_distances_in_the_lines_order() {
+        // The gap L again, the vertical line first: 4 along it, 8 along the horizontal one.
+        for order in [[1, 0], [0, 1]] {
+            let mut s = Sketch::new();
+            let l = two_lines(
+                &mut s,
+                (v(0.0, 0.0), v(40.0, 0.0)),
+                (v(50.0, 10.0), v(50.0, 40.0)),
+            );
+            let lines = order.map(|i| l[i]);
+            let (d1, d2) = (4.0, 8.0);
+            SketchOp::ChamferLines {
+                lines,
+                d1,
+                d2,
+                equal_to: None,
+            }
+            .apply(&mut s)
+            .unwrap();
+            let sharp = s.point_at(v(50.0, 0.0), 1e-9).unwrap();
+            // The first line is cut back `d1` from the corner, the second `d2`.
+            let back = |k: CurveId| {
+                let (a, b) = s.curve_ends(k).unwrap();
+                s.pos(a)
+                    .distance(s.pos(sharp))
+                    .min(s.pos(b).distance(s.pos(sharp)))
+            };
+            assert!((back(lines[0]) - d1).abs() < 1e-9, "{order:?}");
+            assert!((back(lines[1]) - d2).abs() < 1e-9, "{order:?}");
+            let line = s
+                .curves
+                .iter()
+                .find(|(k, c)| {
+                    !c.construction
+                        && !lines.contains(k)
+                        && matches!(c.kind, CurveKind::Line { .. })
+                })
+                .unwrap()
+                .0;
+            assert!((s.line_length(line).unwrap() - 80f64.sqrt()).abs() < 1e-9);
+            assert!(solve::conflicts(&s).is_empty());
+        }
+    }
+
+    #[test]
+    fn corner_by_sides_ops_come_in_as_json() {
+        // The form an assistant sends through MCP `edit_sketch`.
+        let mut s = Sketch::new();
+        let lines = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(40.0, 0.0)),
+            (v(50.0, 10.0), v(50.0, 40.0)),
+        );
+        let ids = serde_json::to_string(&lines).unwrap();
+        let mut t = s.clone();
+        let op: SketchOp = serde_json::from_str(&format!(
+            r#"{{"type": "fillet_lines", "lines": {ids}, "radius": 5.0, "equal_to": null}}"#
+        ))
+        .unwrap();
+        assert_eq!(
+            op,
+            SketchOp::FilletLines {
+                lines,
+                radius: 5.0,
+                equal_to: None
+            }
+        );
+        op.apply(&mut s).unwrap();
+        let op: SketchOp = serde_json::from_str(&format!(
+            r#"{{"type": "chamfer_lines", "lines": {ids}, "d1": 3.0, "d2": 3.0, "equal_to": null}}"#
+        ))
+        .unwrap();
+        op.apply(&mut t).unwrap();
+        assert_eq!(s.line_length(lines[0]), Some(45.0));
+        assert_eq!(t.line_length(lines[0]), Some(47.0));
+    }
+
+    #[test]
+    fn corners_by_sides_link_to_the_first_of_the_use() {
+        // Two gap Ls: the second fillet is equal to the first, with no radius of its own.
+        let mut s = Sketch::new();
+        let a = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(40.0, 0.0)),
+            (v(50.0, 10.0), v(50.0, 40.0)),
+        );
+        let b = two_lines(
+            &mut s,
+            (v(0.0, 100.0), v(40.0, 100.0)),
+            (v(50.0, 110.0), v(50.0, 140.0)),
+        );
+        let corner = crate::modify::meet_lines(&mut s, a[0], a[1]).unwrap();
+        let arc = fillet(&mut s, corner, 5.0, None).unwrap();
+        SketchOp::FilletLines {
+            lines: b,
+            radius: 5.0,
+            equal_to: Some(arc),
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert_eq!(s.dimensions.len(), 1);
+        assert!(s.constraints.values().any(|c| matches!(
+            c,
+            ConstraintOf::Equal(CurveRef::Curve(k), _) if *k == arc
+        )));
+        let rid = s.dimensions.keys().next().unwrap();
+        SketchOp::SetDimensionValue {
+            id: rid,
+            value: 8.0,
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert_eq!(
+            s.curves
+                .keys()
+                .filter_map(|k| s.arc_geom(k))
+                .filter(|g| (g.radius - 8.0).abs() < 1e-6)
+                .count(),
+            2
+        );
+
+        // A chamfer 4 along the horizontal, 8 along the vertical, then a second one by its
+        // lines given vertical first: its distances still pair by direction (4 horizontal).
+        let mut s = Sketch::new();
+        let a = two_lines(
+            &mut s,
+            (v(0.0, 0.0), v(40.0, 0.0)),
+            (v(50.0, 10.0), v(50.0, 40.0)),
+        );
+        let b = two_lines(
+            &mut s,
+            (v(0.0, 100.0), v(40.0, 100.0)),
+            (v(50.0, 110.0), v(50.0, 140.0)),
+        );
+        let corner = crate::modify::meet_lines(&mut s, a[0], a[1]).unwrap();
+        let first = corner_lines(&s, corner).unwrap()[0].0;
+        let (d1, d2) = if first == a[0] {
+            (4.0, 8.0)
+        } else {
+            (8.0, 4.0)
+        };
+        let parts = chamfer(&mut s, corner, d1, d2, None).unwrap();
+        SketchOp::ChamferLines {
+            lines: [b[1], b[0]],
+            d1: s.line_length(parts.ext[0]).unwrap(),
+            d2: s.line_length(parts.ext[1]).unwrap(),
+            equal_to: Some(parts.ext),
+        }
+        .apply(&mut s)
+        .unwrap();
+        let sharp = s.point_at(v(50.0, 100.0), 1e-9).unwrap();
+        let back = |k: CurveId| {
+            let (p, q) = s.curve_ends(k).unwrap();
+            s.pos(p)
+                .distance(s.pos(sharp))
+                .min(s.pos(q).distance(s.pos(sharp)))
+        };
+        assert!((back(b[0]) - 4.0).abs() < 1e-9);
+        assert!((back(b[1]) - 8.0).abs() < 1e-9);
+        // Linked: no dimensions of its own.
+        assert_eq!(s.dimensions.len(), 2);
     }
 }

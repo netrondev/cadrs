@@ -477,7 +477,7 @@ pub fn constraint_type(c: &crate::Constraint) -> Option<ItemType> {
 /// The type of a dimension.
 pub fn dimension_type(k: &DimensionKind) -> ItemType {
     match k {
-        DimensionKind::Angle { .. } => ItemType::Angle,
+        DimensionKind::Angle { .. } | DimensionKind::ArcAngle { .. } => ItemType::Angle,
         DimensionKind::Radius { .. } | DimensionKind::EllipseRadius { .. } => ItemType::Radius,
         DimensionKind::Diameter { .. } | DimensionKind::Diametral { .. } => ItemType::Diameter,
         DimensionKind::Sides { .. } => ItemType::Count,
