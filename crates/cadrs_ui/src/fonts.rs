@@ -28,8 +28,9 @@ const FACES: [&[u8]; 10] = [
     // italic falls back to the regular-weight italic face and drops the bold.
     include_bytes!("../../../assets/fonts/Inter-ExtraBoldItalic.ttf"),
     include_bytes!("../../../assets/fonts/Inter-BlackItalic.ttf"),
-    // cadrs's own hole-callout symbols Inter lacks (⌴ counterbore, ⌵ countersink, ↧ depth;
-    // `tools/make_symbols_font.py`, P3.6): the text shaper falls back to them.
+    // cadrs's own dimensioning symbols Inter lacks (⌴ counterbore, ⌵ countersink, ↧ depth,
+    // P3.6; ⌒ arc length, #799; `tools/make_symbols_font.py`): the text shaper falls back to
+    // them.
     include_bytes!("../../../assets/fonts/cadrs-symbols.ttf"),
 ];
 
