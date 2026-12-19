@@ -383,6 +383,8 @@ pub struct SketchViewSettings {
     /// The grey shading of the closed regions (#797). Off, a dimension value knocks out the
     /// plane under it instead of the shading.
     pub show_regions: bool,
+    /// Curvature combs on the sketch's curves ([`crate::sketch_combs`]).
+    pub show_combs: bool,
 }
 
 impl Default for SketchViewSettings {
@@ -394,6 +396,7 @@ impl Default for SketchViewSettings {
             show_errors: true,
             show_points: true,
             show_regions: true,
+            show_combs: false,
         }
     }
 }
@@ -456,6 +459,7 @@ enum SketchOption {
     ShowErrors,
     ShowPoints,
     ShowRegions,
+    ShowCombs,
 }
 
 /// A button of the sketch toolbar: disabled until the sketch has a plane (and always, for a
@@ -1675,6 +1679,7 @@ fn on_checkbox(
         SketchOption::ShowErrors => settings.show_errors = ev.checked,
         SketchOption::ShowPoints => settings.show_points = ev.checked,
         SketchOption::ShowRegions => settings.show_regions = ev.checked,
+        SketchOption::ShowCombs => settings.show_combs = ev.checked,
     }
 }
 
@@ -2387,6 +2392,7 @@ fn sync_sketch_dialog(
                 SketchOption::ShowErrors => settings.show_errors,
                 SketchOption::ShowPoints => settings.show_points,
                 SketchOption::ShowRegions => settings.show_regions,
+                SketchOption::ShowCombs => settings.show_combs,
             };
             if c.checked != checked {
                 c.checked = checked;
@@ -2573,6 +2579,12 @@ fn sketch_card(
                             "sketch-show-regions",
                             SketchOption::ShowRegions,
                             settings.show_regions,
+                        ),
+                        (
+                            "sketch-show-curvature-combs",
+                            "sketch-show-curvature-combs",
+                            SketchOption::ShowCombs,
+                            settings.show_combs,
                         ),
                     ] {
                         c.spawn((

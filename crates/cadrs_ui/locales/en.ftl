@@ -2132,6 +2132,8 @@ sketch-show-errors = Show errors
 sketch-show-points = Show points
 # Hides the grey shading of the edited sketch's closed regions (the regions still work).
 sketch-show-regions = Show regions
+# Draws curvature combs on the sketch's curves: teeth along a curve, as long as its curvature.
+sketch-show-curvature-combs = Show curvature combs
 # The sketch dialog's status line: how much of the sketch the constraints and dimensions pin.
 sketch-status-fully-defined = Fully defined
 # A degree of freedom is one way the sketch can still move.

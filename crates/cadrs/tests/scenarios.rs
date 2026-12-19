@@ -2783,6 +2783,12 @@ fn scenario_sketch_spline() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_curvature_combs() {
+    run_scenario("sketch_curvature_combs");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sm_e1() {
     run_scenario("sm_e1");
 }

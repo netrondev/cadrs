@@ -1028,9 +1028,10 @@ const TOOTH_GAP_PX: f32 = 9.0;
 /// A cap on the edges combed (a part with many curved edges).
 const MAX_COMBED_EDGES: usize = 400;
 
-/// The comb's teeth and the line through their tips.
-const TOOTH: Color = Color::srgb(0.42, 0.28, 0.82);
-const ENVELOPE: Color = Color::srgb(0.30, 0.16, 0.66);
+/// The comb's teeth and the line through their tips (the sketch's combs too,
+/// [`crate::sketch_combs`]).
+pub(crate) const TOOTH: Color = Color::srgb(0.42, 0.28, 0.82);
+pub(crate) const ENVELOPE: Color = Color::srgb(0.30, 0.16, 0.66);
 
 fn draw_combs(
     views: Res<AnalysisViews>,

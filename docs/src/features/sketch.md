@@ -54,6 +54,8 @@ Besides the plane, the dialog has these options:
   control points stay, with their handles.
 - **Show regions:** shades the closed regions grey. Turn it off to see the model clearly
   through the sketch. The regions are still there: you can still extrude them.
+- **Show curvature combs:** draws a curvature comb on the curves (see
+  [Curvature combs](#curvature-combs)).
 
 The display options only change what the sketch shows: nothing is solved again. They are
 remembered from one sketch to the next, except **Show expressions**, which starts off each time.
@@ -394,6 +396,43 @@ The diagnostics button at the bottom of the sketch dialog opens two panels:
   With **Automatically select constraints** off, it lists only what the selected geometry uses.
   Hover a row to highlight its geometry; each row's trash deletes it, and **Delete all** deletes
   every row the filters show.
+
+The dialog's **Show curvature combs** shows how smoothly the curves bend.
+
+### Curvature combs
+
+Tick **Show curvature combs** in the sketch dialog to see how the curvature of the sketch's
+curves changes along them (only the sketch you are editing is combed). Each curve gets a comb of
+40 teeth, each standing square to the curve on the side away from its centre of curvature, as
+long as the curve is curved there, and a line through their tips, drawn from the curve sampled
+more finely than the teeth so that it is smooth wherever the curvature is. A smooth line through
+the tips means the curvature changes smoothly; a jump or a kink shows where it doesn't. Where a
+curve bends the other way, the teeth cross to its other side. An arc or a circle has teeth all
+the same length; a line, or a Bézier curve with its control points in line, has no comb.
+
+The teeth are spread evenly along the curve's parameter rather than by length, so they stand
+closer together where the curve is drawn more slowly: toward the ends of an ellipse's long axis,
+or along a Bézier curve near a short handle. Where the curve has no direction, such as at the
+end of a Bézier curve whose control point sits on that end, there is no tooth; the curvature
+grows without limit toward that point, so the teeth just beside it are long and set the scale
+for every comb shown.
+
+With curved curves selected, only they get combs (a construction curve too). With none selected,
+or only points and lines, every arc, circle, ellipse (an offset one too), elliptical arc, Bézier
+curve and spline that isn't construction geometry does. All the combs shown share one scale, so
+their tooth lengths compare: the longest tooth is a fifth of the size of the combed curves. The
+scale is in the sketch's own units, so the teeth zoom with the curves (unlike the Part Studio's
+combs, which keep a fixed length on screen), and it follows the most curved curve shown: a small
+arc elsewhere in the sketch can make a gentle curve's teeth too short to read. Select the curve
+you are shaping to fit the scale to it.
+
+The combs follow the sketch as you edit it: drag a Bézier curve's control point, or a point a
+spline runs through (splines come in from imported drawings and **Use**), and watch its comb to
+shape it. The scale is fitted again as you drag.
+
+The curvature is taken from the curve itself, not from the line drawn on screen. The setting is
+remembered from one sketch to the next. To comb a part's edges, use
+[Analysis tools](../concepts/window.md#analysis-tools) › **Curvature combs**.
 
 ## Finishing a sketch
 

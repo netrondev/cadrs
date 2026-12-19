@@ -155,6 +155,7 @@ pub mod shortcuts;
 pub mod side_panel;
 pub mod simulation_area;
 pub mod sketch;
+pub mod sketch_combs;
 pub mod sketch_constrain;
 pub mod sketch_diagnostics;
 pub mod sketch_dimension;
@@ -1073,6 +1074,7 @@ impl Plugin for CadrsAppPlugin {
                 shortcuts::ShortcutsPlugin,
                 script::ScriptPlugin,
             ))
+            .add_plugins(sketch_combs::SketchCombsPlugin)
             .add_plugins(sketch3d_mode::Sketch3dModePlugin)
             .add_plugins((
                 spacemouse::SpaceMousePlugin,
