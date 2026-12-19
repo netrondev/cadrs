@@ -464,6 +464,7 @@ pub fn import(
                     major: xf.apply([c[0] + axis[0] / len * major, c[1] + axis[1] / len * major]),
                     minor: minor * 1000.0,
                     construction,
+                    axes: false,
                 }
             }
             "skPoint" => continue,

@@ -596,11 +596,11 @@ fn insert(world: &mut World, path: &Path) {
                 .map_or_else(|| tr("sketch-dxf-the-file"), str::to_string);
             info!("inserted {name}: {report:?}");
             // Constraint glyphs only on hover and selection, as Onshape's sketch has them (Show
-            // constraints off, `step-03.png`): an imported drawing's every shared corner had a
-            // glyph.
+            // constraints off, `step-03.png`), and points likewise: an imported drawing's every
+            // shared corner had a glyph and a marker.
             world
                 .resource_mut::<crate::sketch::SketchViewSettings>()
-                .show_constraints = false;
+                .declutter_for_drawing();
             toast(
                 world,
                 Notification::info(tr_with(
@@ -663,7 +663,7 @@ fn insert_vector(
         Ok(()) => {
             world
                 .resource_mut::<crate::sketch::SketchViewSettings>()
-                .show_constraints = false;
+                .declutter_for_drawing();
             toast(
                 world,
                 Notification::info(tr_with(

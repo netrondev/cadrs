@@ -479,9 +479,10 @@ pub struct EditSketch {
     /// Geometry: add_polyline {points, closed, construction}; add_circle {center, radius, construction};
     /// add_center_rectangle {center, corners: [4], construction}; add_arc {center, start, end,
     /// construction} (counter-clockwise from start to end); add_point {pos}; add_ellipse {center,
-    /// major, minor, construction}; add_bezier {points: [3 to 16] (start, control points, end:
-    /// degree = points − 1), construction}; add_spline {points, periodic, start_tangent?,
-    /// end_tangent?, construction}; set_spline_tangents {curve, start?, end?};
+    /// major, minor, construction, axes?} (axes: also its major and minor axes as construction lines
+    /// held to it); add_bezier {points: [3 to 16] (start, control points, end: degree = points − 1),
+    /// construction}; add_spline {points, periodic, start_tangent?, end_tangent?, construction};
+    /// set_spline_tangents {curve, start?, end?};
     /// add_polygon {center, radius, angle (radians), sides, inscribed, construction}; slot {source,
     /// width, equal_to?, construction}; text: add_text {origin, dir, height, style}, edit_text {id,
     /// style} (style: {text, font, bold, italic, mirror_h, mirror_v}).
@@ -522,7 +523,9 @@ pub struct EditSketch {
     ///
     /// Links and projections (for references to other features): normal_to_plane {line, trace: [pos,
     /// pos], link}; use {items: [[projected, link]]}; use_construction {items}; offset_loop {items,
-    /// distance, left, label}; paste {sketch, offset} (a copied sketch as get_feature shows it).
+    /// distance, left, label}; paste {sketch, offset, equal_to?}
+    /// (a copied sketch as get_feature shows it; equal_to: [copied curve, curve here] pairs to
+    /// keep Equal).
     pub op: serde_json::Value,
     /// The Part Studio tab's name; omitted: the active tab.
     #[serde(default)]

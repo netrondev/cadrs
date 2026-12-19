@@ -18,6 +18,8 @@ common-rename = Rename
 common-rename-ellipsis = Rename…
 common-edit-ellipsis = Edit…
 common-copy = Copy
+# Copies the selection to the clipboard, then deletes it (Ctrl+X).
+common-cut = Cut
 common-paste = Paste
 common-undo = Undo
 common-redo = Redo
@@ -2034,6 +2036,10 @@ sketch-shortcut-offset-symmetric = Offset to one side or both sides (Offset tool
 # Sketch: makes the selected curves construction geometry (and back).
 sketch-construction = Construction
 sketch-select-all = Select all
+# Sketch: Ctrl+C puts the selected curves and points (with their constraints and dimensions) on the clipboard.
+sketch-shortcut-copy-selection = Copy the selection
+# Sketch: Ctrl+X copies the selection, then deletes it.
+sketch-shortcut-cut-selection = Cut the selection
 view-shortcut-zoom-sheet = Zoom to fit the sheet
 view-shortcut-sheets-flyout = Sheets flyout
 view-shortcut-end-tool = End the current tool
@@ -2057,6 +2063,8 @@ sketch-tool-aligned-rectangle = Aligned rectangle
 sketch-tool-center-circle = Center point circle
 sketch-tool-3-point-circle = 3 point circle
 sketch-tool-ellipse = Ellipse
+# The Ellipse tool that also adds the ellipse's major and minor axes as construction lines.
+sketch-tool-ellipse-axes = Ellipse with axes
 sketch-tool-3-point-arc = 3 point arc
 sketch-tool-tangent-arc = Tangent arc
 sketch-tool-center-arc = Center point arc
@@ -2117,6 +2125,13 @@ sketch-show-expressions = Show expressions
 # A sketch option: each dimension's name before its value ("D2: 40"), the name Configure lists.
 sketch-show-names = Show dimension names
 sketch-show-errors = Show errors
+# Hides the edited sketch's point markers; a point still shows while hovered or selected,
+# and a selected curve's points show.
+sketch-show-points = Show points
+# Hides the grey shading of the edited sketch's closed regions (the regions still work).
+sketch-show-regions = Show regions
+# Draws curvature combs on the sketch's curves: teeth along a curve, as long as its curvature.
+sketch-show-curvature-combs = Show curvature combs
 # The sketch dialog's status line: how much of the sketch the constraints and dimensions pin.
 sketch-status-fully-defined = Fully defined
 # A degree of freedom is one way the sketch can still move.
@@ -2456,6 +2471,10 @@ model-wrap-depth = Depth
 ## crates/cadrs_app/src/feature_menu.rs
 # A notice after Copy sketch; { $name } is the sketch's name.
 model-sketch-copied = { $name } copied. Paste it into a sketch with Ctrl+V.
+# A notice after Ctrl+C (or the sketch menu's Copy) on the curves and points selected in a sketch.
+model-sketch-selection-copied = Selection copied. Paste it into a sketch with Ctrl+V.
+# A notice after Ctrl+X (or the sketch menu's Cut): the selection was copied and deleted.
+model-sketch-selection-cut = Selection cut. Paste it into a sketch with Ctrl+V.
 
 ## crates/cadrs_app/src/replace_reference.rs
 # The Repair panel's dialog that swaps a feature's missing reference for another.

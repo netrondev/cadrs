@@ -1,0 +1,69 @@
+// #797: the sketch dialog's Show points and Show regions switches, on a sketch on Top: an
+// 80 × 50 rectangle round a circle, with the circle's Ø30 dimension placed over the shaded
+// region.
+// 01 both on (the default): the corner points and the circle's centre, the grey regions.
+// 02 Show points off: the point markers are gone; the curves, regions and dimension are not.
+// 03 the pointer over the top right corner: its point shows (hovered), so it can be picked.
+// 04 the hidden corner dragged from (40, 25) to (50, 35): the rectangle follows (its right
+//    edge is checked to be within 1 mm of x = 50; the drag starts a few pixels in).
+// 05 the top edge selected: its two ends show, the other points stay hidden.
+// 06 Show regions off as well (nothing selected): the grey shading is gone; the curves, the
+//    dimension and the constraint glyphs are unchanged.
+// 07 both on again: the points and the shading are back.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Click(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Click(ui("feature-top")),
+        Key("N"),
+        Key("P"),
+        Key("G"),
+        ClickWorld(-40, -25),
+        ClickWorld(40, 25),
+        Key("Escape"),
+        Key("C"),
+        ClickWorld(12, 0),
+        ClickWorld(27, 0),
+        Key("Escape"),
+        Key("Escape"),
+        Key("D"),
+        Click(world(27, 0)),
+        MoveWorld(-22, 14),
+        Wait(2),
+        Click(world(-22, 14)),
+        Type("30"),
+        Key("Enter"),
+        Key("Escape"),
+        Hover(world(90, -60)),
+        Wait(3),
+        Screenshot("01-points-and-regions-shown"),
+        Click(ui("sketch-show-points")),
+        Hover(world(90, -60)),
+        Wait(3),
+        Screenshot("02-show-points-off"),
+        Hover(world(40, 25)),
+        Wait(3),
+        Screenshot("03-hovered-point-still-shows"),
+        DragWorld(40, 25, 50, 35),
+        ExpectNear("sketch-max-x", 50, 1),
+        Hover(world(90, -60)),
+        Wait(3),
+        Screenshot("04-hidden-point-dragged"),
+        Click(world(0, 35)),
+        Hover(world(90, -60)),
+        Wait(3),
+        Screenshot("05-selected-line-shows-its-ends"),
+        Key("Escape"),
+        Click(ui("sketch-show-regions")),
+        Hover(world(90, -60)),
+        Wait(3),
+        Screenshot("06-show-regions-off"),
+        Click(ui("sketch-show-points")),
+        Click(ui("sketch-show-regions")),
+        Hover(world(90, -60)),
+        Wait(3),
+        Screenshot("07-both-on-again"),
+    ],
+)

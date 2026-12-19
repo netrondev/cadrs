@@ -120,6 +120,8 @@ pub mod parts_list;
 pub mod pattern;
 pub mod pattern_dialog;
 pub mod picture;
+#[cfg(target_os = "linux")]
+mod pinch;
 pub mod plane_display;
 pub mod popup_toolbar;
 mod preferences_dialog;
@@ -153,6 +155,7 @@ pub mod shortcuts;
 pub mod side_panel;
 pub mod simulation_area;
 pub mod sketch;
+pub mod sketch_combs;
 pub mod sketch_constrain;
 pub mod sketch_diagnostics;
 pub mod sketch_dimension;
@@ -193,6 +196,8 @@ pub mod view_options;
 pub mod viewport;
 pub mod viewport_menu;
 pub mod walk;
+#[cfg(target_os = "linux")]
+mod wayland;
 pub mod window_title;
 pub mod workspaces;
 
@@ -1069,6 +1074,7 @@ impl Plugin for CadrsAppPlugin {
                 shortcuts::ShortcutsPlugin,
                 script::ScriptPlugin,
             ))
+            .add_plugins(sketch_combs::SketchCombsPlugin)
             .add_plugins(sketch3d_mode::Sketch3dModePlugin)
             .add_plugins((
                 spacemouse::SpaceMousePlugin,
@@ -1204,6 +1210,8 @@ impl Plugin for CadrsAppPlugin {
                 solidworks_import::SolidWorksImportPlugin,
                 picture::PicturePlugin,
                 file_drop::FileDropPlugin,
+                #[cfg(target_os = "linux")]
+                pinch::PinchPlugin,
                 drop_import::DropImportPlugin,
                 image_dialog::ImageDialogPlugin,
                 app_icon::AppIconPlugin,

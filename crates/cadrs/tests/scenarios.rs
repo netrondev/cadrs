@@ -578,6 +578,13 @@ fn scenario_sketch_view_fit() {
     run_scenario("sketch_view_fit");
 }
 
+// The grid on the Front or Right plane in an orthographic view square to it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_ortho_side_grid() {
+    run_scenario("ortho_side_grid");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_line_chain() {
@@ -1135,6 +1142,42 @@ fn scenario_sketch_pattern_marker() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_pattern_arrows() {
     run_scenario("sketch_pattern_arrows");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_show_points_regions() {
+    run_scenario("sketch_show_points_regions");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_ellipse_axes() {
+    run_scenario("sketch_ellipse_axes");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_copy_keeps_equal() {
+    run_scenario("sketch_copy_keeps_equal");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_copy_selection() {
+    run_scenario("sketch_copy_selection");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_line_midpoints() {
+    run_scenario("sketch_line_midpoints");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_more_selections() {
+    run_scenario("sketch_more_selections");
 }
 
 #[test]
@@ -2749,6 +2792,12 @@ fn scenario_sheetmetal_thicken() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_spline() {
     run_scenario("sketch_spline");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_curvature_combs() {
+    run_scenario("sketch_curvature_combs");
 }
 
 #[test]

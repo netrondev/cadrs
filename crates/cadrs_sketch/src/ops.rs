@@ -188,12 +188,16 @@ pub enum SketchOp {
     /// and the curves that share it each get a point of their own there, free to come apart
     /// (see [`Sketch::split_point`]).
     SplitPoint { point: PointId },
-    /// An ellipse (S8): its center, the end of its major axis and its minor radius.
+    /// An ellipse (S8): its center, the end of its major axis and its minor radius. With
+    /// `axes` (#791), its major and minor axes too, as construction lines held to it (see
+    /// [`crate::entity::ellipse_axes`]); off when not given, so edits recorded before it load.
     AddEllipse {
         center: Vec2,
         major: Vec2,
         minor: f64,
         construction: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        axes: bool,
     },
     /// Part of an ellipse: its center, the end of its major axis, its minor radius, and the
     /// arc from `start` counter-clockwise to `end` (both on the ellipse; ends placed on existing
@@ -334,8 +338,15 @@ pub enum SketchOp {
         shown: Vec<Vec2>,
     },
     /// Pastes a copied sketch's geometry, constraints and dimensions (P3D.1, the feature
-    /// menu's Copy sketch), moved by `offset` (see [`crate::edit::paste`]).
-    Paste { sketch: Box<Sketch>, offset: Vec2 },
+    /// menu's Copy sketch), moved by `offset` (see [`crate::edit::paste`]). Pasting part of a
+    /// sketch back into it, `equal_to` has the copied curves to keep Equal to one that stayed
+    /// behind, by their ids there ([`crate::edit::left_behind_equals`], #804).
+    Paste {
+        sketch: Box<Sketch>,
+        offset: Vec2,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        equal_to: Vec<(CurveId, CurveId)>,
+    },
     /// P3D.4 (IR6.10): offsets a part face's outer loop (see [`crate::face_offset`]): the
     /// loop is used as construction geometry and offset like [`SketchOp::Offset`].
     OffsetLoop {
@@ -632,6 +643,21 @@ impl SketchOp {
                         // A new Normal turns the line, not the curve.
                         ConstraintOf::Normal(_, c) => out.push(ConstraintOf::FixCurve(c)),
                         _ => {}
+                    }
+                }
+            }
+            // A copy takes the size of the original it is Equal to, not the other way round.
+            SketchOp::Paste { equal_to, .. } => out.extend(
+                equal_to
+                    .iter()
+                    .filter(|(_, c)| s.curves.contains_key(*c))
+                    .map(|(_, c)| ConstraintOf::FixCurve(CurveRef::Curve(*c))),
+            ),
+            // Two lines crossing at their middles: the second moves to the first.
+            SketchOp::AddConstraints(specs) => {
+                for c in specs {
+                    if let ConstraintOf::Midpoint(PointSpec::Midpoint(l), _) = *c {
+                        out.push(ConstraintOf::FixCurve(CurveRef::Curve(l)));
                     }
                 }
             }
@@ -1057,7 +1083,7 @@ impl SketchOp {
             }
             SketchOp::AddConstraints(specs) => {
                 for spec in specs {
-                    // A midpoint a spec refers to gets a point if it has none.
+                    // A midpoint a spec refers to gets a point held there.
                     let mut mids = Vec::new();
                     spec.map(
                         |p| {
@@ -1069,15 +1095,7 @@ impl SketchOp {
                         Some,
                     );
                     for c in mids {
-                        if let Some(m) = s.curve_mid(c)
-                            && s.point_at(m, crate::MERGE_EPS).is_none()
-                        {
-                            let p = s.add_point(m);
-                            s.add_constraint(ConstraintOf::Midpoint(
-                                PointRef::Point(p),
-                                CurveRef::Curve(c),
-                            ));
-                        }
+                        s.hold_midpoint(c);
                     }
                     if let Some(c) = spec.resolve(s) {
                         s.add_constraint(c);
@@ -1164,13 +1182,20 @@ impl SketchOp {
                 major,
                 minor,
                 construction,
+                axes,
             } => {
                 if center.distance(*major) <= 1e-9 || !minor.is_finite() || *minor <= 1e-9 {
                     return Err("an ellipse needs two radii".into());
                 }
                 let c = s.ensure_point(*center);
-                let m = s.add_point(*major);
-                s.curves.insert(Curve {
+                // A hidden handle on its own, but with axes the end of a drawn line: then it
+                // joins a point already there, as the center does (not another ellipse's
+                // hidden handle, which is not shown to snap to).
+                let m = match s.point_at(*major, crate::MERGE_EPS) {
+                    Some(p) if *axes && !s.hidden_point(p) => p,
+                    _ => s.add_point(*major),
+                };
+                let e = s.curves.insert(Curve {
                     kind: CurveKind::Ellipse {
                         center: c,
                         major: m,
@@ -1178,6 +1203,9 @@ impl SketchOp {
                     },
                     construction: *construction,
                 });
+                if *axes {
+                    crate::entity::ellipse_axes(s, e)?;
+                }
                 Ok(())
             }
             SketchOp::AddBezier {
@@ -1407,11 +1435,15 @@ impl SketchOp {
                 crate::modify::extend(s, *curve, *end, *to, *by)
             }
             SketchOp::Split { curve, at } => crate::modify::split(s, *curve, at).map(|_| ()),
-            SketchOp::Paste { sketch, offset } => {
+            SketchOp::Paste {
+                sketch,
+                offset,
+                equal_to,
+            } => {
                 if sketch.curves.is_empty() && sketch.points.is_empty() {
                     return Err("nothing to paste".into());
                 }
-                crate::edit::paste(s, sketch, *offset);
+                crate::edit::paste(s, sketch, *offset, equal_to);
                 Ok(())
             }
             SketchOp::OffsetLoop {

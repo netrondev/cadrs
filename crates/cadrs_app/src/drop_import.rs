@@ -324,11 +324,11 @@ fn insert_drawings(
         }
     }
     if page == Page::Sketch && !first {
-        // As the Insert panel: constraint glyphs only on hover and selection (a drawing's every
-        // shared corner had one).
+        // As the Insert panel: constraint glyphs and points only on hover and selection (a
+        // drawing's every shared corner had one).
         world
             .resource_mut::<crate::sketch::SketchViewSettings>()
-            .show_constraints = false;
+            .declutter_for_drawing();
     }
     notes
 }

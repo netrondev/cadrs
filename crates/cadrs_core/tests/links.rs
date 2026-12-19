@@ -747,6 +747,7 @@ fn use_of_an_offset_ellipse_edge_projects_the_whole_offset_ellipse() {
             major: Vec2::new(76.2, 0.0),
             minor: 50.8,
             construction: false,
+            axes: false,
         },
     );
     let e = d.g(s1).curves.keys().next().unwrap();

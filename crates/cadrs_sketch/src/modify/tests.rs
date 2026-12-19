@@ -605,6 +605,7 @@ fn normal_line_to_circle_and_ellipse() {
         major: v(20.0, 0.0),
         minor: 10.0,
         construction: false,
+        axes: false,
     }
     .apply(&mut s)
     .unwrap();

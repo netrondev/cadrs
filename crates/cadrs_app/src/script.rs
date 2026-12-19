@@ -219,7 +219,9 @@ fn axis_of(what: &str) -> usize {
 ///   one of the second name, else 0 (#537);
 /// - `planes-shown`: how many of the default planes are shown; `plane-shown Front`: 1 if that
 ///   one (`Top`, `Front`, `Right`) is, else 0 (#204); `plane-features-shown`, `sketches-shown`:
-///   how many of the shown studio's Plane features and sketches are shown (#216).
+///   how many of the shown studio's Plane features and sketches are shown (#216);
+/// - `grid-shown Front`: how much (0 to 1) of the grid on that plane (`Top` the ground grid,
+///   `Front`, `Right`) the view shows; 0 while the grid is off;
 /// - `dialogs-folded`: how many feature dialogs are folded to their title bar (#545);
 /// - `menus-open`: how many menus are open (a submenu counts); `menu-typed`: how many
 ///   characters are typed into an open menu to narrow it (#229); `menu-rows-shown`: how many
@@ -571,6 +573,18 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
                 .ok_or_else(|| format!("no default plane named {name:?}")),
             _ => Err("plane-shown takes a plane's name: Top, Front or Right".into()),
         };
+    }
+    if what == "grid-shown" {
+        let plane = crate::viewport::PlaneKind::ALL
+            .into_iter()
+            .find(|k| part == Some(k.name()))
+            .ok_or("grid-shown takes a plane's name: Top, Front or Right")?;
+        let style = world
+            .resource::<crate::preferences_ui::LocalPreferences>()
+            .0
+            .grid;
+        let view = world.resource::<crate::viewport::ViewportView>().view;
+        return Ok(f64::from(crate::viewport::grid_shown(plane, style, &view)));
     }
     // `connector-x Mate connector 1` (`-y`, `-z`): where the Part Studio's Mate connector
     // feature of that name is, mm. `local-connectors`: the shown studio's own connectors;

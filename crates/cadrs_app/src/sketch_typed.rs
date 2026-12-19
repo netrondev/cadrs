@@ -230,10 +230,12 @@ pub fn typed_point(state: DrawState, cursor: SVec2, vals: &[f64], square: bool) 
         DrawState::Ellipse {
             center,
             major: None,
+            ..
         } => v(0).map(|a| along(center, a / 2.0)),
         DrawState::Ellipse {
             center,
             major: Some(major),
+            ..
         } => v(0).map(|a| {
             let u = toward(center, major);
             center + u.perp() * (a / 2.0 * sign(u.cross(cursor - center)))
@@ -305,6 +307,7 @@ pub fn live_value(state: DrawState, cursor: SVec2, measure: Measure) -> Option<f
             DrawState::Ellipse {
                 center,
                 major: None,
+                ..
             },
             _,
         ) => 2.0 * center.distance(cursor),
@@ -312,6 +315,7 @@ pub fn live_value(state: DrawState, cursor: SVec2, measure: Measure) -> Option<f
             DrawState::Ellipse {
                 center,
                 major: Some(major),
+                ..
             },
             _,
         ) => 2.0 * ellipse_minor(center, major, cursor),
@@ -709,6 +713,7 @@ mod tests {
         let ellipse = DrawState::Ellipse {
             center: SVec2::ZERO,
             major: Some(SVec2::new(20.0, 0.0)),
+            axes: false,
         };
         let p = typed_point(ellipse, SVec2::new(5.0, 2.0), &[12.0], false).unwrap();
         assert!((ellipse_minor(SVec2::ZERO, SVec2::new(20.0, 0.0), p) - 6.0).abs() < 1e-9);
