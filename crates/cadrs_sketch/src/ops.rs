@@ -170,6 +170,14 @@ pub enum SketchOp {
         distance: f64,
         left: bool,
         label: (f64, f64),
+        /// Both sides at the one distance ([`crate::edit::OffsetOptions::symmetric`]); edits
+        /// recorded before it load as one-sided.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        symmetric: bool,
+        /// The copies are construction geometry
+        /// ([`crate::edit::OffsetOptions::construction`]).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        construction: bool,
     },
     /// Scales the whole sketch about `center` (the first dimension, S13.3; see
     /// [`crate::edit::scale`]).
@@ -241,6 +249,29 @@ pub enum SketchOp {
     /// A sketch chamfer at a corner (S9.2, see [`crate::entity::chamfer`]).
     Chamfer {
         corner: PointId,
+        d1: f64,
+        d2: f64,
+        /// The extensions of a chamfer made earlier in the same use: linked to it.
+        equal_to: Option<[CurveId; 2]>,
+    },
+    /// A sketch fillet given by its two sides (#801): two lines that need not share an end are
+    /// first brought to where they meet (see [`crate::modify::meet_lines`]), then filleted
+    /// there as [`SketchOp::Fillet`] does, in one step.
+    FilletLines {
+        /// The two lines (in either order).
+        lines: [CurveId; 2],
+        radius: f64,
+        /// The arc of a fillet made earlier in the same use: equal to it, with no radius
+        /// dimension of its own.
+        equal_to: Option<CurveId>,
+    },
+    /// A sketch chamfer given by its two sides (#801), brought to where they meet as for
+    /// [`SketchOp::FilletLines`], then chamfered as [`SketchOp::Chamfer`] does.
+    ChamferLines {
+        /// The two lines: `d1` runs along the first from where they meet, `d2` along the
+        /// second. Linked to an earlier chamfer (`equal_to`), each distance goes along the edge
+        /// running the same way as that chamfer's instead, as for [`SketchOp::Chamfer`].
+        lines: [CurveId; 2],
         d1: f64,
         d2: f64,
         /// The extensions of a chamfer made earlier in the same use: linked to it.
@@ -377,9 +408,9 @@ impl SketchOp {
             SketchOp::AddBezier { .. } => "Add Bézier curve".into(),
             SketchOp::AddPolygon { .. } => "Add polygon".into(),
             SketchOp::Slot { .. } => "Slot".into(),
-            SketchOp::Fillet { .. } => "Sketch fillet".into(),
+            SketchOp::Fillet { .. } | SketchOp::FilletLines { .. } => "Sketch fillet".into(),
             SketchOp::FilletCurvature { .. } => "Sketch fillet".into(),
-            SketchOp::Chamfer { .. } => "Sketch chamfer".into(),
+            SketchOp::Chamfer { .. } | SketchOp::ChamferLines { .. } => "Sketch chamfer".into(),
             SketchOp::Trim { .. } => "Trim".into(),
             SketchOp::Extend { .. } => "Extend".into(),
             SketchOp::Split { .. } => "Split".into(),
@@ -432,10 +463,13 @@ impl SketchOp {
             .collect();
         let edited = (!changed.is_empty()).then(|| s.clone());
         swing_angles(s, &changed);
-        // An angle turned far goes round in steps, as a hinge would, what hangs on it following.
+        // An angle turned far goes round in steps, as a hinge would, what hangs on it following;
+        // so does an arc's angle (#799).
         let far = changed.iter().any(|(k, old, new)| {
-            matches!(s.dimensions[*k].kind, crate::DimensionKind::Angle { .. })
-                && (new - old).abs() > FAR_TURN
+            matches!(
+                s.dimensions[*k].kind,
+                crate::DimensionKind::Angle { .. } | crate::DimensionKind::ArcAngle { .. }
+            ) && (new - old).abs() > FAR_TURN
         });
         let mut report = self.solve(s);
         if let Some(edited) = edited
@@ -920,6 +954,15 @@ impl SketchOp {
                 radii,
             } => {
                 check_value(dimension, dimension.value)?;
+                if let crate::DimensionKind::ArcLength { curve }
+                | crate::DimensionKind::ArcAngle { curve } = dimension.kind
+                    && !matches!(
+                        s.curves.get(curve).map(|c| c.kind),
+                        Some(CurveKind::Arc { .. })
+                    )
+                {
+                    return Err("an arc's length or angle needs an arc".into());
+                }
                 move_points(s, moves);
                 set_radii(s, radii);
                 let existing = s
@@ -1062,7 +1105,15 @@ impl SketchOp {
                 distance,
                 left,
                 label,
-            } => crate::edit::offset(s, chain, *distance, *left, *label).map(|_| ()),
+                symmetric,
+                construction,
+            } => {
+                let options = crate::edit::OffsetOptions {
+                    symmetric: *symmetric,
+                    construction: *construction,
+                };
+                crate::edit::offset(s, chain, *distance, *left, *label, options).map(|_| ())
+            }
             SketchOp::Scale { center, factor } => crate::edit::scale(s, *center, *factor),
             SketchOp::AddPoint { pos } => {
                 if s.point_at(*pos, crate::MERGE_EPS).is_some() {
@@ -1180,6 +1231,30 @@ impl SketchOp {
                 d2,
                 equal_to,
             } => crate::entity::chamfer(s, *corner, *d1, *d2, *equal_to).map(|_| ()),
+            SketchOp::FilletLines {
+                lines: [l1, l2],
+                radius,
+                equal_to,
+            } => {
+                let corner = crate::modify::meet_lines(s, *l1, *l2)?;
+                crate::entity::fillet(s, corner, *radius, *equal_to).map(|_| ())
+            }
+            SketchOp::ChamferLines {
+                lines: [l1, l2],
+                d1,
+                d2,
+                equal_to,
+            } => {
+                let corner = crate::modify::meet_lines(s, *l1, *l2)?;
+                // The chamfer takes its distances in its own order of the corner's lines (a
+                // linked one pairs them with the first chamfer's edges itself).
+                let linked = crate::entity::chamfer_link(s, *equal_to).is_some();
+                let swapped = !linked
+                    && crate::entity::corner_lines(s, corner)
+                        .is_some_and(|[(first, _), _]| first == *l2);
+                let (d1, d2) = if swapped { (*d2, *d1) } else { (*d1, *d2) };
+                crate::entity::chamfer(s, corner, d1, d2, *equal_to).map(|_| ())
+            }
             SketchOp::Trim { picks, points } => crate::modify::trim_all(s, picks, points),
             SketchOp::AddText {
                 origin,
@@ -1382,6 +1457,8 @@ impl SketchOp {
             SketchOp::Delete { .. }
             | SketchOp::SplitPoint { .. }
             | SketchOp::Trim { .. }
+            | SketchOp::FilletLines { .. }
+            | SketchOp::ChamferLines { .. }
             | SketchOp::DeletePattern { .. } => true,
             SketchOp::Batch(ops) => ops.iter().any(SketchOp::removes),
             _ => false,
@@ -1461,7 +1538,7 @@ fn solve_moving_first(s: &mut Sketch, order: &[(PointId, f64)]) {
 
 /// Whether `v` is a value dimension `d` can take: an angle any (a hinge's turn, #96), a
 /// distance between points or from a point to a line anything but 0 (negative: the other
-/// side), any other dimension positive.
+/// side), an arc's angle above 0 and below 360° (#799), any other dimension positive.
 pub fn check_value(d: &Dimension, v: f64) -> Result<(), String> {
     if !v.is_finite() {
         return Err("a dimension must be a number".into());
@@ -1472,6 +1549,9 @@ pub fn check_value(d: &Dimension, v: f64) -> Result<(), String> {
         }
     } else if v <= 0.0 && !matches!(d.kind, crate::DimensionKind::Angle { .. }) {
         return Err("a dimension must be positive".into());
+    }
+    if matches!(d.kind, crate::DimensionKind::ArcAngle { .. }) && v >= 360.0 {
+        return Err("an arc's angle must be less than 360°".into());
     }
     if matches!(d.kind, crate::DimensionKind::Sides { .. }) {
         let n = v.round();
@@ -1723,6 +1803,95 @@ fn move_points(s: &mut Sketch, moves: &[(PointId, Vec2)]) {
 mod tests {
     use super::*;
     use crate::DimensionKind;
+
+    #[test]
+    fn an_arc_angle_is_between_0_and_360() {
+        let c = crate::CurveId::default();
+        let angle = Dimension::new(DimensionKind::ArcAngle { curve: c }, 90.0, 0.0);
+        assert!(check_value(&angle, 359.9).is_ok());
+        assert!(check_value(&angle, 360.0).is_err());
+        assert!(check_value(&angle, 0.0).is_err());
+        let length = Dimension::new(DimensionKind::ArcLength { curve: c }, 10.0, 0.0);
+        assert!(check_value(&length, 1000.0).is_ok());
+        assert!(check_value(&length, -1.0).is_err());
+        // Only an arc has them (MCP's set_dimension could name a circle).
+        let mut s = Sketch::new();
+        SketchOp::AddCircle {
+            center: Vec2::ZERO,
+            radius: 5.0,
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let circle = s.curves.keys().next().unwrap();
+        let err = SketchOp::SetDimension {
+            dimension: Dimension::new(DimensionKind::ArcLength { curve: circle }, 10.0, 0.0),
+            moves: vec![],
+            radii: vec![],
+        }
+        .apply(&mut s);
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn an_arc_angle_set_far_is_held() {
+        // #799: a quarter arc of R10 round the origin, its start held at (10, 0) and a line
+        // hanging off its end, set to 300° (solved in steps, as a far angle is): the end is at
+        // 300° and the line still hangs off it.
+        let mut s = Sketch::new();
+        SketchOp::AddArc {
+            center: Vec2::ZERO,
+            start: Vec2::new(10.0, 0.0),
+            end: Vec2::new(0.0, 10.0),
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let (arc, CurveKind::Arc { center, start, end }) =
+            s.curves.iter().map(|(k, c)| (k, c.kind)).next().unwrap()
+        else {
+            unreachable!()
+        };
+        let free = s.add_point(Vec2::new(0.0, 25.0));
+        s.curves.insert(Curve {
+            kind: CurveKind::Line { a: end, b: free },
+            construction: false,
+        });
+        for c in [
+            ConstraintOf::Coincident(PointRef::Point(center), PointRef::Origin),
+            ConstraintOf::FixPoint(PointRef::Point(start)),
+        ] {
+            s.constraints.insert(c);
+        }
+        let set = |s: &mut Sketch, kind, value| {
+            SketchOp::SetDimension {
+                dimension: Dimension::new(kind, value, 20.0),
+                moves: vec![],
+                radii: vec![],
+            }
+            .apply(s)
+            .unwrap();
+        };
+        set(&mut s, DimensionKind::Radius { curve: arc }, 10.0);
+        set(&mut s, DimensionKind::ArcAngle { curve: arc }, 90.0);
+        let id = s
+            .dimensions
+            .iter()
+            .find(|(_, d)| matches!(d.kind, DimensionKind::ArcAngle { .. }))
+            .unwrap()
+            .0;
+        SketchOp::SetDimensionValue { id, value: 300.0 }
+            .apply(&mut s)
+            .unwrap();
+        let g = s.arc_geom(arc).unwrap();
+        assert!((g.sweep.to_degrees() - 300.0).abs() < 1e-6, "{g:?}");
+        assert!(
+            s.pos(end)
+                .distance(Vec2::from_angle(300f64.to_radians()) * 10.0)
+                < 1e-6
+        );
+        assert!(crate::solve::conflicts(&s).is_empty());
+    }
 
     #[test]
     fn a_new_normal_turns_the_line_about_its_middle() {

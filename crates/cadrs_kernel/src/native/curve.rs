@@ -745,9 +745,17 @@ pub(crate) fn conic_of_conjugates(c: P3, u: V3, v: V3) -> Option<(Curve, f64)> {
 /// A rational quadratic B-spline for `c + cos t·x + sin t·y` on [t0, t1], parametrized on
 /// [t0, t1] by angle at the arc joints.
 pub(crate) fn conic_nurbs(c: P3, x: V3, y: V3, t0: f64, t1: f64) -> NurbsCurve {
-    let sweep = t1 - t0;
-    let n = ((sweep.abs() / (PI / 2.0)).ceil() as usize).max(1);
-    let dt = sweep / n as f64;
+    conic_nurbs_in(c, x, y, [t0, t1], conic_spans(t1 - t0))
+}
+
+/// The spans [`conic_nurbs`] takes an arc that turns `sweep` in: none turns over a quarter.
+pub(crate) fn conic_spans(sweep: f64) -> usize {
+    ((sweep.abs() / (PI / 2.0)).ceil() as usize).max(1)
+}
+
+/// [`conic_nurbs`] in `n` spans.
+pub(crate) fn conic_nurbs_in(c: P3, x: V3, y: V3, [t0, t1]: [f64; 2], n: usize) -> NurbsCurve {
+    let dt = (t1 - t0) / n as f64;
     let w = (dt / 2.0).cos();
     let pt = |t: f64| c + x * t.cos() + y * t.sin();
     let mut cps = Vec::new();

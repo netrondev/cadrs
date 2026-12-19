@@ -137,7 +137,8 @@ pub fn dim_at(overlay: &SketchOverlay, p: Vec2) -> Option<DimensionId> {
         .map(|l| l.id)
 }
 
-/// The text a dimension shows: "50", "Ø20", "R8", "30°", in the workspace units and to their
+/// The text a dimension shows: "50", "Ø20", "R8", "30°", "⌒47.12" (an arc's length, ISO 129-1's
+/// symbol before the value, #799), in the workspace units and to their
 /// decimal places, also while the dimension follows the cursor (#536); with their **Show units
 /// on dimensions** on, a length carries its unit: "50 mm", "Ø20 mm".
 pub fn dimension_text(d: &Dimension, u: &units::Units) -> String {
@@ -146,7 +147,8 @@ pub fn dimension_text(d: &Dimension, u: &units::Units) -> String {
     match d.kind {
         DimensionKind::Diameter { .. } | DimensionKind::Diametral { .. } => format!("Ø{v}"),
         DimensionKind::Radius { .. } => format!("R{v}"),
-        DimensionKind::Angle { .. } => format!("{v}°"),
+        DimensionKind::Angle { .. } | DimensionKind::ArcAngle { .. } => format!("{v}°"),
+        DimensionKind::ArcLength { .. } => format!("⌒{v}"),
         // A polygon's side count: "6x" (`entity_tools/polygon-inscribed-sides.png`).
         DimensionKind::Sides { .. } => format!("{v}x"),
         _ => v,
@@ -187,6 +189,7 @@ pub fn dimension_text_of(
         Some(e) => match d.kind {
             DimensionKind::Diameter { .. } | DimensionKind::Diametral { .. } => format!("Ø{e}"),
             DimensionKind::Radius { .. } => format!("R{e}"),
+            DimensionKind::ArcLength { .. } => format!("⌒{e}"),
             _ => e.to_string(),
         },
         None => v,
@@ -1183,6 +1186,15 @@ mod tests {
             ),
             "47.729°"
         );
+        // An arc's length and angle (#799).
+        assert_eq!(
+            dimension_text(&d(DimensionKind::ArcLength { curve: c }, 47.1239), &mm),
+            "⌒47.124"
+        );
+        assert_eq!(
+            dimension_text(&d(DimensionKind::ArcAngle { curve: c }, 270.0), &mm),
+            "270°"
+        );
         // In inches.
         let inch = units::Units::new(units::LengthUnit::Inch, 3);
         assert_eq!(
@@ -1211,6 +1223,10 @@ mod tests {
         assert_eq!(
             dimension_text(&d(DimensionKind::Aligned { a, b }, 33.173_891), &mm),
             "33.174 mm"
+        );
+        assert_eq!(
+            dimension_text(&d(DimensionKind::ArcLength { curve: c }, 25.4), &inch),
+            "⌒1 in"
         );
         assert_eq!(
             dimension_text(

@@ -133,6 +133,8 @@ pub const SHORTCUTS: &[(usize, &str, &str, u8)] = &[
     (4, "Ctrl+A", "sketch-select-all", 0),
     (4, "U", "sketch-tool-use", 0),
     (4, "O", "common-offset", 0),
+    // Inside the Offset tool only (#802); the tool reads the key itself.
+    (4, "S", "sketch-shortcut-offset-symmetric", LOCKED),
     (4, "M", "sketch-tool-trim", 0),
     (4, "X", "sketch-tool-extend", 0),
     (4, "Shift+F", "sketch-tool-fillet", 0),
