@@ -1,5 +1,5 @@
 # cadrs
-[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![License: MIT OR Apache-2.0, parts LGPL-2.1](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0%2C%20parts%20LGPL--2.1-blue.svg)](#license)
 [![Discord](https://img.shields.io/badge/chat-Discord-5865f2.svg?logo=discord&logoColor=white)](https://discord.gg/AmmqETBTKg)
 
 <!-- Download buttons: the latest release's files under their names without the version (see
@@ -16,6 +16,11 @@ build; then link it to https://github.com/netrondev/cadrs/releases/latest/downlo
 <a href="https://cadrs.net"><img alt="cadrs with a housing open in a Part Studio: the part turns round, is cut by a section view, and two of its sketches open" src="site/images/tour.gif"></a>
 
 [cadrs.net](https://cadrs.net) presents cadrs in twelve languages. You can [use cadrs in the browser](https://cadrs.net/app/) or read the [documentation](https://cadrs.net/docs/).
+
+> **Licence notice.** `cadrs_kernel` contains code derived from
+> [Open CASCADE Technology (OCCT)](https://github.com/Open-Cascade-SAS/OCCT), copyright OPEN CASCADE
+> SAS, Matra Datavision and other contributors. Those parts are licensed under
+> [LGPL-2.1](LICENSE-LGPL-2.1), not MIT / Apache-2.0. See [License](#license).
 
 **A parametric, feature-based CAD app written in Rust**, with a Bevy UI and its own pure-Rust
 B-rep modeling kernel. Its workflow is sketch on a plane, constrain and dimension,
@@ -95,6 +100,23 @@ you edit. The keyboard shortcuts and preferences pages are made from the code:
 ### Tests
 
 `cargo test -r -p cadrs_core --test core reference_parts:: -- --nocapture`
+
+## License
+
+cadrs is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your
+option, **except for the parts derived from Open CASCADE Technology (OCCT)**.
+
+`cadrs_kernel` contains code derived from [Open CASCADE Technology](https://github.com/Open-Cascade-SAS/OCCT),
+copyright OPEN CASCADE SAS, Matra Datavision and other contributors. Those parts are licensed under
+the [GNU LGPL, version 2.1](LICENSE-LGPL-2.1), with the [Open CASCADE exception](LICENSE-OCCT-EXCEPTION),
+not under MIT or Apache-2.0. [crates/cadrs_kernel/NOTICE](crates/cadrs_kernel/NOTICE) lists the
+parts identified so far and the OCCT files they come from; the review isn't finished, so the list
+may not be complete.
+
+Releases from before this notice (v0.1.6 to v0.2.12) contain the same code and were published
+without it: the same terms apply to those parts of them.
+
+Other third-party code is listed in the `NOTICE` files of the crates that contain it.
 
 ## Sponsors
 Thank you to: 

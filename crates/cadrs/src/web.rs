@@ -109,6 +109,7 @@ pub fn run() -> AppExit {
     }
     // The top bar's star count (the page is always the latest release: it never checks for one).
     app.insert_resource(cadrs_app::github::FetchStars);
+    app.insert_resource(cadrs_app::about::LicenceNoticeAtStart);
     app.add_plugins(cadrs_app::safe_start::SafeStartPlugin(safe_start));
     app.add_plugins((CadrsUiPlugin, CadrsAppPlugin, crate::areas::AreaPlugins))
         .run()

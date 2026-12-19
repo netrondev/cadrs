@@ -16,7 +16,7 @@
   "cta_browser": "在浏览器中打开",
   "cta_docs": "阅读文档",
   "cta_github": "在 GitHub 上查看",
-  "hero_note": "以 MIT 或 Apache-2.0 许可证免费提供。无需账户，也不会上传任何内容。",
+  "hero_note": "以 MIT 或 Apache-2.0 许可证免费提供，内核的部分代码采用 LGPL-2.1。无需账户，也不会上传任何内容。",
   "hero_alt": "cadrs 在零件工作室中打开一个壳体：零件旋转一周，被剖视图剖开，然后打开它的两个草图",
   "ad_label": "广告",
   "ad_title": "南非制造的工业数控雕刻机",

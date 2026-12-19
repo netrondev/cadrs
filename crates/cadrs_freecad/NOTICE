@@ -15,6 +15,11 @@ own; MitCad's `core/import-fcstd` and its notes (docs/freecad.md) were read as a
 FreeCAD's documents. MitCad states that its reader was learnt from FreeCAD's documentation and
 from files saved by FreeCAD, with no FreeCAD code used; no FreeCAD code is used here either.
 
+`default_x` in src/reader/sketch.rs came with MitCad's reader, but follows the constructor
+gp_Ax2(P, V) of Open CASCADE Technology (src/gp/gp_Ax2.cxx) branch for branch, so cadrs treats it
+as derived from OCCT and licensed under LGPL-2.1 with the Open CASCADE exception: see
+crates/cadrs_kernel/NOTICE.
+
 MitCad's license (LICENSE-MITCAD in this folder):
 
 MIT License

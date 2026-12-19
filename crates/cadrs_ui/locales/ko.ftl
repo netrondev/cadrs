@@ -264,6 +264,12 @@ shell-app-menu-shortcuts = 키보드 단축키
 shell-app-menu-github = GitHub
 shell-app-menu-discord = Discord
 shell-app-menu-docs = 문서
+shell-app-menu-about = cadrs 정보
+
+about-title = cadrs 정보
+about-notice-title = 라이선스 고지
+about-notice-off = 시작할 때 표시하지 않기
+about-source = 소스 코드
 shell-app-menu-workspace-hint = 기록에서 버전을 골라 브랜치를 만드세요
 shell-app-menu-workspace = 작업 공간
 shell-app-menu-all-documents = 모든 문서

@@ -264,6 +264,12 @@ shell-app-menu-shortcuts = Sneltoetsen
 shell-app-menu-github = GitHub
 shell-app-menu-discord = Discord
 shell-app-menu-docs = Documentatie
+shell-app-menu-about = Over cadrs
+
+about-title = Over cadrs
+about-notice-title = Licentievermelding
+about-notice-off = Niet meer tonen bij het opstarten
+about-source = Broncode
 shell-app-menu-workspace-hint = Maak een vertakking vanuit een versie in Geschiedenis
 shell-app-menu-workspace = Werkruimte
 shell-app-menu-all-documents = Alle documenten

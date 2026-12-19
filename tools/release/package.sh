@@ -8,9 +8,9 @@
 #                                      Intel executable)
 #   package.sh web <dir>             → dist/cadrs-v<version>-web.tar.gz (the browser build's
 #                                      folder, tools/web/build.sh; the site at https://cadrs.net)
-# Each holds the stripped executable, the built-in libraries/, README.md and the licenses; the
-# macOS one holds them as the app bundle cadrs.app (`cadrs --bundle`, as `cadrs --install` makes
-# it), ad-hoc signed, beside a link to /Applications to drag it to. Used by
+# Each holds the stripped executable, the built-in libraries/, README.md, the licenses and NOTICE;
+# the macOS one holds them as the app bundle cadrs.app (`cadrs --bundle`, as `cadrs --install`
+# makes it), ad-hoc signed, beside a link to /Applications to drag it to. Used by
 # tools/release/build.sh and .github/workflows/release.yml.
 set -euo pipefail
 
@@ -21,6 +21,8 @@ exe="$2"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 name="cadrs-v$version-x86_64-$platform"
 dist="$root/dist"
+# The licenses, and the NOTICE (the kernel's) of the code derived from Open CASCADE Technology.
+licenses=(LICENSE-APACHE LICENSE-MIT LICENSE-LGPL-2.1 LICENSE-OCCT-EXCEPTION)
 dir="$dist/$name"
 
 case "$platform" in
@@ -30,7 +32,8 @@ case "$platform" in
         rm -rf "$dir"
         mkdir -p "$dir"
         cp -r "$exe"/. "$dir/"
-        cp LICENSE-APACHE LICENSE-MIT "$dir/"
+        cp "${licenses[@]}" "$dir/"
+        cp crates/cadrs_kernel/NOTICE "$dir/NOTICE"
         tar -C "$dist" -czf "$dist/$name.tar.gz" "$name"
         ls -l "$dist/$name.tar.gz"
         exit 0
@@ -54,7 +57,8 @@ case "$platform" in
         # no --deep: that signs whatever looks like nested code.
         codesign --force --sign - "$dir/cadrs.app"
         codesign --verify --deep --strict "$dir/cadrs.app"
-        cp README.md LICENSE-APACHE LICENSE-MIT "$dir/"
+        cp README.md "${licenses[@]}" "$dir/"
+        cp crates/cadrs_kernel/NOTICE "$dir/NOTICE"
         ln -s /Applications "$dir/Applications"
         hdiutil create -volname "cadrs $version" -srcfolder "$dir" -ov -format UDZO "$dist/$name.dmg"
         ls -l "$dist/$name.dmg"
@@ -67,7 +71,8 @@ rm -rf "$dir"
 mkdir -p "$dir"
 cp "$exe" "$dir/$exe_name"
 "$strip" "$dir/$exe_name"
-cp README.md LICENSE-APACHE LICENSE-MIT "$dir/"
+cp README.md "${licenses[@]}" "$dir/"
+cp crates/cadrs_kernel/NOTICE "$dir/NOTICE"
 # The built-in symbols, footprints and 3D models: the app reads them from `libraries/` beside
 # the executable.
 cp -r libraries "$dir/"

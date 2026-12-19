@@ -2,7 +2,8 @@
 name = "cadrs_freecad"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+# Parts are derived from Open CASCADE Technology: see crates/cadrs_kernel/NOTICE.
+license = "(MIT OR Apache-2.0) AND LGPL-2.1-only WITH OCCT-exception-1.0"
 repository.workspace = true
 description = "Imports FreeCAD documents (.FCStd) as editable cadrs documents, with their full design history"
 
