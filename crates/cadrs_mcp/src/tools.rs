@@ -488,10 +488,14 @@ pub struct EditSketch {
     ///
     /// Editing: fillet {corner (a point id), radius, equal_to?}; fillet_curvature {corner, d1, d2?}
     /// (a curvature-continuous corner leaving its two lines d1 and d2 from the corner); chamfer
-    /// {corner, d1, d2, equal_to?};
+    /// {corner, d1, d2, equal_to?}; fillet_lines {lines: [2 line ids], radius, equal_to?} and
+    /// chamfer_lines {lines, d1, d2, equal_to?} (a corner given by its two lines, which need not
+    /// touch: each is extended or cut back to where they meet first);
     /// trim {picks: [[curve, pos]], points}; extend {curve, end (a point id), to, by?}; split {curve,
     /// at: [pos]}; mirror {axis (a curve id), curves}; scale {center, factor}; offset {chain: [[curve,
-    /// runs_backwards]], distance, left, label: [x, y]}; delete {curves, points, dimensions,
+    /// runs_backwards]], distance, left, label: [x, y], symmetric?, construction?} (symmetric: to
+    /// both sides as well, one dimension driving both; construction: the copies are construction
+    /// geometry); delete {curves, points, dimensions,
     /// constraints}; set_construction {curves, construction}; move_points {moves: [[point, pos]]};
     /// set_geometry {points: [[point, pos]], radii: [[curve, r]]}.
     ///
@@ -507,7 +511,8 @@ pub struct EditSketch {
     ///
     /// Dimensions: set_dimension {dimension: {kind, value, offset, along, driven}, moves, radii}, where
     /// kind is e.g. {"Horizontal": {"a": id, "b": id}}, {"Vertical": {"a", "b"}}, {"Aligned": {"a", "b"}},
-    /// {"Diameter": {"curve"}}, {"Radius": {"curve"}}, {"Angle": {"a", "b", "flip_a", "flip_b"}},
+    /// {"Diameter": {"curve"}}, {"Radius": {"curve"}}, {"ArcLength": {"curve"}} (mm along an arc),
+    /// {"ArcAngle": {"curve"}} (degrees an arc sweeps), {"Angle": {"a", "b", "flip_a", "flip_b"}},
     /// {"PointLine": {"p", "line"}}, {"Offset": {"source", "target"}}, {"Sides": {"circle", "inscribed"}};
     /// set_dimension_value {id, value}; set_dimension_driven {id, driven}; set_dimension_expr {id,
     /// expr (a string, or null)}; move_dimension_label {id, offset, along}; set_angle_outside {id,

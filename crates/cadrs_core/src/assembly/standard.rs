@@ -1206,7 +1206,7 @@ pub fn plan_insert(
         .element(element)
         .and_then(|e| e.assembly_model())
         .ok_or(CommandError::ElementNotFound(element))?;
-    let occ: HashMap<InstanceId, Pose> = super::structure::occurrences(doc, asm)
+    let occ: HashMap<InstanceId, Pose> = super::structure::every_occurrence(doc, asm)
         .into_iter()
         .map(|o| (o.id, o.pose))
         .collect();

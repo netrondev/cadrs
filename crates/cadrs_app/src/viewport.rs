@@ -2212,11 +2212,12 @@ fn view_shortcuts(
                         .plane()
                         .map(|k| k.normal())
                         .or_else(|| {
-                            let el = doc.as_ref()?.active_element()?;
+                            let doc = doc.as_ref()?;
+                            let el = doc.active_element()?;
                             selection
                                 .face()
                                 .and_then(|(f, tag)| {
-                                    crate::parts::face_plane_of(el, f.feature, tag)
+                                    crate::parts::face_plane_of(&doc.doc, el, f.feature, tag)
                                 })
                                 .map(plane_normal)
                         })

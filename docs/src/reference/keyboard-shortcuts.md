@@ -94,6 +94,7 @@ In cadrs, **Shift+/** (or the app menu's **Keyboard shortcuts**) opens this list
 | <kbd>Ctrl</kbd>+<kbd>A</kbd> | Select all |
 | <kbd>U</kbd> | Use |
 | <kbd>O</kbd> | Offset |
+| <kbd>S</kbd> | Offset to one side or both sides (Offset tool) |
 | <kbd>M</kbd> | Trim |
 | <kbd>X</kbd> | Extend |
 | <kbd>Shift</kbd>+<kbd>F</kbd> | Fillet |

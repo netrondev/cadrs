@@ -78,6 +78,55 @@ fn meet(surfs: &[&Surface], p: P3) -> Option<P3> {
     (worst < tol::CONFUSION).then_some(x)
 }
 
+/// Where vertex `v` of `b` goes when every one of its `faces` is tangent to the others there (a
+/// flat top, its edge's round and its corner's; a blend, the rounds it runs on into and the
+/// patch between them) and they move to `surfs`: along their one normal, as their tangent
+/// curves' ends do. The moved faces pin no point along those curves, so where [`meet`] ends up
+/// on them says nothing. `None` where the faces aren't all tangent, or don't move together.
+fn tangent_corner(b: &Body, surfs: &[Surface], faces: &[usize], v: usize) -> Option<P3> {
+    if faces.len() < 3 {
+        return None;
+    }
+    let old = b.verts[v].p;
+    let normal = |f: usize| {
+        let face = &b.faces[f];
+        let (u, w) = face.surf.project(&old, None);
+        (face.surf.normal(u, w) * if face.sense { 1.0 } else { -1.0 })
+            .try_normalize(tol::DEGENERATE)
+    };
+    let normals: Vec<V3> = faces.iter().map(|&f| normal(f)).collect::<Option<_>>()?;
+    let n = normals[0];
+    if normals
+        .iter()
+        .any(|m| m.dot(&n) <= 1.0 - tol::ANGULAR_POINT)
+    {
+        return None;
+    }
+    let size = 1.0 + old.coords.norm();
+    let by = along_onto(&surfs[faces[0]], &old, &n, size);
+    let p = old + n * by;
+    // (Fitted blends lie off the corner they share by their fits, and their normals off one
+    // another there: moved by `by` along its own normal, a face that was `gap` off the corner is
+    // off the moved corner by no more than the gap and the normals' split times the move, and
+    // the fits of the two offsets.)
+    let gap = |f: usize| b.faces[f].surf.distance(&old);
+    let on_first = gap(faces[0]) + 2.0 * tol::OFFSET_SURFACE_FIT + tol::ROUNDOFF * size;
+    faces
+        .iter()
+        .zip(&normals)
+        .all(|(&f, m)| surfs[f].distance(&p) <= on_first + gap(f) + (m - n).norm() * by.abs())
+        .then_some(p)
+}
+
+/// Where the faces at vertex `v` of `b` meet once they have moved to `surfs`
+/// ([`tangent_corner`], else [`meet`]).
+fn moved_corner(b: &Body, surfs: &[Surface], faces: &[usize], v: usize) -> Option<P3> {
+    tangent_corner(b, surfs, faces, v).or_else(|| {
+        let fs: Vec<&Surface> = faces.iter().map(|&f| &surfs[f]).collect();
+        meet(&fs, b.verts[v].p)
+    })
+}
+
 /// [`meet`] started a little way into the edge at `v` the faces cross most squarely along: where
 /// they were all tangent at the old corner (a flat top and its rim's two rounds) their normals
 /// there are parallel, and the moved faces cross at several points as near.
@@ -229,6 +278,49 @@ fn tangent_lines(b: &Body, surfs: &[Surface], ef: &super::topo::EdgeFaces) -> Ve
     out
 }
 
+/// The feet of a rail's points on its two faces, looked for from the rail's p-curves there: a
+/// search over the whole of a long blend for each of the hundreds of points a moved rail takes
+/// costs more than all else in moving a body. (A face moved along its normals keeps its
+/// parameters, so the old foot tells where to look on the new surface too.)
+struct RailFeet<'a> {
+    faces: [&'a super::topo::Face; 2],
+    pcs: [Option<&'a Curve>; 2],
+}
+
+impl<'a> RailFeet<'a> {
+    fn of(b: &'a Body, e: usize, (f0, f1): (usize, usize)) -> Self {
+        let faces = [&b.faces[f0], &b.faces[f1]];
+        let pcs = faces.map(|f| {
+            let c = f.loops.iter().flatten().find(|c| c.edge == e);
+            c.map(|c| &c.pc)
+        });
+        Self { faces, pcs }
+    }
+
+    /// The parameters on face `i` of the rail's point at `t`.
+    fn near(&self, i: usize, t: f64) -> Option<(f64, f64)> {
+        self.pcs[i].map(|pc| pc.point(t)).map(|q| (q.x, q.y))
+    }
+
+    /// How far `p`, near the rail's point at `t`, is from each of the surfaces that stand for
+    /// the two faces, and the unit normal at its foot.
+    fn on(&self, surfs: [&Surface; 2], p: &P3, t: f64) -> [(f64, V3); 2] {
+        [0, 1].map(|i| {
+            let (u, v) = surfs[i].project(p, self.near(i, t));
+            ((surfs[i].eval(u, v) - p).norm(), surfs[i].normal(u, v))
+        })
+    }
+
+    /// [`Self::on`] the faces' own surfaces, the normals outward.
+    fn on_old(&self, p: &P3, t: f64) -> [(f64, V3); 2] {
+        let mut feet = self.on(self.faces.map(|f| &f.surf), p, t);
+        for (foot, f) in feet.iter_mut().zip(self.faces) {
+            foot.1 *= if f.sense { 1.0 } else { -1.0 };
+        }
+        feet
+    }
+}
+
 /// An edge between faces that are tangent all along it (one [`tangent_lines`] didn't take: a
 /// curve that isn't a line or circle, or a new surface fitted, not exact), on their new surfaces: each of its points moved along the faces'
 /// common normal onto the first new surface, a cubic through them, when that lies on both new
@@ -249,26 +341,13 @@ fn tangent_curve(
         return None;
     }
     let slack = rail_slack(b, surfs, e, (fs[0], fs[1]));
-    let (fa, fb) = (&b.faces[fs[0]], &b.faces[fs[1]]);
-    let normal = |s: &Surface, sense: bool, p: &P3| {
-        let (u, v) = s.project(p, None);
-        s.normal(u, v) * if sense { 1.0 } else { -1.0 }
-    };
-    let n = 24;
-    let ts: Vec<f64> = (0..=n)
-        .map(|i| ed.t[0] + (ed.t[1] - ed.t[0]) * i as f64 / n as f64)
-        .collect();
-    let mut size = 0.0f64;
-    let mut moved = Vec::with_capacity(ts.len());
-    for &t in &ts {
+    let feet = RailFeet::of(b, e, (fs[0], fs[1]));
+    let start = ed.point(ed.t[0]);
+    let moved = |t: f64| -> Option<P3> {
         let q = ed.point(t);
-        size = size.max((q - ed.point(ed.t[0])).norm());
-        let (na, nb) = (
-            normal(&fa.surf, fa.sense, &q),
-            normal(&fb.surf, fb.sense, &q),
-        );
-        // (A fitted blend's normal is off its neighbour's by about its slack over its size.)
-        if na.dot(&nb) < 1.0 - tol::ANGULAR.max(slack * slack).min(tol::ANGULAR_POINT) {
+        let [(_, na), (_, nb)] = feet.on_old(&q, t);
+        // (As [`rail_end`] and [`tangent_corner`] have it: a fitted blend's normal leans.)
+        if na.dot(&nb) < 1.0 - tol::ANGULAR_POINT {
             if crate::native::env_flag!("CADRS_DRAFT_DEBUG") {
                 eprintln!(
                     "tangent_curve {e}: not tangent at {t}: {:e}",
@@ -277,42 +356,76 @@ fn tangent_curve(
             }
             return None;
         }
-        // Along the normal onto the first new surface (Newton on the signed distance).
-        let mut s = 0.0;
-        for _ in 0..30 {
-            let h = tol::DIFF_STEP * (1.0 + size);
-            let f = super::ssi::sdist(&surfs[fs[0]], &(q + na * s));
-            let g = (super::ssi::sdist(&surfs[fs[0]], &(q + na * (s + h)))
-                - super::ssi::sdist(&surfs[fs[0]], &(q + na * (s - h))))
-                / (2.0 * h);
-            if g.abs() < tol::DEGENERATE {
-                return None;
-            }
-            let ds = f / g;
-            s -= ds;
-            if ds.abs() < tol::STALL * (1.0 + size) {
-                break;
-            }
-        }
-        moved.push(q + na * s);
-    }
-    let close = tol::point().max(slack);
+        // Along the normal onto the first new surface.
+        let near = feet.near(0, t);
+        let by = along_onto_from(&surfs[fs[0]], &q, &na, (q - start).norm(), near).ok()?;
+        Some(q + na * by)
+    };
+    // How near the moved rail each new vertex must be: the rail's own slack, and what the old
+    // vertex was off the old rail's end (a blend's corner is within its tolerance of the rails
+    // that end there, and moves with that gap).
+    let close = [(ed.t[0], ed.v[0]), (ed.t[1], ed.v[1])]
+        .map(|(t, v)| tol::point().max(slack) + (ed.point(t) - b.verts[v].p).norm());
+    // Over the edge, and on past an end a moved corner goes out over: the rail's points move
+    // square to it, so a moved point's own is the nearest to it.
+    let (lo, hi) = rail_range(ed);
+    let [from, to] = [(ed.t[0], p0), (ed.t[1], p1)].map(|(t, p)| {
+        let foot = ed.curve.closest(p, lo, hi);
+        let out = (foot - t) * (t - ed.mid_t()).signum();
+        if out > tol::REL * (hi - lo) { foot } else { t }
+    });
+    let mut ts: Vec<f64> = (0..=tol::RAIL_STEPS)
+        .map(|i| from + (to - from) * i as f64 / tol::RAIL_STEPS as f64)
+        .collect();
+    let mut pts: Vec<P3> = ts.iter().map(|&t| moved(t)).collect::<Option<_>>()?;
     // The new ends are the moved rail's own, or lie along it (a shell that cuts a blend short
     // at an opening moves its ends in along the rail).
-    let pinned = (moved[0] - p0).norm() <= close && (moved[n] - p1).norm() <= close;
+    let n = pts.len() - 1;
+    let pinned = (pts[0] - p0).norm() <= close[0] && (pts[n] - p1).norm() <= close[1];
     if pinned {
-        moved[0] = *p0;
-        moved[n] = *p1;
+        (pts[0], pts[n]) = (*p0, *p1);
     }
-    let c = Curve::Nurbs(std::sync::Arc::new(super::nurbs::NurbsCurve::interpolate(
-        &moved, &ts, 3, None, None,
-    )));
+    // The cubic through them, with more of them where it misses the moved rail between two: at
+    // the old rail's own knots first, which it may bend between faster than any even steps tell.
+    let knots: &[f64] = match &ed.curve {
+        Curve::Nurbs(n) => &n.knots,
+        _ => &[],
+    };
+    let mut last = f64::INFINITY;
+    let fit = loop {
+        let c = super::nurbs::NurbsCurve::interpolate(&pts, &ts, 3, None, None);
+        let mut worst = 0.0f64;
+        let mut at_knot = false;
+        let mut more: Vec<(f64, P3)> = Vec::new();
+        for w in ts.windows(2) {
+            let (t, knot) = super::offset::sharp::split_at((w[0], w[1]), knots);
+            let p = moved(t)?;
+            let mut miss = (c.point(t) - p).norm();
+            for x in super::offset::sharp::looks((w[0], w[1])) {
+                miss = miss.max((c.point(x) - moved(x)?).norm());
+            }
+            worst = worst.max(miss);
+            if miss > tol::OFFSET_SURFACE_FIT {
+                at_knot |= knot;
+                more.push((t, p));
+            }
+        }
+        if more.is_empty() || (worst > tol::REFINE_GAIN * last && !at_knot) {
+            break c;
+        }
+        last = worst;
+        more.extend(ts.iter().copied().zip(pts.iter().copied()));
+        more.sort_by(|a, b| a.0.total_cmp(&b.0));
+        (ts, pts) = more.into_iter().unzip();
+    };
+    let c = Curve::Nurbs(std::sync::Arc::new(fit));
+    let n = ts.len() - 1;
     let (lo, hi) = (ts[0].min(ts[n]), ts[0].max(ts[n]));
     let (ta, tb) = (c.closest(p0, lo, hi), c.closest(p1, lo, hi));
-    if !pinned && ((c.point(ta) - p0).norm() > close || (c.point(tb) - p1).norm() > close) {
+    if !pinned && ((c.point(ta) - p0).norm() > close[0] || (c.point(tb) - p1).norm() > close[1]) {
         if crate::native::env_flag!("CADRS_DRAFT_DEBUG") {
             eprintln!(
-                "tangent_curve {e}: ends {:e} {:e} off",
+                "tangent_curve {e}: ends {:e} {:e} off of {close:?}",
                 (c.point(ta) - p0).norm(),
                 (c.point(tb) - p1).norm()
             );
@@ -323,41 +436,43 @@ fn tangent_curve(
     let ts: Vec<f64> = (0..=n)
         .map(|i| ta + (tb - ta) * i as f64 / n as f64)
         .collect();
-    // (Off the second surface by as much as the old rail's faces allow: [`rail_slack`].)
+    // (Off the second surface by as much as the old rail's faces allow: [`rail_slack`]; and as
+    // near tangent as they were there: a face moved along its normal keeps it, and a fitted
+    // blend's leans from its neighbour's where the fit ripples.)
     let mut worst = 0.0f64;
     let ok = ts.windows(2).all(|w| {
-        let p = c.point(0.5 * (w[0] + w[1]));
-        let off = fs
-            .iter()
-            .map(|&f| surfs[f].distance(&p))
-            .fold(0.0, f64::max);
+        let t = 0.5 * (w[0] + w[1]);
+        let p = c.point(t);
+        let [(da, na), (db, nb)] = feet.on([&surfs[fs[0]], &surfs[fs[1]]], &p, t);
+        let off = da.max(db);
         worst = worst.max(off);
-        off < slack
-            && normal(&surfs[fs[0]], true, &p)
-                .cross(&normal(&surfs[fs[1]], true, &p))
-                .norm()
-                < tol::ANGULAR_POINT.max(slack)
+        // (The new surfaces' normals may run the other way round from the old ones'.)
+        off < slack && na.dot(&nb).abs() > 1.0 - tol::ANGULAR_POINT
     });
     if !ok && crate::native::env_flag!("CADRS_DRAFT_DEBUG") {
-        let worst = ts
-            .windows(2)
-            .map(|w| {
-                let p = c.point(0.5 * (w[0] + w[1]));
-                fs.iter()
-                    .map(|&f| surfs[f].distance(&p))
-                    .fold(0.0, f64::max)
-            })
-            .fold(0.0, f64::max);
-        eprintln!("tangent_curve {e}: off the new surfaces by {worst:e}");
+        eprintln!("tangent_curve {e}: off the new surfaces by {worst:e} of {slack:e}");
     }
     ok.then_some((c, worst))
+}
+
+/// The parameters a rail's curve may be followed over: a B-spline's whole range, which may run
+/// on past the edge's ends for a move to follow (`offset::reach`); else the edge's own.
+fn rail_range(ed: &super::topo::Edge) -> (f64, f64) {
+    let (lo, hi) = (ed.t[0].min(ed.t[1]), ed.t[0].max(ed.t[1]));
+    match &ed.curve {
+        Curve::Nurbs(n) => {
+            let (a, b) = n.range();
+            (lo.min(a), hi.max(b))
+        }
+        _ => (lo, hi),
+    }
 }
 
 /// Where the rail `e` (an edge its faces `f0` and `f1` are tangent along, no line or circle)
 /// ends at vertex `v` once the faces have moved: the rail's points go along the faces' common
 /// normal onto `f0`'s new surface, and the end is where that path crosses `others`, the other
 /// new surfaces at the vertex. None when the faces aren't tangent there, or the path leaves
-/// the rail's own range before it crosses.
+/// the rail's curve ([`rail_range`]) before it crosses.
 fn rail_end(
     b: &Body,
     surfs: &[Surface],
@@ -367,39 +482,20 @@ fn rail_end(
     others: &[&Surface],
 ) -> Option<(P3, f64)> {
     let ed = &b.edges[e];
-    let (fa, fb) = (&b.faces[f0], &b.faces[f1]);
     let slack = rail_slack(b, surfs, e, (f0, f1));
-    let normal = |f: &super::topo::Face, p: &P3| {
-        let (u, v) = f.surf.project(p, None);
-        f.surf.normal(u, v) * if f.sense { 1.0 } else { -1.0 }
-    };
+    let feet = RailFeet::of(b, e, (f0, f1));
     let size = 1.0 + (ed.point(ed.t[1]) - ed.point(ed.t[0])).norm();
     let moved = |t: f64| -> Option<P3> {
         let q = ed.point(t);
-        let (na, nb) = (normal(fa, &q), normal(fb, &q));
+        let [(_, na), (_, nb)] = feet.on_old(&q, t);
         if na.dot(&nb) < 1.0 - tol::ANGULAR_POINT {
             return None;
         }
-        // Along the normal onto the new surface (Newton on the signed distance).
-        let mut s = 0.0;
-        for _ in 0..30 {
-            let h = tol::DIFF_STEP * size;
-            let f = super::ssi::sdist(&surfs[f0], &(q + na * s));
-            let g = (super::ssi::sdist(&surfs[f0], &(q + na * (s + h)))
-                - super::ssi::sdist(&surfs[f0], &(q + na * (s - h))))
-                / (2.0 * h);
-            if g.abs() < tol::DEGENERATE {
-                return None;
-            }
-            let ds = f / g;
-            s -= ds;
-            if ds.abs() < tol::STALL * size {
-                break;
-            }
-        }
+        // Along the normal onto the new surface.
+        let s = along_onto_from(&surfs[f0], &q, &na, size, feet.near(0, t)).ok()?;
         Some(q + na * s)
     };
-    let (lo, hi) = (ed.t[0].min(ed.t[1]), ed.t[0].max(ed.t[1]));
+    let (lo, hi) = rail_range(ed);
     let at_start = ed.v[0] == v;
     let end = if at_start { ed.t[0] } else { ed.t[1] };
     let inward = if at_start {
@@ -432,23 +528,22 @@ fn rail_end(
 
 /// How far the new surfaces of the faces `f0` and `f1` may lie from their rail `e` moved with
 /// them: a blend fitted through sections lies off its rail between them, and its normal off
-/// the other face's, and its offset is as far off the other's again (twice that, and
-/// [`tol::CONFUSION`]).
+/// the other face's, and its offset is as far off the other's again (twice that, and the fits
+/// of the two offsets and of the rail moved with them). How far off is the edge's tolerance, or
+/// more where a sample says so.
 fn rail_slack(b: &Body, surfs: &[Surface], e: usize, (f0, f1): (usize, usize)) -> f64 {
     let ed = &b.edges[e];
-    let (fa, fb) = (&b.faces[f0], &b.faces[f1]);
+    let feet = RailFeet::of(b, e, (f0, f1));
     let mut slack = 0.0f64;
-    for i in 0..=16 {
-        let q = ed.point(ed.t[0] + (ed.t[1] - ed.t[0]) * i as f64 / 16.0);
-        let n = |f: &super::topo::Face| {
-            let (u, v) = f.surf.project(&q, None);
-            f.surf.normal(u, v) * if f.sense { 1.0 } else { -1.0 }
-        };
-        let off = fa.surf.distance(&q).max(fb.surf.distance(&q));
-        let moved = surfs[f0].distance(&q).max(surfs[f1].distance(&q));
-        slack = slack.max(off + (n(fa) - n(fb)).norm() * moved);
+    for i in 0..=tol::RAIL_LOOKS {
+        let t = ed.t[0] + (ed.t[1] - ed.t[0]) * i as f64 / tol::RAIL_LOOKS as f64;
+        let q = ed.point(t);
+        let [(da, na), (db, nb)] = feet.on_old(&q, t);
+        let [(ma, _), (mb, _)] = feet.on([&surfs[f0], &surfs[f1]], &q, t);
+        let off = da.max(db).max(ed.tol);
+        slack = slack.max(off + (na - nb).norm() * ma.max(mb));
     }
-    tol::CONFUSION + 2.0 * slack
+    3.0 * tol::OFFSET_SURFACE_FIT + 2.0 * slack
 }
 
 /// The point near `p` where the lines or circles `a` and `b` cross: each curve's nearest
@@ -1300,20 +1395,22 @@ pub(crate) fn replace_surfaces_checked(
         };
         // On a line where two faces stay tangent: where it crosses the other faces (the
         // tangent pair alone pins nothing along the line).
-        let on_line = tangent
-            .iter()
-            .find(|(e, _)| b.edges[*e].v.contains(&v))
-            .and_then(|(e, c)| {
-                let others: Vec<&Surface> = vf[v]
-                    .iter()
-                    .filter(|f| !ef[*e].contains(f))
-                    .map(|&f| &surfs[f])
-                    .collect();
-                let p = line_meet(c, &others, b.verts[v].p)?;
-                fs.iter()
-                    .all(|s| s.distance(&p) < tol::CONFUSION)
-                    .then_some(p)
-            });
+        let on_line = || {
+            tangent
+                .iter()
+                .find(|(e, _)| b.edges[*e].v.contains(&v))
+                .and_then(|(e, c)| {
+                    let others: Vec<&Surface> = vf[v]
+                        .iter()
+                        .filter(|f| !ef[*e].contains(f))
+                        .map(|&f| &surfs[f])
+                        .collect();
+                    let p = line_meet(c, &others, b.verts[v].p)?;
+                    fs.iter()
+                        .all(|s| s.distance(&p) < tol::CONFUSION)
+                        .then_some(p)
+                })
+        };
         // On a seam: on the new surface's seam line (the faces around pin it only to their
         // intersection curve).
         let on_seam = || {
@@ -1412,40 +1509,16 @@ pub(crate) fn replace_surfaces_checked(
                 (off < slack).then_some((p, off))
             })
         };
-        // Where every face is tangent to the others (a flat top, its edge's round and its
-        // corner's): moved along their one normal, as their tangent curves' ends are; the
-        // faces pin no point along those curves.
-        let on_normal = || {
-            let old = b.verts[v].p;
-            let normal = |f: usize| {
-                let face = &b.faces[f];
-                let (u, w) = face.surf.project(&old, None);
-                (face.surf.normal(u, w) * if face.sense { 1.0 } else { -1.0 })
-                    .try_normalize(tol::DEGENERATE)
-            };
-            let n = normal(*vf[v].first()?)?;
-            if vf[v].len() < 3
-                || !vf[v]
-                    .iter()
-                    .all(|&f| normal(f).is_some_and(|m| m.dot(&n) > 1.0 - tol::ANGULAR))
-            {
-                return None;
-            }
-            let size = 1.0 + old.coords.norm();
-            let p = old + n * along_onto(fs[0], &old, &n, size);
-            fs.iter()
-                .all(|s| s.distance(&p) < tol::ROUNDOFF * size)
-                .then_some(p)
-        };
+        let on_normal = || tangent_corner(b, surfs, &vf[v], v);
         let p = on_pole()
             .or_else(on_lines)
-            .or(on_line)
-            .or_else(on_seam)
-            .or_else(|| patch_corner(&fs, b.verts[v].p))
-            .or_else(on_kept)
+            // (After the lines and circles, whose crossing is exact however far off tangent the old
+            // corner was; before the one line, which only touches the other faces there too.)
             .or_else(on_normal)
-            .or_else(|| meet(&fs, b.verts[v].p))
-            .or_else(|| meet_from_edges(&fs, b, &ve[v], v))
+            .or_else(on_line)
+            .or_else(on_seam)
+            // (Before the faces' own meeting: two of them tangent along the rail hold a point
+            // square to it only to the root of their error.)
             .or_else(|| {
                 // (As far off the fitted surface as the blend is off its rail: the vertex
                 // says so.)
@@ -1453,6 +1526,10 @@ pub(crate) fn replace_surfaces_checked(
                 out.verts[v].tol = out.verts[v].tol.max(off * 1.01);
                 Some(p)
             })
+            .or_else(|| patch_corner(&fs, b.verts[v].p))
+            .or_else(on_kept)
+            .or_else(|| meet(&fs, b.verts[v].p))
+            .or_else(|| meet_from_edges(&fs, b, &ve[v], v))
             .or_else(|| {
                 if crate::native::env_flag!("CADRS_BOOL_DEBUG") {
                     let old = b.verts[v].p;
@@ -1480,6 +1557,19 @@ pub(crate) fn replace_surfaces_checked(
     }
     let seams = slide_seam_ends(b, &mut out, surfs, &ef);
     prof.mark("vertices");
+    // The rails' new curves, made side by side: a body of hundreds of blends has thousands.
+    let edges: Vec<usize> = (0..b.edges.len()).collect();
+    let heavy = surfs.iter().any(|s| matches!(s, Surface::Nurbs(_)));
+    let mut rails: Vec<Option<(Curve, f64)>> = super::par::map_heavy(&edges, heavy, |&e| {
+        let (ed, fs) = (&b.edges[e], &ef[e]);
+        let (p0, p1) = (&out.verts[ed.v[0]].p, &out.verts[ed.v[1]].p);
+        let moved = fs.iter().any(|&f| surfs[f] != b.faces[f].surf) || seams.contains(&e);
+        let known = tangent.iter().any(|(x, _)| *x == e)
+            || swept_line(surfs, fs, &ed.curve, p0, p1).is_some();
+        (moved && !known)
+            .then(|| tangent_curve(b, surfs, fs, e, p0, p1))
+            .flatten()
+    });
     // Edges.
     for e in 0..b.edges.len() {
         let ed = &b.edges[e];
@@ -1526,7 +1616,7 @@ pub(crate) fn replace_surfaces_checked(
             c.clone()
         } else if let Some(c) = swept_line(surfs, fs, &ed.curve, &p0, &p1) {
             c
-        } else if let Some((c, off)) = tangent_curve(b, surfs, fs, e, &p0, &p1) {
+        } else if let Some((c, off)) = rails[e].take() {
             if off > tol::CONFUSION {
                 out.edges[e].tol = out.edges[e].tol.max(off * 1.01);
             }
@@ -1779,6 +1869,30 @@ pub(crate) fn replace_surfaces_checked(
         reseat_seam(&mut out, fi);
     }
     let cut = swallow_poles(&mut out);
+    // Whether a coedge's edge and face are as they were: its p-curve is too.
+    let kept = |out: &Body, fi: usize, c: &Coedge| {
+        let e = &out.edges[c.edge];
+        // (An edge `swallow_poles` cut off another is part of that one.)
+        let old = &b.edges[cut.iter().find(|x| x.0 == c.edge).map_or(c.edge, |x| x.1)];
+        // Unchanged on an unchanged surface keeps its p-curve (a pole's spans the
+        // surface's u, which no projection recovers).
+        // (Likewise an unchanged curve trimmed shorter: a p-curve is a function of the
+        // curve's parameter, and projecting can land on another of the surface's
+        // parameters for a point, on a torus's axis.)
+        let within = e.t == old.t || (e.t[0] >= old.t[0] && e.t[1] <= old.t[1]);
+        out.faces[fi].surf == b.faces[fi].surf
+            && (old.degenerate || (within && e.curve == old.curve))
+    };
+    // The others' new ones, made side by side too.
+    let coedges: Vec<(usize, &Coedge)> = (0..out.faces.len())
+        .flat_map(|fi| out.faces[fi].loops.iter().flatten().map(move |c| (fi, c)))
+        .collect();
+    let made = super::par::map_heavy(&coedges, heavy, |&(fi, c)| {
+        let e = &out.edges[c.edge];
+        (!kept(&out, fi, c))
+            .then(|| super::pcurve::pcurve(&out.faces[fi].surf, &e.curve, e.t[0], e.t[1], None))
+    });
+    let mut made = made.into_iter();
     // p-curves, continuous along each loop.
     for fi in 0..out.faces.len() {
         let surf = out.faces[fi].surf.clone();
@@ -1789,21 +1903,7 @@ pub(crate) fn replace_surfaces_checked(
             // Seams on periodic faces: the second use of an edge goes a period on.
             for c in &lp {
                 let e = &out.edges[c.edge];
-                // (An edge `swallow_poles` cut off another is part of that one.)
-                let old = &b.edges[cut.iter().find(|x| x.0 == c.edge).map_or(c.edge, |x| x.1)];
-                // Unchanged on an unchanged surface keeps its p-curve (a pole's spans the
-                // surface's u, which no projection recovers).
-                // (Likewise an unchanged curve trimmed shorter: a p-curve is a function of the
-                // curve's parameter, and projecting can land on another of the surface's
-                // parameters for a point, on a torus's axis.)
-                let within = e.t == old.t || (e.t[0] >= old.t[0] && e.t[1] <= old.t[1]);
-                let same = surf == b.faces[fi].surf
-                    && (old.degenerate || (within && e.curve == old.curve));
-                let mut pc = if same {
-                    c.pc.clone()
-                } else {
-                    super::pcurve::pcurve(&surf, &e.curve, e.t[0], e.t[1], None)
-                };
+                let mut pc = made.next().flatten().unwrap_or_else(|| c.pc.clone());
                 let (t0, t1) = super::topo::co_range(e, c.fwd);
                 if let Some(a) = at {
                     let q = pc.point(t0);
@@ -2062,6 +2162,13 @@ pub(crate) fn replace_surfaces_checked(
             out.edges[e].tol = (1.5 * x).max(super::topo::TOL_MIN);
         }
     }
+    // (How far the edges' ends at each vertex are off it.)
+    let mut ends_off = vec![0.0f64; out.verts.len()];
+    for e in out.edges.iter().filter(|e| !e.degenerate) {
+        for (t, v) in e.t.into_iter().zip(e.v) {
+            ends_off[v] = ends_off[v].max((e.point(t) - out.verts[v].p).norm());
+        }
+    }
     for v in 0..out.verts.len() {
         let fs: &[usize] = vf.get(v).map_or(&[], |x| x.as_slice());
         if v < vf.len() && !fs.iter().any(|&f| changed[f]) {
@@ -2072,13 +2179,7 @@ pub(crate) fn replace_surfaces_checked(
             .iter()
             .map(|&f| out.faces[f].surf.distance(&p))
             .fold(0.0, f64::max);
-        for e in out.edges.iter().filter(|e| !e.degenerate) {
-            for k in 0..2 {
-                if e.v[k] == v {
-                    d = d.max((e.point(e.t[k]) - p).norm());
-                }
-            }
-        }
+        d = d.max(ends_off[v]);
         out.verts[v].tol = (1.5 * d).max(super::topo::TOL_MIN);
     }
     if !cut.is_empty() {
@@ -2456,26 +2557,43 @@ fn slid_step(b: &Body, surfs: &[Surface]) -> Option<Body> {
     None
 }
 
-/// How far along the unit `n` from `q` the surface `s` is (Newton on the signed distance, its
-/// slope differenced over a millionth of `1 + len`).
+/// How far along the unit `n` from `q` the surface `s` is (Newton on the signed distance).
 fn along_onto(s: &Surface, q: &P3, n: &V3, len: f64) -> f64 {
+    along_onto_from(s, q, n, len, None).unwrap_or_else(|x| x)
+}
+
+/// [`along_onto`], the foot looked for from the parameters `near` when given; where the surface
+/// runs along `n` the way stops there, as an error.
+fn along_onto_from(
+    s: &Surface,
+    q: &P3,
+    n: &V3,
+    len: f64,
+    near: Option<(f64, f64)>,
+) -> std::result::Result<f64, f64> {
+    let mut hint = near;
     let mut x = 0.0;
-    for _ in 0..30 {
-        let f = super::ssi::sdist(s, &(q + n * x));
-        let h = tol::DIFF_STEP * (1.0 + len);
-        let g = (super::ssi::sdist(s, &(q + n * (x + h)))
-            - super::ssi::sdist(s, &(q + n * (x - h))))
-            / (2.0 * h);
-        if g.abs() < tol::DEGENERATE {
-            break;
+    for _ in 0..tol::CURVE_NEWTON_STEPS {
+        let p = q + n * x;
+        let f = super::ssi::sdist_hint(s, &p, &mut hint);
+        // (Differenced only where the distance has no gradient to write down.)
+        let slope = match super::ssi::sdist_gradient(s, &p, &mut hint) {
+            Some(g) => g.dot(n),
+            None => {
+                let h = n * (tol::DIFF_STEP * (1.0 + len));
+                (super::ssi::sdist(s, &(p + h)) - super::ssi::sdist(s, &(p - h))) / (2.0 * h.norm())
+            }
+        };
+        if slope.abs() < tol::DEGENERATE {
+            return Err(x);
         }
-        let dx = f / g;
+        let dx = f / slope;
         x -= dx;
-        if dx.abs() < tol::STALL * (1.0 + len) {
+        if dx.abs() < tol::ROUNDOFF_FINE * (1.0 + len) {
             break;
         }
     }
-    x
+    Ok(x)
 }
 
 /// [`along_onto`] either of two surfaces tangent along the point's edge, the shorter way that
@@ -2504,10 +2622,7 @@ fn parted_corner(b: &Body, surfs: &[Surface]) -> Option<Body> {
         if vf[v].len() != 4 {
             continue;
         }
-        let fs: Vec<&Surface> = vf[v].iter().map(|&f| &surfs[f]).collect();
-        let together = meet(&fs, b.verts[v].p)
-            .is_some_and(|p| fs.iter().all(|s| s.distance(&p) < tol::CONFUSION));
-        if together {
+        if moved_corner(b, surfs, &vf[v], v).is_some() {
             continue;
         }
         for way in 0..2 {
@@ -2557,11 +2672,7 @@ fn parted_corners(b: &Body, surfs: &[Surface]) -> Option<(Body, Vec<usize>)> {
             }
         };
         let vf = vertex_faces(&cur);
-        let unmet = |u: usize| {
-            let fs: Vec<&Surface> = vf[u].iter().map(|&f| &now[f]).collect();
-            !meet(&fs, cur.verts[u].p)
-                .is_some_and(|p| fs.iter().all(|s| s.distance(&p) < tol::CONFUSION))
-        };
+        let unmet = |u: usize| moved_corner(&cur, &now, &vf[u], u).is_none();
         match vf[v].len() {
             4 => {
                 let ways: Vec<usize> = (0..2)
@@ -2827,8 +2938,7 @@ pub(crate) fn turned_edge(b: &Body, surfs: &[Surface]) -> Option<usize> {
             if vf[v].len() < 3 {
                 return None;
             }
-            let fs: Vec<&Surface> = vf[v].iter().map(|&f| &surfs[f]).collect();
-            meet(&fs, b.verts[v].p)
+            moved_corner(b, surfs, &vf[v], v)
         })
         .collect();
     let mut worst: Option<(f64, usize)> = None;
@@ -2862,8 +2972,7 @@ pub(crate) fn passed_through(b: &Body, surfs: &[Surface]) -> Option<Vec<usize>> 
             if vf[v].len() < 3 {
                 return None;
             }
-            let fs: Vec<&Surface> = vf[v].iter().map(|&f| &surfs[f]).collect();
-            meet(&fs, b.verts[v].p)
+            moved_corner(b, surfs, &vf[v], v)
         })
         .collect();
     let turned: Vec<bool> = b

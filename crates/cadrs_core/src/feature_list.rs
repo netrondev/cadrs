@@ -234,7 +234,7 @@ pub fn parents(features: &[Feature], id: FeatureId) -> Vec<FeatureId> {
     let mut out = f.parents();
     if let Some(s) = f.sketch()
         && let Some(plane) = s.plane
-        && let Some(p) = plane_parent(&plane)
+        && let Some(p) = plane_parent(features, &plane)
         && p != id
         && !out.contains(&p)
     {
@@ -254,9 +254,14 @@ pub fn parents(features: &[Feature], id: FeatureId) -> Vec<FeatureId> {
             out.push(t.id);
         }
     }
-    out.retain(|p| features.iter().any(|g| g.id == *p));
-    out.sort_by_key(|p| features.iter().position(|g| g.id == *p));
-    out
+    // (A placed part's id names its instance: its entry of the list is the parent.)
+    let mut at: Vec<usize> = (out.iter())
+        .filter_map(|p| crate::assembly::placed::feature_at(features, *p))
+        .filter(|i| features[*i].id != id)
+        .collect();
+    at.sort_unstable();
+    at.dedup();
+    at.into_iter().map(|i| features[i].id).collect()
 }
 
 /// [`parents`] without those another parent already depends on (through its own parents).
@@ -307,9 +312,15 @@ fn without_indirect(
 }
 
 /// The feature a sketch plane comes from (a face's feature, or a Plane feature).
-fn plane_parent(plane: &cadrs_sketch::PlaneRef) -> Option<FeatureId> {
+fn plane_parent(features: &[Feature], plane: &cadrs_sketch::PlaneRef) -> Option<FeatureId> {
     match plane {
-        cadrs_sketch::PlaneRef::Face(f) => Some(FeatureId(f.face.op)),
+        cadrs_sketch::PlaneRef::Face(f) => {
+            // (A placed part's face picked on its instance is named as in its own studio.)
+            let on = FeatureId(f.feature);
+            let placed =
+                (features.iter()).any(|g| g.id == on && matches!(g.kind, FeatureKind::Placed(_)));
+            Some(if placed { on } else { FeatureId(f.face.op) })
+        }
         cadrs_sketch::PlaneRef::Feature(f) => Some(FeatureId(f.feature)),
         _ => None,
     }

@@ -81,11 +81,21 @@ pub struct Occurrence {
     /// A part this very studio builds, here as ground for its mates ([`Instance::own`]): the
     /// studio's own view shows the part itself, not this.
     pub own: bool,
+    /// Its studio's features work on it ([`Instance::worked`]): that studio builds the part, and
+    /// this is only where its mates place it.
+    pub worked: bool,
 }
 
 /// Every part of `asm` at any depth, in list order (suppressed instances and missing tabs left
-/// out).
+/// out, and the instances a studio's features work on: the studio's own parts have them).
 pub fn occurrences(doc: &Document, asm: &Assembly) -> Vec<Occurrence> {
+    let mut out = every_occurrence(doc, asm);
+    out.retain(|o| !o.worked);
+    out
+}
+
+/// [`occurrences`] with the instances features work on too: what the mates place.
+pub fn every_occurrence(doc: &Document, asm: &Assembly) -> Vec<Occurrence> {
     occurrences_at(doc, asm, 0)
 }
 
@@ -109,6 +119,7 @@ fn own_occurrences(doc: &Document, inst: &Instance, out: &mut Vec<Occurrence>) {
             // (A part the studio builds is itself in the view.)
             view_part: if inst.own { part } else { inst.id.part_id() },
             own: inst.own,
+            worked: inst.worked,
         }),
         InstanceSource::Studio { element, .. } => {
             for (k, part) in inst.rigid_parts(doc).iter().enumerate() {
@@ -128,6 +139,7 @@ fn own_occurrences(doc: &Document, inst: &Instance, out: &mut Vec<Occurrence>) {
                     base: false,
                     view_part: PartId::new(FeatureId(inst.id.0), k as u32 + 1),
                     own: false,
+                    worked: inst.worked,
                 });
             }
         }
@@ -329,6 +341,7 @@ fn occurrences_at(doc: &Document, asm: &Assembly, depth: usize) -> Vec<Occurrenc
                         base: c.fixed,
                         view_part: PartId::new(FeatureId(inst.id.0), k as u32 + 1),
                         own: false,
+                        worked: inst.worked || o.worked,
                     });
                 }
             }
@@ -427,6 +440,7 @@ impl Group {
                     base: if deep { place.base } else { o.fixed },
                     view_part: place.view_part(j),
                     own: false,
+                    worked: o.worked,
                 }
             })
             .collect()
@@ -468,14 +482,15 @@ impl Layout {
 }
 
 /// A subassembly tab whose instances can be a [`Group`]'s placements: its instances are all
-/// of parts and Part Studios (no subassembly further down).
+/// of parts and Part Studios (no subassembly further down), and none is one its features work on
+/// (a group draws all it holds).
 fn is_leaf(doc: &Document, element: ElementId) -> bool {
     doc.element(element)
         .and_then(|e| e.assembly_model())
         .is_some_and(|a| {
             a.instances
                 .iter()
-                .all(|i| !matches!(i.source, InstanceSource::Assembly { .. }))
+                .all(|i| !i.worked && !matches!(i.source, InstanceSource::Assembly { .. }))
         })
 }
 
@@ -484,6 +499,7 @@ fn is_leaf(doc: &Document, element: ElementId) -> bool {
 /// its own for its parts.
 fn groupable(doc: &Document, inst: &Instance) -> bool {
     matches!(inst.source, InstanceSource::Assembly { element } if is_leaf(doc, element))
+        && !inst.worked
         && inst.parts.is_empty()
         && inst.follow.is_none()
         && inst.overrides.is_empty()
@@ -514,10 +530,13 @@ pub fn layout(doc: &Document, asm: &Assembly) -> Layout {
             places: Arc::new(places),
         })
         .collect();
+    let worked = loose.iter().filter(|(_, o)| o.worked).count();
     Layout {
-        loose: loose.into_iter().map(|(_, o)| o).collect(),
+        loose: (loose.into_iter().map(|(_, o)| o))
+            .filter(|o| !o.worked)
+            .collect(),
         groups,
-        count,
+        count: count - worked,
         tops: asm
             .instances
             .iter()
@@ -625,6 +644,7 @@ fn layout_at(
                     base: fixed_there,
                     view_part: PartId::new(FeatureId(inst.id.0), k as u32 + 1),
                     own: false,
+                    worked: inst.worked || o.worked,
                 },
             ));
         }
@@ -933,7 +953,7 @@ pub fn place_in(
         }
         let o = occ
             .get_or_insert_with(|| {
-                occurrences(doc, asm)
+                every_occurrence(doc, asm)
                     .into_iter()
                     .map(|o| (o.id, o))
                     .collect()
@@ -970,7 +990,7 @@ pub fn place_in(
         let occ: HashMap<InstanceId, Pose> = match (inside, occ) {
             (false, _) => HashMap::new(),
             (true, Some(o)) => o.into_iter().map(|(k, o)| (k, o.pose)).collect(),
-            (true, None) => occurrences(doc, asm)
+            (true, None) => every_occurrence(doc, asm)
                 .into_iter()
                 .map(|o| (o.id, o.pose))
                 .collect(),
@@ -1068,8 +1088,8 @@ fn move_into(
             ));
         }
     }
-    let parent_occ = occurrences(doc, &parent);
-    let child_occ = occurrences(doc, &child);
+    let parent_occ = every_occurrence(doc, &parent);
+    let child_occ = every_occurrence(doc, &child);
     // The moved instances' occurrences keep their ids in the subassembly.
     let moved_occ: HashSet<InstanceId> = parent_occ
         .iter()
@@ -1196,7 +1216,7 @@ fn move_into(
     child.mates.extend(new_child_mates);
     child.mates.extend(with);
     if !fasten.is_empty() {
-        let child_occ_now = occurrences(doc, &child);
+        let child_occ_now = every_occurrence(doc, &child);
         for (a, b) in fasten {
             let (Some(a), Some(b)) = (
                 anchor(&child_occ_now, &child, a),
@@ -1250,7 +1270,7 @@ fn move_out(
     if ids.iter().any(|i| parent.instance(*i).is_some()) {
         return Err(CommandError::Invalid("instance id already in use".into()));
     }
-    let child_occ = occurrences(doc, &child);
+    let child_occ = every_occurrence(doc, &child);
     let moved_occ: HashSet<InstanceId> = child_occ
         .iter()
         .filter(|o| ids.contains(&o.top))

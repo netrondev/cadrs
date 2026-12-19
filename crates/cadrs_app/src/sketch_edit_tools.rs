@@ -12,7 +12,11 @@
 //!   Connected pieces join at their corners; disconnected profiles remain separate. Click
 //!   empty space or press Enter to place and type the distance. Further selections reuse the
 //!   session's driving distance. Move across the geometry to choose the side; the arrow is
-//!   a direction indicator, not another selection/confirmation step.
+//!   a direction indicator, not another selection/confirmation step. Two options (#802),
+//!   which a prompt shows while either is on ([`offset_prompt`]): **S** offsets to both
+//!   sides at the one distance (Symmetric: no side to choose, so no arrow), and **Q** (or the
+//!   Construction button) makes the copies construction geometry. Both are the tool's own,
+//!   kept until the sketch closes: the construction mode drawing tools use is left alone.
 //!
 //! - **Offset of a face region** (P3D.4, IR6.10): in a sketch on a part face, clicking inside
 //!   the face (where no entity is) offsets the face's outer loop, its edges taken from the
@@ -31,7 +35,7 @@ use bevy::input_focus::InputFocus;
 use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInput};
 use bevy::prelude::*;
-use cadrs_sketch::edit::{OffsetShape, chain_of, offset_geometry};
+use cadrs_sketch::edit::{OffsetOptions, OffsetShape, chain_of, offset_geometry};
 use cadrs_sketch::geom::dist_point_segment;
 use cadrs_sketch::hit::hit_test;
 use cadrs_sketch::{
@@ -64,12 +68,15 @@ impl Plugin for SketchEditToolsPlugin {
             )
             .add_systems(
                 Update,
-                mirror_prompt
+                (mirror_prompt, offset_prompt)
                     .after(SketchToolsSet)
                     .run_if(in_state(PartStudioMode::Sketching))
                     .run_if(in_state(AppState::Document)),
             )
-            .add_systems(OnExit(PartStudioMode::Sketching), close_mirror_prompt)
+            .add_systems(
+                OnExit(PartStudioMode::Sketching),
+                (close_mirror_prompt, close_offset_prompt),
+            )
             .add_systems(
                 Update,
                 draw_offset_preview
@@ -90,6 +97,14 @@ pub struct OffsetTool {
     distance_dimension: Option<cadrs_sketch::DimensionId>,
     /// Offset to the left of the chain's direction of travel.
     pub left: bool,
+    /// Offset to both sides at the one distance (S, #802); kept until the sketch closes.
+    pub symmetric: bool,
+    /// The copies are construction geometry (Q or the Construction button while the tool is
+    /// on, #802); kept until the sketch closes. The tool's own, not the drawing tools'
+    /// construction mode ([`ActiveSketchTool::construction`]).
+    pub construction: bool,
+    /// The prompt shown for the options that are on ([`offset_prompt`]).
+    prompt: Option<&'static str>,
     /// The distance the preview is at (mm): the cursor's distance from the chain.
     pub distance: f64,
     /// The direction arrow on screen: its base and tip (px).
@@ -113,6 +128,20 @@ impl OffsetTool {
     /// The sketch `chain` is in: the face's copy while offsetting a face region.
     fn chain_sketch<'a>(&'a self, sketch: &'a Sketch) -> &'a Sketch {
         self.face.as_ref().map_or(sketch, |f| &f.sketch)
+    }
+
+    /// Symmetric applies: a face region's offset ([`SketchOp::OffsetLoop`]) is one-sided.
+    fn both_sides(&self) -> bool {
+        self.symmetric && self.face.is_none()
+    }
+
+    /// The options the offset is made with. A face region's offset takes neither: it is
+    /// one-sided regular geometry, which bounds a region.
+    fn options(&self) -> OffsetOptions {
+        OffsetOptions {
+            symmetric: self.both_sides(),
+            construction: self.construction && self.face.is_none(),
+        }
     }
 
     fn clear(&mut self) {
@@ -232,12 +261,14 @@ impl OffsetTool {
 }
 
 /// Build an atomic edit from existing sketch operations. Each disconnected profile is offset
-/// independently; all copies share one driving dimension through EqualOffset constraints.
+/// independently (to both sides with [`OffsetOptions::symmetric`]); all copies share one
+/// driving dimension through EqualOffset constraints.
 fn offset_operation(
     sketch: &Sketch,
     groups: &[(Vec<(CurveId, bool)>, bool)],
     distance: f64,
     reference: Option<cadrs_sketch::DimensionId>,
+    options: OffsetOptions,
 ) -> Result<(SketchOp, cadrs_sketch::DimensionId), String> {
     use cadrs_sketch::{ConstraintOf, CurveRef};
     let mut trial = sketch.clone();
@@ -272,7 +303,8 @@ fn offset_operation(
             continue;
         }
         let before: Vec<_> = trial.constraints.keys().collect();
-        let made = cadrs_sketch::edit::offset(&mut trial, chain, distance, *left, (0.0, 0.0))?;
+        let made =
+            cadrs_sketch::edit::offset(&mut trial, chain, distance, *left, (0.0, 0.0), options)?;
         let own = trial
             .dimensions
             .iter()
@@ -286,6 +318,8 @@ fn offset_operation(
             distance,
             left: *left,
             label: (0.0, 0.0),
+            symmetric: options.symmetric,
+            construction: options.construction,
         });
         if let Some(master) = dim {
             let DimensionKind::Offset { source, target } = trial.dimensions[master].kind else {
@@ -309,8 +343,10 @@ fn offset_operation(
                 dimensions: vec![own],
                 constraints,
             });
+            // (Both sides' copies, with Symmetric: the chain's pieces twice over.)
             let constraints: Vec<_> = chain
                 .iter()
+                .cycle()
                 .zip(&made)
                 .map(|((c, _), made)| {
                     ConstraintOf::EqualOffset(
@@ -422,6 +458,60 @@ fn mirror_prompt(
     }
 }
 
+/// The Offset tool's prompt toast.
+#[derive(Component)]
+struct OffsetPrompt;
+
+/// While the Offset tool is on with Symmetric (S) or Construction (Q) on, a prompt says
+/// so and how to turn it off (#802); a plain offset, and a face region's (which takes
+/// neither), shows none. Which prompt is up is kept in [`OffsetTool`], which is reset when the
+/// sketch closes and its toast goes, so the prompt comes back in the next sketch. (A prompt
+/// closed with its × stays closed until the options change, as the Mirror tool's does.)
+fn offset_prompt(
+    tool: Res<ActiveSketchTool>,
+    mut off: ResMut<OffsetTool>,
+    theme: Res<cadrs_ui::Theme>,
+    q_prompt: Query<Entity, With<OffsetPrompt>>,
+    mut commands: Commands,
+) {
+    let want = (tool.tool == SketchTool::Offset)
+        .then(|| prompt_key(off.options()))
+        .flatten();
+    if want == off.prompt {
+        return;
+    }
+    off.prompt = want;
+    for e in &q_prompt {
+        commands.entity(e).try_despawn();
+    }
+    if let Some(key) = want {
+        let toast = cadrs_ui::show_notification(
+            &mut commands,
+            &theme,
+            cadrs_ui::Notification::info(tr(key))
+                .name("offset-prompt")
+                .autohide(false),
+        );
+        commands.entity(toast).insert(OffsetPrompt);
+    }
+}
+
+/// The prompt's text for the options an offset is made with: none for a plain offset.
+fn prompt_key(options: OffsetOptions) -> Option<&'static str> {
+    match (options.symmetric, options.construction) {
+        (false, false) => None,
+        (true, false) => Some("sketch-offset-symmetric"),
+        (false, true) => Some("sketch-offset-construction"),
+        (true, true) => Some("sketch-offset-symmetric-construction"),
+    }
+}
+
+fn close_offset_prompt(q_prompt: Query<Entity, With<OffsetPrompt>>, mut commands: Commands) {
+    for e in &q_prompt {
+        commands.entity(e).try_despawn();
+    }
+}
+
 fn close_mirror_prompt(q_prompt: Query<Entity, With<MirrorPrompt>>, mut commands: Commands) {
     for e in &q_prompt {
         commands.entity(e).try_despawn();
@@ -430,6 +520,9 @@ fn close_mirror_prompt(q_prompt: Query<Entity, With<MirrorPrompt>>, mut commands
 
 fn reset_offset(mut off: ResMut<OffsetTool>) {
     off.clear();
+    off.symmetric = false;
+    off.construction = false;
+    off.prompt = None;
     off.last_tool = SketchTool::Select;
     off.distance_dimension = None;
 }
@@ -439,7 +532,8 @@ const SIDE_DEAD_ZONE: f64 = 3.0;
 /// The flip arrow's length (px).
 const ARROW_LEN: f32 = 28.0;
 
-/// Esc drops the Offset tool's picked chain first (the next Esc leaves the tool).
+/// Esc drops the Offset tool's picked chain first (the next Esc leaves the tool); S turns
+/// Symmetric on or off.
 #[allow(clippy::too_many_arguments)]
 fn edit_tools_keys(
     mut keys_in: MessageReader<KeyboardInput>,
@@ -480,7 +574,17 @@ fn edit_tools_keys(
         if k.state != ButtonState::Pressed || k.repeat || typing || flow.consumed(&frame) {
             continue;
         }
-        if tool.tool != SketchTool::Offset || off.chain.is_empty() {
+        if tool.tool != SketchTool::Offset {
+            continue;
+        }
+        // S: Symmetric, with or without a chain picked (Shift+S is the Point tool).
+        if k.shortcut_code() == KeyCode::KeyS
+            && !keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+        {
+            off.symmetric = !off.symmetric;
+            continue;
+        }
+        if off.chain.is_empty() {
             continue;
         }
         match k.shortcut_code() {
@@ -765,7 +869,10 @@ fn update_cursor_preview(sketch: &Sketch, map: &ScreenMap, off: &mut OffsetTool,
             }
         })
         .collect();
-    let arrow = arrow_for(sketch_for_chain, map, &off.chain, distance, sides[0]);
+    // Symmetric has no side to choose, so no arrow.
+    let arrow = (!off.both_sides())
+        .then(|| arrow_for(sketch_for_chain, map, &off.chain, distance, sides[0]))
+        .flatten();
     off.left = sides[0];
     for ((_, left), side) in off.additional.iter_mut().zip(sides.into_iter().skip(1)) {
         *left = side;
@@ -1033,7 +1140,13 @@ fn place_offset(
     target: (cadrs_core::ElementId, cadrs_core::FeatureId),
 ) -> bool {
     let groups: Vec<_> = off.groups().map(|(c, l)| (c.to_vec(), l)).collect();
-    let result = offset_operation(sketch, &groups, off.distance, off.reference(sketch));
+    let result = offset_operation(
+        sketch,
+        &groups,
+        off.distance,
+        off.reference(sketch),
+        off.options(),
+    );
     let (mut op, dim) = match result {
         Ok(r) => r,
         Err(e) => {
@@ -1100,8 +1213,14 @@ fn place_face_offset(
     let (distance, left) = (off.distance, off.left);
     let cursor = map.to_sketch(pos).unwrap_or_default();
     let mut trial = face.sketch.clone();
-    let label = match cadrs_sketch::edit::offset(&mut trial, &off.chain, distance, left, (0.0, 0.0))
-    {
+    let label = match cadrs_sketch::edit::offset(
+        &mut trial,
+        &off.chain,
+        distance,
+        left,
+        (0.0, 0.0),
+        OffsetOptions::default(),
+    ) {
         Ok(made) => trial
             .dimensions
             .values()
@@ -1157,8 +1276,9 @@ pub(crate) fn offset_failed_toast(world: &mut World) {
 }
 
 /// P3D.1 (IR5.3): true if giving the Offset dimension `id` the value in `op` leaves an offset
-/// that can't exist: the solve can't hold the dimension, or an offset circle, arc or ellipse
-/// would have no radius left (offset inward past its center).
+/// that can't exist: the solve can't hold the dimension, an offset circle, arc or ellipse
+/// would have no radius left (offset inward past its center), or a line copy would cross its
+/// source or turn round (an inward chain offset past where its pieces meet).
 pub(crate) fn offset_value_fails(s: &Sketch, id: cadrs_sketch::DimensionId, op: &SketchOp) -> bool {
     let Some(DimensionKind::Offset { source, target }) = s.dimensions.get(id).map(|d| d.kind)
     else {
@@ -1192,10 +1312,31 @@ pub(crate) fn offset_value_fails(s: &Sketch, id: cadrs_sketch::DimensionId, op: 
     {
         return true;
     }
+    // A line copy, as seen from its source: which side it lies on, and whether it runs the
+    // same way. Either changing means the offset turned inside out: an inward copy (the
+    // inner side of a symmetric offset, #802) past where its neighbours meet.
+    let line_side = |g: &Sketch, source: CurveId, target: CurveId| {
+        let ends = |c: CurveId| match g.curves.get(c)?.kind {
+            CurveKind::Line { a, b } => Some((g.pos(a), g.pos(b))),
+            _ => None,
+        };
+        let ((p, q), (a, b)) = (ends(source)?, ends(target)?);
+        let d = q - p;
+        // (A copy that has shrunk to a point runs neither way: it is no longer a line.)
+        let sign = |x: f64| if x.abs() < 1e-9 { 0 } else { x.signum() as i8 };
+        Some((sign(d.cross(a.midpoint(b) - p)), sign(d.dot(b - a))))
+    };
     pairs.into_iter().any(|(source, target)| {
         let side = |g: &Sketch| Some((radius(g, target)? - radius(g, source)?).signum());
         if let (Some(a), Some(b)) = (side(s), side(&trial))
             && a != b
+        {
+            return true;
+        }
+        if let (Some(a), Some(b)) = (
+            line_side(s, source, target),
+            line_side(&trial, source, target),
+        ) && a != b
         {
             return true;
         }
@@ -1210,7 +1351,8 @@ pub(crate) fn offset_value_fails(s: &Sketch, id: cadrs_sketch::DimensionId, op: 
     })
 }
 
-/// The offset preview: the offset curves in the rubber-band blue and the flip arrow.
+/// The offset preview: the offset curves in the rubber-band blue (both sides' with
+/// Symmetric, [`preview_shapes`]) and the flip arrow.
 #[allow(clippy::too_many_arguments)]
 fn draw_offset_preview(
     session: Option<Res<SketchSession>>,
@@ -1233,13 +1375,14 @@ fn draw_offset_preview(
     let sketch = off.chain_sketch(sketch);
     let color = Color::srgb_u8(0x44, 0x9c, 0xcd);
     for (chain, left) in off.groups() {
-        if let Ok(shapes) = offset_geometry(sketch, chain, off.distance, left) {
-            for sh in &shapes {
-                gizmos.linestrip(
-                    sh.polyline(sketch).into_iter().map(|p| world(&frame, p)),
-                    color,
-                );
-            }
+        for sh in preview_shapes(sketch, chain, off.distance, left, off.both_sides())
+            .into_iter()
+            .flatten()
+        {
+            gizmos.linestrip(
+                sh.polyline(sketch).into_iter().map(|p| world(&frame, p)),
+                color,
+            );
         }
     }
     // The arrow: a shaft and a head, drawn on the sketch plane from its screen position.
@@ -1264,6 +1407,23 @@ fn draw_offset_preview(
             gizmos.linestrip(pts, arrow);
         }
     }
+}
+
+/// What the preview shows of one chain: its offset to the `left` side (or the right), and
+/// with `both_sides` the other side's after it; nothing when a side can't be made, as placing
+/// it would be refused.
+fn preview_shapes(
+    sketch: &Sketch,
+    chain: &[(CurveId, bool)],
+    distance: f64,
+    left: bool,
+    both_sides: bool,
+) -> Option<Vec<OffsetShape>> {
+    let mut shapes = offset_geometry(sketch, chain, distance, left).ok()?;
+    if both_sides {
+        shapes.extend(offset_geometry(sketch, chain, distance, !left).ok()?);
+    }
+    Some(shapes)
 }
 
 fn world(frame: &PlaneFrame, p: SVec2) -> Vec3 {
@@ -1295,6 +1455,8 @@ mod tests {
             distance: 3.0,
             left,
             label: (0.0, 0.0),
+            symmetric: false,
+            construction: false,
         }
         .apply(&mut s)
         .unwrap();
@@ -1488,7 +1650,7 @@ mod tests {
         let mut off = OffsetTool::default();
         off.pick(&s, &ids, false, SVec2::new(20.0, 2.0)).unwrap();
         let groups: Vec<_> = off.groups().map(|(c, l)| (c.to_vec(), l)).collect();
-        let (op, dim) = offset_operation(&s, &groups, 5.0, None).unwrap();
+        let (op, dim) = offset_operation(&s, &groups, 5.0, None, OffsetOptions::default()).unwrap();
         op.apply(&mut s).unwrap();
         assert_eq!(s.curves.len(), 6);
         assert_eq!(s.dimensions.len(), 1);
@@ -1520,20 +1682,327 @@ mod tests {
         }
     }
 
+    /// #802: Symmetric and Construction on two disconnected profiles: both sides of each are
+    /// made as construction geometry, all held by the one dimension (the second profile's
+    /// copies tied to it on both sides), and the sources stay where they are.
+    #[test]
+    fn symmetric_construction_profiles_share_one_dimension() {
+        let (mut s, ids) = profile();
+        let before = s.clone();
+        let mut off = OffsetTool {
+            symmetric: true,
+            construction: true,
+            ..default()
+        };
+        off.pick(&s, &ids, false, SVec2::new(20.0, 2.0)).unwrap();
+        let groups: Vec<_> = off.groups().map(|(c, l)| (c.to_vec(), l)).collect();
+        let options = off.options();
+        assert_eq!(
+            options,
+            OffsetOptions {
+                symmetric: true,
+                construction: true
+            }
+        );
+        let (op, dim) = offset_operation(&s, &groups, 5.0, None, options).unwrap();
+        op.apply(&mut s).unwrap();
+        // Three sources, and each copied to both sides.
+        assert_eq!(s.curves.len(), 9);
+        assert_eq!(s.dimensions.len(), 1);
+        let copies: Vec<CurveId> = s
+            .curves
+            .keys()
+            .filter(|c| !before.curves.contains_key(*c))
+            .collect();
+        assert!(copies.iter().all(|c| s.curves[*c].construction));
+        SketchOp::SetDimensionValue {
+            id: dim,
+            value: 8.0,
+        }
+        .apply(&mut s)
+        .unwrap();
+        for (p, old) in &before.points {
+            assert!(s.pos(p).distance(old.pos) < 1e-6, "a source point moved");
+        }
+        assert!(cadrs_sketch::solve::conflicts(&s).is_empty());
+        // The lone line's copies sit 8 above and below it.
+        for y in [8.0, -8.0] {
+            for x in [80.0, 100.0] {
+                assert!(s.point_at(SVec2::new(x, y), 1e-5).is_some(), "({x}, {y})");
+            }
+        }
+        // A face region's offset takes neither option, and so shows no prompt.
+        off.face = Some(FaceLoop {
+            items: vec![],
+            sketch: Sketch::new(),
+        });
+        assert_eq!(off.options(), OffsetOptions::default());
+        assert_eq!(prompt_key(off.options()), None);
+    }
+
+    /// #802: the prompt for each combination of the options.
+    #[test]
+    fn the_prompt_names_the_options_that_are_on() {
+        let key = |symmetric, construction| {
+            prompt_key(OffsetOptions {
+                symmetric,
+                construction,
+            })
+        };
+        assert_eq!(key(false, false), None);
+        assert_eq!(key(true, false), Some("sketch-offset-symmetric"));
+        assert_eq!(key(false, true), Some("sketch-offset-construction"));
+        assert_eq!(
+            key(true, true),
+            Some("sketch-offset-symmetric-construction")
+        );
+    }
+
+    /// #802: the preview shows both sides with Symmetric, and nothing when either side can't
+    /// be made (as placing it is refused): a radius-6 circle 8 inside is gone, 8 outside not.
+    #[test]
+    fn a_symmetric_preview_shows_both_sides_or_nothing() {
+        let mut s = Sketch::new();
+        SketchOp::AddCircle {
+            center: SVec2::new(0.0, 0.0),
+            radius: 6.0,
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let c = s.curves.keys().next().unwrap();
+        let chain = [(c, false)];
+        let radii = |shapes: Vec<OffsetShape>| -> Vec<f64> {
+            shapes
+                .iter()
+                .map(|sh| match *sh {
+                    OffsetShape::Circle { radius, .. } => radius,
+                    _ => panic!("a circle"),
+                })
+                .collect()
+        };
+        assert_eq!(
+            radii(preview_shapes(&s, &chain, 2.0, true, true).unwrap()),
+            [4.0, 8.0]
+        );
+        assert_eq!(
+            radii(preview_shapes(&s, &chain, 8.0, false, false).unwrap()),
+            [14.0]
+        );
+        assert!(preview_shapes(&s, &chain, 8.0, false, true).is_none());
+    }
+
+    /// #802: an ellipse offset in a later pick that shares the session's distance (through
+    /// EqualOffset ties to the first offset's dimension) follows that dimension when it is
+    /// edited, as the line's copy does.
+    #[test]
+    fn a_shared_distance_moves_an_ellipse_offset_too() {
+        let mut s = Sketch::new();
+        let a = line(&mut s, (0.0, 20.0), (40.0, 20.0));
+        SketchOp::AddEllipse {
+            center: SVec2::new(80.0, 0.0),
+            major: SVec2::new(86.0, 0.0),
+            minor: 4.0,
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let e = s.curves.keys().find(|k| *k != a).unwrap();
+        let none = OffsetOptions::default();
+        let (op, dim) = offset_operation(&s, &[(vec![(a, false)], true)], 1.0, None, none).unwrap();
+        op.apply(&mut s).unwrap();
+        let (op, same) =
+            offset_operation(&s, &[(vec![(e, false)], false)], 1.0, Some(dim), none).unwrap();
+        assert_eq!(same, dim);
+        op.apply(&mut s).unwrap();
+        let distance = |s: &Sketch| {
+            s.curves
+                .values()
+                .find_map(|c| match c.kind {
+                    CurveKind::EllipseOffset { distance, .. } => Some(distance),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert!((distance(&s).abs() - 1.0).abs() < 1e-12);
+        SketchOp::SetDimensionValue {
+            id: dim,
+            value: 2.5,
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert!((distance(&s).abs() - 2.5).abs() < 1e-12, "{}", distance(&s));
+    }
+
+    /// #802: editing a symmetric rectangle offset's dimension past half the rectangle's height
+    /// would turn its inner copy inside out (its sides crossing over), which is refused, as an
+    /// arc offset past its center is; a distance that fits is not.
+    #[test]
+    fn an_inside_out_symmetric_offset_is_refused() {
+        let mut s = Sketch::new();
+        SketchOp::AddPolyline {
+            points: vec![
+                SVec2::new(0.0, 0.0),
+                SVec2::new(40.0, 0.0),
+                SVec2::new(40.0, 20.0),
+                SVec2::new(0.0, 20.0),
+            ],
+            closed: true,
+            construction: false,
+            label: "Add rectangle",
+        }
+        .apply(&mut s)
+        .unwrap();
+        let sources: Vec<CurveId> = s.curves.keys().collect();
+        for &c in &sources {
+            s.add_constraint(cadrs_sketch::ConstraintOf::FixCurve(CurveRef::Curve(c)));
+        }
+        let chain = chain_of(&s, sources[0]).0;
+        let options = OffsetOptions {
+            symmetric: true,
+            construction: false,
+        };
+        let (op, id) = offset_operation(&s, &[(chain, true)], 2.0, None, options).unwrap();
+        op.apply(&mut s).unwrap();
+        let set = |value| SketchOp::SetDimensionValue { id, value };
+        assert!(!offset_value_fails(&s, id, &set(8.0)));
+        assert!(offset_value_fails(&s, id, &set(12.0)));
+    }
+
+    /// #802: S turns Symmetric on and off in the Offset tool, before or after a pick: the
+    /// preview then has no side arrow. Shift+S (the Point tool's key) leaves it alone.
+    #[test]
+    fn s_toggles_symmetric_and_hides_the_arrow() {
+        let (mut app, area, _) = pointer_app();
+        let key = |app: &mut App, shift: bool| {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            if shift {
+                keys.press(KeyCode::ShiftLeft);
+            } else {
+                keys.release(KeyCode::ShiftLeft);
+            }
+            app.world_mut().write_message(KeyboardInput {
+                key_code: KeyCode::KeyS,
+                logical_key: bevy::input::keyboard::Key::Character("s".into()),
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window: area,
+            });
+            app.world_mut()
+                .resource_mut::<bevy::diagnostic::FrameCount>()
+                .0 += 1;
+            app.update();
+        };
+        let symmetric = |app: &App| app.world().resource::<OffsetTool>().symmetric;
+        key(&mut app, false);
+        assert!(symmetric(&app), "before a pick");
+        click(&mut app, area, (20.0, 0.0));
+        pointer(
+            &mut app,
+            area,
+            PointerAction::Move { delta: Vec2::ZERO },
+            (20.0, 8.0),
+        );
+        assert!(app.world().resource::<OffsetTool>().arrow.is_none());
+        key(&mut app, false);
+        assert!(!symmetric(&app), "after a pick");
+        pointer(
+            &mut app,
+            area,
+            PointerAction::Move { delta: Vec2::ZERO },
+            (20.0, 9.0),
+        );
+        assert!(app.world().resource::<OffsetTool>().arrow.is_some());
+        key(&mut app, true);
+        assert!(!symmetric(&app), "Shift+S is not Symmetric");
+    }
+
+    /// #802: in the Offset tool, Q (and the Construction button) flips the tool's own
+    /// Construction option instead of changing the picked chain, which is the selection, or
+    /// the drawing tools' construction mode; the offset placed then is construction geometry
+    /// and its source is not. The drawing mode alone doesn't make an offset construction.
+    #[test]
+    fn q_in_the_offset_tool_sets_the_copies_construction_not_the_chain() {
+        let (mut app, area, ids) = pointer_app();
+        click(&mut app, area, (20.0, 0.0));
+        assert!(!app.world().resource::<SketchSelection>().0.is_empty());
+        // The drawing tools' construction mode, left on: not the offset's option.
+        app.world_mut()
+            .resource_mut::<ActiveSketchTool>()
+            .construction = true;
+        app.update();
+        assert_eq!(
+            app.world().resource::<OffsetTool>().options(),
+            OffsetOptions::default()
+        );
+        crate::sketch_tools::toggle_construction(app.world_mut());
+        assert!(app.world().resource::<OffsetTool>().construction);
+        assert!(
+            app.world().resource::<ActiveSketchTool>().construction,
+            "the drawing mode is left alone"
+        );
+        let sketch = |app: &App| {
+            crate::sketch_tools::world_sketch(app.world())
+                .unwrap()
+                .clone()
+        };
+        assert!(
+            !sketch(&app).curves[ids[0]].construction,
+            "the chain is left alone"
+        );
+        pointer(
+            &mut app,
+            area,
+            PointerAction::Move { delta: Vec2::ZERO },
+            (20.0, 8.0),
+        );
+        click(&mut app, area, (20.0, 8.0));
+        let s = sketch(&app);
+        assert_eq!(s.curves.len(), 4);
+        assert!(!s.curves[ids[0]].construction);
+        assert!(
+            s.curves
+                .iter()
+                .filter(|(k, _)| !ids.contains(k))
+                .all(|(_, c)| c.construction)
+        );
+    }
+
     #[test]
     fn later_picks_reuse_distance_but_offsetting_a_copy_starts_a_new_dimension() {
         let (mut s, [a, _, c]) = profile();
-        let (op, dim) = offset_operation(&s, &[(vec![(a, false)], true)], 4.0, None).unwrap();
+        let (op, dim) = offset_operation(
+            &s,
+            &[(vec![(a, false)], true)],
+            4.0,
+            None,
+            OffsetOptions::default(),
+        )
+        .unwrap();
         op.apply(&mut s).unwrap();
-        let (op, same) = offset_operation(&s, &[(vec![(c, false)], true)], 4.0, Some(dim)).unwrap();
+        let (op, same) = offset_operation(
+            &s,
+            &[(vec![(c, false)], true)],
+            4.0,
+            Some(dim),
+            OffsetOptions::default(),
+        )
+        .unwrap();
         assert_eq!(dim, same);
         op.apply(&mut s).unwrap();
         assert_eq!(s.dimensions.len(), 1);
         let DimensionKind::Offset { target, .. } = s.dimensions[dim].kind else {
             panic!("offset")
         };
-        let (op, next) =
-            offset_operation(&s, &[(vec![(target, false)], true)], 4.0, Some(dim)).unwrap();
+        let (op, next) = offset_operation(
+            &s,
+            &[(vec![(target, false)], true)],
+            4.0,
+            Some(dim),
+            OffsetOptions::default(),
+        )
+        .unwrap();
         assert_ne!(next, dim);
         op.apply(&mut s).unwrap();
         assert_eq!(s.dimensions.len(), 2);
@@ -1557,6 +2026,7 @@ mod tests {
             &[(vec![(a, false)], true), (vec![(c, false)], true)],
             3.0,
             None,
+            OffsetOptions::default(),
         )
         .unwrap();
         op.apply(&mut s).unwrap();
@@ -1582,7 +2052,8 @@ mod tests {
                 &s,
                 &[(vec![(a, false)], true), (vec![(c, false)], true)],
                 10.0,
-                None
+                None,
+                OffsetOptions::default()
             )
             .is_err()
         );
@@ -1904,7 +2375,14 @@ mod tests {
         let groups: Vec<_> = off.groups().collect();
         assert!(groups[0].1, "lower line moves up toward cursor");
         assert!(groups[1].1, "reversed upper line moves down toward cursor");
-        let (op, dim) = offset_operation(&s, &[(vec![(a, false)], true)], 4.0, None).unwrap();
+        let (op, dim) = offset_operation(
+            &s,
+            &[(vec![(a, false)], true)],
+            4.0,
+            None,
+            OffsetOptions::default(),
+        )
+        .unwrap();
         op.apply(&mut s).unwrap();
         off.distance_dimension = Some(dim);
         update_cursor_preview(&s, &map, &mut off, map.to_screen(SVec2::new(20.0, -8.0)));

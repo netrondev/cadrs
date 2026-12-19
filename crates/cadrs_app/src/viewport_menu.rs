@@ -94,7 +94,7 @@ pub fn open_modeling_menu(world: &mut World, at: Vec2, pick: Option<Pick>) {
     let planar_face = match target {
         MenuTarget::Face(f, tag) => world
             .get_resource::<ActiveDocument>()
-            .and_then(|d| crate::parts::face_plane_of(d.active_element()?, f.feature, tag))
+            .and_then(|d| crate::parts::face_plane_of(&d.doc, d.active_element()?, f.feature, tag))
             .is_some(),
         _ => false,
     };
@@ -493,7 +493,9 @@ fn act(world: &mut World, target: MenuTarget, item: &str) {
                 MenuTarget::Plane(k) => Some(k.normal()),
                 MenuTarget::Face(f, tag) => world
                     .get_resource::<ActiveDocument>()
-                    .and_then(|d| crate::parts::face_plane_of(d.active_element()?, f.feature, tag))
+                    .and_then(|d| {
+                        crate::parts::face_plane_of(&d.doc, d.active_element()?, f.feature, tag)
+                    })
                     .map(plane_normal),
                 MenuTarget::Sketch(s) => world
                     .get_resource::<ActiveDocument>()

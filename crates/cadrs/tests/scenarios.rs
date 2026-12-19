@@ -652,6 +652,12 @@ fn scenario_dimension_circle() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_dimension_arc_length_angle() {
+    run_scenario("dimension_arc_length_angle");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_dimension_edit_value() {
     run_scenario("dimension_edit_value");
 }
@@ -1115,6 +1121,12 @@ fn scenario_sketch_pattern_rotate() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_pattern_circular_centered() {
+    run_scenario("sketch_pattern_circular_centered");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_pattern_marker() {
     run_scenario("sketch_pattern_marker");
 }
@@ -1123,6 +1135,12 @@ fn scenario_sketch_pattern_marker() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_pattern_arrows() {
     run_scenario("sketch_pattern_arrows");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_offset_symmetric_construction() {
+    run_scenario("sketch_offset_symmetric_construction");
 }
 
 #[test]
