@@ -4198,6 +4198,7 @@ drawing-tool-surface-finish = Surface finish
 drawing-tool-weld-symbol = Weld symbol
 # Menu: opens a dimension's format palette.
 drawing-format-ellipsis = Format…
+drawing-center-text = Center text
 drawing-hint-note = Note: click the sheet for a note, or an edge or point for a note with a leader
 drawing-hint-note-place = Note: click to place the text
 drawing-hint-table = Table: click the sheet to place the table

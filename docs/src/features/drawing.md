@@ -249,12 +249,22 @@ line's length is placed by clicking away from the view's geometry, since a click
 edge is taken as a second pick. Between two points, the dimension is horizontal when placed
 above or below them, vertical when placed beside them, and aligned with them otherwise.
 
+A length or a distance puts its value in the middle between its extension lines, unless it is
+placed outside them. Its dimension line snaps, as it nears them, to the distances set in
+[Drawing properties](#drawing-properties) › **Dimensions** › **Dimension lines**:
+**First line from geometry**, from the nearer of the measured points, and **Next line from
+previous**, past a parallel dimension line already there whose extension lines overlap its own.
+So dimensions stacked outward from a view are spaced evenly. **Baseline dimension** stacks its
+lines **Next line from previous** apart.
+
 A baseline dimension takes its base, then a first point; an ordinate dimension takes its zero
 point. Either set goes on after it is placed: each further pick adds to it, until you press
 the <kbd>Esc</kbd> key.
 
 To change a dimension, select it. Drag it to move its text, or drag one of its attachment grips
-onto other geometry to measure that instead. The small button beside the text (or **Format…** in
+onto other geometry to measure that instead. A length's text dragged near the middle of its
+extension lines snaps back there, and its line snaps to the same distances as when it was
+placed; **Center text** in the right-click menu puts the text back in the middle. The small button beside the text (or **Format…** in
 the right-click menu) opens the **Dimension palette**: **Prefix**, **Suffix**, **Symbols**, a
 **Tolerance** (**None**, **Symmetric**, **Deviation** or **Limits**, with **Upper** and
 **Lower** values), the **Precision** and **Dual units**.
@@ -590,6 +600,10 @@ whole drawing is drawn with, such as its units, precision, text heights and arro
 - **Dimensions** › **Text position** puts a dimension's value **In line**, in a break of the
   dimension line, or **Above line**, over a line that runs unbroken under it, as ISO drawings
   have it. It applies to linear and angular dimensions.
+- **Dimensions** › **Dimension lines** › **First line from geometry** and **Next line from
+  previous** are the distances a new length's dimension line snaps to: from the measured
+  geometry, and from the dimension line before it. They are 10 mm and 7 mm in a millimetre
+  drawing, 0.375 in and 0.25 in in an inch one.
 - **Update properties from a template…** replaces the drawing's properties, units and
   projection with a template's.
 - **Lock drawing properties** keeps the properties from being changed until it is turned off.

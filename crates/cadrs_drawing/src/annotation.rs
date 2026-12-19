@@ -1229,6 +1229,118 @@ pub fn centre_text_between(view: &View, m: &dyn ViewModel, d: &mut Dimension) {
     }
 }
 
+/// Centres a distance's text in its span when it is within `capture` (paper mm) of the middle,
+/// so text dragged aside can go back; true when it moved.
+pub fn snap_text_to_centre(
+    view: &View,
+    m: &dyn ViewModel,
+    d: &mut Dimension,
+    capture: f64,
+) -> bool {
+    let DimKind::Distance { a, b, orient } = &d.kind else {
+        return false;
+    };
+    let Some((l, _)) = linear(view, m, a, b, *orient, d.text) else {
+        return false;
+    };
+    let off = dot(sub(l.p2, l.p1), l.u) / 2.0 - dot(sub(d.text, l.p1), l.u);
+    if off == 0.0 || off.abs() * view.scale.factor() > capture {
+        return false;
+    }
+    d.text = add(d.text, mul(l.u, off));
+    true
+}
+
+/// A distance's dimension line on the sheet (paper mm).
+struct DimLine {
+    p1: P2,
+    p2: P2,
+    /// The line's direction.
+    u: P2,
+    /// A point of the line.
+    at: P2,
+}
+
+fn dim_line(
+    style: &DrawingStyle,
+    view: &View,
+    m: &dyn ViewModel,
+    d: &Dimension,
+) -> Option<DimLine> {
+    let DimKind::Distance { a, b, orient } = &d.kind else {
+        return None;
+    };
+    let (l, _) = linear(view, m, a, b, *orient, d.text)?;
+    let s = |p: P2| view.to_sheet(p);
+    let (p1, p2) = (s(l.p1), s(l.p2));
+    let u = unit(sub(s(add(l.p1, l.u)), p1));
+    let (block, _) = dimension_display(style, view, m, d)?;
+    let t = s(d.text);
+    let half = layout_label(&block, t, style.dim_text_height, true).half();
+    let (at, _) = line_through(&Sizes::of(style), p1, p2, u, t, half);
+    Some(DimLine { p1, p2, u, at })
+}
+
+/// Two dimension lines whose directions' cross product is within this are parallel: the
+/// directions are unit vectors from the same projection, equal but for rounding.
+const PARALLEL: f64 = 1e-9;
+
+/// Spans overlapping by no more than this (paper mm) only touch, as a chain's do: one vertex
+/// reached through two edges can differ by rounding.
+const TOUCH: f64 = 1e-6;
+
+/// Moves a distance's text across its line so the line lands on the stacking distance nearest
+/// it within `capture` (paper mm): [`DrawingStyle::dim_first_offset`] past the nearer measured
+/// point, or [`DrawingStyle::dim_next_offset`] past the line of a parallel distance in `others`
+/// on the same side whose span overlaps its own. True when it moved.
+pub fn snap_dimension_line(
+    style: &DrawingStyle,
+    view: &View,
+    m: &dyn ViewModel,
+    d: &mut Dimension,
+    others: &[&Dimension],
+    capture: f64,
+) -> bool {
+    let Some(me) = dim_line(style, view, m, d) else {
+        return false;
+    };
+    let n = perp(me.u);
+    let at = dot(me.at, n);
+    let (e1, e2) = (dot(me.p1, n), dot(me.p2, n));
+    let (side, edge) = if at > e1.max(e2) {
+        (1.0, e1.max(e2))
+    } else if at < e1.min(e2) {
+        (-1.0, e1.min(e2))
+    } else {
+        return false;
+    };
+    let span = |l: &DimLine| {
+        let (a, b) = (dot(l.p1, me.u), dot(l.p2, me.u));
+        (a.min(b), a.max(b))
+    };
+    let (lo, hi) = span(&me);
+    let mut targets = vec![edge + side * style.dim_first_offset];
+    for o in others.iter().filter_map(|o| dim_line(style, view, m, o)) {
+        let (olo, ohi) = span(&o);
+        let line = dot(o.at, n);
+        let stacked = ohi.min(hi) - olo.max(lo) > TOUCH;
+        if cross(o.u, me.u).abs() <= PARALLEL && stacked && side * (line - edge) > 0.0 {
+            targets.push(line + side * style.dim_next_offset);
+        }
+    }
+    let Some(best) = targets
+        .into_iter()
+        .min_by(|a, b| (a - at).abs().total_cmp(&(b - at).abs()))
+    else {
+        return false;
+    };
+    if best == at || (best - at).abs() > capture {
+        return false;
+    }
+    d.text = view.from_sheet(add(view.to_sheet(d.text), mul(n, best - at)));
+    true
+}
+
 // ---------------------------------------------------------------------------------------------
 // Text
 
@@ -1542,6 +1654,16 @@ pub struct Label {
     /// The block's box (min, max).
     pub min: P2,
     pub max: P2,
+}
+
+impl Label {
+    /// Half the block's width and height.
+    pub fn half(&self) -> P2 {
+        [
+            (self.max[0] - self.min[0]) / 2.0,
+            (self.max[1] - self.min[1]) / 2.0,
+        ]
+    }
 }
 
 fn run_width(r: &Run, h: f64) -> f64 {
@@ -1888,10 +2010,7 @@ pub fn annotation_graphics(
             }
             let t = s(d.text);
             let label = layout_label(&block, t, sz.text, true);
-            let half = [
-                (label.max[0] - label.min[0]) / 2.0,
-                (label.max[1] - label.min[1]) / 2.0,
-            ];
+            let half = label.half();
             match &d.kind {
                 DimKind::Diameter(e) | DimKind::Radius(e) => {
                     let r = resolve(view, m, e);
@@ -2174,30 +2293,7 @@ fn linear_graphics(
     _seg2: Option<(P2, P2)>,
 ) {
     let tn = perp(u);
-    // A vertical dimension whose text lies along its span keeps its (horizontal) text beside the
-    // line, on the side away from the geometry (`ex1-drawing.png`'s 6.000, `ex3-step9.png`'s
-    // 25.00); otherwise the line runs through the text.
-    let along_t = dot(sub(t, p1), u);
-    let span_u = dot(sub(p2, p1), u);
-    let beside = u[1].abs() > 0.99 && along_t >= span_u.min(0.0) && along_t <= span_u.max(0.0);
-    let line_at = if beside {
-        let side = if dot(sub(p1, t), tn) >= 0.0 {
-            1.0
-        } else {
-            -1.0
-        };
-        add(t, mul(tn, side * (half[0] + 0.8)))
-    } else if sz.above {
-        // Under the text; left of it where the line is vertical.
-        let down = if tn[1] > 1e-9 || (tn[1].abs() <= 1e-9 && tn[0] < 0.0) {
-            mul(tn, -1.0)
-        } else {
-            tn
-        };
-        add(t, mul(down, box_reach(half, tn) + 0.8))
-    } else {
-        t
-    };
+    let (line_at, beside) = line_through(sz, p1, p2, u, t, half);
     // The line runs past the text unbroken.
     let clear = beside || sz.above;
     // The dimension line, along u.
@@ -2247,6 +2343,36 @@ fn linear_graphics(
         g.arrow(d1, dir, sz.arrow);
         g.arrow(d2, mul(dir, -1.0), sz.arrow);
     }
+}
+
+/// A point of a distance's dimension line (sheet), and whether its text sits beside the line.
+fn line_through(sz: &Sizes, p1: P2, p2: P2, u: P2, t: P2, half: P2) -> (P2, bool) {
+    let tn = perp(u);
+    // A vertical dimension whose text lies along its span keeps its (horizontal) text beside the
+    // line, on the side away from the geometry (`ex1-drawing.png`'s 6.000, `ex3-step9.png`'s
+    // 25.00); otherwise the line runs through the text.
+    let along_t = dot(sub(t, p1), u);
+    let span_u = dot(sub(p2, p1), u);
+    let beside = u[1].abs() > 0.99 && along_t >= span_u.min(0.0) && along_t <= span_u.max(0.0);
+    let line_at = if beside {
+        let side = if dot(sub(p1, t), tn) >= 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
+        add(t, mul(tn, side * (half[0] + 0.8)))
+    } else if sz.above {
+        // Under the text; left of it where the line is vertical.
+        let down = if tn[1] > 1e-9 || (tn[1].abs() <= 1e-9 && tn[0] < 0.0) {
+            mul(tn, -1.0)
+        } else {
+            tn
+        };
+        add(t, mul(down, box_reach(half, tn) + 0.8))
+    } else {
+        t
+    };
+    (line_at, beside)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2859,6 +2985,111 @@ mod tests {
         .unwrap();
         let x = measure(&v, &m2, &d).unwrap();
         assert!((x.value - 10.04).abs() < 1e-12 && !x.from_model);
+    }
+
+    /// The two top corners of [`model`] and its circle's centre, as point picks.
+    fn corners_and_centre(m: &ModelData) -> (Pick, Pick, Pick) {
+        let end = |k: usize, at: P2| {
+            Pick::Point(PointRef {
+                edge: r(m, k),
+                of: PointOf::End,
+                hint: at,
+            })
+        };
+        let centre = Pick::Point(PointRef {
+            edge: r(m, 4),
+            of: PointOf::Center,
+            hint: [20.0, 15.0],
+        });
+        (end(2, [0.0, 30.0]), end(2, [40.0, 30.0]), centre)
+    }
+
+    /// The paper distance of a distance's dimension line from `y` (view mm) across the sheet.
+    fn line_offset(style: &DrawingStyle, v: &View, m: &ModelData, d: &Dimension, y: f64) -> f64 {
+        let l = dim_line(style, v, m, d).unwrap();
+        let n = perp(l.u);
+        (dot(l.at, n) - dot(v.to_sheet([0.0, y]), n)).abs()
+    }
+
+    #[test]
+    fn a_dimension_line_snaps_to_the_drawing_offsets() {
+        let m = model();
+        let v = front(Scale::new(1, 2));
+        let k = v.scale.factor();
+        let (tl, tr, centre) = corners_and_centre(&m);
+        for position in [0, 1] {
+            let mut style = DrawingStyle::default();
+            style
+                .set(
+                    "dim_text_position",
+                    crate::style::FieldValue::Choice(position),
+                )
+                .unwrap();
+            let (first, next) = (style.dim_first_offset, style.dim_next_offset);
+            let capture = next / 4.0;
+            // Half a capture past the first offset above the top edge (y = 30).
+            let place = |a: Pick, b: Pick, x: f64, paper: f64| {
+                let text = [x, 30.0 + paper / k];
+                let d = propose(DimTool::PointToPoint, &v, &m, &[a, b], text).unwrap();
+                let off = line_offset(&style, &v, &m, &d, 30.0) - (text[1] - 30.0) * k;
+                let mut d = d;
+                d.text[1] -= off / k;
+                d
+            };
+            let mut top = place(tl, tr, 20.0, first + capture / 2.0);
+            assert!(snap_dimension_line(&style, &v, &m, &mut top, &[], capture));
+            assert!((line_offset(&style, &v, &m, &top, 30.0) - first).abs() < 1e-9);
+            // Out of reach it stays.
+            let mut far = place(tl, tr, 20.0, first + 2.0 * capture);
+            let was = far.clone();
+            assert!(!snap_dimension_line(&style, &v, &m, &mut far, &[], capture));
+            assert_eq!(far, was);
+            // A second line over an overlapping span stacks `next` past the first.
+            let mut second = place(tl, centre, 10.0, first + next - capture / 2.0);
+            assert!(snap_dimension_line(
+                &style,
+                &v,
+                &m,
+                &mut second,
+                &[&top],
+                capture
+            ));
+            assert!((line_offset(&style, &v, &m, &second, 30.0) - (first + next)).abs() < 1e-9);
+            // A chain's span only touches the first one's: nothing to stack on.
+            let left = place(tl, centre, 10.0, first);
+            let mut chain = place(centre, tr, 30.0, first + next - capture / 2.0);
+            let was = chain.clone();
+            assert!(!snap_dimension_line(
+                &style,
+                &v,
+                &m,
+                &mut chain,
+                &[&left],
+                capture
+            ));
+            assert_eq!(chain, was);
+        }
+    }
+
+    #[test]
+    fn dragged_text_snaps_back_to_the_middle() {
+        let m = model();
+        let v = front(Scale::new(1, 2));
+        let k = v.scale.factor();
+        let (tl, tr, _) = corners_and_centre(&m);
+        let capture = 1.0;
+        let mut d = propose(DimTool::PointToPoint, &v, &m, &[tl, tr], [20.0, 45.0]).unwrap();
+        d.text[0] = 20.0 + 2.0 * capture / k;
+        assert!(!snap_text_to_centre(&v, &m, &mut d, capture));
+        d.text[0] = 20.0 + capture / 2.0 / k;
+        assert!(snap_text_to_centre(&v, &m, &mut d, capture));
+        assert!(
+            (d.text[0] - 20.0).abs() < 1e-9 && d.text[1] == 45.0,
+            "{:?}",
+            d.text
+        );
+        // Already in the middle: nothing to do.
+        assert!(!snap_text_to_centre(&v, &m, &mut d, capture));
     }
 
     #[test]
