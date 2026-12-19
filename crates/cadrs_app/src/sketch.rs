@@ -2980,6 +2980,7 @@ fn button_label(button: SketchToolButton) -> &'static str {
                 "sketch-label-rectangle"
             }
             T::Circle | T::ThreePointCircle => "sketch-label-circle",
+            T::EllipseAxes => T::Ellipse.label_key(),
             T::Polygon | T::CircumscribedPolygon => "sketch-label-polygon",
             T::Bezier => "sketch-label-bezier",
             T::CurvatureFillet => T::Fillet.label_key(),
