@@ -4,6 +4,11 @@
 //! from properties, [`cadrs_core::auto_export::file_base`], else the drawing's). The files
 //! are written off the main thread, from the document as it was when the version was made, and
 //! a toast says where they went.
+//!
+//! **Export drawings to zip** ([`export_drawings_zip`], the cadrs menu) writes the same sheets of
+//! the document's latest version into one zip in the export folder, named from the main
+//! assembly's properties ([`cadrs_core::auto_export::zip_base`]); it refuses, naming them, when
+//! the main assembly lacks a property the file name reads.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -14,13 +19,14 @@ use bevy::prelude::*;
 use cadrs_app::auto_export::AutoExports;
 use cadrs_app::history_panel::DocLog;
 use cadrs_app::{ActiveDocument, AppClock, AppState};
-use cadrs_core::auto_export::{AutoExport, file_base};
+use cadrs_core::Document;
+use cadrs_core::auto_export::{AutoExport, drawings_zip, sheet_exports, zip_base};
+use cadrs_core::history_log::document_hash;
 use cadrs_core::ids::DocumentId;
 use cadrs_core::views::ViewGeometry;
-use cadrs_core::{Document, ElementKind};
 use cadrs_drawing::ViewId;
-use cadrs_drawing::export::{ExportOptions, Format};
-use cadrs_ui::i18n::tr_with;
+use cadrs_drawing::export::ExportOptions;
+use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::{Notification, Theme, show_notification};
 
 pub struct AutoExportPlugin;
@@ -63,6 +69,8 @@ pub(crate) struct Outcome {
     pub folder: String,
     pub files: Vec<PathBuf>,
     pub errors: Vec<String>,
+    /// Export drawings to zip's: the zip written and how many files it holds.
+    pub zip: Option<(PathBuf, usize)>,
 }
 
 fn export_new_versions(world: &mut World) {
@@ -127,47 +135,149 @@ pub(crate) fn export(
         folder: folder.to_string(),
         ..Outcome::default()
     };
-    let wanted = [
-        (Format::Pdf, settings.pdf_sheet.trim()),
-        (Format::Dxf, settings.dxf_sheet.trim()),
-    ];
-    // Names already written this time, per format, so two drawings named alike both stay.
-    let mut used: Vec<(Format, String)> = Vec::new();
-    for el in &doc.elements {
-        let ElementKind::Drawing(d) = &el.kind else {
+    for e in sheet_exports(doc, settings, version) {
+        let el = &doc.elements[e.element];
+        let Some(d) = el.drawing_data() else {
             continue;
         };
-        for (format, sheet) in wanted {
-            if sheet.is_empty() {
-                continue;
-            }
-            let Some(i) = d.sheets.iter().position(|s| s.name.trim() == sheet) else {
-                continue;
-            };
-            let pages = cadrs_core::drawing_export::pages(doc, &el.name, d, &[i], date, &|v| {
-                cached.get(&v.id).cloned()
-            });
-            let opts = ExportOptions {
-                format,
-                ..ExportOptions::default()
-            };
-            let named = file_base(doc, &el.name, d, i, &settings.name, version);
-            let named = cadrs_drawing::export::file_safe(&named);
-            let mut base = named.clone();
-            let mut n = 1;
-            while used
-                .iter()
-                .any(|(f, b)| *f == format && b.eq_ignore_ascii_case(&base))
-            {
-                n += 1;
-                base = format!("{named} ({n})");
-            }
-            used.push((format, base.clone()));
-            match cadrs_drawing::export::write_files(&pages, &opts, Path::new(folder), &base) {
-                Ok(files) => out.files.extend(files),
-                Err(e) => out.errors.push(e),
-            }
+        let pages = cadrs_core::drawing_export::pages(doc, &el.name, d, &[e.sheet], date, &|v| {
+            cached.get(&v.id).cloned()
+        });
+        let opts = ExportOptions {
+            format: e.format,
+            ..ExportOptions::default()
+        };
+        match cadrs_drawing::export::write_files(&pages, &opts, Path::new(folder), &e.base) {
+            Ok(files) => out.files.extend(files),
+            Err(e) => out.errors.push(e),
         }
+    }
+    out
+}
+
+/// The document as at its latest version, and that version's name; the open document with no
+/// name when it has no version.
+fn latest_version(world: &World) -> Option<(Document, Option<String>)> {
+    let open = world.get_resource::<ActiveDocument>()?.doc.clone();
+    let at = world
+        .get_resource::<DocLog>()
+        .and_then(|l| l.log.as_ref())
+        .and_then(|l| {
+            let v = l.versions().last()?;
+            Some((l.document_at_version(v.id())?, v.name().to_string()))
+        });
+    Some(match at {
+        Some((doc, name)) => (doc, Some(name)),
+        None => (open, None),
+    })
+}
+
+fn warn_toast(world: &mut World, text: String) {
+    let theme = world.resource::<Theme>().clone();
+    let mut commands = world.commands();
+    show_notification(
+        &mut commands,
+        &theme,
+        Notification::warning(text).name("drawings-zip-toast"),
+    );
+    world.flush();
+}
+
+/// **Export drawings to zip**: the sheets Preferences › Exports names, of every drawing of the
+/// document's latest version, into `<file name> <version>.zip` in the export folder, the name
+/// from the main assembly's properties; off the main thread.
+pub fn export_drawings_zip(world: &mut World) {
+    let settings = world
+        .get_resource::<AutoExports>()
+        .map(|e| e.0.clone())
+        .unwrap_or_default();
+    if settings.folder.trim().is_empty() {
+        warn_toast(world, tr("drawings-zip-no-folder"));
+        return;
+    }
+    let Some((doc, version)) = latest_version(world) else {
+        return;
+    };
+    let base = match zip_base(&doc, &settings.name, version.as_deref()) {
+        Ok(b) => b,
+        Err(m) => {
+            let properties = m.missing.join(", ");
+            let text = match &m.assembly {
+                Some(a) => tr_with(
+                    "drawings-zip-missing",
+                    &[("properties", &properties), ("assembly", a)],
+                ),
+                None => tr_with("drawings-zip-no-assembly", &[("properties", &properties)]),
+            };
+            warn_toast(world, text);
+            return;
+        }
+    };
+    // The open document's view geometry fits only when it is the version's.
+    let open = world
+        .get_resource::<ActiveDocument>()
+        .map(|d| d.doc.clone());
+    let cached: HashMap<ViewId, Arc<ViewGeometry>> = match open {
+        Some(o) if document_hash(&o) == document_hash(&doc) => {
+            let cache = world.resource::<super::views::ViewCache>();
+            doc.elements
+                .iter()
+                .filter_map(|el| el.drawing_data())
+                .flat_map(|d| d.sheets.iter().flat_map(|s| s.views.iter()))
+                .filter_map(|v| cache.geometry(v).map(|g| (v.id, g)))
+                .collect()
+        }
+        _ => HashMap::new(),
+    };
+    let date = super::notes::today(world.get_resource::<AppClock>());
+    let tx = world.resource::<Finished>().tx.clone();
+    let spawned = cadrs_core::background::spawn("drawings-zip", move || {
+        let version = version.unwrap_or_default();
+        let _ = tx.send(write_zip(&doc, &version, &base, &settings, date, &cached));
+    });
+    if let Err(e) = spawned {
+        warn!("cannot start Export drawings to zip: {e}");
+    }
+}
+
+/// Writes the zip of `doc`'s drawings as `<base>.zip` into the folder of `settings`.
+pub(crate) fn write_zip(
+    doc: &Document,
+    version: &str,
+    base: &str,
+    settings: &AutoExport,
+    date: Option<(i32, u32, u32)>,
+    cached: &HashMap<ViewId, Arc<ViewGeometry>>,
+) -> Outcome {
+    let folder = settings.folder.trim();
+    let mut out = Outcome {
+        folder: folder.to_string(),
+        ..Outcome::default()
+    };
+    let zipped = drawings_zip(doc, version, settings, date, &|v| {
+        cached.get(&v.id).cloned()
+    });
+    let written = zipped.and_then(|z| {
+        let Some((bytes, names)) = z else {
+            return Ok(None);
+        };
+        let dir = Path::new(folder);
+        cadrs_fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let path = dir.join(format!("{}.zip", cadrs_drawing::export::file_safe(base)));
+        let tmp = path.with_extension("zip.tmp");
+        cadrs_fs::write(&tmp, &bytes)
+            .and_then(|()| cadrs_fs::rename(&tmp, &path))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(Some((path, names.len())))
+    });
+    match written {
+        Ok(Some((path, n))) => {
+            out.files.push(path.clone());
+            out.zip = Some((path, n));
+        }
+        // No drawing has a sheet the settings name.
+        Ok(None) => out.zip = Some((PathBuf::new(), 0)),
+        Err(e) => out.errors.push(e),
     }
     out
 }
@@ -182,7 +292,31 @@ fn report_exports(world: &mut World) {
         for f in &o.files {
             info!("exported {}", f.display());
         }
-        let note = if let Some(e) = o.errors.first() {
+        let note = if let Some((path, n)) = &o.zip {
+            let sheets = || {
+                let s = world.resource::<AutoExports>();
+                [s.0.pdf_sheet.trim(), s.0.dxf_sheet.trim()]
+                    .into_iter()
+                    .filter(|n| !n.is_empty())
+                    .map(|n| format!("“{n}”"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            if let Some(e) = o.errors.first() {
+                Notification::warning(tr_with("drawings-zip-failed", &[("error", e)]))
+            } else if *n == 0 {
+                Notification::warning(tr_with("drawings-zip-no-sheets", &[("sheets", &sheets())]))
+            } else {
+                Notification::info(tr_with(
+                    "drawings-zip-done",
+                    &[
+                        ("count", &n.to_string()),
+                        ("file", &path.display().to_string()),
+                    ],
+                ))
+                .seconds(8.0)
+            }
+        } else if let Some(e) = o.errors.first() {
             Notification::warning(tr_with("auto-export-failed", &[("error", e)]))
         } else if o.files.is_empty() {
             continue;
@@ -259,6 +393,46 @@ mod tests {
                 dir.join("ACME_ North V4 (2).pdf")
             ]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The zip goes into the export folder as `<base>.zip`, replacing one of that name; with no
+    /// named sheet nothing is written.
+    #[test]
+    fn the_zip_is_written_into_the_export_folder() {
+        let dir = std::env::temp_dir().join(format!("cadrs-drawings-zip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let t = &cadrs_drawing::template::builtin_templates()[0];
+        let drawing = cadrs_drawing::Drawing::from_template(t, None);
+        let sheet = drawing.sheets[0].name.clone();
+        let mut doc = Document::new("Doc");
+        doc.elements.push(Element::drawing("Drawing 1", drawing));
+        let settings = AutoExport {
+            drawings: false,
+            folder: dir.display().to_string(),
+            pdf_sheet: sheet.clone(),
+            dxf_sheet: sheet,
+            name: String::new(),
+        };
+        for _ in 0..2 {
+            let out = write_zip(&doc, "V1", "Doc: V1", &settings, None, &HashMap::new());
+            assert!(out.errors.is_empty(), "{:?}", out.errors);
+            assert_eq!(out.zip, Some((dir.join("Doc_ V1.zip"), 2)));
+        }
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("Doc_ V1.zip")]);
+        let none = AutoExport {
+            pdf_sheet: "No such sheet".into(),
+            dxf_sheet: String::new(),
+            ..settings
+        };
+        let out = write_zip(&doc, "V1", "Other", &none, None, &HashMap::new());
+        assert_eq!(out.zip, Some((PathBuf::new(), 0)));
+        assert!(!dir.join("Other.zip").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

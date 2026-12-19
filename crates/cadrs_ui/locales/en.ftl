@@ -215,9 +215,18 @@ preferences-export-folder-browse = Choose the export folder
 preferences-export-name = File name
 preferences-export-name-placeholder = Drawing name
 preferences-export-name-add = Add a property to the file name
-preferences-export-name-note = Pick properties to name the files, such as {Part number} {Revision}; type separators between them. The version is added at the end. Empty: the drawing's name.
+preferences-export-name-note = Pick properties to name the files, such as {Part number} {Revision}; type separators between them. The version is added at the end. Empty: the drawing's name. Export drawings to zip (the cadrs menu) names its zip from the main assembly's properties.
 auto-export-done = Exported { $count } drawing files to { $folder }
 auto-export-failed = Automatic drawing export failed: { $error }
+# Export drawings to zip (the cadrs menu). { $count } is how many files; { $file } is the zip's path.
+drawings-zip-done = Exported { $count } drawing files into { $file }
+drawings-zip-failed = Exporting the drawings to a zip failed: { $error }
+drawings-zip-no-folder = Choose an export folder in Preferences › Exports first.
+# { $sheets } are the sheet names set in Preferences › Exports ("Sheet 1, Flat pattern").
+drawings-zip-no-sheets = No drawing has a sheet named { $sheets }: set the sheet names in Preferences › Exports.
+# { $properties } lists property names ("Part number, Revision"); { $assembly } is the main assembly's tab name.
+drawings-zip-missing = Add { $properties } to the main assembly “{ $assembly }” first: the zip's file name (Preferences › Exports) reads them.
+drawings-zip-no-assembly = The zip is named from the main assembly's properties, and this document has no assembly. Add one, or take { $properties } out of the file name in Preferences › Exports.
 preferences-collab-about = Sharing documents, peer to peer.
 preferences-assistants-about = Letting AI assistants on this computer work in cadrs.
 # Feature flags: experimental work, built and shipped, off unless the user turns them on.
@@ -540,6 +549,8 @@ shell-app-menu-workspace = Workspace
 shell-app-menu-all-documents = All documents
 shell-app-menu-rename-document = Rename document…
 shell-app-menu-export-document = Export document…
+# Exports every drawing's sheets named in Preferences › Exports into one zip in the export folder.
+shell-app-menu-export-drawings-zip = Export drawings to zip
 shell-app-menu-create-version = Create version…
 # Opens the dialog with the document's default units.
 shell-app-menu-workspace-units = Workspace units…
