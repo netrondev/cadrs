@@ -57,8 +57,9 @@ meeting at a corner, shell, cross-drilled block, crossing bores, and a reread fi
 | leancad 0.1.0 | 9 of 9 (no `read_step`) | to 1e-11 relative | 1–490 ms | 0.1–2.5 ms |
 
 The slow ones are the crossing bores, whose edge is a fitted spline. All three gave the same number
-of faces. They cut that edge, and the corner's, into different numbers of edges (21, 23 and 24), so
-an edge's id means nothing across kernels. Its name, made from its faces, does.
+of faces. The crossing bores came back with 21, 23 and 24 edges, because each kernel cuts the
+fitted curve its own way. So an edge's id means nothing across kernels; its name, made from its
+faces, does.
 
 ## The concerns
 
