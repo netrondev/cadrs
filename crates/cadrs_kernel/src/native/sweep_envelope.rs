@@ -4239,6 +4239,9 @@ impl Env<'_> {
                         solid.faces[i].sense,
                         solid.faces[i].surf.param_box()
                     );
+                    for e in solid.check_face_domain(i) {
+                        eprintln!("      {e}");
+                    }
                     for (li, l) in solid.faces[i].loops.iter().enumerate() {
                         for (k, c) in l.iter().enumerate() {
                             let e = &solid.edges[c.edge];
@@ -4266,6 +4269,13 @@ impl Env<'_> {
                                 e.curve.point(z),
                                 e.tol
                             );
+                            if !matches!(c.pc, super::curve::Curve::Line { .. }) {
+                                let at: Vec<String> = (0..=16)
+                                    .map(|k| c.pc.point(a + (z - a) * k as f64 / 16.0))
+                                    .map(|q| format!("({:.7}, {:.7})", q.x, q.y))
+                                    .collect();
+                                eprintln!("        its curve there: {}", at.join(" "));
+                            }
                         }
                     }
                 }
@@ -4437,6 +4447,15 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
         return Err("probed".into());
     }
     if crate::native::env_flag!("CADRS_SWEEP_CONTACT") {
+        // (Cut beside its crossings, as [`swept_exact_`] has it.)
+        let all: Vec<usize> = (0..env.b.faces.len()).collect();
+        let from: Vec<(usize, usize)> = all.iter().map(|&f| (f, f)).collect();
+        let crossed = env.cut_beside_crossings(&all, &from);
+        let env_cut = match &crossed {
+            Some((cut, _)) => Env::new(cut, &env.motion),
+            None => None,
+        };
+        let env = env_cut.as_ref().unwrap_or(&env);
         match std::env::var("CADRS_SWEEP_CONTACT").as_deref() {
             Ok("body") => return env.contact_body().map(|c| c.0),
             Ok("trim" | "pieces") => return env.trimmed(&env.contact_body()?.0),

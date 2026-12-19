@@ -826,6 +826,38 @@ mod tests {
         }
     }
 
+    /// A line round the spine is the surface's own wherever on its turns it is asked for: a
+    /// face may lie before the turn from 0, or across its end.
+    #[test]
+    fn a_line_round_the_spine_is_the_surfaces_on_any_turn() {
+        use crate::native::{
+            heal_split::{Dir, iso_curve},
+            surface::Surface,
+        };
+        for away in [false, true] {
+            let ball = between(if away { 4.0 } else { 8.0 }, 1.5, away).unwrap();
+            let s = Surface::RollingBall(std::sync::Arc::new(ball.clone()));
+            for (a, z) in [
+                (0.0, TAU),
+                (-1.5, -0.5),
+                (-0.5, 0.5),
+                (TAU - 0.5, TAU + 1.0),
+            ] {
+                for v in [0.0, 0.4, 1.0] {
+                    let c = iso_curve(&s, Dir::V, v, (a, z)).unwrap();
+                    for i in 0..=40 {
+                        let u = a + (z - a) * i as f64 / 40.0;
+                        let off = (c.point(u) - s.eval(u, v)).norm();
+                        assert!(
+                            off <= tol::REL_POINT * ball.size(),
+                            "{away}, v {v}, over {a}..{z}: {off:e} off at {u}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// Under an uneven map the surface is its B-spline, mapped: no ball's any more.
     #[test]
     fn an_uneven_map_takes_the_surfaces_b_spline() {

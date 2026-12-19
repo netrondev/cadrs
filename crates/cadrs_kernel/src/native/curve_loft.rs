@@ -1306,8 +1306,13 @@ pub(crate) fn sheet(
             Some(side) if point_side(side) => b.add_degenerate(b.verts[v0].p, 0.0, 1.0, v0),
             Some(side) => b.add_edge(iso(false, side == 1), 0.0, 1.0, v0, v1),
             None => {
-                let c = super::heal_split::iso_curve(&surface, super::heal_split::Dir::U, u)
-                    .ok_or_else(|| invalid("a curve loft's face can't be cut"))?;
+                let c = super::heal_split::iso_curve(
+                    &surface,
+                    super::heal_split::Dir::U,
+                    u,
+                    (0.0, 1.0),
+                )
+                .ok_or_else(|| invalid("a curve loft's face can't be cut"))?;
                 b.add_edge(c, 0.0, 1.0, v0, v1)
             }
         };

@@ -66,8 +66,11 @@ fn hom_point(p: usize, knots: &[f64], cps: &[H], t: f64) -> H {
 }
 
 /// The surface's iso-line at `c` in direction `dir` as a 3D curve parametrized by the other
-/// parameter (the edge of an iso cut, its p-curve a line): exact for every kind of surface.
-pub fn iso_curve(s: &Surface, dir: Dir, c: f64) -> Option<Curve> {
+/// parameter (the edge of an iso cut, its p-curve a line), good over the stretch `over` of
+/// that: exact for every kind of surface but a rolling ball's, whose lines are fitted there. (A
+/// ball's line round its spine fitted over the one turn from 0 was past its end on a face that
+/// lies before it: the boat's, cut from −1.43 to −0.72, had an edge 0.04 mm off its vertex.)
+pub fn iso_curve(s: &Surface, dir: Dir, c: f64, over: (f64, f64)) -> Option<Curve> {
     let rot = |f: &Frame, a: f64| {
         let (sa, ca) = a.sin_cos();
         f.x * ca + f.y * sa
@@ -180,7 +183,7 @@ pub fn iso_curve(s: &Surface, dir: Dir, c: f64) -> Option<Curve> {
         }
         // Its edges on the faces in closed form; a section and any line between, fitted by
         // the other parameter.
-        (Surface::Swept(_), _) => return iso_curve(&s.as_spline(None), dir, c),
+        (Surface::Swept(_), _) => return iso_curve(&s.as_spline(None), dir, c, over),
         (Surface::RollingBall(_), Dir::V) if c == 0.0 || c == 1.0 => s.iso_v(c)?,
         (Surface::RollingBall(b), Dir::U) => Curve::Nurbs(std::sync::Arc::new(
             super::sweep_pipe::fit_curve(&|v| b.point(c, v), (0.0, 1.0), 16, tol::REL * b.r())?,
@@ -188,7 +191,7 @@ pub fn iso_curve(s: &Surface, dir: Dir, c: f64) -> Option<Curve> {
         (Surface::RollingBall(b), Dir::V) => {
             Curve::Nurbs(std::sync::Arc::new(super::sweep_pipe::fit_curve(
                 &|u| b.point(u, c),
-                (0.0, TAU),
+                over,
                 16,
                 tol::REL * (b.r() + (b.point(0.0, c) - b.point(PI, c)).norm()),
             )?))
@@ -450,7 +453,14 @@ fn split_in(b: &mut Body, fi: usize, dir: Dir, values: &[f64]) -> Option<Vec<usi
     // 4. The stretches: new edges.
     let mut cuts: Vec<SArc> = Vec::new();
     for (k, &val) in values.iter().enumerate() {
-        let curve = iso_curve(&surf, dir, val)?;
+        let Some(over) = stretches[k]
+            .iter()
+            .map(|x| (x.2, x.3))
+            .reduce(|a, z| (a.0.min(z.0), a.1.max(z.1)))
+        else {
+            continue;
+        };
+        let curve = iso_curve(&surf, dir, val, over)?;
         for &(ia, ib, sa, sb) in &stretches[k] {
             let (Some(va), Some(vb)) = (hits[k][ia].vertex, hits[k][ib].vertex) else {
                 continue;

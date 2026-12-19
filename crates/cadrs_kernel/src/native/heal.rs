@@ -599,16 +599,17 @@ pub fn fix_missing_seams(b: &mut Body) {
             continue;
         }
         let u = pa.x;
-        let Some(curve) = super::heal_split::iso_curve(&f.surf, super::heal_split::Dir::U, u)
-        else {
-            continue;
-        };
         // Loop a runs in u by ta; the seam goes from a's start (after a's run, at u + ta) to
         // b's start on that side, and back down at u.
         let (lo, hi) = (pa.y.min(pb.y), pa.y.max(pb.y));
         if hi - lo < tol::ROUNDOFF_FINE {
             continue;
         }
+        let Some(curve) =
+            super::heal_split::iso_curve(&f.surf, super::heal_split::Dir::U, u, (lo, hi))
+        else {
+            continue;
+        };
         let (v0, v1) = if pa.y < pb.y { (va, vb) } else { (vb, va) };
         b.edges.push(super::topo::Edge {
             curve,
