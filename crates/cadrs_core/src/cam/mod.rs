@@ -485,6 +485,14 @@ fn without_empty_beziers(text: &str) -> String {
     out
 }
 
+/// `text` (the `Debug` of features, for the keys documents keep) without the `bodies` of the
+/// instances that are only placed ([`crate::assembly::placed::PlacedFeature::bodies`]), which
+/// came after the first keys.
+pub(crate) fn without_empty_bodies(text: &str) -> String {
+    text.replace("suppressed: false, bodies: []", "suppressed: false")
+        .replace("suppressed: true, bodies: []", "suppressed: true")
+}
+
 /// A key of everything an assembly's machine is worked out from (its definition, mates and
 /// instances): the same key, the same machine.
 pub fn machine_key(doc: &Document, element: ElementId) -> u64 {
@@ -499,6 +507,7 @@ pub fn machine_key(doc: &Document, element: ElementId) -> u64 {
             .replace(", suppress_by: None", "")
             .replace(", configuration_exprs: []", "")
             .replace(", own: false", "")
+            .replace(", worked: false", "")
     };
     let mut h = blake3::Hasher::new();
     h.update(format!("{:?}", asm.machine).as_bytes());
@@ -529,7 +538,8 @@ pub fn machine_key(doc: &Document, element: ElementId) -> u64 {
         }
         // (A studio with instances builds parts of its own too.)
         if el.assembly_model().is_none() || el.has_own_parts() {
-            h.update(without_empty_beziers(&format!("{:?}", el.features())).as_bytes());
+            let text = without_empty_beziers(&format!("{:?}", el.features()));
+            h.update(without_empty_bodies(&text).as_bytes());
         }
     }
     let b = h.finalize();

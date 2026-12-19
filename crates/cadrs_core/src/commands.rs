@@ -636,6 +636,7 @@ fn refresh(doc: &mut Document, element: ElementId) {
 pub fn refresh_studio(doc: &mut Document, element: ElementId) {
     // Derived features first: the sketches may sit on their parts.
     crate::derived::resolve_document(doc);
+    crate::assembly::placed::refresh_studio(doc, element);
     let context = crate::assembly::context::solids_by_context(doc, element);
     // MC1.3: ends up to a context part carry it as the context has it.
     crate::assembly::context::refresh_targets(doc, element);

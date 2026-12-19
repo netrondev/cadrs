@@ -1,0 +1,92 @@
+cadrs_kernel
+Copyright (c) the cadrs authors
+
+This crate contains code derived from Open CASCADE Technology (OCCT):
+
+    Open CASCADE Technology (https://github.com/Open-Cascade-SAS/OCCT)
+    Copyright (c) 1993-1999 Matra Datavision
+    Copyright (c) 1994-1999 Matra Datavision
+    Copyright (c) 1995-1999 Matra Datavision
+    Copyright (c) 1997-1999 Matra Datavision
+    Copyright (c) 1998-1999 Matra Datavision
+    Copyright (c) 1999-1999 Matra Datavision
+    Copyright (c) 1999-2014 OPEN CASCADE SAS
+    Copyright (c) 2000-2014 OPEN CASCADE SAS
+    and other contributors
+
+The derived parts are licensed under the GNU Lesser General Public License, version 2.1, with the
+Open CASCADE exception (SPDX: LGPL-2.1-only WITH OCCT-exception-1.0), NOT under MIT or Apache-2.0.
+The texts are LICENSE-LGPL-2.1 and LICENSE-OCCT-EXCEPTION, in the root of the repository and beside
+this file in a release. The rest of the crate is licensed under MIT or Apache-2.0.
+
+Derived parts
+-------------
+
+Each file below carries the copyright notices of the OCCT files it draws on. Paths on the right are
+in src/ of OCCT's tag V7_8_0, against which the code was compared for this notice. cadrs's history
+doesn't record which OCCT checkout was used when the code was written. The dates are those on which
+the code was added to cadrs, modified from the original.
+
+src/native/offset/wire.rs (2026-10-21, 2026-10-22)
+    curvature_points, bspline_curvature_points
+                                  Geom2dLProp/Geom2dLProp_CurAndInf2d.cxx
+                                  Geom2dLProp/Geom2dLProp_NumericCurInf2d.cxx
+                                  LProp/LProp_CurAndInf.cxx
+    CurExt                        Geom2dLProp/Geom2dLProp_FuncCurExt.cxx
+    CurNul                        Geom2dLProp/Geom2dLProp_FuncCurNul.cxx
+    RootFn, function_roots, MinSearch, refine_minimum, append_root, brent, brent_step
+                                  math/math_FunctionRoots.cxx
+    bracketed_root                math/math_BracketedRoot.cxx
+    cut_at                        MAT2d/MAT2d_CutCurve.cxx
+    cut_even, prepare_spine       BRepFill/BRepFill_OffsetWire.cxx
+src/native/split_area.rs (2026-10-21)
+    cell_counts                   ShapeUpgrade/ShapeUpgrade_SplitSurfaceArea.cxx
+    cells (the 1% widening)       ShapeUpgrade/ShapeUpgrade_FaceDivide.cxx
+src/native/tails.rs (2026-10-21)
+    check_tail                    ShapeAnalysis/ShapeAnalysis_Wire.cxx
+    fix_tails                     ShapeFix/ShapeFix_Wire.cxx
+src/native/axes.rs (2026-10-17)
+    ax2_x                         gp/gp_Ax2.cxx
+src/cadquery/geom.rs (2026-11-27)
+    default_x                     gp/gp_Ax2.cxx
+src/native/sweep/frames.rs (2026-11-28)
+    gp_x                          gp/gp_Ax2.cxx
+src/native/loft_build.rs (2026-10-19)
+    polar_match                   BRepFill/BRepFill_CompatibleWires.cxx
+                                  (written anew after the same procedure; treated as derived)
+src/native/draw.rs (2026-10-17, 2026-10-21)
+    nexplode_key                  DBRep/DBRep.cxx
+    Section::center               GeomFill/GeomFill_SectionPlacement.cxx
+
+Two other crates of cadrs hold a copy of the same constructor:
+
+crates/cadrs_freecad/src/reader/sketch.rs (2026-12-03, with MitCad's reader)
+    default_x                     gp/gp_Ax2.cxx
+crates/cadrs_cq2fs/recorder/cadquery/__init__.py (2026-11-28)
+    _default_xdir                 gp/gp_Ax2.cxx
+
+This list is not complete
+-------------------------
+
+It holds the parts confirmed so far by comparing them with OCCT's source. Other code of this crate
+names OCCT classes or says that it follows OCCT's behaviour or conventions, among it the healing,
+fillet and blend, boolean, loft, sweep and BRep reading and writing code, and has not been fully
+compared. That a file isn't listed here does not mean that it was written without reference to
+OCCT's source.
+
+https://github.com/netrondev/cadrs/issues/960 tracks the review.
+
+Source code and relinking
+-------------------------
+
+The complete source of every release, the derived parts and the build scripts included, is the
+release's tag at https://github.com/netrondev/cadrs. To use a modified version of the derived parts,
+change them there and build the application again: `cargo build --release --locked -p cadrs`, or
+tools/release/build.sh and tools/web/build.sh for the release archives.
+
+Earlier releases
+----------------
+
+Releases v0.1.6 to v0.2.12 contain code listed above and were published without this notice, under
+a statement that all of cadrs is MIT or Apache-2.0. That statement was wrong for the derived parts:
+they are under LGPL-2.1 with the Open CASCADE exception in those releases too.

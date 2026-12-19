@@ -1,3 +1,27 @@
+// Parts of this file are derived from Open CASCADE Technology (OCCT,
+// https://github.com/Open-Cascade-SAS/OCCT): translated from its C++ and modified for cadrs,
+// added 2026-10-21. The derived parts, and the OCCT files (paths in src/ of V7_8_0) they come
+// from:
+//
+// - `cell_counts`: ShapeUpgrade/ShapeUpgrade_SplitSurfaceArea.cxx
+// - the 1% widening in `cells`: ShapeUpgrade/ShapeUpgrade_FaceDivide.cxx
+//
+// Copyright (c) 1999-1999 Matra Datavision
+// Copyright (c) 1999-2014 OPEN CASCADE SAS
+//
+// Those parts are licensed under LGPL-2.1-only WITH OCCT-exception-1.0 (LICENSE-LGPL-2.1 and
+// LICENSE-OCCT-EXCEPTION in the root of this repository), not under MIT or Apache-2.0. See
+// crates/cadrs_kernel/NOTICE. The notice of the OCCT files:
+//
+// This library is free software; you can redistribute it and/or modify it under
+// the terms of the GNU Lesser General Public License version 2.1 as published
+// by the Free Software Foundation, with special exception defined in the file
+// OCCT_LGPL_EXCEPTION.txt. Consult the file LICENSE_LGPL_21.txt included in OCCT
+// distribution for complete text of the license and disclaimer of any warranty.
+//
+// Alternatively, this file may be used under the terms of Open CASCADE
+// commercial license or contractual agreement.
+
 //! A face divided into patches by a number of parts (OCCT's `ShapeUpgrade_ShapeDivideArea` with
 //! splitting by number, behind DRAW's `DT_SplitByNumber`).
 //!

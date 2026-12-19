@@ -311,7 +311,8 @@ pub fn op_input(cam: &CamStudio, op: CamId, parts: &[Part]) -> Result<OpInput, S
 /// A key for the studio's parts (its Derived features): worked out once for many
 /// [`op_key`]s.
 pub fn features_key(features: &[crate::document::Feature]) -> u64 {
-    let b = blake3::hash(format!("{features:?}").as_bytes());
+    let text = super::without_empty_bodies(&format!("{features:?}"));
+    let b = blake3::hash(text.as_bytes());
     u64::from_le_bytes(b.as_bytes()[..8].try_into().unwrap())
 }
 

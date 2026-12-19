@@ -1,3 +1,36 @@
+// Parts of this file are derived from Open CASCADE Technology (OCCT,
+// https://github.com/Open-Cascade-SAS/OCCT): translated from its C++ and modified for cadrs,
+// added 2026-10-21 and 2026-10-22. The derived parts, and the OCCT files (paths in src/ of
+// V7_8_0) they come from:
+//
+// - `curvature_points`, `bspline_curvature_points`: Geom2dLProp/Geom2dLProp_CurAndInf2d.cxx,
+//   Geom2dLProp/Geom2dLProp_NumericCurInf2d.cxx, LProp/LProp_CurAndInf.cxx
+// - `CurExt`: Geom2dLProp/Geom2dLProp_FuncCurExt.cxx
+// - `CurNul`: Geom2dLProp/Geom2dLProp_FuncCurNul.cxx
+// - `RootFn`, `function_roots`, `MinSearch`, `refine_minimum`, `append_root`, `brent`,
+//   `brent_step`: math/math_FunctionRoots.cxx
+// - `bracketed_root`: math/math_BracketedRoot.cxx
+// - `cut_at`: MAT2d/MAT2d_CutCurve.cxx
+// - `cut_even`, `prepare_spine`: BRepFill/BRepFill_OffsetWire.cxx
+//
+// Copyright (c) 1994-1999 Matra Datavision
+// Copyright (c) 1995-1999 Matra Datavision
+// Copyright (c) 1997-1999 Matra Datavision
+// Copyright (c) 1999-2014 OPEN CASCADE SAS
+//
+// Those parts are licensed under LGPL-2.1-only WITH OCCT-exception-1.0 (LICENSE-LGPL-2.1 and
+// LICENSE-OCCT-EXCEPTION in the root of this repository), not under MIT or Apache-2.0. See
+// crates/cadrs_kernel/NOTICE. The notice of the OCCT files:
+//
+// This library is free software; you can redistribute it and/or modify it under
+// the terms of the GNU Lesser General Public License version 2.1 as published
+// by the Free Software Foundation, with special exception defined in the file
+// OCCT_LGPL_EXCEPTION.txt. Consult the file LICENSE_LGPL_21.txt included in OCCT
+// distribution for complete text of the license and disclaimer of any warranty.
+//
+// Alternatively, this file may be used under the terms of Open CASCADE
+// commercial license or contractual agreement.
+
 //! Offsets of planar wires, in the wire's plane (z = 0 here): exact, the curve at the distance
 //! from the wire (with arc joins at its convex corners), trimmed of what lies nearer.
 //!

@@ -212,7 +212,6 @@ pub fn key(button: &str, label: &str) -> Option<String> {
         ("inscribed-polygon", "sketch-polygon"),
         ("circumscribed-polygon", "sketch-polygon"),
         ("bézier-curve", "sketch-spline"),
-        ("sketch-fillet", "sketch-fillet"),
     ];
     let has = |k: &str| TOOLS.contains(&k) || drawn::TOOLS.contains(&k);
     if has(button) {

@@ -458,14 +458,14 @@ fn image_picks(
         commands.queue(move |world: &mut World| {
             let plane = world
                 .get_resource::<ActiveDocument>()
-                .and_then(|d| d.active_element())
-                .and_then(|el| match pick {
+                .and_then(|d| Some((&d.doc, d.active_element()?)))
+                .and_then(|(doc, el)| match pick {
                     Pick::Plane(k) => Some(k.plane_ref()),
                     Pick::Feature(f) => {
                         cadrs_core::parts::plane_feature_ref(&el.active_part_features(), f)
                     }
                     Pick::Face(f, tag) if f.feature != own => {
-                        crate::parts::face_plane_of(el, f.feature, tag)
+                        crate::parts::face_plane_of(doc, el, f.feature, tag)
                     }
                     _ => None,
                 });

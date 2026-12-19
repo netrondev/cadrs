@@ -18,6 +18,8 @@ common-rename = Rename
 common-rename-ellipsis = Rename…
 common-edit-ellipsis = Edit…
 common-copy = Copy
+# Copies the selection to the clipboard, then deletes it (Ctrl+X).
+common-cut = Cut
 common-paste = Paste
 common-undo = Undo
 common-redo = Redo
@@ -133,8 +135,6 @@ toolbar-tab-sheet-metal = Sheet metal
 toolbar-tab-weldments = Weldments
 toolbar-tab-assembly = Assembly
 toolbar-tab-sketch-draw = Draw
-toolbar-tab-sketch-modify = Modify
-toolbar-tab-sketch-constrain = Constrain
 toolbar-tab-sketch3d-curves = Curves
 toolbar-tab-sketch3d-edit = Edit
 sketch3d-line = Line
@@ -493,6 +493,15 @@ shell-app-menu-github = GitHub
 # The cadrs Discord server (a chat for users and developers), opened in the browser.
 shell-app-menu-discord = Discord
 shell-app-menu-docs = Documentation
+shell-app-menu-about = About cadrs
+
+## The About dialog, and the licence notice at startup (cadrs_app::about)
+about-title = About cadrs
+about-notice-title = Licence notice
+# The checkbox that stops the licence notice from opening at each start.
+about-notice-off = Don't show this at startup
+# The button that opens the repository.
+about-source = Source code
 
 ## Crash reports and Report a problem (cadrs_app::crash)
 crash-report-menu = Report a problem…
@@ -2033,9 +2042,15 @@ view-shortcut-section-view = Section view
 view-shortcut-named-views = Named views
 view-shortcut-render-hq = Render in high quality
 sketch-shortcut-line-tangent-arc = Switch between line and tangent arc
+# The keyboard shortcuts list: S in the Offset tool switches between offsetting to one side and to both sides.
+sketch-shortcut-offset-symmetric = Offset to one side or both sides (Offset tool)
 # Sketch: makes the selected curves construction geometry (and back).
 sketch-construction = Construction
 sketch-select-all = Select all
+# Sketch: Ctrl+C puts the selected curves and points (with their constraints and dimensions) on the clipboard.
+sketch-shortcut-copy-selection = Copy the selection
+# Sketch: Ctrl+X copies the selection, then deletes it.
+sketch-shortcut-cut-selection = Cut the selection
 view-shortcut-zoom-sheet = Zoom to fit the sheet
 view-shortcut-sheets-flyout = Sheets flyout
 view-shortcut-end-tool = End the current tool
@@ -2059,6 +2074,8 @@ sketch-tool-aligned-rectangle = Aligned rectangle
 sketch-tool-center-circle = Center point circle
 sketch-tool-3-point-circle = 3 point circle
 sketch-tool-ellipse = Ellipse
+# The Ellipse tool that also adds the ellipse's major and minor axes as construction lines.
+sketch-tool-ellipse-axes = Ellipse with axes
 sketch-tool-3-point-arc = 3 point arc
 sketch-tool-tangent-arc = Tangent arc
 sketch-tool-center-arc = Center point arc
@@ -2067,8 +2084,8 @@ sketch-tool-circumscribed-polygon = Circumscribed polygon
 sketch-tool-spline = Spline
 sketch-tool-bezier = Bézier curve
 sketch-tool-point = Point
-sketch-tool-fillet = Sketch fillet
-sketch-tool-chamfer = Sketch chamfer
+sketch-tool-fillet = Fillet
+sketch-tool-chamfer = Chamfer
 sketch-tool-curvature-fillet = Curvature-continuous fillet
 sketch-tool-trim = Trim
 sketch-tool-extend = Extend
@@ -2119,6 +2136,13 @@ sketch-show-expressions = Show expressions
 # A sketch option: each dimension's name before its value ("D2: 40"), the name Configure lists.
 sketch-show-names = Show dimension names
 sketch-show-errors = Show errors
+# Hides the edited sketch's point markers; a point still shows while hovered or selected,
+# and a selected curve's points show.
+sketch-show-points = Show points
+# Hides the grey shading of the edited sketch's closed regions (the regions still work).
+sketch-show-regions = Show regions
+# Draws curvature combs on the sketch's curves: teeth along a curve, as long as its curvature.
+sketch-show-curvature-combs = Show curvature combs
 # The sketch dialog's status line: how much of the sketch the constraints and dimensions pin.
 sketch-status-fully-defined = Fully defined
 # A degree of freedom is one way the sketch can still move.
@@ -2136,17 +2160,25 @@ sketch-toolbar-intersection = Intersection
 sketch-toolbar-line = Line (L)
 sketch-toolbar-rectangle = Corner rectangle (G)
 sketch-toolbar-circle = Center point circle (C)
-sketch-toolbar-arc = 3 point arc (A)
 sketch-toolbar-point = Point (Shift+S)
 sketch-toolbar-construction = Construction (Q)
 sketch-toolbar-insert-image = Insert image
-sketch-toolbar-fillet = Sketch fillet (Shift+F)
+sketch-toolbar-fillet = Fillet (Shift+F)
 sketch-toolbar-trim = Trim (M)
 sketch-toolbar-offset = Offset (O): pick curves, then click empty space or press Enter
 sketch-toolbar-linear-pattern = Linear pattern
 sketch-toolbar-insert-dxf = Insert DXF, DWG, SVG, EPS or PDF
 sketch-toolbar-dimension = Dimension (D)
 sketch-toolbar-constraints = Coincident (I)
+# The sketch toolbar's names under its icons: one short word each (the tooltips above say more).
+sketch-label-rectangle = Rectangle
+sketch-label-circle = Circle
+sketch-label-arc = Arc
+sketch-label-polygon = Polygon
+sketch-label-bezier = Bézier
+sketch-label-image = Image
+sketch-label-dxf = DXF
+sketch-label-constraints = Constraints
 
 ## crates/cadrs_app/src/view_cube.rs
 # The caption beside the view ball: the view a click on its knob turns to.
@@ -2367,6 +2399,12 @@ sketch-offset-not-offset-dimension = not an offset dimension
 sketch-offset-missing-dimension = missing offset dimension
 sketch-offset-nothing = nothing to offset
 sketch-offset-failed = Offset could not be created at this distance.
+# The Offset tool's prompt while Symmetric is on (S): the copies go to both sides of the picked curves, at one distance; S goes back to one side.
+sketch-offset-symmetric = Offset to both sides. S for one side.
+# The Offset tool's prompt while its Construction option is on (Q): the copies are construction geometry (drawn dash-dot); Q goes back to regular geometry.
+sketch-offset-construction = Offset as construction geometry. Q for regular geometry.
+# The Offset tool's prompt while both of the above are on.
+sketch-offset-symmetric-construction = Offset to both sides as construction geometry. S for one side, Q for regular geometry.
 # The Mirror tool's prompts.
 sketch-mirror-select-line = Select a mirror line.
 sketch-mirror-select-entities = Select entities to be mirrored. Enter or Esc to finish.
@@ -2444,6 +2482,10 @@ model-wrap-depth = Depth
 ## crates/cadrs_app/src/feature_menu.rs
 # A notice after Copy sketch; { $name } is the sketch's name.
 model-sketch-copied = { $name } copied. Paste it into a sketch with Ctrl+V.
+# A notice after Ctrl+C (or the sketch menu's Copy) on the curves and points selected in a sketch.
+model-sketch-selection-copied = Selection copied. Paste it into a sketch with Ctrl+V.
+# A notice after Ctrl+X (or the sketch menu's Cut): the selection was copied and deleted.
+model-sketch-selection-cut = Selection cut. Paste it into a sketch with Ctrl+V.
 
 ## crates/cadrs_app/src/replace_reference.rs
 # The Repair panel's dialog that swaps a feature's missing reference for another.

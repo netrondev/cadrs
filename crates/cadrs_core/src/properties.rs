@@ -761,7 +761,7 @@ pub fn mass(
             // (With the parts the studio's own features build.)
             let asm = crate::assembly::structure::child_assembly(doc, element)?;
             let mut total = 0.0;
-            for inst in asm.instances.iter().filter(|i| !i.suppressed) {
+            for inst in (asm.instances.iter()).filter(|i| !i.suppressed && !i.worked) {
                 match inst.source {
                     // A rigid Part Studio instance: its parts.
                     InstanceSource::Studio { element, .. } => {

@@ -333,6 +333,11 @@ pub enum Kind {
     EqualRadius(Rad, Rad),
     /// `[c, s, e]`: `|e − c| − |s − c|` (an arc's end stays on its circle).
     ArcEnd,
+    /// `[p, c, s, e]`: the counter-clockwise angle from `s` to `p` round `c`, minus half the
+    /// one from `s` to `e` (both in `[0, 2π)`): `p` is halfway along the arc. One-sided: the
+    /// point opposite the arc's middle, as far from both ends, is the complement's middle, not
+    /// a solution.
+    ArcMid,
     /// `[a, b]`: `|b − a| − value`.
     Distance(f64),
     /// `[a1, b1, a2, b2]`: `|b1 − a1| − k·|b2 − a2|` (a text box's width and height).
@@ -347,6 +352,11 @@ pub enum Kind {
     /// (or clockwise, `false`), less `value`, taken round to between −π and π: smooth however
     /// far it turns (#96: through 180°, past 360°).
     Angle(f64, bool),
+    /// `[c, s, e]`: the length of the arc round `c` from `s` anticlockwise to `e`, its radius
+    /// `|s − c|` times the angle it sweeps (from 0 up to, not including, a whole turn), less
+    /// `value`. Ends that meet read as sweeping nothing here, though [`crate::ArcGeom`] draws
+    /// such an arc as a whole turn: the Dimension tool offers neither arc dimension on one.
+    ArcLength(f64),
     /// `[p, q, a, b]`: the signed distance of the midpoint of `p`–`q` from the line `a`–`b`
     /// (symmetry: the midpoint is on the axis).
     SymMid,
@@ -501,6 +511,20 @@ impl Kind {
                 let c = pt(x, 0);
                 pt(x, 4).sub(c).len() - pt(x, 2).sub(c).len()
             }
+            Kind::ArcMid => {
+                let c = pt(x, 2);
+                let (u, st, en) = (pt(x, 0).sub(c), pt(x, 4).sub(c), pt(x, 6).sub(c));
+                // Counter-clockwise from `a` to `b`, in [0, 2π).
+                let ccw = |a: P2, b: P2| {
+                    let t = D::atan2(a.cross(b), a.dot(b));
+                    if t.v < 0.0 {
+                        t + D::c(std::f64::consts::TAU)
+                    } else {
+                        t
+                    }
+                };
+                ccw(st, u) - ccw(st, en) * 0.5
+            }
             Kind::Distance(v) => pt(x, 2).sub(pt(x, 0)).len() - D::c(v),
             Kind::Ratio(k) => pt(x, 2).sub(pt(x, 0)).len() - pt(x, 6).sub(pt(x, 4)).len() * k,
             Kind::AbsDiff(v) => (x[1] - x[0]).abs() - D::c(v),
@@ -522,6 +546,14 @@ impl Kind {
                 let (sin, cos) = (d1.cross(d2) * way, d1.dot(d2));
                 let (vs, vc) = v.sin_cos();
                 D::atan2(sin * vc - cos * vs, cos * vc + sin * vs)
+            }
+            Kind::ArcLength(v) => {
+                let c = pt(x, 0);
+                let (u, w) = (pt(x, 2).sub(c), pt(x, 4).sub(c));
+                // π + atan2(−y, −x) is atan2(y, x) taken from 0 up to 2π: smooth everywhere but
+                // where the ends meet, so an arc past 180° holds as well as a short one.
+                let sweep = D::atan2(-u.cross(w), -u.dot(w)) + D::c(std::f64::consts::PI);
+                u.len() * sweep - D::c(v)
             }
             Kind::SymMid | Kind::SymPerp => {
                 let (p, q, a, b) = (pt(x, 0), pt(x, 2), pt(x, 4), pt(x, 6));
@@ -1068,7 +1100,7 @@ impl System {
                     && let Some(CurveKind::Arc { center, start, end }) =
                         s.curves.get(k).map(|c| c.kind)
                 {
-                    // On the arc, as far from its start as from its end.
+                    // On the arc's circle, halfway round from its start to its end.
                     let pp = self.point(s, p).to_vec();
                     let (cc, st, en) = (
                         self.point(s, PointRef::Point(center)).to_vec(),
@@ -1077,10 +1109,10 @@ impl System {
                     );
                     self.push(
                         Kind::PointCircle(Rad::Arc),
-                        [pp.clone(), cc.clone(), cc, st.clone()].concat(),
+                        [pp.clone(), cc.clone(), cc.clone(), st.clone()].concat(),
                         src,
                     );
-                    self.push(Kind::EqualLength, [st, pp.clone(), en, pp].concat(), src);
+                    self.push(Kind::ArcMid, [pp, cc, st, en].concat(), src);
                 }
             }
             ConstraintOf::Horizontal(o) | ConstraintOf::Vertical(o) => {
@@ -1182,6 +1214,15 @@ impl System {
                     (self.round(s, a), self.round(s, b))
                 {
                     self.push(Kind::EqualRadius(r1, r2), [i1, i2].concat(), src);
+                } else if let (Some(e1), Some(e2)) = (self.ellipse(s, a), self.ellipse(s, b)) {
+                    // Ellipses alike in both half-axes: the center-to-major-point distances
+                    // match, and so do the minor radii.
+                    self.push(Kind::EqualLength, [&e1[..4], &e2[..4]].concat(), src);
+                    self.push(
+                        Kind::EqualRadius(Rad::Scalar, Rad::Scalar),
+                        vec![e1[4], e2[4]],
+                        src,
+                    );
                 }
             }
             ConstraintOf::Normal(l, c) => {
@@ -1371,6 +1412,7 @@ impl System {
                         angle,
                         equal_spacing,
                         rotate,
+                        ..
                     } => {
                         if let PointRef::Point(c) = center
                             && !s.points.contains_key(c)
@@ -1571,6 +1613,23 @@ impl System {
                         self.push(Kind::Distance(v / 2.0), e[..4].to_vec(), src);
                     } else {
                         self.push(Kind::Radius(Rad::Scalar, 2.0, v), vec![e[4]], src);
+                    }
+                }
+            }
+            DimensionKind::ArcLength { curve } | DimensionKind::ArcAngle { curve } => {
+                if let Some(CurveKind::Arc { center, start, end }) =
+                    s.curves.get(curve).map(|c| c.kind)
+                {
+                    let [c, p, q] = [center, start, end].map(|k| self.point(s, PointRef::Point(k)));
+                    if let DimensionKind::ArcLength { .. } = kind {
+                        self.push(Kind::ArcLength(v), [c, p, q].concat(), src);
+                    } else {
+                        // The turn from the start's radius to the end's, anticlockwise.
+                        self.push(
+                            Kind::Angle(v.to_radians(), true),
+                            [c, p, c, q].concat(),
+                            src,
+                        );
                     }
                 }
             }
@@ -2094,9 +2153,12 @@ pub fn solve(s: &mut Sketch) -> SolveReport {
 /// Keeps every offset ellipse ([`CurveKind::EllipseOffset`]) made by the Offset tool in step
 /// with its source (P3.7): its minor radius is the source ellipse's, and its distance the
 /// source's plus (or minus, the side it lies on) the Offset dimension's value. They are not
-/// solver unknowns: the offset curve is fully defined by its source and the dimension.
+/// solver unknowns: the offset curve is fully defined by its source and the dimension. A copy
+/// held to a dimension's pair by [`ConstraintOf::EqualOffset`] (the other side of a
+/// symmetric offset, #802, or another chain sharing the distance) follows the same value: the
+/// solver can't read an offset ellipse's distance, so it can't hold that tie itself.
 pub fn sync_offsets(s: &mut Sketch) {
-    let dims: Vec<(CurveId, CurveId, f64, bool)> = s
+    let mut dims: Vec<(CurveId, CurveId, f64, bool)> = s
         .dimensions
         .values()
         .filter_map(|d| match d.kind {
@@ -2104,6 +2166,23 @@ pub fn sync_offsets(s: &mut Sketch) {
             _ => None,
         })
         .collect();
+    let ties: Vec<(CurveId, CurveId, f64, bool)> = s
+        .constraints
+        .values()
+        .filter_map(|c| match *c {
+            ConstraintOf::EqualOffset(
+                CurveRef::Curve(a),
+                CurveRef::Curve(b),
+                CurveRef::Curve(c),
+                CurveRef::Curve(d),
+            ) => dims
+                .iter()
+                .find(|(source, target, ..)| (*source, *target) == (a, b))
+                .map(|&(_, _, value, driven)| (c, d, value, driven)),
+            _ => None,
+        })
+        .collect();
+    dims.extend(ties);
     // Offsets of offsets: pass the changes along the chain (a few rounds at most).
     for _ in 0..4 {
         let mut changed = false;

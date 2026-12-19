@@ -177,6 +177,7 @@ mod tests {
             T::Circle,
             T::ThreePointCircle,
             T::Ellipse,
+            T::EllipseAxes,
             T::Arc,
             T::TangentArc,
             T::CenterArc,

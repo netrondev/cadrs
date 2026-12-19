@@ -89,8 +89,23 @@ tab bar's **+** menu makes one with **Create CAD Studio**.
 - While you sketch or a feature's dialog is open, the pointer and the keys belong to the
   feature: instances are not dragged or boxed until it is closed.
 
-A feature can't cut or drill a placed instance yet: features act on the parts the studio's own
-features build. To cut a part where it sits among others, use
+### Features on placed parts
+
+A feature takes a placed part as it takes the studio's own: Transform moves it, Hole and Extrude
+cut it, Fillet rounds its edges, Boolean joins it with others.
+
+- The part's constraints place it first, and the features then work on it from there, in the
+  order of the feature list. A part fixed in place can be rotated or moved with
+  [Transform](part-studio.md#transform): **Fix** stays, and still holds where the part
+  starts from.
+- The part is then listed under **Parts**, beside those the studio builds. Its row in the feature
+  list stays the one to change where it is placed. A constraint picked on it afterwards holds to
+  the part as the features leave it, as it does to the studio's own parts.
+- Only this studio's copy changes. The part in its own studio and its other instances stay as
+  they are, and a change made there comes through, with the features done again on it.
+- Deleting or undoing the last feature on it leaves it a placed part again.
+
+To change the part itself where it sits among others, use
 [Create Part Studio in context](#create-part-studio-in-context).
 
 ## Insert parts and assemblies

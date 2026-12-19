@@ -1,10 +1,15 @@
 # cadrs_kernel: solid-modeling layer
 
+**License.** MIT or Apache-2.0, except for the parts derived from Open CASCADE Technology (OCCT,
+copyright OPEN CASCADE SAS, Matra Datavision and other contributors), which are under LGPL-2.1 with
+the Open CASCADE exception. [NOTICE](NOTICE) lists the parts identified so far. A change that takes
+from OCCT's source adds itself there, with the upstream file's copyright notices.
+
 ## Why a crate of our own
 Part Studio features need a B-rep kernel: exact solids with faces, edges and curved surfaces,
 plus booleans, fillets, shells and so on. We keep that kernel **behind our own crate** so that:
 - the rest of cadrs (`cadrs_core`, `cadrs_app`) never touches a kernel's types;
-- the kernel is ours, in pure Rust (no C or C++: it builds in seconds, cross-compiles to Windows
+- the kernel is in pure Rust (no C or C++: it builds in seconds, cross-compiles to Windows
   without a C++ toolchain, and could go to WASM or the GPU), and its operations can be
   rewritten one at a time behind the same API;
 - **persistent naming** (stable face and edge IDs across rebuilds) works from the kernel's

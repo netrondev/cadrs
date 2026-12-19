@@ -34,6 +34,8 @@
 //!   on a sample report (scenarios keep no crash reports of their own).
 //! - `software-gpu-dialog`: opens the *No graphics card driver* dialog (issue #687,
 //!   [`crate::gpu_trouble`]), which a start on a software renderer shows.
+//! - `licence-notice`: opens the licence notice ([`crate::about`]) as a start does (scenarios
+//!   don't show it by themselves).
 //! - `drawing-bracket`: builds the drawing-view bracket (P3C.2, [`cadrs_core::samples::drawing_bracket`]:
 //!   a plate with four holes and rounded corners and an upright with a hole) in the active Part
 //!   Studio; its part is "Bracket".
@@ -219,7 +221,9 @@ fn axis_of(what: &str) -> usize {
 ///   one of the second name, else 0 (#537);
 /// - `planes-shown`: how many of the default planes are shown; `plane-shown Front`: 1 if that
 ///   one (`Top`, `Front`, `Right`) is, else 0 (#204); `plane-features-shown`, `sketches-shown`:
-///   how many of the shown studio's Plane features and sketches are shown (#216).
+///   how many of the shown studio's Plane features and sketches are shown (#216);
+/// - `grid-shown Front`: how much (0 to 1) of the grid on that plane (`Top` the ground grid,
+///   `Front`, `Right`) the view shows; 0 while the grid is off;
 /// - `dialogs-folded`: how many feature dialogs are folded to their title bar (#545);
 /// - `menus-open`: how many menus are open (a submenu counts); `menu-typed`: how many
 ///   characters are typed into an open menu to narrow it (#229); `menu-rows-shown`: how many
@@ -230,6 +234,10 @@ fn axis_of(what: &str) -> usize {
 ///   `cursor-badge`: 1 while any is (#547);
 /// - `ui-named mate-offset-x`: how many things have that name (0: it isn't there);
 /// - `tool-names-shown`: how many of the toolbar's tools show their names under their icons.
+/// - `tool-place sketch-line`: the place of that button among the toolbar's tools on screen, from
+///   1 at the left, or 0 while it isn't shown (it is in a group's menu, or another tab's);
+///   `toolbar-overflow`: how much wider the tools are than the toolbar (logical px): 0 while
+///   they all fit, else it scrolls.
 /// - `toolbar-tab`: which of the toolbar's tabs shows, by its section (0 Model, 1 Surface, …
 ///   5 Assembly; a sketch's count from 0 too), or -1 for a toolbar without tabs (#627).
 /// - `document-tab`: which of the tab bar's tabs is open, from 0, or -1 when the open tab is
@@ -244,6 +252,46 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
     };
     if what == "tool-names-shown" {
         return Ok(cadrs_ui::tool_names_shown(world) as f64);
+    }
+    if what == "tool-place" {
+        let name = part.ok_or("tool-place takes a toolbar button's name")?;
+        let mut q = world.query_filtered::<(
+            Entity,
+            &Name,
+            &ComputedNode,
+            &bevy::ui::UiGlobalTransform,
+            &InheritedVisibility,
+        ), With<cadrs_ui::ToolFace>>();
+        let mut parents = world.query::<&ChildOf>();
+        let mut shown: Vec<(f32, String)> = Vec::new();
+        for (e, n, node, at, visible) in q.iter(world) {
+            let mut in_toolbar = || {
+                parents.query(world).iter_ancestors(e).any(|a| {
+                    world
+                        .get::<Name>(a)
+                        .is_some_and(|n| n.as_str() == "toolbar")
+                })
+            };
+            if visible.get() && node.size().min_element() > 0.0 && in_toolbar() {
+                shown.push((at.translation.x, n.to_string()));
+            }
+        }
+        shown.sort_by(|a, b| a.0.total_cmp(&b.0));
+        return Ok(shown
+            .iter()
+            .position(|(_, n)| n == name)
+            .map_or(0.0, |i| (i + 1) as f64));
+    }
+    if what == "toolbar-overflow" {
+        let mut q = world.query::<(&Name, &ComputedNode)>();
+        return q
+            .iter(world)
+            .find(|(n, _)| n.as_str() == "toolbar")
+            .map(|(_, n)| {
+                let over = (n.content_size().x - n.size().x).max(0.0);
+                f64::from(over * n.inverse_scale_factor())
+            })
+            .ok_or_else(|| "no toolbar is shown".into());
     }
     if what == "toolbar-tab" {
         let mut q = world.query::<&cadrs_ui::ToolbarTabs>();
@@ -527,6 +575,18 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
                 .ok_or_else(|| format!("no default plane named {name:?}")),
             _ => Err("plane-shown takes a plane's name: Top, Front or Right".into()),
         };
+    }
+    if what == "grid-shown" {
+        let plane = crate::viewport::PlaneKind::ALL
+            .into_iter()
+            .find(|k| part == Some(k.name()))
+            .ok_or("grid-shown takes a plane's name: Top, Front or Right")?;
+        let style = world
+            .resource::<crate::preferences_ui::LocalPreferences>()
+            .0
+            .grid;
+        let view = world.resource::<crate::viewport::ViewportView>().view;
+        return Ok(f64::from(crate::viewport::grid_shown(plane, style, &view)));
     }
     // `connector-x Mate connector 1` (`-y`, `-z`): where the Part Studio's Mate connector
     // feature of that name is, mm. `local-connectors`: the shown studio's own connectors;
@@ -1366,6 +1426,9 @@ fn run_script_commands(
                 commands.queue(|world: &mut World| {
                     crate::gpu_trouble::open_software_dialog(world, "Microsoft Basic Render Driver")
                 });
+            }
+            (Some("licence-notice"), None) => {
+                commands.insert_resource(crate::about::LicenceNoticeAtStart);
             }
             (Some("drawing-bracket"), None) => {
                 commands.queue(drawing_bracket);

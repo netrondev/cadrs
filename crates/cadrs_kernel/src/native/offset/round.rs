@@ -1954,6 +1954,8 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
                 .map(|r| r.as_ref().map(|c| c.as_ref().map(|c| c.faces.len())))
         );
     }
+    // The result's volume, where making it found it.
+    let mut made_volume = None::<f64>;
     let result = if let Some((body, src)) = by_section {
         Tracked { body, src }
     } else if let Some(Ok(cavity)) = supported {
@@ -2108,25 +2110,16 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
                 return true;
             };
             let n = fr.x.cross(&fr.y).normalize() * if b.faces[f].sense { 1.0 } else { -1.0 };
-            (0..b.faces.len()).any(|g| {
-                let bb = b.face_bbox(g);
-                let far = P3::new(
-                    if n.x > 0.0 { bb.max.x } else { bb.min.x },
-                    if n.y > 0.0 { bb.max.y } else { bb.min.y },
-                    if n.z > 0.0 { bb.max.z } else { bb.min.z },
-                );
-                (far - fr.o).dot(&n) > size_tol
-            })
+            (0..b.faces.len()).any(|g| reaches_past(&b, g, &fr.o, &n, size_tol))
         });
         let flush_volume = if moved && past_openings {
-            flush_cavity()
-                .ok()
-                .map(|c| crate::native::mass::body_volume(&c))
+            flush_cavity().ok().and(flush_volume_made.get())
         } else {
             None
         };
         let mut first: Option<KernelError> = None;
         let mut done = None;
+        let mut hollowed = None;
         for (i, way) in ways.iter().enumerate() {
             cavity_volume.set(None);
             let out = way().and_then(|cavity| {
@@ -2171,11 +2164,12 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
                 if crossing && v1 >= v0 * (1.0 - tol::REL) {
                     return Err(too_thick());
                 }
-                Ok(out)
+                Ok((out, v1))
             });
             match out {
-                Ok(o) => {
+                Ok((o, v1)) => {
                     done = Some(o);
+                    hollowed = Some(v1);
                     break;
                 }
                 Err(e) => {
@@ -2186,6 +2180,7 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
                 }
             }
         }
+        made_volume = hollowed;
         match (done, first) {
             (Some(o), _) => o,
             (None, Some(_)) if crossing => return Err(too_thick()),
@@ -2433,7 +2428,7 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
             *s = f;
         }
     }
-    let v1 = crate::native::mass::body_volume(&result.body);
+    let v1 = made_volume.unwrap_or_else(|| crate::native::mass::body_volume(&result.body));
     if crate::native::env_flag!("CADRS_SHELL_DEBUG") {
         eprintln!(
             "shell: body {v0} result {v1} solids {} faces {}",
@@ -2450,6 +2445,42 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
     Ok(result.into_result(k, body))
 }
 
+/// Whether face `g` of `b` reaches more than `tol` past the plane through `o` along the unit `n`.
+/// A face whose surface is made of straight lines (a plane, a cylinder, a cone, an extrusion)
+/// lies within its boundary's hull, each of its points between two of the boundary's, so its
+/// edges alone say; any other by its box.
+fn reaches_past(b: &Body, g: usize, o: &P3, n: &V3, tol: f64) -> bool {
+    let past = |bb: &Bbox| {
+        let far = P3::new(
+            if n.x > 0.0 { bb.max.x } else { bb.min.x },
+            if n.y > 0.0 { bb.max.y } else { bb.min.y },
+            if n.z > 0.0 { bb.max.z } else { bb.min.z },
+        );
+        (far - o).dot(n) > tol
+    };
+    let face = &b.faces[g];
+    let straight = matches!(
+        face.surf,
+        Surface::Plane { .. }
+            | Surface::Cylinder { .. }
+            | Surface::Cone { .. }
+            | Surface::Extrusion { .. }
+    );
+    if !straight {
+        return past(&b.face_bbox(g));
+    }
+    face.loops.iter().flatten().any(|c| {
+        let e = &b.edges[c.edge];
+        // (A point edge: a cone's apex.)
+        if e.degenerate {
+            return (b.verts[e.v[0]].p - o).dot(n) > tol;
+        }
+        past(&crate::native::boolean::curve_bbox(
+            &e.curve, e.t[0], e.t[1],
+        ))
+    })
+}
+
 /// What each face of `out` came from, when `out` is bounded by offsets of `b`'s faces by `dist`
 /// (a face not offset at `f64::NAN`) and their rounds: the faces whose offset surface it lies on
 /// ([`FaceSrc::Input`], the face moved: modified), else the edge or vertex its round is about
@@ -2464,18 +2495,25 @@ pub fn offset_sources(
 ) -> Vec<Vec<crate::native::blend::FaceSrc>> {
     use crate::native::blend::FaceSrc;
     let size = 1.0 + b.bbox().diagonal();
-    let moved: Vec<Option<Surface>> = b
-        .faces
-        .iter()
-        .zip(dist)
-        .map(|(f, d)| {
-            if d.is_nan() {
-                None
-            } else if *d == 0.0 {
-                Some(f.surf.clone())
-            } else {
-                super::sharp::offset_surface(&f.surf, f.sense, *d)
-            }
+    // (Offsets of splines are fits.)
+    let near = |s: &Surface| {
+        size * if matches!(s, Surface::Nurbs(_)) {
+            tol::OFFSET_FIT_SEEN
+        } else {
+            tol::CONFUSION
+        }
+    };
+    // Each moved surface, with a box no point near it is outside of where the distance to it is
+    // a search (a body of hundreds of blends measures each face of the result against them all).
+    let moved: Vec<Option<(Surface, Option<Bbox>)>> = super::sharp::moved_surfaces(b, dist)
+        .into_iter()
+        .map(|s| {
+            let s = s?;
+            let bounds = matches!(s, Surface::Nurbs(_) | Surface::Extrusion { .. }).then(|| {
+                let (u, v) = s.param_box();
+                s.patch_bbox(u, v).grow(near(&s))
+            });
+            Some((s, bounds))
         })
         .collect();
     let reach = dist
@@ -2512,74 +2550,67 @@ pub fn offset_sources(
             })
             .collect()
     };
-    out.faces
-        .iter()
-        .map(|f| {
-            // A point of the face: the middle of its outer loop in (u, v), on its surface.
-            let mut sum = P2::origin();
-            let mut n = 0.0;
-            for c in f.loops.first().into_iter().flatten() {
-                let e = &out.edges[c.edge];
-                for i in 0..8 {
-                    let q =
-                        c.pc.point(e.t[0] + (e.t[1] - e.t[0]) * (i as f64 + 0.5) / 8.0);
-                    sum += q.coords.xy();
-                    n += 1.0;
-                }
+    let faces: Vec<usize> = (0..out.faces.len()).collect();
+    crate::native::par::map(&faces, |&fi| {
+        let f = &out.faces[fi];
+        // A point of the face: the middle of its outer loop in (u, v), on its surface.
+        let mut sum = P2::origin();
+        let mut n = 0.0;
+        for c in f.loops.first().into_iter().flatten() {
+            let e = &out.edges[c.edge];
+            for i in 0..8 {
+                let q =
+                    c.pc.point(e.t[0] + (e.t[1] - e.t[0]) * (i as f64 + 0.5) / 8.0);
+                sum += q.coords.xy();
+                n += 1.0;
             }
-            if n == 0.0 {
-                return Vec::new();
-            }
-            let p = f.surf.eval(sum.x / n, sum.y / n);
-            // (Offsets of splines are fits.)
-            let near = |s: &Surface| {
-                s.distance(&p)
-                    < if matches!(s, Surface::Nurbs(_)) {
-                        1e-5
-                    } else {
-                        tol::CONFUSION
-                    } * size
-            };
-            let faces: Vec<FaceSrc> = (0..b.faces.len())
-                .filter(|&fi| moved[fi].as_ref().is_some_and(near))
-                .map(FaceSrc::Input)
-                .collect();
-            if !faces.is_empty() || reach == 0.0 {
-                return faces;
-            }
-            if !rounded {
-                return steps(f);
-            }
-            // A round: the edge it lies the distance from (nearest within the edge, not at an
-            // end: a corner's ball is that far from its edges' ends too), else the vertex.
-            let tol = tol::REL_POINT * size;
-            let off = |d: f64| (d - reach).abs();
-            let edge = (0..b.edges.len())
-                .filter(|&e| !b.edges[e].degenerate)
-                .filter_map(|e| {
-                    let ed = &b.edges[e];
-                    let t = ed.curve.closest(&p, ed.t[0], ed.t[1]);
-                    let inside = (t - ed.t[0]).abs().min((ed.t[1] - t).abs())
-                        > tol::REL * (ed.t[1] - ed.t[0]).abs();
-                    inside.then(|| (e, off((ed.curve.point(t) - p).norm())))
-                })
-                .filter(|x| x.1 < tol)
-                .min_by(|a, c| a.1.total_cmp(&c.1));
-            if let Some((e, _)) = edge {
-                return vec![FaceSrc::New(Origin::FromEdge {
-                    body: input,
-                    edge: EdgeId(e as u64),
-                })];
-            }
-            if let Some(v) = (0..b.verts.len()).find(|&v| off((b.verts[v].p - p).norm()) < tol) {
-                return vec![FaceSrc::New(Origin::FromVertex {
-                    body: input,
-                    vertex: VertexId(v as u64),
-                })];
-            }
-            steps(f)
-        })
-        .collect()
+        }
+        if n == 0.0 {
+            return Vec::new();
+        }
+        let p = f.surf.eval(sum.x / n, sum.y / n);
+        let on = |(s, bounds): &(Surface, Option<Bbox>)| {
+            bounds.is_none_or(|bb| bb.contains(&p)) && s.distance(&p) < near(s)
+        };
+        let faces: Vec<FaceSrc> = (0..b.faces.len())
+            .filter(|&fi| moved[fi].as_ref().is_some_and(on))
+            .map(FaceSrc::Input)
+            .collect();
+        if !faces.is_empty() || reach == 0.0 {
+            return faces;
+        }
+        if !rounded {
+            return steps(f);
+        }
+        // A round: the edge it lies the distance from (nearest within the edge, not at an
+        // end: a corner's ball is that far from its edges' ends too), else the vertex.
+        let tol = tol::REL_POINT * size;
+        let off = |d: f64| (d - reach).abs();
+        let edge = (0..b.edges.len())
+            .filter(|&e| !b.edges[e].degenerate)
+            .filter_map(|e| {
+                let ed = &b.edges[e];
+                let t = ed.curve.closest(&p, ed.t[0], ed.t[1]);
+                let inside = (t - ed.t[0]).abs().min((ed.t[1] - t).abs())
+                    > tol::REL * (ed.t[1] - ed.t[0]).abs();
+                inside.then(|| (e, off((ed.curve.point(t) - p).norm())))
+            })
+            .filter(|x| x.1 < tol)
+            .min_by(|a, c| a.1.total_cmp(&c.1));
+        if let Some((e, _)) = edge {
+            return vec![FaceSrc::New(Origin::FromEdge {
+                body: input,
+                edge: EdgeId(e as u64),
+            })];
+        }
+        if let Some(v) = (0..b.verts.len()).find(|&v| off((b.verts[v].p - p).norm()) < tol) {
+            return vec![FaceSrc::New(Origin::FromVertex {
+                body: input,
+                vertex: VertexId(v as u64),
+            })];
+        }
+        steps(f)
+    })
 }
 
 /// The face of `mb` (`b` [`merged`]) that face `fi` of `b` is, or lies in: on its surface,

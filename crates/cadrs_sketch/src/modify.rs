@@ -31,7 +31,9 @@ use std::f64::consts::TAU;
 use crate::constraint::{ConstraintOf, CurveRef, Orient, PointRef};
 use crate::geom::{ArcGeom, EllipseGeom, norm_angle};
 use crate::infer::{Shape, circle_circle, line_circle, line_line};
-use crate::{ConstraintId, Curve, CurveId, CurveKind, MERGE_EPS, PointId, Sketch, Vec2};
+use crate::{
+    ConstraintId, Curve, CurveId, CurveKind, DimensionKind, MERGE_EPS, PointId, Sketch, Vec2,
+};
 
 /// Pieces shorter than this (mm) are not made: a crossing this close to an end is at the end.
 const EPS: f64 = 1e-6;
@@ -306,12 +308,16 @@ pub enum TrimPlan {
 }
 
 /// What trimming `id` at `at` (a point on it) does. `None` for an ellipse that is crossed (not
-/// supported).
+/// supported); its own axes ([`crate::entity::ellipse_axes`]) don't count, so it goes whole.
 pub fn trim_plan(s: &Sketch, id: CurveId, at: Vec2) -> Option<TrimPlan> {
     let kind = s.curves.get(id)?.kind;
     let cs = cuts(s, id);
     if let CurveKind::Ellipse { .. } = kind {
-        return cs.is_empty().then_some(TrimPlan::Delete);
+        let axes = crate::entity::ellipse_axis_lines(s, id);
+        return cs
+            .iter()
+            .all(|c| axes.contains(&c.by))
+            .then_some(TrimPlan::Delete);
     }
     if let CurveKind::Bezier { .. } = kind {
         return (!bezier_crossed(s, id)).then_some(TrimPlan::Delete);
@@ -450,8 +456,9 @@ fn drop_if_unused(s: &mut Sketch, p: PointId) {
 }
 
 /// Drops what no longer means the same once a curve's extent changes: Equal lengths (lines),
-/// a midpoint on it, symmetry with it.
+/// a midpoint on it, symmetry with it, an arc's length and angle dimensions.
 fn drop_extent_constraints(s: &mut Sketch, id: CurveId) {
+    drop_extent_dimensions(s, id);
     let line = matches!(
         s.curves.get(id).map(|c| c.kind),
         Some(CurveKind::Line { .. })
@@ -462,6 +469,17 @@ fn drop_extent_constraints(s: &mut Sketch, id: CurveId) {
         ConstraintOf::Midpoint(_, c) => c != me,
         ConstraintOf::SymmetricCurves(a, b, _) => a != me && b != me,
         _ => true,
+    });
+}
+
+/// Drops the dimensions of an arc's extent, its length and angle (#799), as a tool that moves
+/// its ends (trim, extend, split, a fillet at its end) must: held, they would pull it back.
+pub(crate) fn drop_extent_dimensions(s: &mut Sketch, id: CurveId) {
+    s.dimensions.retain(|_, d| {
+        !matches!(
+            d.kind,
+            DimensionKind::ArcLength { curve } | DimensionKind::ArcAngle { curve } if curve == id
+        )
     });
 }
 

@@ -1,3 +1,26 @@
+// Parts of this file are derived from Open CASCADE Technology (OCCT,
+// https://github.com/Open-Cascade-SAS/OCCT): written anew in Rust but after its procedure,
+// step for step, and so treated as derived from it, added 2026-10-19. The derived parts, and
+// the OCCT files (paths in src/ of V7_8_0) they come from:
+//
+// - `polar_match`: BRepFill/BRepFill_CompatibleWires.cxx
+//
+// Copyright (c) 1998-1999 Matra Datavision
+// Copyright (c) 1999-2014 OPEN CASCADE SAS
+//
+// Those parts are licensed under LGPL-2.1-only WITH OCCT-exception-1.0 (LICENSE-LGPL-2.1 and
+// LICENSE-OCCT-EXCEPTION in the root of this repository), not under MIT or Apache-2.0. See
+// crates/cadrs_kernel/NOTICE. The notice of the OCCT files:
+//
+// This library is free software; you can redistribute it and/or modify it under
+// the terms of the GNU Lesser General Public License version 2.1 as published
+// by the Free Software Foundation, with special exception defined in the file
+// OCCT_LGPL_EXCEPTION.txt. Consult the file LICENSE_LGPL_21.txt included in OCCT
+// distribution for complete text of the license and disclaimer of any warranty.
+//
+// Alternatively, this file may be used under the terms of Open CASCADE
+// commercial license or contractual agreement.
+
 //! Lofts (P3.7, PS20).
 //!
 //! - **Exact skinning** (no end conditions, sections with the same number of curves): each
@@ -1255,18 +1278,29 @@ fn loft_exact(
     secs: &mut [Sec],
     solid: bool,
 ) -> Result<Option<Built>> {
-    loft_exact_with(k, spec, secs, solid, true, false)
+    loft_exact_with(k, spec, secs, solid, true, false, None)
 }
 
 /// A solid loft through sections given as loops of profile pieces in their planes, whose
 /// pieces already correspond in order and direction (the same shape at stations along an
 /// edge): no alignment, no re-chaining. A section with no pieces is a point, its plane's
-/// origin (an apex: at the first or last section only).
+/// origin (an apex: at the first or last section only). The surface takes each section at its
+/// station's place along the edge, `at` (rising): stations close in on a place the blend bends
+/// at, and evenly spaced parameters would slow the surface down there a thousandfold and make
+/// it wave between the sections beside.
 pub fn loft_pieces(
     k: &NativeKernel,
     sections: &[(Vec<super::profile::Piece>, Plane)],
+    at: &[f64],
     source: u64,
 ) -> Result<Built> {
+    let (Some(&from), Some(&to)) = (at.first(), at.last()) else {
+        return Err(invalid("A loft takes two sections or more"));
+    };
+    if at.len() != sections.len() || !at.windows(2).all(|w| w[0] < w[1]) {
+        return Err(invalid("A loft's stations rise, one to a section"));
+    }
+    let at: Vec<f64> = at.iter().map(|s| (s - from) / (to - from)).collect();
     let mut secs: Vec<Sec> = Vec::new();
     for (pieces, plane) in sections {
         if pieces.is_empty() {
@@ -1291,6 +1325,7 @@ pub fn loft_pieces(
             face: None,
         });
     }
+    arcs_alike(&mut secs);
     let spec = LoftSpec {
         body: BodyKind::Solid,
         sections: vec![],
@@ -1298,8 +1333,45 @@ pub fn loft_pieces(
         end: LoftEnd::default(),
         source,
     };
-    loft_exact_with(k, &spec, &mut secs, true, false, false)?
+    loft_exact_with(k, &spec, &mut secs, true, false, false, Some(&at))?
         .ok_or_else(|| invalid("The sections don't match"))
+}
+
+/// Arcs that correspond across the sections, some over a quarter turn and some under, all in as
+/// many spans: the same arc in one span and in two has poles of other weights, and a surface
+/// through both kinds waves where they change over.
+fn arcs_alike(secs: &mut [Sec]) {
+    let count = secs.iter().find_map(|s| match s {
+        Sec::Loop { parts, .. } => Some(parts.len()),
+        Sec::Point(_) => None,
+    });
+    for pi in 0..count.unwrap_or(0) {
+        let mut parts: Vec<&mut Part> = secs
+            .iter_mut()
+            .filter_map(|s| match s {
+                Sec::Loop { parts, .. } => parts.get_mut(pi),
+                Sec::Point(_) => None,
+            })
+            .collect();
+        if !parts.iter().all(|p| matches!(p.c, Curve::Circle { .. })) {
+            continue;
+        }
+        let spans = |p: &Part| super::curve::conic_spans(p.t1 - p.t0);
+        let most = parts.iter().map(|p| spans(p)).max().unwrap_or(1);
+        for p in &mut parts {
+            if let Curve::Circle { c, x, y, r } = p.c
+                && spans(p) < most
+            {
+                p.c = Curve::nurbs(super::curve::conic_nurbs_in(
+                    c,
+                    x * r,
+                    y * r,
+                    [p.t0, p.t1],
+                    most,
+                ));
+            }
+        }
+    }
 }
 
 /// A section of [`loft_wires`]: a wire (edges as curves between parameters, chained in order) or
@@ -1392,14 +1464,14 @@ pub fn loft_wires(
         // (Smooth sections that aren't planar keep their own edges.)
         match polar_match(&mut secs) {
             Ok(()) => {
-                return loft_exact_with(k, &spec, &mut secs, solid, false, ruled)?
+                return loft_exact_with(k, &spec, &mut secs, solid, false, ruled, None)?
                     .ok_or_else(|| invalid("The sections don't match"));
             }
             Err(e) if differ => return Err(e),
             Err(_) => {}
         }
     }
-    loft_exact_with(k, &spec, &mut secs, solid, true, ruled)?.ok_or(KernelError::Unsupported(
+    loft_exact_with(k, &spec, &mut secs, solid, true, ruled, None)?.ok_or(KernelError::Unsupported(
         "thrusections of wires with different numbers of edges",
     ))
 }
@@ -1635,6 +1707,9 @@ fn wire_plane(parts: &[Part]) -> Option<Plane> {
     })
 }
 
+/// [`loft_exact`] with its choices: whether sections are lined up with one another (`align`),
+/// joined by ruled surfaces (`ruled`), and the parameters from 0 to 1 a smooth surface takes
+/// them at (`at`; `None` for evenly, or by distance where that folds).
 fn loft_exact_with(
     k: &NativeKernel,
     spec: &LoftSpec,
@@ -1642,6 +1717,7 @@ fn loft_exact_with(
     solid: bool,
     align: bool,
     ruled: bool,
+    at: Option<&[f64]>,
 ) -> Result<Option<Built>> {
     let loops: Vec<usize> = secs
         .iter()
@@ -1962,9 +2038,9 @@ fn loft_exact_with(
     // the sections by the distance between their centres.
     if !smooth.is_empty() {
         let skinned = |v: &[f64]| smooth.iter().map(|c| skin(c, v)).collect::<Vec<_>>();
-        let even = skinned(&v);
-        let folded = even.iter().any(|s| folds_along_v(s, &v, &cents));
-        surfs.extend(if folded { skinned(&chord) } else { even });
+        let made = skinned(at.unwrap_or(&v));
+        let folded = at.is_none() && made.iter().any(|s| folds_along_v(s, &v, &cents));
+        surfs.extend(if folded { skinned(&chord) } else { made });
     }
     let caps = if closed_v {
         [None, None]
@@ -3550,8 +3626,102 @@ mod tests {
             origin: nalgebra::Point3::new(0.0, 0.0, 20.0),
             ..top
         };
-        assert!(loft_pieces(&k, &[square(top, false), square(up, false)], 0).is_ok());
-        assert!(loft_pieces(&k, &[square(top, false), square(top, false)], 0).is_err());
-        assert!(loft_pieces(&k, &[square(top, true), square(up, true)], 0).is_err());
+        assert!(loft_pieces(&k, &[square(top, false), square(up, false)], &[0.0, 1.0], 0).is_ok());
+        assert!(
+            loft_pieces(
+                &k,
+                &[square(top, false), square(top, false)],
+                &[0.0, 1.0],
+                0
+            )
+            .is_err()
+        );
+        assert!(loft_pieces(&k, &[square(top, true), square(up, true)], &[0.0, 1.0], 0).is_err());
+    }
+
+    /// An arc of `radius` turning `half` either side of x, and its chord, at height `z`.
+    fn bow(z: f64, radius: f64, half: f64) -> (Vec<super::super::profile::Piece>, Plane) {
+        use super::super::profile::{Src, piece_of};
+        let plane = Plane {
+            origin: nalgebra::Point3::new(0.0, 0.0, z),
+            ..Plane::top()
+        };
+        let arc = Curve2::Arc {
+            center: nalgebra::Point2::origin(),
+            radius,
+            start_angle: -half,
+            sweep: 2.0 * half,
+            source: None,
+        };
+        let chord = Curve2::Line {
+            a: arc.end(),
+            b: arc.start(),
+            source: None,
+        };
+        let pieces = [arc, chord]
+            .iter()
+            .zip(0..)
+            .map(|(c, curve)| piece_of(c, Src::Curve { region: 0, curve }).unwrap())
+            .collect();
+        (pieces, plane)
+    }
+
+    /// Stations close together beside ones far apart: the loft takes each at its place, so its
+    /// sides run up at one speed all the way (evenly spaced parameters slowed them a
+    /// thousandfold there, and made them wave beside).
+    #[test]
+    fn a_loft_of_pieces_takes_each_at_its_station() {
+        let k = NativeKernel::new();
+        let at = [
+            0.0, 0.001, 0.002, 0.5, 2.0, 2.001, 5.0, 9.0, 9.5, 9.501, 12.0, 20.0,
+        ];
+        let sections: Vec<_> = at
+            .iter()
+            .map(|&z| bow(z, 2.0 + 0.01 * z * z, 0.5))
+            .collect();
+        let built = loft_pieces(&k, &sections, &at, 0).unwrap();
+        let mut sides = 0;
+        for f in &built.body.faces {
+            let Surface::Nurbs(n) = &f.surf else { continue };
+            sides += 1;
+            let ((u0, u1), (v0, v1)) = n.range();
+            for i in 0..=100 {
+                let x = i as f64 / 100.0;
+                let p = n.point(0.5 * (u0 + u1), v0 + (v1 - v0) * x);
+                assert!((p.z - 20.0 * x).abs() < tol::REL_POINT, "{x}: {}", p.z);
+            }
+        }
+        assert!(sides > 0);
+        // (Stations that don't rise, or aren't one to a section.)
+        assert!(loft_pieces(&k, &sections, &at[1..], 0).is_err());
+        let twice = [1.0; 12];
+        assert!(loft_pieces(&k, &sections, &twice, 0).is_err());
+    }
+
+    /// Arcs that turn from under a quarter to over one along a straight stack of sections, each
+    /// about the same axis: the surface is the cylinder through them all, between the sections
+    /// as on them.
+    #[test]
+    fn arcs_either_side_of_a_quarter_turn_loft_to_their_cylinder() {
+        let k = NativeKernel::new();
+        let at: Vec<f64> = (0..=12).map(f64::from).collect();
+        let sections: Vec<_> = at
+            .iter()
+            .map(|&z| bow(z, 2.0, PI / 4.0 + 0.02 * (z - 6.0)))
+            .collect();
+        let built = loft_pieces(&k, &sections, &at, 0).unwrap();
+        let round = built.body.faces.iter().find_map(|f| match &f.surf {
+            Surface::Nurbs(n) if n.du == 2 && (n.point(0.5, 0.5).x - 2.0).abs() < 0.1 => Some(n),
+            _ => None,
+        });
+        let n = round.expect("the arcs' face");
+        let ((u0, u1), (v0, v1)) = n.range();
+        for i in 0..=100 {
+            for j in 0..=10 {
+                let (x, y) = (i as f64 / 100.0, j as f64 / 10.0);
+                let p = n.point(u0 + (u1 - u0) * y, v0 + (v1 - v0) * x);
+                assert!((p.x.hypot(p.y) - 2.0).abs() < tol::CONFUSION, "{p:?}");
+            }
+        }
     }
 }

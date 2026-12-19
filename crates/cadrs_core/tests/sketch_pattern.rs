@@ -452,6 +452,25 @@ fn circular_sketch_pattern_on_a_bolt_circle() {
         sorted((0..6).map(|i| at(36.0 * i as f64, 2.5)).collect())
     );
 
+    // Centered (#803): the seed stays at 0° and the six stand 36° apart both sides of it, two
+    // before and three after; then back as it was.
+    b.json(json!({
+        "type": "edit_pattern",
+        "id": id,
+        "kind": {
+            "type": "circular", "center": "Origin", "count": 6, "angle": 180.0, "centered": true,
+        },
+    }));
+    assert_eq!(
+        holes(b.s()),
+        sorted((-2..4).map(|i| at(36.0 * i as f64, 2.5)).collect())
+    );
+    b.json(json!({
+        "type": "edit_pattern",
+        "id": id,
+        "kind": { "type": "circular", "center": "Origin", "count": 6, "angle": 180.0 },
+    }));
+
     // Moving the seed round the circle carries the others with it.
     let CurveKind::Circle { center, .. } = b.s().curves[hole].kind else {
         unreachable!()

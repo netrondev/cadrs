@@ -181,6 +181,68 @@ pub const FOLD_SAMPLES_ALONG: usize = 128;
 /// side (an overshoot of every section alike) shows on each, and eight cover a section's turn.
 pub const FOLD_SAMPLES_ACROSS: usize = 8;
 
+/// How closely a curve fitted through offset points follows the true offset (mm, relative to one
+/// more than the distance): round-off, as the cubic through enough points reaches it.
+pub const OFFSET_CURVE_FIT: f64 = ROUNDOFF;
+
+/// The steps a fitted offset curve starts with, doubled until it holds [`OFFSET_CURVE_FIT`]: a
+/// whole turn of a conic at this many holds it to about 1e-7 of its size, so most curves need
+/// few doublings.
+pub const OFFSET_CURVE_STEPS: usize = 64;
+
+/// The steps a fitted offset curve stops doubling at: past them the cubic's error (the fourth
+/// power of the step) is round-off for any curve that has an offset.
+pub const OFFSET_CURVE_STEPS_MAX: usize = 1024;
+
+/// A round of refinement that leaves more than this share of the last round's miss has no limit
+/// to reach: where the curve bends smoothly a step halved leaves a sixteenth, at a kink a half,
+/// and at a jump all of it; this is midway between the kink and the jump.
+pub const REFINE_GAIN: f64 = 0.75;
+
+/// The parts of a step between two fitted points the fit is looked at between: a cubic's miss
+/// there is even about the middle (worst at it) and, where the steps beside it differ, odd
+/// (nothing at the middle, worst near a quarter in).
+pub const FIT_LOOKS: usize = 4;
+
+/// How closely a B-spline fitted through a grid of offset points follows the true offset (mm):
+/// a point of it is the offset's ([`CONFUSION`]), so faces that met at a corner, moved, still
+/// meet there as exact ones would.
+pub const OFFSET_SURFACE_FIT: f64 = CONFUSION;
+
+/// How near a face of an offset body lies to the fitted offset of the face it came from, as a
+/// fraction of the body's size: the fits' error and the loose edges of a boolean on them, and far
+/// less than the offset itself, so that no other face's is taken for it.
+pub const OFFSET_FIT_SEEN: f64 = LOOP_GAP;
+
+/// How far past its end a B-spline face or edge is continued for a corner a move carries over it
+/// (`offset::reach`), as a multiple of the way the corner goes to first order: the way's second
+/// order is less than its first while the move is less than the radii it goes round, and past
+/// that the corner is gone.
+pub const SLIDE_REACH: f64 = 2.0;
+
+/// The steps each way of the grid a fitted offset surface starts with, before the intervals that
+/// miss [`OFFSET_SURFACE_FIT`] are halved: a quarter turn at this many is held well within it.
+pub const OFFSET_GRID_STEPS: usize = 32;
+
+/// The steps along a rail (an edge its faces are tangent along) its moved points are first taken
+/// at (`local::tangent_curve`), more between them where the cubic through them misses the moved
+/// rail: a rail that turns no more than a quarter needs few more.
+pub const RAIL_STEPS: usize = 24;
+
+/// The steps along a rail its faces' distance from it is taken at (`local::rail_slack`): a fitted
+/// blend is off its rail between the sections it goes through, a few of them to a short rail.
+pub const RAIL_LOOKS: usize = 16;
+
+/// The steps along an edge another may run on over that its distance from that one is taken at
+/// (`unify::merge_edges`): two cubics a merge distance apart at this many places and one at
+/// their joint are so between them.
+pub const JOIN_STEPS: usize = 8;
+
+/// The steps across a blend's section it is checked at for being an arc about the ball's centre
+/// (`offset::canal`): a rational quadratic with the arc's ends and tangents is off the arc most
+/// at its middle, and with four steps each half is seen inside too.
+pub const CANAL_SECTION_STEPS: usize = 4;
+
 /// What a length that is absolute for a part of a millimetre or more is scaled by for a
 /// smaller part: 1 from a millimetre up, the part's size in mm below. A nudge of 1e-5 mm, a
 /// shortest edge of 1e-3 mm, a floor of 1e-7 are fixed for ordinary parts and shrink with a

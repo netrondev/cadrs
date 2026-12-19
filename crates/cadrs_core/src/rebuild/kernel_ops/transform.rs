@@ -41,7 +41,7 @@ fn motion_of(p: &crate::assembly::Pose) -> Motion {
 
 /// What a Transform does to space.
 #[derive(Debug, Clone, Copy)]
-enum Map {
+pub(super) enum Map {
     /// A rotation and translation.
     Rigid(Motion),
     /// A scale about a point by a factor along each of the model's axes (uniform where they
@@ -571,7 +571,7 @@ impl Rebuilder {
     /// The names of `new`, a face-for-face copy of `old` (named `source`) moved by `map`: the
     /// faces its originals', the edges and vertices too where they are the original's in the same
     /// order (else named from the faces).
-    fn carried_names(
+    pub(super) fn carried_names(
         &self,
         old: BodyId,
         new: BodyId,

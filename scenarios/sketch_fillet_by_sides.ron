@@ -2,8 +2,8 @@
 // on Top: a horizontal one from (-50, -25) to (-5, -25) and a vertical one from (5, -15) to
 // (5, 25), which both stop short of (5, -25); and a horizontal one from (15, 10) to (55, 10)
 // crossed by a vertical one from (40, -20) to (40, 25), which both run past (40, 10).
-// Sketch fillet (Shift+F), the first two lines picked: both are extended to (5, -25) and the
-// corner filleted, the radius box open; 8, Enter. Fillet ▾ → Sketch chamfer, the crossing
+// Fillet (Shift+F), the first two lines picked: both are extended to (5, -25) and the
+// corner filleted, the radius box open; 8, Enter. Fillet ▾ → Chamfer, the crossing
 // lines picked: each is cut back at (40, 10), losing its shorter piece (to the right of the
 // vertical, above the horizontal), and that corner chamfered, with its two distances.
 Scenario(

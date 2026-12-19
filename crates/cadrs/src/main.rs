@@ -360,9 +360,11 @@ fn main() -> AppExit {
         _ => cadrs_app::user_machines::default_dir(),
     };
     if !scripted && !opts.headless {
-        // Only a person's own runs ask GitHub for a newer release and the star count.
+        // Only a person's own runs ask GitHub for a newer release and the star count, and show
+        // the licence notice.
         app.insert_resource(cadrs_app::update::CheckForUpdates)
-            .insert_resource(cadrs_app::github::FetchStars);
+            .insert_resource(cadrs_app::github::FetchStars)
+            .insert_resource(cadrs_app::about::LicenceNoticeAtStart);
     }
     // Sharing and collaboration: only a person's own runs are a peer (`CADRS_NET=0` keeps
     // one off the network for good). The identity lives with the documents, so each data dir

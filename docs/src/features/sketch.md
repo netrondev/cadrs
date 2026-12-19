@@ -37,17 +37,28 @@ is, turn off **View normal to the sketch plane** in
 
 ## The sketch dialog
 
-Besides the plane, the dialog has four options:
+Besides the plane, the dialog has these options:
 
 - **Disable imprinting:** on a part face, the face's edges normally become part of the sketch, so
   what you draw splits the face into regions. Tick this to keep the face's edges out.
 - **Show constraints:** shows the constraint glyphs beside the geometry.
 - **Show expressions:** shows a dimension's expression (such as `#width / 2`) instead of its
   value.
+- **Show dimension names:** puts each dimension's name before its value (`D2: 40`).
 - **Show errors:** highlights constraints that are in conflict.
+- **Show points:** shows the point markers. Turn it off to read a sketch with many points, such
+  as an inserted drawing. A point still shows while the pointer is over it or it is selected, so
+  you can still pick and drag it. Selecting a line or curve shows its points (its ends, a
+  circle's centre, a spline's through points), selecting a text shows its box's corners, and
+  selecting a dimension or constraint shows the points it measures or holds. A Bézier curve's
+  control points stay, with their handles.
+- **Show regions:** shades the closed regions grey. Turn it off to see the model clearly
+  through the sketch. The regions are still there: you can still extrude them.
+- **Show curvature combs:** draws a curvature comb on the curves (see
+  [Curvature combs](#curvature-combs)).
 
-The display options are remembered from one sketch to the next, except **Show expressions**,
-which starts off each time.
+The display options only change what the sketch shows: nothing is solved again. They are
+remembered from one sketch to the next, except **Show expressions**, which starts off each time.
 
 Under the options, a status line says how well the sketch is
 [defined](#fully-and-under-defined-geometry): **Fully defined**, or **Under defined** with the
@@ -59,7 +70,18 @@ the last feature, **Final** shows the Part Studio's final result while you work.
 
 ## Drawing
 
-The sketch toolbar's tools are grouped under buttons; a button with ▾ holds related tools.
+While you edit a sketch the toolbar has one tab, **Draw**, with every sketch tool. From left to
+right:
+
+- **Draw**: **Line**, with the arcs in its menu, **Rectangle** and **Circle**;
+- **Modify**: **Fillet**, **Trim**, **Offset** and **Mirror**;
+- **Project**: **Use** and **Intersection**;
+- **Dimension** and **Constraints**.
+
+Point at a button with a mark in its corner for its menu of related tools; the button then shows
+the one you used last (after an arc, **Line** reads **Arc**). Point at a group's name for a menu
+of everything in it, also what has no button of its own: polygons, the Bézier curve, **Point**,
+**Text** and **Construction** under **Draw**, patterns and **DXF** under **Modify**.
 
 | Tool | How it draws |
 | --- | --- |
@@ -70,8 +92,9 @@ The sketch toolbar's tools are grouped under buttons; a button with ▾ holds re
 | **Aligned rectangle** | The first side, then the width. Snapped to a point, the far side stays on it. |
 | **Center point circle** (<kbd>C</kbd>) | The centre, then a point on the circle. |
 | **3 point circle** | Three points on the circle. |
-| **Ellipse** | Under the Circle button. |
-| **3 point arc** (<kbd>A</kbd>) | Start, end, then a point on the arc. |
+| **Ellipse** | Under the Circle button. The centre, the end of the major axis, then the minor radius. |
+| **Ellipse with axes** | Under the Circle button. Drawn as the Ellipse, and adds its major and minor axes as construction lines, held to the ellipse by ordinary constraints (the centre is the midpoint of each, the axes are perpendicular, an axis end is on the ellipse): they move with it, and you can dimension or constrain them (an axis parallel to an edge, the length of an axis) or use one as a mirror line. Trim removes the ellipse whole, as it does an ellipse nothing crosses. Deleting the ellipse keeps its axes, still perpendicular. |
+| **3 point arc** (<kbd>A</kbd>) | Start, end, then a point on the arc. Like the other arcs, under the Line button. |
 | **Tangent arc** | Click the end of a line or arc, then the arc's end. |
 | **Center point arc** | The centre, then the arc's ends. |
 | **Inscribed polygon**, **Circumscribed polygon** | The centre, then the size. Move up or right for more sides, down or left for fewer. |
@@ -101,19 +124,13 @@ a shape placed with clicks alone gets none.
 | **Ellipse** | The major axis, then the minor axis |
 | **Inscribed polygon**, **Circumscribed polygon** | Diameter, then the number of sides |
 
-**Insert DXF, DWG, SVG, EPS or PDF** brings a 2D drawing into the sketch. Pick a file from the
-**Current folder** or **Other folders** tabs, or **Import…**. **Units** applies to DXF and DWG
-files; **Use file origin position** keeps the drawing where it is relative to its own origin
-(untick it to centre it on the sketch origin). Lines, arcs, circles, polylines and splines come
-in joined at their ends, so they close regions.
+**Insert DXF, DWG, SVG, EPS or PDF** (**DXF** in the **Modify** menu) brings a 2D drawing into the
+sketch. Pick a file from the **Current folder** or **Other folders** tabs, or **Import…**.
+**Units** applies to DXF and DWG files; **Use file origin position** keeps the drawing where it is
+relative to its own origin (untick it to centre it on the sketch origin). Lines, arcs, circles,
+polylines and splines come in joined at their ends, so they close regions.
 
-**Intersection** (beside **Use**) takes a plane: one of the default planes or a Plane feature
-made before the sketch, clicked in the feature list, or in the view where it is seen at an
-angle. It adds the line where that plane cuts the sketch plane. The line stays on the plane and
-follows it when it moves; its two ends are free to slide along it, so it can be dimensioned or
-trimmed to length. A plane parallel to the sketch has no such line.
-
-**Spline** and **Insert image** are on the toolbar but not available yet.
+**Spline** and **Insert image** (**Image**) are in the **Draw** menu but not available yet.
 
 | Tool | Status |
 | --- | --- |
@@ -140,21 +157,50 @@ Drag from empty space to box-select: left to right selects what is fully inside 
 left also what it touches. <kbd>Ctrl</kbd>+<kbd>A</kbd> selects everything, and
 <kbd>Delete</kbd> removes the selection.
 
+<kbd>Ctrl</kbd>+<kbd>C</kbd> copies the selected curves and points, with the constraints and
+dimensions among them, and <kbd>Ctrl</kbd>+<kbd>X</kbd> cuts them (copies, then deletes, as one
+undo step); the sketch's right-click menu offers **Copy** and **Cut** too.
+<kbd>Ctrl</kbd>+<kbd>V</kbd> pastes them into this sketch or another, centred on the pointer
+when it is over the sketch plane and otherwise where they were (in the sketch they came from,
+on top of the originals). Constraints and dimensions that tie the copied geometry to anything
+else, the origin and the axes included, are left behind, so the pasted copy is free to place
+and constrain again; formulas typed into the copied dimensions are left too (their values
+stay). An **Equal** is the exception: pasted into the sketch they came from, the copies stay
+equal to the curves the originals are equal to, so a copy of a hole made equal to the first
+hole still takes its size from that first hole. (A copied dimension that would only repeat that
+size comes in as a driven one.) In another sketch there is nothing to be equal to, and the copy
+keeps the size it had. Selected dimensions and constraints come only with their geometry. Unlike
+<kbd>Delete</kbd>, Cut leaves a line whose end alone was selected (a box that the line leaves):
+that point is neither copied nor cut. Texts and sketch patterns in the selection aren't copied
+yet. A whole sketch is copied with **Copy sketch** in the feature list's context menu.
+
 Drag a point or a line to move it, or a circle or arc to change its radius; constraints and
 dimensions hold while you drag.
 
 | Tool | What it does |
 | --- | --- |
-| **Sketch fillet** (<kbd>Shift</kbd>+<kbd>F</kbd>) | Click a corner where two lines meet (or the two lines) and type the radius, or drag from the corner to size it. Further corners in the same use get fillets equal to the first. Two lines that don't touch can be picked too: a line that stops short of where they would meet is extended there, and a line that runs past it is cut there, losing its shorter piece (whichever side you clicked), in the same undo step. Parallel lines are refused, and so is a line that would have to grow from an end joined to another curve or held by a constraint or dimension, and a crossing where another curve already ends. |
-| **Sketch chamfer** | The same picks, two lines that don't touch included; two equal distances by default. |
+| **Fillet** (<kbd>Shift</kbd>+<kbd>F</kbd>) | Click a corner where two lines meet (or the two lines) and type the radius, or drag from the corner to size it. Further corners in the same use get fillets equal to the first. Two lines that don't touch can be picked too: a line that stops short of where they would meet is extended there, and a line that runs past it is cut there, losing its shorter piece (whichever side you clicked), in the same undo step. Parallel lines are refused, and so is a line that would have to grow from an end joined to another curve or held by a constraint or dimension, and a crossing where another curve already ends. |
+| **Chamfer** | The same picks, two lines that don't touch included; two equal distances by default. |
 | **Trim** (<kbd>M</kbd>) | Click a curve to remove the piece between its nearest crossings, or the whole curve if nothing crosses it. Drag a trail across curves to trim every piece it crosses. |
 | **Extend** (<kbd>X</kbd>) | Click a line or arc near the end to grow, then click where it should end; it stops at the first curve in the way. |
 | **Split** | Click a curve to cut it in two there. A circle takes two clicks. |
-| **Offset** (<kbd>O</kbd>) | Click curves (or drag along one to take its chain), then click empty space or press <kbd>Enter</kbd>, choose the side with the pointer and type the distance. In a sketch on a face, clicking inside the face offsets its outline. |
+| **Offset** (<kbd>O</kbd>) | Click curves (or drag along one to take its chain), then click empty space or press <kbd>Enter</kbd>, choose the side with the pointer and type the distance. In a sketch on a face, clicking inside the face offsets its outline. <kbd>S</kbd> and <kbd>Q</kbd> set its options (see below). |
 | **Slot** | Click a line or arc (usually construction) to make it the centre line of a slot, then type the width. Further picks make slots of the same width. |
 | **Mirror** | Pick the mirror line first, then each curve to mirror (or drag a box around several). Each copy is held to its original by a Symmetric constraint. <kbd>Enter</kbd> or <kbd>Esc</kbd> ends the tool. |
 | **Linear pattern** (Pattern ▾) | Select what to pattern (click, or drag a box), then choose the tool. Set the instance count and the distance along the direction (the sketch X axis; click the field, then a line or axis, for another, or a part's straight edge: it is used as a construction line, linked to the edge, which ✓ keeps and undoes with the pattern), and a second direction's count above 1 for a grid. **Centered** puts the original in the middle of its row instead of at the start (with an even count, one more on the far side); each direction has its own. The copies are previewed; ✓ makes them as one undo step. |
-| **Circular pattern** (Pattern ▾) | The same, round a centre point (the origin; click the field, then a point, a circle or arc for its centre, or a part's corner, which is used as a point held where the corner is) with the instance count and the angle they span (360° spaces them evenly). Clear **Equal spacing** to give the angle from one instance to the next instead; the angle shown changes to match, so the pattern stays as it is. Each copy is the original turned round the centre; clear **Rotate instances** for copies that keep the original's orientation (slots that must all stay upright, say): each only moves, as far as the original's first point (a circle's or arc's centre) goes round (with this cleared, the original can't touch the centre point). |
+| **Circular pattern** (Pattern ▾) | The same, round a centre point (the origin; click the field, then a point, a circle or arc for its centre, or a part's corner, which is used as a point held where the corner is) with the instance count and the angle they span (360° spaces them evenly). Clear **Equal spacing** to give the angle from one instance to the next instead; the angle shown changes to match, so the pattern stays as it is. Each copy is the original turned round the centre; clear **Rotate instances** for copies that keep the original's orientation (slots that must all stay upright, say): each only moves, as far as the original's first point (a circle's or arc's centre) goes round (with this cleared, the original can't touch the centre point). **Centered** keeps the original where it is and puts the copies on both sides of it instead of on from it: 6 over 90° stand 18° apart, two before the original and three after (a negative angle puts the odd one on the other side); the angle's arc then spans them all, from the first copy to the last. |
+
+The Offset tool has two options, each switched on and off with a key while the tool is on, and
+kept until the sketch closes; a prompt at the top shows which are on:
+
+- **Symmetric** (<kbd>S</kbd>): the curves are offset to both sides at the one distance, so
+  there is no side to choose. One dimension drives both sides. If either side can't be made
+  (a circle smaller than the distance, inside), neither is.
+- **Construction** (<kbd>Q</kbd> or the Construction button): the copies are construction
+  geometry, whatever the curves they copy are. In the Offset tool these change only this
+  option, never the picked curves or the construction mode the drawing tools use.
+
+A face's outline is always offset to one side, as regular geometry.
 
 The copies of a pattern follow their original: change its dimensions or drag it and every copy
 changes with it.
@@ -207,14 +253,14 @@ fits gets the constraint, until <kbd>Esc</kbd> or another tool.
 | **Concentric** | <kbd>Shift</kbd>+<kbd>O</kbd> | Two circles or arcs, or a point and a circle (the point goes to the centre). |
 | **Parallel** | <kbd>B</kbd> | Two or more lines. |
 | **Tangent** | <kbd>T</kbd> | A line and a circle or arc, two circles or arcs, a line and an ellipse, or a Bézier curve and the curve it meets. |
-| **Horizontal** | <kbd>H</kbd> | A line, or two points. |
-| **Vertical** | <kbd>V</kbd> | A line, or two points. |
+| **Horizontal** | <kbd>H</kbd> | A line, or two points. Or a point and then a line: the point is held level with the line's middle, where a point is added (with a Midpoint) if there is none. |
+| **Vertical** | <kbd>V</kbd> | A line, or two points. Or a point and then a line: the point is held straight above or below the line's middle, as for Horizontal. |
 | **Perpendicular** | <kbd>Shift</kbd>+<kbd>L</kbd> | Two lines. |
-| **Equal** | <kbd>E</kbd> | Two or more lines (equal lengths) or circles and arcs (equal radii). |
-| **Midpoint** | <kbd>Shift</kbd>+<kbd>M</kbd> | A point and a line. |
+| **Equal** | <kbd>E</kbd> | Two or more lines (equal lengths), circles and arcs (equal radii), or ellipses (equal major and minor sizes). All must be of one kind; each is made equal to the first. |
+| **Midpoint** | <kbd>Shift</kbd>+<kbd>M</kbd> | A point and a line (the point goes to its middle), or a point and an arc (the point goes halfway along the arc, not to the middle of its chord). Or two lines: the second moves so that they cross at their middles. |
 | **Normal** | <kbd>Shift</kbd>+<kbd>K</kbd> | A line and a circle, arc or ellipse. Or a line, then a default plane or Plane feature: the line is held normal to that plane. |
 | **Pierce** | <kbd>Shift</kbd>+<kbd>G</kbd> | A point and a part edge (or another sketch's curve, or a curve) that crosses the sketch plane: the point stays where it crosses. |
-| **Symmetric** | <kbd>Shift</kbd>+<kbd>Q</kbd> | The axis line first, then two points or two curves of the same kind. |
+| **Symmetric** | <kbd>Shift</kbd>+<kbd>Q</kbd> | An axis line and two points or two curves of the same kind, picked in any order. Among three lines the first is the axis, unless it is an ordinary line and exactly one of the other two is a construction line: then that one is. The axis stays picked for the next pair. |
 | **Fix** | <kbd>Shift</kbd>+<kbd>J</kbd> | Anything: it stays where it is. |
 | **Curvature** | | Two curves meeting end to end, at least one a Bézier curve: they join smoothly, with the same curvature. |
 
@@ -257,12 +303,16 @@ pointer; click to place it. What it measures depends on the picks:
 - a point and a line: the perpendicular distance;
 - two lines: the angle between them, the quadrant you place the label in choosing which angle;
 - a circle: its diameter; an arc: its radius;
+- an arc and one of its end points: its length, measured along the arc and shown as `⌒47.124`;
+- an arc and its centre point: the angle it sweeps about the centre, less than 360°, without
+  drawing radius lines to its ends. Trimming, extending or splitting the arc, or filleting at
+  its end, deletes its length and angle dimensions, since its ends move;
 - a circle or arc with another piece of geometry: the distance to its near or far side, by which
   side of the circle you clicked;
 - a point and a construction line, placed across the line: a diameter (twice the distance), as a
   revolve about that line will have.
 
-A **Sketch fillet** or **Sketch chamfer** keeps the corner it took away as a small hollow point,
+A **Fillet** or **Chamfer** keeps the corner it took away as a small hollow point,
 the virtual sharp, where the two lines would still meet: pick it as a point to dimension to the
 corner. For two lines that never met, place a **Point** and make it **Coincident** with each
 line. Two lines filleted or chamfered by picking both, without touching, get one too, where they
@@ -314,6 +364,14 @@ remove the link.
 
 Used curves follow their source: when the part or sketch they came from changes, they update.
 
+## Intersection
+
+**Intersection** (beside **Use**) takes a plane: one of the default planes or a Plane feature
+made before the sketch, clicked in the feature list, or in the view where it is seen at an
+angle. It adds the line where that plane cuts the sketch plane. The line stays on the plane and
+follows it when it moves; its two ends are free to slide along it, so it can be dimensioned or
+trimmed to length. A plane parallel to the sketch has no such line.
+
 ## Insert DXF, DWG, SVG, EPS or PDF
 
 Insert DXF, DWG, SVG, EPS or PDF brings a 2D drawing from a file into the sketch as curves. Its
@@ -330,8 +388,8 @@ regions.
 
 **Units** starts at **Millimeter**, or at **Inch** in a document that works in inches. Set it
 and **Use file origin position** before you choose the file: inserting closes the panel. The
-insert is one undo step. It also turns **Show constraints** off, so the drawing isn't covered in
-constraint glyphs.
+insert is one undo step. It also turns **Show constraints** and **Show points** off, so the
+drawing isn't covered in constraint glyphs and point markers.
 
 SVG files are read directly. Curves that are circular arcs become arcs and circles, other curves
 become Bézier curves, and text is left out. EPS, PDF and Illustrator files need Ghostscript and
@@ -351,6 +409,43 @@ The diagnostics button at the bottom of the sketch dialog opens two panels:
   With **Automatically select constraints** off, it lists only what the selected geometry uses.
   Hover a row to highlight its geometry; each row's trash deletes it, and **Delete all** deletes
   every row the filters show.
+
+The dialog's **Show curvature combs** shows how smoothly the curves bend.
+
+### Curvature combs
+
+Tick **Show curvature combs** in the sketch dialog to see how the curvature of the sketch's
+curves changes along them (only the sketch you are editing is combed). Each curve gets a comb of
+40 teeth, each standing square to the curve on the side away from its centre of curvature, as
+long as the curve is curved there, and a line through their tips, drawn from the curve sampled
+more finely than the teeth so that it is smooth wherever the curvature is. A smooth line through
+the tips means the curvature changes smoothly; a jump or a kink shows where it doesn't. Where a
+curve bends the other way, the teeth cross to its other side. An arc or a circle has teeth all
+the same length; a line, or a Bézier curve with its control points in line, has no comb.
+
+The teeth are spread evenly along the curve's parameter rather than by length, so they stand
+closer together where the curve is drawn more slowly: toward the ends of an ellipse's long axis,
+or along a Bézier curve near a short handle. Where the curve has no direction, such as at the
+end of a Bézier curve whose control point sits on that end, there is no tooth; the curvature
+grows without limit toward that point, so the teeth just beside it are long and set the scale
+for every comb shown.
+
+With curved curves selected, only they get combs (a construction curve too). With none selected,
+or only points and lines, every arc, circle, ellipse (an offset one too), elliptical arc, Bézier
+curve and spline that isn't construction geometry does. All the combs shown share one scale, so
+their tooth lengths compare: the longest tooth is a fifth of the size of the combed curves. The
+scale is in the sketch's own units, so the teeth zoom with the curves (unlike the Part Studio's
+combs, which keep a fixed length on screen), and it follows the most curved curve shown: a small
+arc elsewhere in the sketch can make a gentle curve's teeth too short to read. Select the curve
+you are shaping to fit the scale to it.
+
+The combs follow the sketch as you edit it: drag a Bézier curve's control point, or a point a
+spline runs through (splines come in from imported drawings and **Use**), and watch its comb to
+shape it. The scale is fitted again as you drag.
+
+The curvature is taken from the curve itself, not from the line drawn on screen. The setting is
+remembered from one sketch to the next. To comb a part's edges, use
+[Analysis tools](../concepts/window.md#analysis-tools) › **Curvature combs**.
 
 ## Finishing a sketch
 
