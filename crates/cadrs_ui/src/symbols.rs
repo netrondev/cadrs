@@ -1,5 +1,6 @@
-//! Hole-callout symbols in any text (P3.6, PS15.10): `⌴` (counterbore), `⌵` (countersink) and
-//! `↧` (depth) are not in Inter, so a text holding them is split into spans, the symbols set in
+//! Dimensioning symbols in any text: the hole-callout `⌴` (counterbore), `⌵` (countersink) and
+//! `↧` (depth) (P3.6, PS15.10) and the arc length's `⌒` (#799) are not in Inter, so a text
+//! holding them is split into spans, the symbols set in
 //! cadrs's own "cadrs Symbols" face (`assets/fonts/cadrs-symbols.ttf`) at the text's size and
 //! colour. The owner keeps writing the whole string to [`Text`]; this keeps the spans in step.
 
@@ -11,7 +12,7 @@ pub const SYMBOL_FAMILY: &str = "cadrs Symbols";
 
 /// The characters drawn from the symbols face.
 pub fn is_symbol(c: char) -> bool {
-    matches!(c, '⌴' | '⌵' | '↧')
+    matches!(c, '⌴' | '⌵' | '↧' | '⌒')
 }
 
 pub struct SymbolsPlugin;
@@ -148,6 +149,10 @@ mod tests {
                 ("↧".to_string(), true),
                 (" 5 mm".to_string(), false),
             ]
+        );
+        assert_eq!(
+            runs("⌒47.12"),
+            vec![("⌒".to_string(), true), ("47.12".to_string(), false)]
         );
         assert!(runs("Extrude 1").iter().all(|(_, s)| !s));
     }

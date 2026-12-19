@@ -961,12 +961,13 @@ impl Feature {
     }
 
     /// True for features that make or change parts (everything but sketches, variables and
-    /// what the studio places).
+    /// what the studio only places: an instance its features work on is made by the rebuild).
     pub fn is_part_feature(&self) -> bool {
-        !matches!(
-            self.kind,
-            FeatureKind::Sketch(_) | FeatureKind::Variable(_) | FeatureKind::Placed(_)
-        )
+        match &self.kind {
+            FeatureKind::Sketch(_) | FeatureKind::Variable(_) => false,
+            FeatureKind::Placed(p) => !p.bodies.is_empty(),
+            _ => true,
+        }
     }
 
     /// A feature is valid when it can regenerate; an invalid one shows red in the feature

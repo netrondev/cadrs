@@ -457,6 +457,7 @@ impl History {
         crate::configuration::refresh_reading(doc, &[]);
         crate::derived::refresh(doc);
         crate::configuration::refresh_copies(doc);
+        crate::assembly::placed::refresh(doc);
         let label = entry.label.clone();
         self.redo.push(entry);
         self.bump();
@@ -473,6 +474,7 @@ impl History {
         crate::configuration::refresh_reading(doc, &[]);
         crate::derived::refresh(doc);
         crate::configuration::refresh_copies(doc);
+        crate::assembly::placed::refresh(doc);
         let label = entry.label.clone();
         self.undo.push(entry);
         self.bump();
@@ -608,6 +610,7 @@ impl History {
             self.undo[first].before.restore(doc);
             crate::derived::refresh(doc);
             crate::configuration::refresh_copies(doc);
+            crate::assembly::placed::refresh(doc);
         }
         for i in idx.iter().rev() {
             self.undo.remove(*i);

@@ -652,6 +652,42 @@ mod tests {
         );
     }
 
+    /// The middle of a face's edge: the edge is used, with a point held at its middle, and the
+    /// point picked is level with it.
+    #[test]
+    fn a_point_level_with_an_edges_middle_uses_the_edge() {
+        let mut base = face();
+        let p = base.add_point(Vec2::new(60.0, 15.0));
+        let ext = External::of(&base).unwrap();
+        // The right side, from (40, 0) to (40, 40).
+        let side = ext
+            .curves
+            .iter()
+            .find(|(_, (p, _))| matches!(p, Projected::Line(a, b) if a.x == 40.0 && b.x == 40.0))
+            .map(|(k, _)| *k)
+            .unwrap();
+        let sel = [
+            crate::SketchEntity::Point(p),
+            crate::SketchEntity::Curve(side),
+        ];
+        let crate::constraint::FitOp::Complete(op) =
+            ext.fit_op(&base, crate::ConstraintKind::Horizontal, &sel, |_| None)
+        else {
+            panic!("a point and an edge fit Horizontal");
+        };
+        let mut s = base.clone();
+        op.apply(&mut s).unwrap();
+        assert_eq!(uses(&s), 1);
+        let (used, _) = s
+            .curves
+            .iter()
+            .find(|(k, _)| s.held_midpoint(*k).is_some())
+            .unwrap();
+        assert!(s.curve_mid(used).unwrap().distance(Vec2::new(40.0, 20.0)) < 1e-9);
+        assert!((s.pos(p).y - 20.0).abs() < 1e-9);
+        assert!(crate::solve::conflicts(&s).is_empty());
+    }
+
     #[test]
     fn geometry_away_from_the_edges_is_left_alone() {
         let base = face();

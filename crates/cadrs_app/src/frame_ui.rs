@@ -207,7 +207,7 @@ pub fn pick(world: &mut World, kind: &mut FeatureKind, field: AppliedField, pick
                 Pick::Feature(f) => cadrs_core::parts::plane_feature_ref(&features, f),
                 Pick::Face(part, face) => {
                     world.get_resource::<crate::ActiveDocument>().and_then(|d| {
-                        crate::parts::face_plane_of(d.active_element()?, part.feature, face)
+                        crate::parts::face_plane_of(&d.doc, d.active_element()?, part.feature, face)
                     })
                 }
                 _ => None,

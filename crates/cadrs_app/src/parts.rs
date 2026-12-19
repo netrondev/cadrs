@@ -715,6 +715,8 @@ struct PendingRebuild {
     /// The features it rebuilds, in order, each with whether it is a part feature (those its
     /// progress counts).
     order: Vec<(FeatureId, bool)>,
+    /// The instances it makes the parts of ([`PartCache::built_instances`]).
+    built: Vec<cadrs_core::assembly::InstanceId>,
     /// Its part features' cache keys ([`cadrs_core::rebuild::chain_keys`]): those it shares
     /// with the rebuild before it are cached, done as soon as it starts. Worked out off the
     /// frame (every feature's parameters hashed: milliseconds for a long list), so set once
@@ -1103,6 +1105,9 @@ pub struct PartCache {
     pub instances: Option<ElementId>,
     /// Those instances' parts.
     instance_parts: std::sync::Arc<HashSet<PartId>>,
+    /// The instances whose parts the rebuild on screen makes, for the features that work on
+    /// them ([`cadrs_core::assembly::placed::built`]): the studio's own parts, not the layer's.
+    built_instances: Vec<cadrs_core::assembly::InstanceId>,
     /// How many of [`Self::props`] and [`Self::appearances`] are the studio's own (the
     /// instances' follow).
     own_props: usize,
@@ -2154,7 +2159,7 @@ impl PartCache {
 
     /// Shows the parts of a rebuild still running, as far as it has got: only the parts (the
     /// errors, times and a dialog's stage wait for the finished build, [`Self::apply`]).
-    fn apply_partial(&mut self, parts: &[Part]) {
+    fn apply_partial(&mut self, parts: &[Part], built: &[cadrs_core::assembly::InstanceId]) {
         let same = self.parts.len() == parts.len()
             && self
                 .parts
@@ -2166,7 +2171,20 @@ impl PartCache {
         }
         self.generation += 1;
         self.bounds = parts.iter().filter_map(|p| p.solid.bounds()).collect();
+        self.own_again(parts, built);
         self.parts.set(parts.to_vec());
+    }
+
+    /// Notes that the rebuild whose `parts` are shown from now on makes those of the instances
+    /// `built`: they are the studio's own, no longer the instances' ([`sync_instance_layer`]).
+    fn own_again(&mut self, parts: &[Part], built: &[cadrs_core::assembly::InstanceId]) {
+        if self.built_instances != built {
+            self.built_instances = built.to_vec();
+        }
+        if parts.iter().any(|p| self.instance_parts.contains(&p.id)) {
+            let ids = std::sync::Arc::make_mut(&mut self.instance_parts);
+            ids.retain(|id| parts.iter().all(|p| p.id != *id));
+        }
     }
 
     /// Takes a finished rebuild's parts and errors. While `editing` is an Add extrude (the
@@ -2175,6 +2193,7 @@ impl PartCache {
     fn apply(
         &mut self,
         build: &cadrs_core::rebuild::Build,
+        built: &[cadrs_core::assembly::InstanceId],
         editing: Option<FeatureId>,
         staged: bool,
         over_result: bool,
@@ -2231,6 +2250,7 @@ impl PartCache {
             self.generation += 1;
         }
         self.tool = tool;
+        self.own_again(&parts, built);
         self.parts.set(parts);
         self.errors = build.errors.iter().cloned().collect();
         self.warnings = build.warnings.iter().cloned().collect();
@@ -2570,12 +2590,15 @@ fn sync_instance_layer(
         && layer.cache.assembly == Some(el.id)
         && !layer.cache.rebuilding
         && cache.instances == Some(el.id)
+        && asm.built_is(el.id, &cache.built_instances)
         && together
     {
         return;
     }
     let before = (layer.cache.generation, layer.cache.rebuilding);
     asm.bypass_change_detection().doc_tick = doc.last_changed().get();
+    asm.bypass_change_detection()
+        .set_built(el.id, &cache.built_instances);
     crate::assembly::update_assembly_parts(
         &doc,
         el,
@@ -2824,6 +2847,7 @@ fn update_part_cache(
         {
             log_rebuild("taken", p.requested, &build);
             let same_element = p.element == el.id;
+            let made = std::mem::take(&mut p.built);
             cache.pending = None;
             cache.superseded = None;
             if build.stopped {
@@ -2834,6 +2858,7 @@ fn update_part_cache(
                 log.0.push((features.len(), build.computed, build.elapsed));
                 cache.apply(
                     &build,
+                    &made,
                     stage_feature(&features, &over),
                     over.staged.is_some(),
                     over.over_result,
@@ -2847,11 +2872,13 @@ fn update_part_cache(
             // An older rebuild finished first: show it while the newer one runs (not one
             // stopped early for it: that has only the parts as far as it got).
             let same_element = p.element == el.id;
+            let made = std::mem::take(&mut p.built);
             cache.superseded = None;
             if same_element && !build.stopped {
                 log.0.push((features.len(), build.computed, build.elapsed));
                 cache.apply(
                     &build,
+                    &made,
                     stage_feature(&features, &over),
                     over.staged.is_some(),
                     over.over_result,
@@ -2863,8 +2890,12 @@ fn update_part_cache(
             && p.element == el.id
             && let Some(parts) = p.rebuild.partial()
         {
-            // A long rebuild's parts as far as it has got (not while a dialog shows its edit).
-            cache.apply_partial(&parts);
+            // A long rebuild's parts as far as it has got (not while a dialog shows its edit):
+            // an instance whose parts it hasn't come to is still the layer's.
+            let made: Vec<_> = (p.built.iter().copied())
+                .filter(|i| parts.iter().any(|p| p.id.feature.0 == i.0))
+                .collect();
+            cache.apply_partial(&parts, &made);
         }
         if !again {
             return;
@@ -2876,7 +2907,9 @@ fn update_part_cache(
     } else {
         el.active_features()
     };
-    let effective = effective_features(&built, &over);
+    let mut effective = effective_features(&built, &over);
+    // (The placed parts a dialog's edit takes are built for it, as once it is accepted.)
+    cadrs_core::assembly::placed::with_bodies(&doc.doc, el.id, &mut effective);
     if !only_visibility {
         // What the rebuilds asked for before are shown now if they are done (the older first): a
         // drag asks for one every frame, and they were only taken in a frame that asked for
@@ -2894,6 +2927,7 @@ fn update_part_cache(
             let Some(build) = p.rebuild.poll() else {
                 continue;
             };
+            let made = std::mem::take(&mut p.built);
             *slot = None;
             log_rebuild("taken before the next", requested, &build);
             // (One stopped early has only the parts as far as it got.)
@@ -2901,6 +2935,7 @@ fn update_part_cache(
                 log.0.push((features.len(), build.computed, build.elapsed));
                 cache.apply(
                     &build,
+                    &made,
                     stage_feature(&features, &over),
                     over.staged.is_some(),
                     over.over_result,
@@ -2939,6 +2974,7 @@ fn update_part_cache(
                     element: el.id,
                     rebuild: cadrs_core::rebuild::request(fast.clone()),
                     order: fast.iter().map(|f| (f.id, f.is_part_feature())).collect(),
+                    built: cadrs_core::assembly::placed::built(&fast).collect(),
                     keys: rebuild_keys(fast_shared),
                     requested,
                 });
@@ -2959,6 +2995,7 @@ fn update_part_cache(
                 }
                 cache.apply(
                     &build,
+                    &cadrs_core::assembly::placed::built(&effective).collect::<Vec<_>>(),
                     stage_feature(&features, &over),
                     over.staged.is_some(),
                     over.over_result,
@@ -2983,6 +3020,7 @@ fn update_part_cache(
                         .iter()
                         .map(|f| (f.id, f.is_part_feature()))
                         .collect(),
+                    built: cadrs_core::assembly::placed::built(&effective).collect(),
                     keys: rebuild_keys(shared),
                     requested,
                 });
@@ -7601,6 +7639,7 @@ pub fn outer_loop(loops: &[Vec<[f64; 3]>]) -> Option<&Vec<[f64; 3]>> {
 /// them, after the Variable Studios' variables ([`cadrs_core::Element::part_features`]): a face
 /// of an extrude whose depth is one of them was not found.
 pub fn face_plane_of(
+    doc: &cadrs_core::Document,
     el: &cadrs_core::Element,
     feature: FeatureId,
     face: FaceName,
@@ -7608,6 +7647,12 @@ pub fn face_plane_of(
     // P3B.9: a face of the assembly context (Edit in context).
     if cadrs_core::assembly::context::is_context(feature) {
         return crate::assembly::in_context::context_face_plane(feature, face);
+    }
+    // A placed part's face: on the part its entry of the list makes.
+    let placed = cadrs_core::assembly::InstanceId(feature.0);
+    if el.assembly.placed().any(|i| i.id == placed) {
+        let features = el.active_part_features();
+        return cadrs_core::assembly::placed::face_plane(doc, el, &features, placed, face);
     }
     let maker = FeatureId(face.op);
     let feature = if el.feature(maker).is_some_and(|f| f.is_part_feature()) {
@@ -7887,7 +7932,7 @@ mod tests {
             .find(|f| f.name.op == cut.0 && f.plane.is_some())
             .expect("the cut leaves a flat face")
             .name;
-        assert!(face_plane_of(el, lb::EXTRUDE, floor).is_some());
+        assert!(face_plane_of(&doc, el, lb::EXTRUDE, floor).is_some());
     }
 
     /// An assembly's placements of one part are drawn from one mesh, each at its placement:
@@ -8839,6 +8884,120 @@ mod tests {
             assert!(cache.pending.is_none() && !cache.rebuilding);
             assert_eq!(rebuilds(&app), before, "showing a sketch rebuilt the parts");
         }
+    }
+
+    /// A placed part a feature takes is the studio's own from the rebuild that makes it, and an
+    /// instance's again without the feature: on screen once in every frame, also while the
+    /// rebuilds run and while a dialog shows its edit.
+    #[test]
+    fn a_placed_part_a_feature_takes_shows_once() {
+        use cadrs_core::assembly::commands::InsertInstance;
+        use cadrs_core::assembly::{Instance, InstanceId, InstanceSource, Pose};
+        use cadrs_core::commands::{AddElement, AddFeature, AddSketch, NewElementKind};
+        use cadrs_core::transform::{TransformFeature, TransformType};
+        let (mut app, source, _, ex, _) = box_app();
+        app.add_systems(Update, sync_instance_layer.after(update_part_cache));
+        app.insert_resource(RebuildBudget(Some(std::time::Duration::ZERO)));
+        let host = ElementId::from_u128(0x91_ace1);
+        let id = InstanceId::from_u128(0x91_ace2);
+        let moved = FeatureId::from_u128(0x91_ace3);
+        let up = |dz: f64, parts: Vec<PartId>| {
+            cadrs_core::FeatureKind::Transform(TransformFeature {
+                transform_type: TransformType::TranslateXyz,
+                parts,
+                dz,
+                dz_expr: format!("{dz} mm"),
+                ..Default::default()
+            })
+        };
+        {
+            let mut doc = app.world_mut().resource_mut::<ActiveDocument>();
+            doc.execute(&AddElement {
+                id: host,
+                kind: NewElementKind::PartStudio,
+                name: None,
+                after: None,
+            })
+            .unwrap();
+            doc.active = Some(host);
+            let source = InstanceSource::Part {
+                element: source,
+                part: PartId::new(ex, 0),
+            };
+            doc.execute(&InsertInstance {
+                element: host,
+                instance: Instance::new(id, source, Pose::IDENTITY),
+            })
+            .unwrap();
+            // (A studio with a feature and an instance: both its own parts and the layer's.)
+            doc.execute(&AddSketch {
+                element: host,
+                feature: FeatureId::from_u128(0x91_ace4),
+                plane: Some(cadrs_sketch::PlaneRef::Top),
+            })
+            .unwrap();
+        }
+        // How high the middle of the one part on screen is, frame by frame until it is where it should be.
+        let middle_of = |app: &App| {
+            let cache = app.world().resource::<PartCache>();
+            let parts: Vec<&Part> = cache
+                .parts
+                .iter()
+                .filter(|p| p.id == id.part_id())
+                .collect();
+            assert_eq!(parts.len(), cache.parts.len(), "another part");
+            (
+                parts.len(),
+                parts
+                    .first()
+                    .and_then(|p| p.mass)
+                    .map(|m| m.center_of_mass.z),
+            )
+        };
+        let settle = |app: &mut App, want: f64, own: bool, first: bool| {
+            for _ in 0..1000 {
+                app.update();
+                let (n, z) = middle_of(app);
+                assert!(n == 1 || first && n == 0, "{n} of the part on screen");
+                let cache = app.world().resource::<PartCache>();
+                if z.is_some_and(|t| (t - want).abs() < 1e-6)
+                    && cache.is_instance_part(id.part_id()) != own
+                {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("never at {want}: {:?}", middle_of(app));
+        };
+        settle(&mut app, 5.0, false, true);
+        app.world_mut()
+            .resource_mut::<ActiveDocument>()
+            .execute(&AddFeature {
+                element: host,
+                feature: moved,
+                base_name: "Transform".into(),
+                kind: up(7.0, vec![id.part_id()]),
+            })
+            .unwrap();
+        settle(&mut app, 12.0, true, false);
+        app.world_mut().resource_mut::<ActiveDocument>().undo();
+        settle(&mut app, 5.0, false, false);
+        // The dialog's edit: the feature in the document has no parts yet.
+        app.world_mut()
+            .resource_mut::<ActiveDocument>()
+            .execute(&AddFeature {
+                element: host,
+                feature: moved,
+                base_name: "Transform".into(),
+                kind: up(7.0, Vec::new()),
+            })
+            .unwrap();
+        settle(&mut app, 5.0, false, false);
+        app.world_mut().resource_mut::<PartOverride>().applied =
+            Some((moved, up(5.0, vec![id.part_id()])));
+        settle(&mut app, 10.0, true, false);
+        app.world_mut().resource_mut::<PartOverride>().applied = None;
+        settle(&mut app, 5.0, false, false);
     }
 
     /// A drag asks for a rebuild every frame: what the last one made shows before the next is

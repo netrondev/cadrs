@@ -578,6 +578,13 @@ fn scenario_sketch_view_fit() {
     run_scenario("sketch_view_fit");
 }
 
+// The grid on the Front or Right plane in an orthographic view square to it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_ortho_side_grid() {
+    run_scenario("ortho_side_grid");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_line_chain() {
@@ -648,6 +655,12 @@ fn scenario_sketch_view_follows() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_dimension_circle() {
     run_scenario("dimension_circle");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_dimension_arc_length_angle() {
+    run_scenario("dimension_arc_length_angle");
 }
 
 #[test]
@@ -1115,6 +1128,12 @@ fn scenario_sketch_pattern_rotate() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_pattern_circular_centered() {
+    run_scenario("sketch_pattern_circular_centered");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_pattern_marker() {
     run_scenario("sketch_pattern_marker");
 }
@@ -1129,6 +1148,36 @@ fn scenario_sketch_pattern_arrows() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_ellipse_axes() {
     run_scenario("sketch_ellipse_axes");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_copy_keeps_equal() {
+    run_scenario("sketch_copy_keeps_equal");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_copy_selection() {
+    run_scenario("sketch_copy_selection");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_line_midpoints() {
+    run_scenario("sketch_line_midpoints");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_more_selections() {
+    run_scenario("sketch_more_selections");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_offset_symmetric_construction() {
+    run_scenario("sketch_offset_symmetric_construction");
 }
 
 #[test]

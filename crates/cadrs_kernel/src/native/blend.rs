@@ -4502,12 +4502,15 @@ fn fillet_rest(
 /// (an L's inner corner with its top rim and its concave edge filleted alike): the concave edges
 /// there first, then the rest, which run on tangentially round each concave fillet's end arc
 /// (after springrep's order): every face exact, where filleted at once the corner is a patch.
+/// With `exact` the rest by local trimming or not at all: the blend tool's booleans leave a fin
+/// of each tool's flat end where the rolling round takes none.
 fn concave_first(
     k: &mut NativeKernel,
     body: BodyId,
     all: &[EdgeId],
     spec: &FilletSpec,
     r: f64,
+    exact: bool,
 ) -> Result<Option<OpResult>> {
     let b = std::sync::Arc::clone(k.get(body)?);
     let picked: Vec<usize> = all
@@ -4571,7 +4574,11 @@ fn concave_first(
     if rest.is_empty() {
         return Ok(Some(mid));
     }
-    fillet_rest(k, body, &b, mid, &rest, spec, r, true).map(Some)
+    let was = LOCAL_ONLY.get();
+    LOCAL_ONLY.set(was || exact);
+    let res = fillet_rest(k, body, &b, mid, &rest, spec, r, true);
+    LOCAL_ONLY.set(was);
+    res.map(Some)
 }
 
 thread_local! {
@@ -4827,21 +4834,28 @@ fn fillet_together(
         }
     }
     // A concave edge at a corner of convex ones: it first, the convex ones round it after.
-    if let (FilletSize::Radius(r), FilletProfile::Circular) = (spec.size, spec.profile) {
-        match concave_first(k, body, &all, spec, r) {
+    let concave_first = |k: &mut NativeKernel, exact: bool| -> Result<Option<OpResult>> {
+        let (FilletSize::Radius(r), FilletProfile::Circular) = (spec.size, spec.profile) else {
+            return Ok(None);
+        };
+        match concave_first(k, body, &all, spec, r, exact) {
             Ok(Some(res)) => {
                 if !spec.allow_overflow {
                     check_overflow(k, body, &all, &res)?;
                 }
-                return Ok(res);
+                Ok(Some(res))
             }
-            Ok(None) => {}
+            Ok(None) => Ok(None),
             Err(e) => {
                 if crate::native::env_flag!("CADRS_BLEND_DEBUG") {
                     eprintln!("a concave edge first at a corner: {e}");
                 }
+                Ok(None)
             }
         }
+    };
+    if let Some(res) = concave_first(k, true)? {
+        return Ok(res);
     }
     // Narrow faces the ball bridges over: gone, the faces either side run on to meet, and that
     // edge filleted in place of the two.
@@ -4885,13 +4899,13 @@ fn fillet_together(
         })
         .collect();
     // The blend tool: a tool body swept along each edge, cut from the body or joined to it.
-    let spec = *spec;
+    let by = *spec;
     let tool = |k: &mut NativeKernel| {
         let list: Vec<EdgeBlend> = all
             .iter()
             .map(|&e| {
                 let f: Box<dyn Fn(f64) -> SectionKind> =
-                    Box::new(move |phi| fillet_section(&spec, phi));
+                    Box::new(move |phi| fillet_section(&by, phi));
                 (e, f, false)
             })
             .collect();
@@ -4993,6 +5007,10 @@ fn fillet_together(
                 local_error = Some(e);
             }
         }
+    }
+    // The concave edges first again, the rest by the blend tool.
+    if let Some(res) = concave_first(k, false)? {
+        return Ok(res);
     }
     // A prism's upright edges with a conic section of a setback: built directly
     // ([`super::fillet_prism::prism_conic_uprights`]), each corner of the section a conic.
@@ -6879,7 +6897,8 @@ fn fillet_variable_tool(
                 sections.push((lp, plane));
             }
             let mut tk = NativeKernel::new();
-            let built = super::loft_build::loft_pieces(&tk, &sections, 0)?;
+            let at: Vec<f64> = span.iter().map(|x| x.0).collect();
+            let built = super::loft_build::loft_pieces(&tk, &sections, &at, 0)?;
             let lr = super::features::Tagged::from_built(built).into_result(&mut tk);
             let mut tool = (**tk.get(lr.bodies[0])?).clone();
             // The sides swept by the sections' straight pieces lie on the edge's faces: as planes,
@@ -7213,7 +7232,11 @@ fn chain_tool_lofted(
     }
     let e = e0;
     let mut tk = NativeKernel::new();
-    let built = super::loft_build::loft_pieces(&tk, &sections, 0)?;
+    let at: Vec<f64> = stations
+        .iter()
+        .map(|&(k, fr)| starts[k] + fr * lens[k])
+        .collect();
+    let built = super::loft_build::loft_pieces(&tk, &sections, &at, 0)?;
     let lr = super::features::Tagged::from_built(built).into_result(&mut tk);
     let body = (**tk.get(lr.bodies[0])?).clone();
     let mut src = vec![Vec::new(); body.faces.len()];

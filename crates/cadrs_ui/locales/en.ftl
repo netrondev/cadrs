@@ -18,6 +18,8 @@ common-rename = Rename
 common-rename-ellipsis = Rename…
 common-edit-ellipsis = Edit…
 common-copy = Copy
+# Copies the selection to the clipboard, then deletes it (Ctrl+X).
+common-cut = Cut
 common-paste = Paste
 common-undo = Undo
 common-redo = Redo
@@ -2031,9 +2033,15 @@ view-shortcut-section-view = Section view
 view-shortcut-named-views = Named views
 view-shortcut-render-hq = Render in high quality
 sketch-shortcut-line-tangent-arc = Switch between line and tangent arc
+# The keyboard shortcuts list: S in the Offset tool switches between offsetting to one side and to both sides.
+sketch-shortcut-offset-symmetric = Offset to one side or both sides (Offset tool)
 # Sketch: makes the selected curves construction geometry (and back).
 sketch-construction = Construction
 sketch-select-all = Select all
+# Sketch: Ctrl+C puts the selected curves and points (with their constraints and dimensions) on the clipboard.
+sketch-shortcut-copy-selection = Copy the selection
+# Sketch: Ctrl+X copies the selection, then deletes it.
+sketch-shortcut-cut-selection = Cut the selection
 view-shortcut-zoom-sheet = Zoom to fit the sheet
 view-shortcut-sheets-flyout = Sheets flyout
 view-shortcut-end-tool = End the current tool
@@ -2367,6 +2375,12 @@ sketch-offset-not-offset-dimension = not an offset dimension
 sketch-offset-missing-dimension = missing offset dimension
 sketch-offset-nothing = nothing to offset
 sketch-offset-failed = Offset could not be created at this distance.
+# The Offset tool's prompt while Symmetric is on (S): the copies go to both sides of the picked curves, at one distance; S goes back to one side.
+sketch-offset-symmetric = Offset to both sides. S for one side.
+# The Offset tool's prompt while its Construction option is on (Q): the copies are construction geometry (drawn dash-dot); Q goes back to regular geometry.
+sketch-offset-construction = Offset as construction geometry. Q for regular geometry.
+# The Offset tool's prompt while both of the above are on.
+sketch-offset-symmetric-construction = Offset to both sides as construction geometry. S for one side, Q for regular geometry.
 # The Mirror tool's prompts.
 sketch-mirror-select-line = Select a mirror line.
 sketch-mirror-select-entities = Select entities to be mirrored. Enter or Esc to finish.
@@ -2444,6 +2458,10 @@ model-wrap-depth = Depth
 ## crates/cadrs_app/src/feature_menu.rs
 # A notice after Copy sketch; { $name } is the sketch's name.
 model-sketch-copied = { $name } copied. Paste it into a sketch with Ctrl+V.
+# A notice after Ctrl+C (or the sketch menu's Copy) on the curves and points selected in a sketch.
+model-sketch-selection-copied = Selection copied. Paste it into a sketch with Ctrl+V.
+# A notice after Ctrl+X (or the sketch menu's Cut): the selection was copied and deleted.
+model-sketch-selection-cut = Selection cut. Paste it into a sketch with Ctrl+V.
 
 ## crates/cadrs_app/src/replace_reference.rs
 # The Repair panel's dialog that swaps a feature's missing reference for another.

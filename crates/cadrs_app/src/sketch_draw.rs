@@ -2878,7 +2878,8 @@ fn dim_text_width(text: &str) -> f64 {
 /// label): the value is centered on the cursor, on the dimension line (`screens/16a`), except
 /// that it never covers an arrowhead or an extension line. There it moves along the line to
 /// the nearer clear place: inside, short of the arrowhead, or outside, past the extension line.
-/// Angles, radii and diameters are left alone.
+/// Angles, radii, diameters and an arc's length and angle (drawn round its centre) are left
+/// alone.
 pub(crate) fn clear_of_arrows(
     s: &Sketch,
     map: &ScreenMap,
@@ -2889,7 +2890,11 @@ pub(crate) fn clear_of_arrows(
     use cadrs_sketch::dimension::{LayoutStyle, layout};
     if matches!(
         d.kind,
-        K::Angle { .. } | K::Radius { .. } | K::Diameter { .. }
+        K::Angle { .. }
+            | K::Radius { .. }
+            | K::Diameter { .. }
+            | K::ArcLength { .. }
+            | K::ArcAngle { .. }
     ) {
         return d;
     }
@@ -3855,7 +3860,15 @@ fn sync_labels(
     )>,
     q_children: Query<&Children>,
     mut q_icon: Query<(&mut Node, &mut ImageNode), (With<SketchLabelIcon>, Without<SketchLabel>)>,
-    mut q_text: Query<(&mut Text, &mut TextColor, &mut TextFont), With<SketchLabelText>>,
+    mut q_text: Query<
+        (
+            &mut Text,
+            &mut TextColor,
+            &mut TextFont,
+            Option<&cadrs_ui::symbols::SymbolSource>,
+        ),
+        With<SketchLabelText>,
+    >,
     mut commands: Commands,
 ) {
     // In the viewport area, or the flat view while a sketch on the flat is edited (P3I.6): a
@@ -3891,8 +3904,11 @@ fn sync_labels(
                     image.color = spec.color;
                 }
             }
-            if let Ok((mut text, mut color, mut font)) = q_text.get_mut(*c) {
-                if text.0 != spec.text {
+            if let Ok((mut text, mut color, mut font, source)) = q_text.get_mut(*c) {
+                // An arc length's "⌒" is split off into a span of its own (#799): compare the
+                // whole string, or it is written again every frame.
+                let shown = source.map_or(&text.0, |s| &s.0);
+                if *shown != spec.text {
                     text.0 = spec.text.clone();
                 }
                 color.set_if_neq(TextColor(spec.color));

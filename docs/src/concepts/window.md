@@ -347,6 +347,10 @@ the standard views, the camera and the shading.
   **Translucent**, or a line drawing with **Hidden edges removed** or **Hidden edges visible**.
 - **Section view…** cuts the model by a plane.
 
+The grid lies on the ground, the XY plane. In an orthographic view from the front, back, right or
+left it is on the Front or Right plane instead, behind the model. **Grid** in the preferences
+(Interface, Grid and origin) sets its look or turns it off.
+
 The shading is kept for each tab on its own. In walk mode <kbd>W</kbd> and <kbd>S</kbd> walk
 forward and back, <kbd>A</kbd> and <kbd>D</kbd> to the sides, <kbd>Q</kbd> and <kbd>E</kbd> go
 down and up, and the mouse looks round; <kbd>Esc</kbd> leaves it. The keys for the standard
@@ -387,8 +391,9 @@ On a laptop's **touchpad**:
 touchpad from a wheel where the system says which one scrolls (macOS, Wayland, and a browser by
 how the scroll moves). On Windows and X11 a touchpad scrolls as a wheel does, so the view
 zooms: choose **A touchpad** there. Choose **A mouse wheel** if the view turns when you roll the
-wheel. A pinch is reported on macOS, and by a browser and Windows as <kbd>Ctrl</kbd> with the
-swipe; where the system reports none (Linux), hold <kbd>Ctrl</kbd> and swipe.
+wheel. A pinch is reported on macOS and on Linux under Wayland, and by a browser and Windows as
+<kbd>Ctrl</kbd> with the swipe; where the system reports none (X11), hold <kbd>Ctrl</kbd> and
+swipe.
 
 On a **touch screen**:
 

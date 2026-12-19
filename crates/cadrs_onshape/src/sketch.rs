@@ -3818,6 +3818,7 @@ fn make_native_unchecked(
             equal_spacing: true,
             // (Onshape turns the copies with the pattern.)
             rotate: true,
+            centered: false,
         },
     };
     let seeds: Vec<CurveId> = n.seeds.iter().map(|x| x.1).collect();

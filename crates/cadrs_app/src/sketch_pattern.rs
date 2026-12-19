@@ -11,7 +11,7 @@
 //!   picked).
 //! - **Circular**: the centre (the origin until another is picked: click the field, then a
 //!   point, or a circle or arc for its centre), the instance count and the angle they span (360°
-//!   spaces them evenly round).
+//!   spaces them evenly round), and Centered (#803) for copies on both sides of the seed.
 //! - The copies are previewed as they will be; ✓ makes them as one undo step
 //!   ([`SketchOp::AddPattern`]), ✕ or Esc leaves the sketch as it was.
 //! - **Editing**: choosing a Pattern tool with one of a pattern's entities (its seed or a copy)
@@ -123,6 +123,9 @@ pub struct Draft {
     pub equal_spacing: bool,
     /// The copies are the seed turned (the usual); cleared, they keep its orientation.
     pub rotate: bool,
+    /// The copies go round both ways from the seed instead of on from it (a circular pattern's;
+    /// a linear direction has its own, [`Direction::centered`]).
+    pub centered: bool,
     /// The part edges the first and second directions were picked from
     /// ([`use_edge_as_direction`]), used again on ✓.
     pub edges: [Option<(cadrs_sketch::projection::Projected, cadrs_sketch::Link)>; 2],
@@ -168,6 +171,7 @@ impl Draft {
             angle: 360.0,
             equal_spacing: true,
             rotate: true,
+            centered: false,
             edges: [None, None],
             vertex: None,
             expressions: Vec::new(),
@@ -195,8 +199,10 @@ impl Draft {
                 angle,
                 equal_spacing,
                 rotate,
+                centered,
             } => {
                 d.circular = true;
+                d.centered = centered;
                 d.center = center;
                 d.count = count;
                 d.angle = angle;
@@ -215,6 +221,7 @@ impl Draft {
                 angle: self.angle,
                 equal_spacing: self.equal_spacing,
                 rotate: self.rotate,
+                centered: self.centered,
             }
         } else {
             PatternKind::Linear {
@@ -741,6 +748,15 @@ fn dialog(t: &Theme, d: &Draft) -> impl Bundle {
                     OptionRow::new("sketch-pattern-rotate", tr("sketch-pattern-rotate"))
                         .checked(d.rotate)
                         .build(&tb),
+                );
+                // As a linear direction's: the copies on both sides of the seed.
+                b.spawn(
+                    OptionRow::new(
+                        "sketch-pattern-circular-centered",
+                        tr("model-pattern-centered"),
+                    )
+                    .checked(d.centered)
+                    .build(&tb),
                 );
             } else {
                 b.spawn(
@@ -1376,8 +1392,8 @@ fn on_number(ev: On<NumberFieldCommit>, q: Query<&Name>, mut commands: Commands)
     });
 }
 
-/// An option ticked or cleared: Centered (each direction's), Equal spacing and Rotate
-/// instances.
+/// An option ticked or cleared: Centered (each linear direction's, and the circular pattern's),
+/// Equal spacing and Rotate instances.
 fn on_checkbox(ev: On<CheckboxChange>, q: Query<&Name>, mut state: ResMut<PatternTool>) {
     let Ok(name) = q.get(ev.entity) else {
         return;
@@ -1390,6 +1406,7 @@ fn on_checkbox(ev: On<CheckboxChange>, q: Query<&Name>, mut state: ResMut<Patter
         "sketch-pattern-centered-2-checkbox" => d.second.centered = ev.checked,
         "sketch-pattern-equal-spacing-checkbox" => d.set_equal_spacing(ev.checked),
         "sketch-pattern-rotate-checkbox" => d.rotate = ev.checked,
+        "sketch-pattern-circular-centered-checkbox" => d.centered = ev.checked,
         _ => {}
     }
 }
@@ -1591,7 +1608,9 @@ pub fn dragged(
     to: cadrs_sketch::Vec2,
     px: f64,
 ) -> Option<Draft> {
-    use cadrs_sketch::pattern::{axis_unit, center_pos, drag_step, dragged_angle, dragged_spacing};
+    use cadrs_sketch::pattern::{
+        angle_drag_share, axis_unit, center_pos, drag_step, dragged_angle, dragged_spacing,
+    };
     let kind = d.shown_kind();
     let mut next = d.clone();
     let v = match drag.field {
@@ -1613,7 +1632,8 @@ pub fn dragged(
             // (The same few pixels, as an angle at the handle's distance.)
             let r = drag.from.distance(center).max(1e-9);
             let step = drag_step((DRAG_PX * px / r).to_degrees());
-            dragged_angle(drag.start, drag.turned, step)?
+            // (Centered, the handle's instance goes only part of the way: the handle follows.)
+            dragged_angle(drag.start, drag.turned / angle_drag_share(&kind), step)?
         }
         PatternField::Count { .. } => return None,
     };
@@ -1991,6 +2011,28 @@ mod tests {
         let mut back = ArrowDrag::new(&c, PatternField::Angle, on(30.0)).unwrap();
         back.moved(&s, &c, on(0.0));
         assert!(dragged(&s, &c, back, on(0.0), px).is_none());
+
+        // #803: Centered, 6 over 90°: the arrow is at the last instance (54° on from the hole),
+        // and dragged on to 72° the angle becomes 120°, which puts the last instance (3 of 5
+        // steps on) at 72°, under the pointer.
+        let seed = 20f64.atan2(10.0).to_degrees();
+        let mut m = Draft::new(&s, true, vec![hole], vec![]);
+        m.count = 6;
+        m.angle = 90.0;
+        m.centered = true;
+        // (Beyond it along the turn, by the same 2.8 mm as the linear arrows above.)
+        let at = arrows(&s, &m, px)[0].base;
+        let round = Vec2::from_angle((seed + 54.0).to_radians());
+        let last = round * Vec2::new(10.0, 20.0).length();
+        assert!(at.distance(last + round.perp() * 2.8) < 1e-9, "{at:?}");
+        let mut turn = ArrowDrag::new(&m, PatternField::Angle, on(seed + 54.0)).unwrap();
+        let mut now = m.clone();
+        for k in 1..=18 {
+            let to = on(seed + 54.0 + k as f64);
+            turn.moved(&s, &now, to);
+            now = dragged(&s, &m, turn, to, px).unwrap();
+        }
+        assert!((now.angle - 120.0).abs() < 1e-9, "{}", now.angle);
     }
 
     /// #346: the dialog's draft makes one AddPattern of what was selected, and on a pattern
@@ -2054,7 +2096,7 @@ mod tests {
 
     /// #346: Centered and Equal spacing are off and on in a new draft (the pattern starts at
     /// the seed, the angle is the whole span), go into the pattern, and come back when the
-    /// dialog opens on it.
+    /// dialog opens on it; so do Rotate instances and (#803) the circular pattern's Centered.
     #[test]
     fn the_draft_keeps_its_options() {
         let mut s = Sketch::new();
@@ -2108,6 +2150,18 @@ mod tests {
         k.op().unwrap().apply(&mut s).unwrap();
         let again = Draft::of_pattern(&s, id).unwrap();
         assert!(!again.rotate);
+        assert_eq!(again.kind(), s.patterns[id].kind);
+
+        // #803: the circular pattern's Centered is off for a new pattern, and ticked it puts
+        // the seed in the middle and stays ticked when the pattern is opened again.
+        assert!(!again.centered);
+        let mut m = again;
+        m.count = 5;
+        m.centered = true;
+        m.op().unwrap().apply(&mut s).unwrap();
+        assert_eq!(s.patterns[id].kind.seed(), (2, 0));
+        let again = Draft::of_pattern(&s, id).unwrap();
+        assert!(again.centered);
         assert_eq!(again.kind(), s.patterns[id].kind);
     }
 

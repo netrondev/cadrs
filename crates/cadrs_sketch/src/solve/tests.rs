@@ -164,6 +164,8 @@ fn jacobians_match_finite_differences() {
         DimensionKind::Aligned { a: a1, b: a2 },
         DimensionKind::Diameter { curve: c2 },
         DimensionKind::Radius { curve: ar },
+        DimensionKind::ArcLength { curve: ar },
+        DimensionKind::ArcAngle { curve: ar2 },
         DimensionKind::PointLine {
             p: pref(lone),
             line: cref(l1),
@@ -282,6 +284,99 @@ fn residuals_are_zero_on_satisfied_geometry() {
 
 // ---------------------------------------------------------------------------------------------
 // Solving
+
+/// Sets a driving dimension of `kind` to `value` as the Dimension tool does.
+fn set_dim(s: &mut Sketch, kind: DimensionKind, value: f64) {
+    SketchOp::SetDimension {
+        dimension: Dimension::new(kind, value, 20.0),
+        moves: vec![],
+        radii: vec![],
+    }
+    .apply(s)
+    .unwrap();
+}
+
+#[test]
+fn arc_angle_and_length_hold_short_and_long_arcs() {
+    // #799: a quarter arc, and one sweeping 270° (past 180°, where the turn's sine changes
+    // sign), each given an angle and then a length with its radius fixed.
+    for (end, angle, length) in [(v(0.0, 10.0), 60.0, 20.0), (v(0.0, -10.0), 300.0, 40.0)] {
+        let mut s = Sketch::new();
+        let a = arc(&mut s, v(0.0, 0.0), v(10.0, 0.0), end);
+        let CurveKind::Arc { center, start, .. } = s.curves[a].kind else {
+            unreachable!()
+        };
+        add(
+            &mut s,
+            ConstraintOf::Coincident(pref(center), PointRef::Origin),
+        );
+        add(&mut s, ConstraintOf::FixPoint(pref(start)));
+        set_dim(&mut s, DimensionKind::Radius { curve: a }, 10.0);
+        set_dim(&mut s, DimensionKind::ArcAngle { curve: a }, angle);
+        let g = s.arc_geom(a).unwrap();
+        assert!((g.sweep.to_degrees() - angle).abs() < 1e-6, "{g:?}");
+        assert!((g.radius - 10.0).abs() < 1e-6);
+        assert_eq!(analyze(&s).dof, 0);
+
+        // The length in place of the angle: the end moves along the circle to it.
+        let angle_dim = s
+            .dimensions
+            .iter()
+            .find(|(_, d)| matches!(d.kind, DimensionKind::ArcAngle { .. }))
+            .unwrap()
+            .0;
+        s.dimensions.remove(angle_dim);
+        set_dim(&mut s, DimensionKind::ArcLength { curve: a }, length);
+        let g = s.arc_geom(a).unwrap();
+        assert!((g.radius * g.sweep - length).abs() < 1e-6, "{g:?}");
+        assert!((g.radius - 10.0).abs() < 1e-6);
+        assert_eq!(analyze(&s).dof, 0);
+    }
+}
+
+#[test]
+fn an_arc_longer_than_its_circle_conflicts() {
+    // R10 held: no arc of it is 70 long (a whole turn is 62.8), past where its ends meet.
+    let mut s = Sketch::new();
+    let a = arc(&mut s, v(0.0, 0.0), v(10.0, 0.0), v(0.0, 10.0));
+    let CurveKind::Arc { center, start, .. } = s.curves[a].kind else {
+        unreachable!()
+    };
+    add(
+        &mut s,
+        ConstraintOf::Coincident(pref(center), PointRef::Origin),
+    );
+    add(&mut s, ConstraintOf::FixPoint(pref(start)));
+    set_dim(&mut s, DimensionKind::Radius { curve: a }, 10.0);
+    set_dim(&mut s, DimensionKind::ArcLength { curve: a }, 70.0);
+    assert!(!conflicts(&s).is_empty());
+}
+
+#[test]
+fn arc_length_with_its_angle_sets_the_radius() {
+    // The angle held, the length decides the radius: 90° and 10π give R20.
+    let mut s = Sketch::new();
+    let a = arc(&mut s, v(0.0, 0.0), v(12.0, 0.0), v(0.0, 12.0));
+    let CurveKind::Arc { center, .. } = s.curves[a].kind else {
+        unreachable!()
+    };
+    add(
+        &mut s,
+        ConstraintOf::Coincident(pref(center), PointRef::Origin),
+    );
+    set_dim(&mut s, DimensionKind::ArcAngle { curve: a }, 90.0);
+    set_dim(
+        &mut s,
+        DimensionKind::ArcLength { curve: a },
+        10.0 * std::f64::consts::PI,
+    );
+    let g = s.arc_geom(a).unwrap();
+    assert!((g.radius - 20.0).abs() < 1e-6, "{g:?}");
+    assert!((g.sweep.to_degrees() - 90.0).abs() < 1e-6, "{g:?}");
+    // A radius on top of both over-defines the arc.
+    let r = Dimension::new(DimensionKind::Radius { curve: a }, 20.0, 0.0);
+    assert!(crate::dimension::over_defines(&s, &r));
+}
 
 #[test]
 fn constrained_rectangle_converges_to_its_dimensions() {
@@ -1442,7 +1537,7 @@ fn mirroring_and_pasting_a_quartic_bezier_copies_its_control_points() {
     );
     // Pasted into another sketch, it is still a quartic.
     let mut t = Sketch::new();
-    let new = crate::edit::paste(&mut t, &s, v(100.0, 0.0));
+    let new = crate::edit::paste(&mut t, &s, v(100.0, 0.0), &[]);
     let degrees: Vec<usize> = new
         .iter()
         .filter_map(|c| t.bezier_geom(*c))
@@ -2150,4 +2245,540 @@ fn a_new_value_drops_a_formula_of_constants_but_not_one_of_variables() {
     assert_eq!(s.variable_expression(id), None);
     driven(true).apply(&mut s).unwrap();
     assert_eq!(s.expression(id), None);
+}
+
+// ---------------------------------------------------------------------------------------------
+// More selections for Midpoint, Equal and Symmetric (#798)
+
+/// Applies what a tool makes of a selection (it must fit).
+fn apply_fit(s: &mut Sketch, kind: ConstraintKind, sel: &[SketchEntity]) -> Vec<Constraint> {
+    let Fit::Complete(cs) = fit(kind, s, sel) else {
+        panic!("{kind:?} fits {sel:?}: {:?}", fit(kind, s, sel))
+    };
+    add_all(s, &cs);
+    cs
+}
+
+fn add_all(s: &mut Sketch, cs: &[Constraint]) {
+    SketchOp::AddConstraint {
+        constraints: cs.to_vec(),
+        label: "test",
+    }
+    .apply(s)
+    .unwrap();
+}
+
+fn ellipse(s: &mut Sketch, center: Vec2, major: Vec2, minor: f64) -> CurveId {
+    SketchOp::AddEllipse {
+        center,
+        major,
+        minor,
+        construction: false,
+        axes: false,
+    }
+    .apply(s)
+    .unwrap();
+    s.curves.keys().last().unwrap()
+}
+
+/// An elliptical arc centred at `c`, lying flat with half-axes `a` and `b`, from its major
+/// point a quarter turn round.
+fn ellipse_arc(s: &mut Sketch, c: Vec2, a: f64, b: f64) -> CurveId {
+    let center = s.add_point(c);
+    let major = s.add_point(c + v(a, 0.0));
+    let start = s.add_point(c + v(a, 0.0));
+    let end = s.add_point(c + v(0.0, b));
+    s.curves.insert(Curve {
+        kind: CurveKind::EllipseArc {
+            center,
+            major,
+            minor: b,
+            start,
+            end,
+        },
+        construction: false,
+    })
+}
+
+/// The ellipse's half-axes: major, minor.
+fn half_axes(s: &Sketch, e: CurveId) -> (f64, f64) {
+    let CurveKind::Ellipse {
+        center,
+        major,
+        minor,
+    } = s.curves[e].kind
+    else {
+        panic!("an ellipse")
+    };
+    (s.pos(center).distance(s.pos(major)), minor)
+}
+
+/// A point and an arc take Midpoint: the point goes halfway along the arc (on it, equally far
+/// from both ends), not to the middle of its chord. A full circle has no middle.
+#[test]
+fn midpoint_of_an_arc() {
+    let mut s = Sketch::new();
+    // A quarter arc round (0, 0), radius 10, from (10, 0) to (0, 10).
+    let ar = arc(&mut s, v(0.0, 0.0), v(10.0, 0.0), v(0.0, 10.0));
+    let p = s.add_point(v(3.0, 2.0));
+    let cs = apply_fit(
+        &mut s,
+        ConstraintKind::Midpoint,
+        &[SketchEntity::Point(p), SketchEntity::Curve(ar)],
+    );
+    assert_eq!(cs, vec![ConstraintOf::Midpoint(pref(p), cref(ar))]);
+    assert!(conflicts(&s).is_empty());
+    let mid = s.curve_mid(ar).unwrap();
+    assert!(s.pos(p).distance(mid) < 1e-6, "{:?} vs {mid:?}", s.pos(p));
+    let g = s.arc_geom(ar).unwrap();
+    assert!(
+        (s.pos(p).distance(g.center) - g.radius).abs() < 1e-6,
+        "on the arc"
+    );
+    // The arc first works too.
+    let q = s.add_point(v(-4.0, -4.0));
+    assert!(matches!(
+        fit(
+            ConstraintKind::Midpoint,
+            &s,
+            &[SketchEntity::Curve(ar), SketchEntity::Point(q)]
+        ),
+        Fit::Complete(_)
+    ));
+    let c = circle(&mut s, v(40.0, 0.0), 5.0);
+    assert_eq!(
+        fit(
+            ConstraintKind::Midpoint,
+            &s,
+            &[SketchEntity::Point(q), SketchEntity::Curve(c)]
+        ),
+        Fit::Invalid
+    );
+    check_jacobian(&s);
+}
+
+/// The point goes to the arc's middle even from right by the point opposite it (as far from
+/// both ends, but on the rest of the circle), and on an arc of more than half a turn.
+#[test]
+fn midpoint_of_an_arc_is_one_sided() {
+    // (arc center, start, end, where the point starts)
+    let cases = [
+        // A quarter arc; the point just off the opposite point (−7.07, −7.07).
+        (v(0.0, 0.0), v(10.0, 0.0), v(0.0, 10.0), v(-7.5, -6.5)),
+        // Three quarters, from (10, 0) round through (−10, 0) to (0, −10): its middle is at
+        // 135°, the point starts near −45°.
+        (v(0.0, 0.0), v(10.0, 0.0), v(0.0, -10.0), v(6.0, -8.0)),
+    ];
+    for (c, a, b, start) in cases {
+        let mut s = Sketch::new();
+        let ar = arc(&mut s, c, a, b);
+        let p = s.add_point(start);
+        let want = s.curve_mid(ar).unwrap();
+        // The arc held, so only the point can move.
+        s.add_constraint(ConstraintOf::FixCurve(cref(ar)));
+        apply_fit(
+            &mut s,
+            ConstraintKind::Midpoint,
+            &[SketchEntity::Point(p), SketchEntity::Curve(ar)],
+        );
+        assert!(conflicts(&s).is_empty());
+        assert!(s.pos(p).distance(want) < 1e-6, "{:?} vs {want:?}", s.pos(p));
+        check_jacobian(&s);
+    }
+}
+
+/// Applies what a constraint tool does with `sel` ([`crate::constraint::fit_op`]).
+fn apply_tool(s: &mut Sketch, kind: ConstraintKind, sel: &[SketchEntity]) -> crate::SketchOp {
+    let crate::constraint::FitOp::Complete(op) = crate::constraint::fit_op(kind, s, sel, |_| None)
+    else {
+        panic!("{kind:?} takes {sel:?}");
+    };
+    op.apply(s).unwrap();
+    *op
+}
+
+/// Horizontal and Vertical of a point and a line align the point with the line's middle: a
+/// point held there by an ordinary Midpoint, added or used again, in the one edit.
+#[test]
+fn a_point_aligns_with_a_lines_middle() {
+    use crate::constraint::{FitOp, fit_op};
+    for (kind, line_first) in [
+        (ConstraintKind::Horizontal, false),
+        (ConstraintKind::Vertical, false),
+        (ConstraintKind::Horizontal, true),
+    ] {
+        let mut s = Sketch::new();
+        let (l, a, b) = line(&mut s, v(0.0, 0.0), v(20.0, 12.0));
+        let p = s.add_point(v(40.0, 3.0));
+        let mut sel = vec![SketchEntity::Point(p), SketchEntity::Curve(l)];
+        if line_first {
+            sel.reverse();
+        }
+        apply_tool(&mut s, kind, &sel);
+        assert_eq!(s.points.len(), 4, "one point added, at the middle");
+        assert_eq!(s.constraints.len(), 2, "its Midpoint, and the alignment");
+        let Some(PointRef::Point(m)) = s.held_midpoint(l) else {
+            panic!("a point is held at the middle");
+        };
+        let off = |s: &Sketch, p: PointId| {
+            let d = s.pos(p) - s.pos(a).midpoint(s.pos(b));
+            if kind == ConstraintKind::Horizontal {
+                d.y
+            } else {
+                d.x
+            }
+        };
+        assert!(off(&s, p).abs() < 1e-9);
+        assert!(s.pos(m).distance(s.pos(a).midpoint(s.pos(b))) < 1e-9);
+        assert!(conflicts(&s).is_empty());
+        // It stays level with the middle when the line changes.
+        let moved = s.pos(b) + v(6.0, 30.0);
+        crate::SketchOp::SetGeometry {
+            points: vec![(b, moved)],
+            radii: vec![],
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert!(off(&s, p).abs() < 1e-9);
+        // The same picks again have nothing to add; another point uses the same middle.
+        assert_eq!(fit_op(kind, &s, &sel, |_| None), FitOp::Satisfied);
+        let q = s.add_point(v(-30.0, -8.0));
+        apply_tool(
+            &mut s,
+            kind,
+            &[SketchEntity::Point(q), SketchEntity::Curve(l)],
+        );
+        assert_eq!(s.points.len(), 5, "no second middle");
+        assert_eq!(s.constraints.len(), 3);
+        assert!(off(&s, q).abs() < 1e-9);
+        // The two constraints are separate: without the alignment, the point stays in the middle.
+        let k = s
+            .constraints
+            .iter()
+            .find(|(_, c)| c.uses_point(q))
+            .map(|(k, _)| k)
+            .unwrap();
+        s.constraints.remove(k);
+        assert_eq!(s.held_midpoint(l), Some(pref(m)));
+    }
+}
+
+/// What has no middle to align with, and what reads as before.
+#[test]
+fn middles_are_only_for_a_point_and_a_line() {
+    use crate::constraint::{FitOp, fit_op};
+    let mut s = Sketch::new();
+    let (l, a, _) = line(&mut s, v(0.0, 0.0), v(20.0, 12.0));
+    let (m, ..) = line(&mut s, v(0.0, 30.0), v(20.0, 36.0));
+    let c = circle(&mut s, v(60.0, 0.0), 5.0);
+    let p = s.add_point(v(40.0, 3.0));
+    let at =
+        |s: &Sketch, sel: &[SketchEntity]| fit_op(ConstraintKind::Horizontal, s, sel, |_| None);
+    use SketchEntity as E;
+    // Lines alone are made horizontal, each of them.
+    let FitOp::Complete(op) = at(&s, &[E::Curve(l), E::Curve(m)]) else {
+        panic!()
+    };
+    assert!(matches!(
+        *op,
+        crate::SketchOp::AddConstraint { ref constraints, .. }
+            if *constraints == [l, m].map(|c| ConstraintOf::Horizontal(Orient::Line(cref(c))))
+    ));
+    // A line's own end, an axis and a circle have no middle to take.
+    for sel in [
+        [E::Point(a), E::Curve(l)],
+        [E::Point(p), E::XAxis],
+        [E::Point(p), E::Curve(c)],
+    ] {
+        assert_eq!(at(&s, &sel), FitOp::Invalid, "{sel:?}");
+    }
+    // The origin is a point.
+    apply_tool(&mut s, ConstraintKind::Vertical, &[E::Origin, E::Curve(l)]);
+    assert!(s.curve_mid(l).unwrap().x.abs() < 1e-9);
+}
+
+/// A point lying at a line's middle by chance is held there by the alignment; one another
+/// constraint already puts there (a center-point rectangle's center, on its diagonal) is used as
+/// it is, so nothing is over-defined.
+#[test]
+fn a_point_already_at_the_middle_is_used() {
+    use SketchEntity as E;
+    let mut s = Sketch::new();
+    let (l, ..) = line(&mut s, v(0.0, 0.0), v(20.0, 12.0));
+    let m = s.add_point(v(10.0, 6.0));
+    let p = s.add_point(v(40.0, 3.0));
+    apply_tool(
+        &mut s,
+        ConstraintKind::Horizontal,
+        &[E::Point(p), E::Curve(l)],
+    );
+    assert_eq!(s.held_midpoint(l), Some(pref(m)));
+    assert_eq!(s.points.len(), 4);
+
+    let mut s = Sketch::new();
+    let (l, a, b) = line(&mut s, v(0.0, 0.0), v(20.0, 12.0));
+    let m = s.add_point(v(10.0, 6.0));
+    s.add_constraint(ConstraintOf::Center(pref(m), pref(a), pref(b)));
+    let p = s.add_point(v(40.0, 3.0));
+    apply_tool(
+        &mut s,
+        ConstraintKind::Horizontal,
+        &[E::Point(p), E::Curve(l)],
+    );
+    assert_eq!((s.points.len(), s.constraints.len()), (4, 2));
+    assert!((s.pos(m).y - s.pos(p).y).abs() < 1e-9);
+    assert!(analyze(&s).redundant.is_empty());
+}
+
+/// Midpoint of two lines: they cross at their middles. The first stays, the second moves without
+/// turning or changing its length.
+#[test]
+fn midpoint_of_two_lines() {
+    use crate::constraint::{FitOp, fit_op};
+    let mut s = Sketch::new();
+    let (l, a, b) = line(&mut s, v(0.0, 0.0), v(20.0, 12.0));
+    let (m, c, d) = line(&mut s, v(50.0, 0.0), v(44.0, 30.0));
+    let (first, along) = ((s.pos(a), s.pos(b)), s.pos(d) - s.pos(c));
+    let sel = [SketchEntity::Curve(l), SketchEntity::Curve(m)];
+    assert_eq!(
+        fit_op(ConstraintKind::Midpoint, &s, &sel[..1], |_| None),
+        FitOp::Partial
+    );
+    let before = analyze(&s).dof;
+    apply_tool(&mut s, ConstraintKind::Midpoint, &sel);
+    assert!(conflicts(&s).is_empty());
+    assert!(s.curve_mid(l).unwrap().distance(s.curve_mid(m).unwrap()) < 1e-9);
+    assert!(s.pos(a).distance(first.0) < 1e-9 && s.pos(b).distance(first.1) < 1e-9);
+    assert!((s.pos(d) - s.pos(c)).distance(along) < 1e-6);
+    // The crossing is fixed in both, so the pair loses two degrees of freedom.
+    assert_eq!(analyze(&s).dof, before - 2);
+    assert_eq!(
+        fit_op(ConstraintKind::Midpoint, &s, &sel, |_| None),
+        FitOp::Satisfied
+    );
+    // Two sides of a corner can't cross at their middles; a line and an axis have only one.
+    let (e, _, f) = line(&mut s, v(0.0, 60.0), v(20.0, 60.0));
+    let g = s.add_point(v(20.0, 90.0));
+    let h = s.curves.insert(Curve {
+        kind: CurveKind::Line { a: f, b: g },
+        construction: false,
+    });
+    for sel in [
+        [SketchEntity::Curve(e), SketchEntity::Curve(h)],
+        [SketchEntity::Curve(e), SketchEntity::XAxis],
+    ] {
+        assert_eq!(
+            fit_op(ConstraintKind::Midpoint, &s, &sel, |_| None),
+            FitOp::Invalid
+        );
+    }
+}
+
+/// Equal takes two or more ellipses: each is made alike the first in both half-axes. A list
+/// must be all of one kind.
+#[test]
+fn equal_ellipses() {
+    let mut s = Sketch::new();
+    let e1 = ellipse(&mut s, v(0.0, 0.0), v(30.0, 0.0), 10.0);
+    let e2 = ellipse(&mut s, v(80.0, 0.0), v(80.0, 22.0), 14.0);
+    let e3 = ellipse(&mut s, v(0.0, 80.0), v(25.0, 95.0), 6.0);
+    let sel = [e1, e2, e3].map(SketchEntity::Curve);
+    let cs = apply_fit(&mut s, ConstraintKind::Equal, &sel);
+    assert_eq!(
+        cs,
+        vec![
+            ConstraintOf::Equal(cref(e1), cref(e2)),
+            ConstraintOf::Equal(cref(e1), cref(e3)),
+        ]
+    );
+    assert!(conflicts(&s).is_empty());
+    let (a1, b1) = half_axes(&s, e1);
+    for e in [e2, e3] {
+        let (a, b) = half_axes(&s, e);
+        assert!(
+            (a - a1).abs() < 1e-6 && (b - b1).abs() < 1e-6,
+            "{a}, {b} vs {a1}, {b1}"
+        );
+    }
+    // Only sizes are made equal: each keeps its tilt.
+    for (e, tilt) in [(e1, 0.0), (e2, 90f64.to_radians()), (e3, 15f64.atan2(25.0))] {
+        let CurveKind::Ellipse { center, major, .. } = s.curves[e].kind else {
+            unreachable!()
+        };
+        let d = s.pos(major) - s.pos(center);
+        assert!((d.y.atan2(d.x) - tilt).abs() < 1e-6, "{e:?}");
+    }
+    check_jacobian(&s);
+    // Elliptical arcs: with each other and with a whole ellipse. The second arc is larger.
+    let arc1 = ellipse_arc(&mut s, v(0.0, -120.0), 20.0, 8.0);
+    let arc2 = ellipse_arc(&mut s, v(80.0, -120.0), 28.0, 4.0);
+    let cs = apply_fit(
+        &mut s,
+        ConstraintKind::Equal,
+        &[arc1, arc2, e1].map(SketchEntity::Curve),
+    );
+    assert_eq!(cs.len(), 2);
+    assert!(conflicts(&s).is_empty());
+    let axes = |k| {
+        let (CurveKind::EllipseArc {
+            center,
+            major,
+            minor,
+            ..
+        }
+        | CurveKind::Ellipse {
+            center,
+            major,
+            minor,
+        }) = s.curves[k].kind
+        else {
+            unreachable!()
+        };
+        (s.pos(center).distance(s.pos(major)), minor)
+    };
+    for k in [arc2, e1] {
+        let ((a, b), (a1, b1)) = (axes(k), axes(arc1));
+        assert!((a - a1).abs() < 1e-6 && (b - b1).abs() < 1e-6, "{k:?}");
+    }
+    // An ellipse and a circle, or a line, are not alike.
+    let c = circle(&mut s, v(0.0, -50.0), 5.0);
+    let (l, ..) = line(&mut s, v(50.0, -50.0), v(60.0, -50.0));
+    for other in [c, l] {
+        assert_eq!(
+            fit(
+                ConstraintKind::Equal,
+                &s,
+                &[SketchEntity::Curve(e1), SketchEntity::Curve(other)]
+            ),
+            Fit::Invalid
+        );
+    }
+}
+
+/// Symmetric takes its axis line in any position among the three picks; while picking, one or
+/// two picks that can still become a symmetry wait for the rest.
+#[test]
+fn symmetric_in_any_pick_order() {
+    use crate::constraint::symmetric_axis;
+    let pt = SketchEntity::Point;
+    let cv = SketchEntity::Curve;
+    let mut s = Sketch::new();
+    let (axis, ..) = line(&mut s, v(0.0, -20.0), v(0.0, 20.0));
+    let a = s.add_point(v(-7.0, 3.0));
+    let b = s.add_point(v(5.0, 4.0));
+    let c1 = circle(&mut s, v(-10.0, -10.0), 3.0);
+    let c2 = circle(&mut s, v(12.0, -9.0), 4.0);
+    let want_points = Fit::Complete(vec![ConstraintOf::SymmetricPoints(
+        pref(a),
+        pref(b),
+        cref(axis),
+    )]);
+    for (sel, i) in [
+        ([cv(axis), pt(a), pt(b)], 0),
+        ([pt(a), cv(axis), pt(b)], 1),
+        ([pt(a), pt(b), cv(axis)], 2),
+    ] {
+        assert_eq!(fit(ConstraintKind::Symmetric, &s, &sel), want_points);
+        assert_eq!(symmetric_axis(&s, &sel), Some(i));
+    }
+    // Two curves, the axis last.
+    assert_eq!(
+        fit(ConstraintKind::Symmetric, &s, &[cv(c1), cv(c2), cv(axis)]),
+        Fit::Complete(vec![ConstraintOf::SymmetricCurves(
+            cref(c1),
+            cref(c2),
+            cref(axis)
+        )])
+    );
+    // Waiting for the rest: a pair without its axis, an axis with half a pair.
+    for sel in [
+        &[pt(a)][..],
+        &[cv(c1)],
+        &[pt(a), pt(b)],
+        &[cv(c1), cv(c2)],
+        &[pt(a), cv(axis)],
+        &[cv(c1), cv(axis)],
+    ] {
+        assert_eq!(
+            fit(ConstraintKind::Symmetric, &s, sel),
+            Fit::Partial,
+            "{sel:?}"
+        );
+    }
+    // An ellipse never pairs: refused from the first pick.
+    let el = ellipse(&mut s, v(60.0, 60.0), v(70.0, 60.0), 4.0);
+    assert_eq!(fit(ConstraintKind::Symmetric, &s, &[cv(el)]), Fit::Invalid);
+    assert_eq!(
+        fit(ConstraintKind::Symmetric, &s, &[cv(axis), cv(el)]),
+        Fit::Invalid
+    );
+    // A point and a circle never pair, whichever is the axis.
+    assert_eq!(
+        fit(ConstraintKind::Symmetric, &s, &[pt(a), cv(c1)]),
+        Fit::Invalid
+    );
+    assert_eq!(
+        fit(ConstraintKind::Symmetric, &s, &[pt(a), cv(c1), cv(axis)]),
+        Fit::Invalid
+    );
+    // Three lines: the construction line among them is the axis, wherever it is; with none (or
+    // the first one a construction line, as an axis the tool kept), the first.
+    let (l1, ..) = line(&mut s, v(-5.0, 0.0), v(-15.0, 10.0));
+    let (l2, ..) = line(&mut s, v(5.0, 0.0), v(15.0, 10.0));
+    assert_eq!(symmetric_axis(&s, &[cv(axis), cv(l1), cv(l2)]), Some(0));
+    assert_eq!(symmetric_axis(&s, &[cv(l1), cv(l2), cv(axis)]), Some(0));
+    s.curves[axis].construction = true;
+    assert_eq!(symmetric_axis(&s, &[cv(l1), cv(l2), cv(axis)]), Some(2));
+    assert_eq!(symmetric_axis(&s, &[cv(l1), cv(axis), cv(l2)]), Some(1));
+    let cs = apply_fit(
+        &mut s,
+        ConstraintKind::Symmetric,
+        &[cv(l1), cv(l2), cv(axis)],
+    );
+    assert_eq!(
+        cs,
+        vec![ConstraintOf::SymmetricCurves(
+            cref(l1),
+            cref(l2),
+            cref(axis)
+        )]
+    );
+    assert!(conflicts(&s).is_empty());
+    // Two construction lines (none first): no one construction line, so the first pick.
+    s.curves[l1].construction = true;
+    assert_eq!(symmetric_axis(&s, &[cv(l2), cv(l1), cv(axis)]), Some(0));
+    // A construction line first (an axis the tool kept) stays the axis.
+    assert_eq!(symmetric_axis(&s, &[cv(l1), cv(l2), cv(axis)]), Some(0));
+    // An ordinary line first with one construction line after it: the construction line (so
+    // an ordinary axis kept for a pair with a construction line in it gives way).
+    s.curves[l1].construction = false;
+    assert_eq!(symmetric_axis(&s, &[cv(l1), cv(axis), cv(l2)]), Some(1));
+}
+
+/// A part vertex not used yet is a point: with it among the picks, the axis is the one line.
+#[test]
+fn symmetric_axis_with_unused_part_vertices() {
+    use crate::constraint::symmetric_axis;
+    use crate::{FaceName, FaceOrigin, Link, VertexName};
+    let vertex = |i: u64| Link::Vertex {
+        feature: uuid::Uuid::nil(),
+        vertex: VertexName {
+            faces: [i, i + 1, i + 2].map(|curve| {
+                FaceName::new(uuid::Uuid::nil(), FaceOrigin::Side { region: 1, curve })
+            }),
+            index: 0,
+        },
+    };
+    let mut s = Sketch::new();
+    let (axis, ..) = line(&mut s, v(0.0, -20.0), v(0.0, 20.0));
+    let p = s.add_point(v(5.0, 5.0));
+    let (va, vb) = (SketchEntity::Link(vertex(1)), SketchEntity::Link(vertex(4)));
+    let ax = SketchEntity::Curve(axis);
+    assert_eq!(symmetric_axis(&s, &[va, vb, ax]), Some(2));
+    assert_eq!(
+        symmetric_axis(&s, &[va, ax, SketchEntity::Point(p)]),
+        Some(1)
+    );
+    assert_eq!(symmetric_axis(&s, &[ax, va, vb]), Some(0));
+    assert_eq!(symmetric_axis(&s, &[va, vb]), None);
 }
