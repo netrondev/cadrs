@@ -347,6 +347,11 @@ pub enum Kind {
     /// (or clockwise, `false`), less `value`, taken round to between −π and π: smooth however
     /// far it turns (#96: through 180°, past 360°).
     Angle(f64, bool),
+    /// `[c, s, e]`: the length of the arc round `c` from `s` anticlockwise to `e`, its radius
+    /// `|s − c|` times the angle it sweeps (from 0 up to, not including, a whole turn), less
+    /// `value`. Ends that meet read as sweeping nothing here, though [`crate::ArcGeom`] draws
+    /// such an arc as a whole turn: the Dimension tool offers neither arc dimension on one.
+    ArcLength(f64),
     /// `[p, q, a, b]`: the signed distance of the midpoint of `p`–`q` from the line `a`–`b`
     /// (symmetry: the midpoint is on the axis).
     SymMid,
@@ -522,6 +527,14 @@ impl Kind {
                 let (sin, cos) = (d1.cross(d2) * way, d1.dot(d2));
                 let (vs, vc) = v.sin_cos();
                 D::atan2(sin * vc - cos * vs, cos * vc + sin * vs)
+            }
+            Kind::ArcLength(v) => {
+                let c = pt(x, 0);
+                let (u, w) = (pt(x, 2).sub(c), pt(x, 4).sub(c));
+                // π + atan2(−y, −x) is atan2(y, x) taken from 0 up to 2π: smooth everywhere but
+                // where the ends meet, so an arc past 180° holds as well as a short one.
+                let sweep = D::atan2(-u.cross(w), -u.dot(w)) + D::c(std::f64::consts::PI);
+                u.len() * sweep - D::c(v)
             }
             Kind::SymMid | Kind::SymPerp => {
                 let (p, q, a, b) = (pt(x, 0), pt(x, 2), pt(x, 4), pt(x, 6));
@@ -1572,6 +1585,23 @@ impl System {
                         self.push(Kind::Distance(v / 2.0), e[..4].to_vec(), src);
                     } else {
                         self.push(Kind::Radius(Rad::Scalar, 2.0, v), vec![e[4]], src);
+                    }
+                }
+            }
+            DimensionKind::ArcLength { curve } | DimensionKind::ArcAngle { curve } => {
+                if let Some(CurveKind::Arc { center, start, end }) =
+                    s.curves.get(curve).map(|c| c.kind)
+                {
+                    let [c, p, q] = [center, start, end].map(|k| self.point(s, PointRef::Point(k)));
+                    if let DimensionKind::ArcLength { .. } = kind {
+                        self.push(Kind::ArcLength(v), [c, p, q].concat(), src);
+                    } else {
+                        // The turn from the start's radius to the end's, anticlockwise.
+                        self.push(
+                            Kind::Angle(v.to_radians(), true),
+                            [c, p, c, q].concat(),
+                            src,
+                        );
                     }
                 }
             }

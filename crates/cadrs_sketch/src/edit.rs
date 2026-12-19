@@ -738,7 +738,10 @@ pub fn scale(s: &mut Sketch, center: Vec2, factor: f64) -> Result<(), String> {
             | DimensionKind::Radius { .. }
             | DimensionKind::EllipseRadius { .. }
             | DimensionKind::Sides { .. } => d.along *= factor,
-            DimensionKind::Angle { .. } => d.offset *= factor,
+            // The offset is the radius of the dimension arc.
+            DimensionKind::Angle { .. }
+            | DimensionKind::ArcLength { .. }
+            | DimensionKind::ArcAngle { .. } => d.offset *= factor,
             _ if radial => d.along *= factor,
             _ => {
                 d.offset *= factor;
@@ -1931,6 +1934,33 @@ pub fn paste(dst: &mut Sketch, src: &Sketch, offset: Vec2) -> Vec<CurveId> {
 mod paste_tests {
     use super::*;
     use crate::{Dimension, DimensionKind, SketchOp};
+
+    /// #799: scaling a sketch moves an arc's length and angle dimensions out with it (their
+    /// offset is the radius of their dimension arc); their values stay for the caller to set.
+    #[test]
+    fn scaling_moves_arc_dimensions_out() {
+        let mut s = Sketch::new();
+        SketchOp::AddArc {
+            center: Vec2::ZERO,
+            start: Vec2::new(10.0, 0.0),
+            end: Vec2::new(0.0, 10.0),
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let arc = s.curves.keys().next().unwrap();
+        for kind in [
+            DimensionKind::ArcLength { curve: arc },
+            DimensionKind::ArcAngle { curve: arc },
+        ] {
+            s.dimensions.insert(Dimension::new(kind, 1.0, 15.0));
+        }
+        scale(&mut s, Vec2::ZERO, 2.0).unwrap();
+        for d in s.dimensions.values() {
+            assert_eq!((d.offset, d.along, d.value), (30.0, 0.0, 1.0));
+        }
+        assert!((s.arc_geom(arc).unwrap().radius - 20.0).abs() < 1e-9);
+    }
 
     /// P3D.1 (Copy sketch): a pasted rectangle with a width dimension keeps its constraints and
     /// dimension on the copies, moved by the offset.
