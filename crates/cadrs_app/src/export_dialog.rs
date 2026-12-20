@@ -1180,7 +1180,7 @@ fn start_export(world: &mut World) {
                 .and_then(|page| {
                     cadrs_core::dxf_export::write_file(
                         &page,
-                        dxf_version,
+                        &cadrs_drawing::dxf::DxfOptions::new(dxf_version),
                         f == Fmt::Dwg,
                         &dir,
                         &cadrs_core::export::sanitize(&base),
