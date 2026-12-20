@@ -36,7 +36,9 @@ meshes, and the P2P node is the only part that touches the network.*
   starts with **Preferences › Collaboration**.
 - **Programs without a window.** The same executable also runs as a seed peer for public
   documents (`cadrs --public-seed`), lists the stored documents (`--list-documents`), and
-  rebuilds one to report its errors (`--document <name> --check`). `cadrs --help` lists them all.
+  rebuilds one to report its errors (`--document <name> --check`), and builds every combination
+  of a configurable product to a `.glb` model and a BOM for a web page (`--prebuild <file> --out
+  <folder>`). `cadrs --help` lists them all.
 
 ## The browser version
 

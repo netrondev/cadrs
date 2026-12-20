@@ -74,6 +74,31 @@ impl Appearance {
         ((self.alpha as f32) / 255.0 * 100.0).round() as u8
     }
 
+    /// As a configuration cell holds it: "#9BC1D8", with " 50%" when not opaque.
+    pub fn text(&self) -> String {
+        if self.is_opaque() {
+            self.hex()
+        } else {
+            format!("{} {}%", self.hex(), self.opacity_percent())
+        }
+    }
+
+    /// Reads [`Appearance::text`]: a hex colour, optionally its opacity in percent.
+    pub fn from_text(text: &str) -> Option<Self> {
+        let mut words = text.split_whitespace();
+        let colour = Self::from_hex(words.next()?)?;
+        match words.next() {
+            None => Some(colour),
+            Some(w) => {
+                let pct: f32 = w.trim_end_matches('%').parse().ok()?;
+                if !(0.0..=100.0).contains(&pct) || words.next().is_some() {
+                    return None;
+                }
+                Some(colour.with_alpha((pct / 100.0 * 255.0).round() as u8))
+            }
+        }
+    }
+
     /// Hue (degrees, 0–360), saturation and value (0–1) of the colour (the mixer's coordinates).
     pub fn hsv(&self) -> [f32; 3] {
         let [r, g, b] = self.rgb.map(|c| c as f32 / 255.0);

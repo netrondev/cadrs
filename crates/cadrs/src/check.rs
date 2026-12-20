@@ -101,47 +101,10 @@ pub fn run(c: &Check) -> u8 {
         eprintln!("no document store: pass --data-dir");
         return 2;
     };
-    let store = Store::new(root);
-    let (lib, _) = store.list();
-    let want = c.document.to_lowercase();
-    let mut found: Vec<_> = lib
-        .entries
-        .iter()
-        .filter(|e| e.id.to_string() == want || e.name.to_lowercase() == want)
-        .collect();
-    if found.is_empty() {
-        found = lib
-            .entries
-            .iter()
-            .filter(|e| e.id.to_string().starts_with(&want))
-            .collect();
-    }
-    // Not one in the trash, when there is one that isn't.
-    if found.len() > 1 && found.iter().any(|e| e.meta.trashed.is_none()) {
-        found.retain(|e| e.meta.trashed.is_none());
-    }
-    let entry = match found.as_slice() {
-        [e] => *e,
-        [] => {
-            eprintln!("no document \"{}\" in {}", c.document, root.display());
-            return 2;
-        }
-        many => {
-            eprintln!(
-                "\"{}\" names {} documents; pass the id:",
-                c.document,
-                many.len()
-            );
-            for e in many {
-                eprintln!("  {}  {}", e.id, e.name);
-            }
-            return 2;
-        }
-    };
-    let file = match store.load(entry.id) {
-        Ok(f) => f,
+    let (entry, file) = match load_stored(root, &c.document) {
+        Ok(found) => found,
         Err(e) => {
-            eprintln!("cannot read {} ({}): {e}", entry.name, entry.id);
+            eprintln!("{e}");
             return 2;
         }
     };
@@ -208,4 +171,49 @@ pub fn run(c: &Check) -> u8 {
         }
     }
     u8::from(errors > 0)
+}
+
+/// The stored document `document` names (its name in any case, its id or the start of one; one
+/// not in the trash first) in the store at `root`.
+pub fn load_stored(
+    root: &std::path::Path,
+    document: &str,
+) -> Result<(cadrs_core::library::DocumentEntry, cadrs_core::DocumentFile), String> {
+    let store = Store::new(root);
+    let (lib, _) = store.list();
+    let want = document.to_lowercase();
+    let mut found: Vec<_> = lib
+        .entries
+        .iter()
+        .filter(|e| e.id.to_string() == want || e.name.to_lowercase() == want)
+        .collect();
+    if found.is_empty() {
+        found = lib
+            .entries
+            .iter()
+            .filter(|e| e.id.to_string().starts_with(&want))
+            .collect();
+    }
+    // Not one in the trash, when there is one that isn't.
+    if found.len() > 1 && found.iter().any(|e| e.meta.trashed.is_none()) {
+        found.retain(|e| e.meta.trashed.is_none());
+    }
+    let entry = match found.as_slice() {
+        [e] => *e,
+        [] => return Err(format!("no document \"{document}\" in {}", root.display())),
+        many => {
+            let mut why = format!(
+                "\"{document}\" names {} documents; pass the id:",
+                many.len()
+            );
+            for e in many {
+                why.push_str(&format!("\n  {}  {}", e.id, e.name));
+            }
+            return Err(why);
+        }
+    };
+    let file = store
+        .load(entry.id)
+        .map_err(|e| format!("cannot read {} ({}): {e}", entry.name, entry.id))?;
+    Ok((entry.clone(), file))
 }

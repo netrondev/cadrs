@@ -1008,6 +1008,7 @@ pub(crate) fn items(world: &mut World, source: &ExportSource) -> Result<Vec<Expo
                         .part(*p)
                         .map(|q| cadrs_core::appearance::part_appearance(q, el.part_props()));
                     Some(ExportItem {
+                        id: None,
                         features: features.clone(),
                         part: *p,
                         name: name.clone(),
@@ -1042,6 +1043,7 @@ pub(crate) fn items(world: &mut World, source: &ExportSource) -> Result<Vec<Expo
                     }
                     let name = cache.part_name(p.id).unwrap_or(&p.name).to_string();
                     out.push(ExportItem {
+                        id: None,
                         features: features.clone(),
                         part: p.id,
                         name: name.clone(),
@@ -1084,6 +1086,7 @@ pub(crate) fn items(world: &mut World, source: &ExportSource) -> Result<Vec<Expo
                     ))
                 });
                 out.push(ExportItem {
+                    id: None,
                     features: Arc::new(studio.active_part_features()),
                     part: o.part,
                     name,

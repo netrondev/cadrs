@@ -108,6 +108,7 @@ fn round_trip(features: &[Feature], got: &Measured) -> Result<f64, String> {
         .iter()
         .filter(|p| p.kind == cadrs_core::parts::PartKind::Solid)
         .map(|p| ExportItem {
+            id: None,
             features: features.clone(),
             part: p.id,
             name: p.name.clone(),

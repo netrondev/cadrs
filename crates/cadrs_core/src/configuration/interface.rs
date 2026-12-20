@@ -338,6 +338,9 @@ impl Configuration {
             let input = self.input(*id).ok_or("no such configuration input")?;
             new.set(*id, input.admit(v, units)?);
         }
+        if let Some(p) = self.rule_problem(&new) {
+            return Err(p);
+        }
         let presets: Vec<ConfigValues> = self
             .presets
             .iter()

@@ -21,7 +21,7 @@ fn dist(a: Vec3, b: Vec3) -> f64 {
 }
 
 /// A face's area: the kernel's, or its triangles'.
-fn face_area(solid: &Solid, i: usize) -> f64 {
+pub(crate) fn face_area(solid: &Solid, i: usize) -> f64 {
     let f = &solid.faces[i];
     if let Some(a) = f.area {
         return a;

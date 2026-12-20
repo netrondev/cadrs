@@ -914,8 +914,9 @@ pub struct ConfigParamSpec {
     /// fields read through connect_parameter: the node view's + Output),
     /// "Sketch 1 · D2" (a sketch dimension), "#len · Value" (a Variable feature's value),
     /// "Fillet 1 · Suppressed", or a part's property: "Part 1 · Part number" (Name, Part
-    /// number, Description, Revision, Vendor, Category and custom properties; not Mass, Unit of
-    /// measure, Material or Appearance). In a studio that places instances also "Bolt <1> ·
+    /// number, Description, Revision, Vendor, Category, custom properties, Material (a
+    /// material's name) and Appearance ("#RRGGBB", optionally " 50%"); not Mass or Unit of
+    /// measure). In a studio that places instances also "Bolt <1> ·
     /// Suppressed", "Bolt <1> · Size" (an input of the instance's studio: a row's name, true
     /// or false, a value), "Fastened 1 · Suppressed", "Slider 1 · Offset Z", and the studio's
     /// own property as an assembly, named with its tab: "Gearbox · Part number".
@@ -958,6 +959,10 @@ pub struct SetConfiguration {
     /// Whether they may save presets of their own, in their document; omitted: as it is.
     #[serde(default)]
     pub own_presets: Option<bool>,
+    /// The rules, in order, replacing the ones there are; omitted: kept (those whose inputs
+    /// are still there).
+    #[serde(default)]
+    pub rules: Option<Vec<ConfigRuleSpec>>,
 }
 
 /// A preset: a named combination of the inputs' values.
@@ -968,6 +973,23 @@ pub struct ConfigPresetSpec {
     pub description: String,
     /// Input name → value (as set_active_configuration's); an input not given is its default.
     pub values: BTreeMap<String, serde_json::Value>,
+}
+
+/// A configuration rule: when its condition holds, an input is kept to some values; a
+/// configuration that breaks it is refused.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ConfigRuleSpec {
+    /// Shown in the message when a configuration breaks it.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Off: kept but not checked. Omitted: on.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// "if Material = Aluminium then Thickness: 3 mm; 5 mm", "if Length > 300 mm then Width:
+    /// 50 mm .. 100 mm", "Size: M3; M4" (always). Conditions compare an input with = != < <= >
+    /// >= (a List's row by name, a Checkbox with on/off); the values are a range (either end
+    /// may be left out), a list split by ;, both joined by &, or a List's row names.
+    pub rule: String,
 }
 
 /// Picks the configuration a Part Studio shows.

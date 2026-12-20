@@ -102,6 +102,7 @@ pub fn step(r: &mut Rebuilder) -> Result<Vec<u8>, String> {
     let features = Arc::new(channel());
     let el = ElementId::from_u128(0x5317);
     let item = ExportItem {
+        id: None,
         features,
         part: PART,
         name: "Channel".into(),
@@ -251,6 +252,7 @@ fn case_step_of(r: &mut Rebuilder, features: Vec<Feature>) -> Result<Vec<u8>, St
     let features = Arc::new(features);
     let el = ElementId::from_u128(0x5317);
     let item = ExportItem {
+        id: None,
         features,
         part: CASE_PART,
         name: "Case".into(),

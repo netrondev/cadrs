@@ -108,6 +108,7 @@ fn items(features: &Arc<Vec<Feature>>, r: &mut Rebuilder, studio: u128) -> Vec<E
         .parts
         .iter()
         .map(|p| ExportItem {
+            id: None,
             features: features.clone(),
             part: p.id,
             name: p.name.clone(),
@@ -644,6 +645,7 @@ fn step_colors_survive_flattening_document_round_trip_and_snapshot_restore() {
     );
     // Restored kernel metadata must survive a subsequent transform, too.
     let item = ExportItem {
+        id: None,
         features: Arc::new(features.to_vec()),
         part: restored.parts[0].id,
         name: "Box".into(),

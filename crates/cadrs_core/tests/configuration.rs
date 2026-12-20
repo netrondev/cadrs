@@ -1045,11 +1045,7 @@ fn a_configuration_sets_part_properties() {
     assert_eq!(text(&d, PropertyKey::PartNumber), "PL-10");
 
     // Mass and Unit of measure can't be configured, nor a custom value of the wrong kind.
-    for key in [
-        PropertyKey::Mass,
-        PropertyKey::UnitOfMeasure,
-        PropertyKey::Material,
-    ] {
+    for key in [PropertyKey::Mass, PropertyKey::UnitOfMeasure] {
         let r = d.h.execute(
             &mut d.d,
             &ConfigureParameter {
@@ -1463,4 +1459,185 @@ fn a_field_reading_a_value_input_is_held_to_its_limits() {
     rel(d.depth().0, 25.0);
     d.set_depth("40 mm", 40.0);
     assert_eq!(shown(&d), Resolved::Number(25.0));
+}
+
+/// #850: a List's Material and Appearance columns give the part each row's material (its mass
+/// follows) and colour; a name no library has is refused.
+#[test]
+fn a_configuration_sets_a_parts_material_and_appearance() {
+    use cadrs_core::properties::PropertyKey;
+    let mut d = Doc::new();
+    d.edit(|c| {
+        c.inputs
+            .push(ConfigInput::list("Finish", &["Plastic", "Metal"]))
+    });
+    let finish = d.input("Finish").id;
+    for key in [PropertyKey::Material, PropertyKey::Appearance] {
+        d.run(&ConfigureParameter {
+            element: d.el,
+            input: finish,
+            target: ParamTarget::Property {
+                part: PLATE_PART,
+                key,
+            },
+            name: None,
+        });
+    }
+    d.edit(|c| {
+        let i = c.input_mut(finish).unwrap();
+        i.params[0].values = vec![
+            CellValue::Expr("ABS".into()),
+            CellValue::Expr("Aluminum - 1060".into()),
+        ];
+        i.params[1].values = vec![
+            CellValue::Expr("#ff0000".into()),
+            CellValue::Expr("#0000FF 50%".into()),
+        ];
+    });
+    let props = |d: &Doc| {
+        d.studio()
+            .part_props()
+            .iter()
+            .find(|p| p.part == PLATE_PART)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(props(&d).material.unwrap().name, "ABS");
+    assert_eq!(props(&d).appearance.unwrap().hex(), "#FF0000");
+    d.pick("Finish", d.row("Finish", "Metal"));
+    let p = props(&d);
+    assert_eq!(p.material.unwrap().name, "Aluminum - 1060");
+    let a = p.appearance.unwrap();
+    assert_eq!((a.hex(), a.opacity_percent()), ("#0000FF".to_string(), 50));
+
+    // A material no library has, or a colour that isn't one: refused.
+    for (j, bad) in [(0, "Unobtainium"), (1, "red")] {
+        let mut c = d.cfg();
+        c.input_mut(finish).unwrap().params[j].values[0] = CellValue::Expr(bad.into());
+        let r = d.h.execute(
+            &mut d.d,
+            &EditConfiguration {
+                element: d.el,
+                configuration: c,
+                label: "Edit".into(),
+            },
+        );
+        assert!(r.is_err(), "{bad}");
+    }
+}
+
+/// #850: rules keep an input to values while a condition holds; a configuration, an edit or a
+/// new rule that breaks one is refused; a rule reads back as typed and goes with its input.
+#[test]
+fn rules_keep_inputs_to_values_while_their_condition_holds() {
+    use cadrs_core::configuration::{ConfigRule, ValueKind};
+    let mut d = Doc::new();
+    d.edit(|c| {
+        c.inputs
+            .push(ConfigInput::list("Material", &["Steel", "Aluminium"]));
+        c.inputs
+            .push(ConfigInput::value("Thick", ValueKind::Length, 10.0));
+    });
+    d.set_depth("#Thick", 10.0);
+    let units = d.d.units;
+    let add_rule = |d: &mut Doc, text: &str| {
+        let mut c = d.cfg();
+        let (when, then) = c.parse_rule(text, &units).unwrap();
+        c.rules.push(ConfigRule {
+            name: "Thin aluminium".into(),
+            enabled: true,
+            when,
+            then,
+        });
+        d.h.execute(
+            &mut d.d,
+            &EditConfiguration {
+                element: d.el,
+                configuration: c,
+                label: "Edit".into(),
+            },
+        )
+    };
+    let text = "if Material = Aluminium then Thick: 5 mm; 10 mm";
+    add_rule(&mut d, text).unwrap();
+    let c = d.cfg();
+    assert_eq!(c.rule_text(&c.rules[0]), text);
+
+    let thick = d.input("Thick").id;
+    let set_thick = |d: &mut Doc, x: f64| {
+        let mut values = ConfigValues::default();
+        values.set(thick, InputValue::Number(x));
+        d.h.execute(
+            &mut d.d,
+            &SetActiveConfiguration {
+                element: d.el,
+                values,
+            },
+        )
+    };
+    // Steel: any thickness.
+    set_thick(&mut d, 7.0).unwrap();
+    // Aluminium with 7 mm: refused, nothing changes.
+    let mut values = ConfigValues::default();
+    values.set(d.input("Material").id, d.row("Material", "Aluminium"));
+    let err =
+        d.h.execute(
+            &mut d.d,
+            &SetActiveConfiguration {
+                element: d.el,
+                values: values.clone(),
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("Thin aluminium") && err.contains("allowed"),
+        "{err}"
+    );
+    // (The 10 mm deep hole goes through the 7 mm plate.)
+    rel(d.volume(), AREA * 7.0 - HOLE_VOLUME * 0.7);
+    set_thick(&mut d, 5.0).unwrap();
+    d.run(&SetActiveConfiguration {
+        element: d.el,
+        values,
+    });
+    // Typed in the Extrude: held to the rule too.
+    let mut e = d
+        .studio()
+        .feature(PLATE)
+        .unwrap()
+        .extrude()
+        .unwrap()
+        .clone();
+    e.depth = 7.0;
+    e.depth_expr = "7 mm".into();
+    assert!(
+        d.h.execute(
+            &mut d.d,
+            &SetFeature {
+                element: d.el,
+                feature: PLATE,
+                kind: FeatureKind::Extrude(e),
+                label: "Edit".into(),
+            },
+        )
+        .is_err()
+    );
+    // A new rule the configuration shown breaks: refused.
+    assert!(add_rule(&mut d, "Thick: 6 mm .. 20 mm").is_err());
+    // A List kept to rows, and a bad rule's message.
+    assert!(
+        d.cfg()
+            .parse_rule("if Thick > 8 then Material: Copper", &units)
+            .is_err()
+    );
+    assert!(add_rule(&mut d, "if Thick > 8 mm then Material: Steel").is_ok());
+    // Its input removed: the rule goes with it.
+    d.edit(|c| c.inputs.retain(|i| i.name != "Material"));
+    assert!(
+        d.cfg()
+            .rules
+            .iter()
+            .all(|r| !d.cfg().rule_text(r).contains("Material"))
+    );
 }
