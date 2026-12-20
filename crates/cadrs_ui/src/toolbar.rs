@@ -377,7 +377,8 @@ pub const TOOL_ROW_HEIGHT: f32 = 32.0;
 /// The gap between a toolbar's rows.
 pub const TOOL_ROW_GAP: f32 = 2.0;
 
-/// How many rows of tools a [`ToolbarFlat`] toolbar has (1 to 5).
+/// How many rows of tools a [`ToolbarFlat`] toolbar has (1 to 5, as
+/// `cadrs_core::preferences::TOOLBAR_ROWS` offers).
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolbarRows(pub u8);
 
@@ -439,7 +440,9 @@ pub fn toolbar_grid(rows: ToolbarRows) -> Node {
 pub struct ToolbarLabels(pub bool);
 
 /// Whether the toolbars show every tool at once, as icons in [`ToolbarRows`] rows with no tabs
-/// or groups: a scenario's run, whose steps click tools that tabs and groups' menus keep away.
+/// or groups (the app sets it from Preferences › Interface › Toolbar style › All buttons in
+/// rows, and for a scenario's run, whose steps click tools that tabs and groups' menus keep
+/// away).
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ToolbarFlat(pub bool);
 

@@ -23,7 +23,7 @@ use cadrs_core::part_numbering::{MAX_DIGITS, NumberKind, NumberingScheme};
 use cadrs_core::preferences::{
     ColorScheme, DisplayChoice, FrameStatsMode, GizmoStyle, GridStyle, IconStyle, IpList, Language,
     McpAccess, MousePreset, OriginStyle, PeerList, PeerListError, Preferences, SPACE_MOUSE_SPEEDS,
-    ScrollDevice, SpaceMouseZoom, ToolbarStyle, TouchpadSwipe, UI_SCALES, ViewAction,
+    ScrollDevice, SpaceMouseZoom, TOOLBAR_ROWS, ToolbarStyle, TouchpadSwipe, UI_SCALES, ViewAction,
 };
 use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::{
@@ -280,6 +280,7 @@ impl PrefsDialog {
                 p.color_scheme = d.color_scheme;
                 p.ui_scale = d.ui_scale;
                 p.toolbar_style = d.toolbar_style;
+                p.toolbar_rows = d.toolbar_rows;
                 p.show_shortcuts = d.show_shortcuts;
                 p.language = d.language;
                 p.grid = d.grid;
@@ -705,9 +706,24 @@ fn groups(section: Section, s: &PrefsDialog, facts: &Facts) -> Vec<Group> {
                         Row::new(
                             "pref-toolbar-style",
                             tr("preferences-toolbar-style"),
-                            "toolbar style buttons labels names text icons ribbon groups",
+                            "toolbar style buttons labels names text icons ribbon groups tabs rows classic menu",
                             options(ToolbarStyle::ALL, toolbar_style_label, p.toolbar_style),
                         ),
+                    ]
+                    .into_iter()
+                    // The rows are asked for only where they are used.
+                    .chain((!p.toolbar_style.has_tabs()).then(|| {
+                        Row::new(
+                            "pref-toolbar-rows",
+                            tr("preferences-toolbar-rows"),
+                            "toolbar rows height lines tools buttons",
+                            Control::Select(
+                                TOOLBAR_ROWS.map(|n| (n.to_string(), None)).collect(),
+                                usize::from(p.toolbar_row_count() - TOOLBAR_ROWS.start()),
+                            ),
+                        )
+                    }))
+                    .chain([
                         Row::new(
                             "pref-show-shortcuts",
                             tr("preferences-shortcuts"),
@@ -722,7 +738,8 @@ fn groups(section: Section, s: &PrefsDialog, facts: &Facts) -> Vec<Group> {
                             languages,
                         )
                         .note("preferences-language-note"),
-                    ],
+                    ])
+                    .collect(),
                 },
                 Group {
                     key: "preferences-group-grid",
@@ -1588,6 +1605,7 @@ fn toolbar_style_label(s: ToolbarStyle) -> String {
         ToolbarStyle::Buttons => "preferences-toolbar-style-buttons",
         ToolbarStyle::Labels => "preferences-toolbar-style-labels",
         ToolbarStyle::Hidden => "preferences-toolbar-style-hidden",
+        ToolbarStyle::Rows => "preferences-toolbar-style-rows",
     })
 }
 
@@ -1842,6 +1860,7 @@ fn previewed(base: Preferences, draft: &Preferences, kept: &Preferences) -> Pref
         color_scheme: draft.color_scheme,
         ui_scale: draft.ui_scale,
         toolbar_style: draft.toolbar_style,
+        toolbar_rows: draft.toolbar_rows,
         show_shortcuts: draft.show_shortcuts,
         grid: draft.grid,
         origin: draft.origin,
@@ -1939,6 +1958,10 @@ fn on_select(
             Some(&v) => Box::new(move |s| s.draft.toolbar_style = v),
             None => return,
         },
+        "pref-toolbar-rows" => match TOOLBAR_ROWS.clone().nth(i) {
+            Some(v) => Box::new(move |s| s.draft.toolbar_rows = v),
+            None => return,
+        },
         "pref-language" => match key.as_deref().and_then(Language::from_code) {
             Some(l) => Box::new(move |s| s.draft.language = l),
             None => return,
@@ -2003,8 +2026,9 @@ fn on_select(
         },
         _ => return,
     };
-    // (The MCP access shows or hides its addresses: the page is made again.)
-    let remake = name.as_str() == "pref-mcp-access";
+    // (The MCP access shows or hides its addresses, and the toolbar style its rows: the page
+    // is made again.)
+    let remake = matches!(name.as_str(), "pref-mcp-access" | "pref-toolbar-style");
     commands.queue(move |w: &mut World| {
         edit(w, change);
         if remake {
@@ -2806,6 +2830,45 @@ mod tests {
         assert!(apply(&mut world));
         assert_eq!(mcp(&world).access, McpAccess::Local);
         assert_eq!(mcp(&world).allowed, IpList::default());
+    }
+
+    /// The toolbar of icons in rows, with no tabs, can be chosen (#873); its number of rows is
+    /// asked for only then. Both are seen at once, put back by Cancel and kept by Apply.
+    #[test]
+    fn the_toolbar_in_rows_is_chosen_with_its_rows() {
+        let mut world = world();
+        let now = |world: &World| {
+            let p = world.resource::<LocalPreferences>().0;
+            (p.toolbar_style, p.toolbar_row_count())
+        };
+        assert_eq!(now(&world), (ToolbarStyle::Labels, 2));
+        open_preferences(&mut world);
+        show(&mut world, Section::Interface);
+        assert!(named::<SelectState>(&mut world, "pref-toolbar-style").is_some());
+        assert!(named::<SelectState>(&mut world, "pref-toolbar-rows").is_none());
+        edit(&mut world, |s| s.draft.toolbar_style = ToolbarStyle::Rows);
+        rebuild(&mut world);
+        assert!(named::<SelectState>(&mut world, "pref-toolbar-rows").is_some());
+        edit(&mut world, |s| s.draft.toolbar_rows = 3);
+        // Seen at once, and Cancel puts the toolbar back.
+        assert_eq!(now(&world), (ToolbarStyle::Rows, 3));
+        cancel(&mut world);
+        assert_eq!(now(&world), (ToolbarStyle::Labels, 2));
+        open_preferences(&mut world);
+        edit(&mut world, |s| {
+            s.draft.toolbar_style = ToolbarStyle::Rows;
+            s.draft.toolbar_rows = 3;
+        });
+        assert!(apply(&mut world));
+        cancel(&mut world);
+        assert_eq!(now(&world), (ToolbarStyle::Rows, 3));
+        open_preferences(&mut world);
+        // Restore Defaults on Interface puts back the toolbar with tabs, and two rows.
+        edit(&mut world, PrefsDialog::restore_section);
+        assert!(apply(&mut world));
+        assert_eq!(now(&world), (ToolbarStyle::Labels, 2));
+        rebuild(&mut world);
+        assert!(named::<SelectState>(&mut world, "pref-toolbar-rows").is_none());
     }
 
     /// Restore Defaults resets the section shown, not the others.

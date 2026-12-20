@@ -1660,9 +1660,10 @@ fn rebuild_element_ui(
     q_tab_row: Query<Entity, With<ToolbarTabRow>>,
     q_strip: Query<&ChildOf, With<ToolbarRow>>,
     q_panel: Query<Entity, With<PanelContent>>,
-    (flat, q_search): (
+    (flat, q_search, q_parent): (
         Res<cadrs_ui::ToolbarFlat>,
         Query<Entity, With<SearchToolsPlace>>,
+        Query<&ChildOf>,
     ),
     theme: Res<Theme>,
     split: Res<FeatureSplit>,
@@ -1810,7 +1811,9 @@ fn rebuild_element_ui(
         }
     }
     // The search box of a Part Studio (its sketches too) and an Assembly: a tab after the
-    // toolbar's tabs, or in a toolbar without tabs (a scenario's) at its right end (#537).
+    // toolbar's tabs, or with a toolbar without tabs (All buttons in rows) at its right end,
+    // beside the strip of tools rather than in it, so it shows however far the tools reach
+    // (#537, #873).
     if rebuilt || flat.is_changed() {
         for e in &q_search {
             commands.entity(e).try_despawn();
@@ -1819,7 +1822,13 @@ fn rebuild_element_ui(
             && area_of(kind).is_none()
             && matches!(kind, TabKind::PartStudio | TabKind::Assembly)
         {
-            let place = if flat.0 { strip.parent() } else { tab_row };
+            let place = if flat.0 {
+                q_parent
+                    .get(strip.parent())
+                    .map_or(strip.parent(), ChildOf::parent)
+            } else {
+                tab_row
+            };
             commands
                 .entity(place)
                 .with_children(|tb| search_tools(tb, &t, flat.0));
@@ -1968,8 +1977,8 @@ fn sync_search_tools(
     }
 }
 
-/// The search box: `inline` in the toolbar at its right end, or a tab of its own at the right
-/// end of the row of the toolbar's tabs.
+/// The search box: `inline` beside the strip of tools at its right end (a toolbar without
+/// tabs), or a tab of its own at the right end of the row of the toolbar's tabs.
 fn search_tools(tb: &mut ChildSpawnerCommands, t: &Theme, inline: bool) {
     let search = |parent: &mut ChildSpawnerCommands, node: Node| {
         let mut e = parent.spawn((
@@ -2009,13 +2018,14 @@ fn search_tools(tb: &mut ChildSpawnerCommands, t: &Theme, inline: bool) {
     if inline {
         let node = Node {
             height: Val::Px(26.0),
-            margin: UiRect::left(Val::Auto),
+            margin: UiRect::left(Val::Px(6.0)),
+            align_self: AlignSelf::Center,
             flex_shrink: 0.0,
             ..default()
         };
         let e = search(tb, node);
         let toolbar = tb.target_entity();
-        // Right after the tools: under a read-only document's veil, which is added after them.
+        // Right after the strip of tools, which shrinks and scrolls (before its scrollbar).
         tb.commands()
             .entity(e)
             .insert(SearchToolsPlace)

@@ -433,7 +433,9 @@ fn main() -> AppExit {
             return AppExit::from_code(2);
         }
         // (Its steps click the toolbar's tools: all of them shown, unless it asks for tabs.)
-        app.insert_resource(cadrs_ui::ToolbarFlat(!toolbar_tabs));
+        if !toolbar_tabs {
+            app.insert_resource(cadrs_app::preferences_ui::RunToolbarFlat);
+        }
         // Wait for every rebuild, so screenshots never show parts from before an edit.
         app.insert_resource(AppClock::fixed(SCENARIO_NOW))
             .insert_resource(user)
