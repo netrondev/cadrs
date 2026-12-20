@@ -396,7 +396,7 @@ const AHEAD_MAX: usize = 64;
 struct Ahead {
     /// The session it was computed in: its bodies are taken back with its result (none for a
     /// result computed before in this one, [`Rebuilder::reusable_for`]).
-    kernel: Option<cadrs_kernel::DefaultKernel>,
+    kernel: Option<cadrs_kernel::SessionKernel>,
     output: Output,
     time: Duration,
     /// The box of its body ([`Rebuilder::footprint`]).
@@ -412,7 +412,7 @@ struct Ahead {
 #[cfg(feature = "brep")]
 #[derive(Clone, Copy)]
 struct ForkView<'a> {
-    kernel: &'a cadrs_kernel::DefaultKernel,
+    kernel: &'a cadrs_kernel::SessionKernel,
     tools: &'a HashMap<FeatureId, Planned>,
     generation: u64,
     top_generation: u64,
@@ -1377,7 +1377,7 @@ const MAX_ENTRIES: usize = 1024;
 /// (through [`build`] and [`request`]); tests and benchmarks can own one.
 pub struct Rebuilder {
     #[cfg(feature = "brep")]
-    kernel: cadrs_kernel::DefaultKernel,
+    kernel: cadrs_kernel::SessionKernel,
     /// Set while a rebuild may be stopped early: it stops before the next feature it would
     /// compute once this is set ([`Pending::stop`]).
     stop: Option<Arc<AtomicBool>>,
@@ -1611,10 +1611,34 @@ thread_local! {
     static REPORTS_PROGRESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Whether the kernel `CADRS_KERNEL_ADAPTER` names starts (true of cadrs's own), or why not. A
+/// program asks before its first rebuild, which can't go on without its kernel.
+#[cfg(feature = "protocol")]
+pub fn check_kernel() -> Result<(), String> {
+    use cadrs_kernel::backend::protocol::ADAPTER_ENV;
+    let opened = cadrs_kernel::SessionKernel::open();
+    opened.map(drop).map_err(|e| format!("{ADAPTER_ENV}: {e}"))
+}
+
 /// The geometry fingerprint this build was made with: a hash of the source that decides what a
 /// rebuild makes (the kernel's included) and the compiler (see `build.rs`). Built geometry kept
 /// across sessions is keyed by it, so a fix never reuses what older code built.
-pub const GEOMETRY_FINGERPRINT: &str = env!("CADRS_GEOMETRY_FINGERPRINT");
+///
+/// With another kernel in place of cadrs's own (the `protocol` feature), the adapter's name,
+/// version and settings are part of it: one kernel's geometry is never another's.
+pub fn geometry_fingerprint() -> &'static str {
+    const OURS: &str = env!("CADRS_GEOMETRY_FINGERPRINT");
+    #[cfg(feature = "protocol")]
+    {
+        static WITH_ADAPTER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        WITH_ADAPTER.get_or_init(|| match cadrs_kernel::SessionKernel::adapter() {
+            Some(a) => format!("{OURS} {} {} {}", a.name, a.version, a.configuration),
+            None => OURS.into(),
+        })
+    }
+    #[cfg(not(feature = "protocol"))]
+    OURS
+}
 
 /// The cache key [`Rebuilder::rebuild`] gives the last part feature of `features`: the chain of
 /// every feature up to it (a snapshot of a rebuild is kept under it, [`session`]).
@@ -1759,7 +1783,7 @@ impl Rebuilder {
     pub fn new() -> Self {
         Self {
             #[cfg(feature = "brep")]
-            kernel: cadrs_kernel::DefaultKernel::new(),
+            kernel: cadrs_kernel::SessionKernel::new(),
             stop: None,
             deadline: None,
             entries: HashMap::new(),
@@ -4937,7 +4961,7 @@ mod kernel_ops {
             // falls apart, whether they overlap all the same (a boolean's trouble with them).
             // For the dialog alone (a New), one boolean run each: no retries of a union a
             // boolean can't make (a block touching a terrain along an edge, 0.3 s).
-            let joins = |k: &mut cadrs_kernel::DefaultKernel, b: BodyId| {
+            let joins = |k: &mut cadrs_kernel::SessionKernel, b: BodyId| {
                 if only_ui {
                     k.joins_once(b, tool)
                 } else {
@@ -4945,7 +4969,7 @@ mod kernel_ops {
                 }
                 .unwrap_or(false)
             };
-            let overlaps = |k: &mut cadrs_kernel::DefaultKernel, b: BodyId| {
+            let overlaps = |k: &mut cadrs_kernel::SessionKernel, b: BodyId| {
                 // (A Remove's own cut says whether it reaches the part, and is kept for it.)
                 if cuts {
                     k.cut_reaches(b, tool)
@@ -4958,7 +4982,7 @@ mod kernel_ops {
             };
             // (A body that cuts is asked only whether it overlaps: what it touches beside isn't
             // read, its scope being the parts it overlaps.)
-            let check = |k: &mut cadrs_kernel::DefaultKernel, b: BodyId| {
+            let check = |k: &mut cadrs_kernel::SessionKernel, b: BodyId| {
                 let joined = adds && joins(k, b);
                 if joined {
                     (true, overlaps(k, b))
@@ -4973,7 +4997,7 @@ mod kernel_ops {
             let found: Vec<(bool, bool)> = if near.len() > 1 {
                 use rayon::prelude::*;
                 let kernel = &self.kernel;
-                let forks: Vec<(cadrs_kernel::DefaultKernel, (bool, bool))> = near
+                let forks: Vec<(cadrs_kernel::SessionKernel, (bool, bool))> = near
                     .par_iter()
                     .map(|&(_, b)| {
                         let mut k = kernel.fork();
@@ -7523,7 +7547,7 @@ fn hide_occluded_pieces(
 /// edges with no source (nothing attaches to them).
 #[cfg(feature = "brep")]
 fn part_intersections(
-    k: &mut cadrs_kernel::DefaultKernel,
+    k: &mut cadrs_kernel::SessionKernel,
     ids: &[BodyId],
     frame: &cadrs_kernel::ViewFrame,
     opts: &cadrs_kernel::ProjectOptions,

@@ -4,9 +4,9 @@
 use super::*;
 use cadrs_kernel::naming::{self, BodyNames};
 use cadrs_kernel::{
-    Axis, BoolOp, ChamferMeasure, ChamferOpts, ChamferSpec, Curve2, DefaultKernel, EdgeId, FaceId,
-    FilletProfile, FilletSize, FilletSpec, Kernel, Loop, OpResult, Plane, Profile, Region,
-    RevolveSpec, ShellSpec,
+    Axis, BoolOp, ChamferMeasure, ChamferOpts, ChamferSpec, Curve2, EdgeId, FaceId, FilletProfile,
+    FilletSize, FilletSpec, Kernel, Loop, OpResult, Plane, Profile, Region, RevolveSpec,
+    SessionKernel, ShellSpec,
 };
 use nalgebra::{Point2, Point3, Unit, Vector3};
 
@@ -138,7 +138,7 @@ impl Rebuilder {
         what: &str,
         state: &Arc<State>,
         groups: Vec<(PartId, BodyId)>,
-        op: impl Fn(&mut DefaultKernel, usize, BodyId) -> cadrs_kernel::Result<OpResult> + Sync,
+        op: impl Fn(&mut SessionKernel, usize, BodyId) -> cadrs_kernel::Result<OpResult> + Sync,
     ) -> Result<Output, String> {
         self.per_part_keeping(id, what, state, groups, op, |_, _| true)
     }
@@ -151,7 +151,7 @@ impl Rebuilder {
         what: &str,
         state: &Arc<State>,
         groups: Vec<(PartId, BodyId)>,
-        op: impl Fn(&mut DefaultKernel, usize, BodyId) -> cadrs_kernel::Result<OpResult> + Sync,
+        op: impl Fn(&mut SessionKernel, usize, BodyId) -> cadrs_kernel::Result<OpResult> + Sync,
         mut keep: impl FnMut(&mut Self, BodyId) -> bool,
     ) -> Result<Output, String> {
         use rayon::prelude::*;
@@ -168,7 +168,7 @@ impl Rebuilder {
         // runs here, as before.)
         let mut done: Vec<Option<cadrs_kernel::Result<OpResult>>> = if groups.len() > 1 {
             let kernel = &self.kernel;
-            let forks: Vec<(DefaultKernel, cadrs_kernel::Result<OpResult>)> = groups
+            let forks: Vec<(SessionKernel, cadrs_kernel::Result<OpResult>)> = groups
                 .par_iter()
                 .enumerate()
                 .map(|(i, &(_, body))| {

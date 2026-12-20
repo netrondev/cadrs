@@ -81,6 +81,7 @@ pub use query::{
 pub use types::*;
 
 /// The kernel cadrs builds with: the native (pure Rust) B-rep kernel.
+pub use backend::SessionKernel;
 pub use native::NativeKernel as DefaultKernel;
 pub use native::sweep_envelope::band::SweptBand;
 pub use native::sweep_flat::sweep_profile;

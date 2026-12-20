@@ -738,10 +738,6 @@ const SNAP_SHARE: f64 = 0.25;
 /// A loop enclosing less than this area (mm²) encloses none.
 const NO_AREA: f64 = 1e-10;
 
-/// How closely a loop's polygon follows it when testing which loop holds a point (a share of
-/// the profile's size).
-const POLY_REL: f64 = 1e-4;
-
 /// How far a joint may move when two curves are extended or trimmed to where they cross, as a
 /// multiple of the gap (beyond it the crossing is some other point of the carriers).
 const MEET_REACH: f64 = 4.0;
@@ -1288,7 +1284,7 @@ pub fn merge_regions(regions: &[Region2]) -> Result<Vec<MergedFace>> {
     for l in traced {
         let a = loop_area(&l);
         if a > 0.0 {
-            let poly = loop_polygon(&l, size * POLY_REL);
+            let poly = loop_polygon(&l, size * super::tol::POLY_REL);
             outers.push((l, poly, a));
         } else {
             holes.push(l);

@@ -936,7 +936,7 @@ impl Rebuilder {
     ) -> Result<Vec<Folded>, String> {
         let t = model.params.thickness;
         let mut out = Vec::new();
-        let release = |k: &mut cadrs_kernel::DefaultKernel, made: &[(BodyId, BodyNames, f64)]| {
+        let release = |k: &mut cadrs_kernel::SessionKernel, made: &[(BodyId, BodyNames, f64)]| {
             for (b, _, _) in made {
                 k.release(*b);
             }

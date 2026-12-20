@@ -180,7 +180,7 @@ impl Rebuilder {
         let mut bodies: Vec<(BodyId, String)> = Vec::new();
         // GLB: each body's colour (in the order of `bodies`).
         let mut colors: Vec<Option<crate::appearance::Appearance>> = Vec::new();
-        let release = |k: &mut cadrs_kernel::DefaultKernel, b: &[(BodyId, String)]| {
+        let release = |k: &mut cadrs_kernel::SessionKernel, b: &[(BodyId, String)]| {
             b.iter().for_each(|(b, _)| k.release(*b))
         };
         match x.format {

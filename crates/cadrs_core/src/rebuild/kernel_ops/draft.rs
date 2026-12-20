@@ -111,7 +111,7 @@ impl Rebuilder {
             }
         }
         let mut made: Vec<cadrs_kernel::BodyId> = Vec::new();
-        let release = |k: &mut cadrs_kernel::DefaultKernel, made: &[cadrs_kernel::BodyId]| {
+        let release = |k: &mut cadrs_kernel::SessionKernel, made: &[cadrs_kernel::BodyId]| {
             made.iter().for_each(|b| k.release(*b))
         };
         for (depth, d, start) in ends {
@@ -217,7 +217,7 @@ impl Rebuilder {
         }
         let mut made: Vec<(cadrs_kernel::BodyId, Vec<(cadrs_kernel::FaceId, Origin)>)> = Vec::new();
         let release =
-            |k: &mut cadrs_kernel::DefaultKernel,
+            |k: &mut cadrs_kernel::SessionKernel,
              made: &[(cadrs_kernel::BodyId, Vec<(cadrs_kernel::FaceId, Origin)>)]| {
                 for (b, _) in made {
                     k.release(*b);
