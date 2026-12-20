@@ -1765,7 +1765,7 @@ fn apply_limit_item(
 }
 
 /// What a constraint's row of the feature list adds to the feature menu: its limits, Reset,
-/// Animate, its glyph in the view and Isolate, which [`MateMenu`] on the menu's anchor carries out.
+/// Animate, its glyph in the view, Isolate and Configure ▸ (its suppression and offset), which [`MateMenu`] on the menu's anchor carries out.
 pub(crate) fn constraint_items(
     doc: &ActiveDocument,
     units: &cadrs_sketch::units::Units,
@@ -1777,8 +1777,16 @@ pub(crate) fn constraint_items(
     let f = doc.active_element()?.studio_assembly()?.mate(mate)?;
     let m = f.mate()?;
     let movable = !m.mate_type.dof().is_empty();
+    // #490: its suppression and offset as columns of the studio's configuration table.
+    let configure = crate::configuration_ui::configure_assembly_entries(
+        &doc.doc,
+        doc.doc.element(element)?,
+        &cadrs_core::configuration::assembly_targets::configurable_mate(f),
+        "mate",
+    );
     Some((
         vec![
+            configure,
             apply_limit_item(f, units),
             MenuItem::new("mate-reset", tr("asm-mates-reset"))
                 .disabled(m.limits.is_none() && !movable),
