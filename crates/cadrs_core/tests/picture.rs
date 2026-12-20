@@ -1,11 +1,11 @@
 //! The Image feature: a picture inserted into a Part Studio is a flat surface part named after
 //! its file, carrying the picture where it lies; Transform moves the picture with the part and
-//! copies it onto copies.
+//! copies it onto copies, with its opacity and flip.
 #![cfg(feature = "brep")]
 
 use std::sync::Arc;
 
-use cadrs_core::commands::AddFeature;
+use cadrs_core::commands::{AddFeature, SetFeature};
 use cadrs_core::document::{Document, FeatureKind};
 use cadrs_core::parts::PartKind;
 use cadrs_core::picture::AddImage;
@@ -110,6 +110,78 @@ fn an_image_is_a_surface_part_whose_picture_moves_and_copies_with_it() {
     close3(pic.corner, [-10.0, -5.0, 5.0]);
     close3(pic.v, [0.0, 50.0, 0.0]);
     assert_eq!(pic.blob, moved.solid.images[0].blob);
+}
+
+/// A half-clear, flipped picture (#806) stays so when its part is copied: the copy's picture
+/// is mirrored the same way (its width running along −X) and as clear.
+#[test]
+fn a_copied_image_keeps_its_opacity_and_flip() {
+    let mut d = Document::new("Image");
+    let el = d.elements[0].id;
+    let mut h = History::default();
+    let image = FeatureId::new();
+    h.execute(
+        &mut d,
+        &AddImage {
+            element: el,
+            feature: image,
+            file_name: "logo.png".into(),
+            bytes: Arc::new(png(200, 100)),
+            plane: PlaneRef::Top,
+            center: [0.0, 0.0],
+        },
+    )
+    .unwrap();
+    let FeatureKind::Image(mut x) = d.element(el).unwrap().features()[0].kind.clone() else {
+        panic!("an Image")
+    };
+    (x.opacity, x.flip) = (0.5, true);
+    h.execute(
+        &mut d,
+        &SetFeature {
+            element: el,
+            feature: image,
+            kind: FeatureKind::Image(x),
+            label: "Flip".into(),
+        },
+    )
+    .unwrap();
+    let part = rebuild::build(d.element(el).unwrap().features()).parts[0].id;
+    let cp = TransformFeature {
+        parts: vec![part],
+        copy: true,
+        dx: 30.0,
+        dx_expr: "30 mm".into(),
+        ..TransformFeature::new(TransformType::TranslateXyz)
+    };
+    h.execute(
+        &mut d,
+        &AddFeature {
+            element: el,
+            feature: FeatureId::new(),
+            base_name: "Transform".into(),
+            kind: FeatureKind::Transform(cp),
+        },
+    )
+    .unwrap();
+    let b = rebuild::build(d.element(el).unwrap().features());
+    assert!(b.errors.is_empty(), "rebuild errors: {:?}", b.errors);
+    assert_eq!(b.parts.len(), 2);
+    for (p, dx) in b
+        .parts
+        .iter()
+        .map(|p| (p, if p.id == part { 0.0 } else { 30.0 }))
+    {
+        let [pic] = &p.solid.images[..] else {
+            panic!("{} shows the picture", p.name)
+        };
+        // The outline is -50..50 × -25..25 (+ dx); flipped, the file's left edge is at +50.
+        close3(pic.corner, [50.0 + dx, -25.0, 0.0]);
+        close3(pic.u, [-100.0, 0.0, 0.0]);
+        close3(pic.v, [0.0, 50.0, 0.0]);
+        assert_eq!(pic.opacity, 0.5);
+        assert!(p.solid.hides_backing());
+    }
 }
 
 #[test]

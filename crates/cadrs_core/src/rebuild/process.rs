@@ -3895,6 +3895,7 @@ mod tests {
             u: [10.0, 0.0, 0.0],
             v: [0.0, 5.0, 0.0],
             facing: None,
+            opacity: 0.5,
         }];
         build.parts[0].solid = solid.into();
         let (stripped, meshes) = SentSolids::default().strip(&build);

@@ -135,7 +135,7 @@ polylines and splines come in joined at their ends, so they close regions.
 | Tool | Status |
 | --- | --- |
 | **Spline** | Not available yet. Use **Bézier curve**, in the same menu. |
-| **Insert image** | Not available in a sketch yet. To trace a picture, drop a PNG, JPEG or GIF file on the Part Studio while no sketch is open: it becomes an Image feature on the default plane that faces the view. |
+| **Insert image** | Not available in a sketch yet. To trace a picture, drop a PNG, JPEG or GIF file on the Part Studio while no sketch is open: it becomes an Image feature on the default plane that faces the view (see [Image](part-studio.md#image)). |
 
 ### Inference
 

@@ -814,6 +814,7 @@ pub fn skins(b: &Board, hash: u64, owner: u64) -> Vec<SolidImage> {
             u: [w, 0.0, 0.0],
             v: [0.0, h, 0.0],
             facing: Some([0.0, 0.0, n]),
+            opacity: 1.0,
         });
     }
     out
