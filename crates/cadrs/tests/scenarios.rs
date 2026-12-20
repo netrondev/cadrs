@@ -1640,6 +1640,12 @@ fn scenario_course_x7_mass_options() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_mass_principal_inertia_about() {
+    run_scenario("mass_principal_inertia_about");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_ps20_loft_direction() {
     run_scenario("course_ps20_loft_direction");
 }

@@ -1,0 +1,62 @@
+// #842: the Mass and section properties panel's principal moments and Inertia about, on a
+// 200 × 100 × 50 block overridden to 6 kg (values asserted in
+// `cadrs_core/tests/part_studio_options.rs`:
+// `mass_properties_inertia_about_a_point_and_principal_moments`).
+// 01 about the centre of mass: the grid is diagonal, Lxx 6 250, Lyy 21 250, Lzz 25 000 kg·mm²
+//    (m(b² + c²)/12), and under it the principal moments smallest first, I1 6 250 about
+//    (1, 0, 0), I2 21 250 about (0, 1, 0), I3 25 000 about (0, 0, 1).
+// 02 Inertia about = the corner vertex (200, 100, 50): d = C − P = (−100, −50, −25), so the grid
+//    gains m(|d|² E − d dᵀ): Lxx 25 000, Lyy 85 000, Lzz 100 000, Lxy −30 000, Lxz −15 000,
+//    Lyz −7 500, under the heading "about the point"; the principal moments stay the central ones.
+//    Then ✕ clears it, and the grid is about the centre of mass again (checked, no screenshot).
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("sketch top rect 0 0 200 100"),
+        Key("P"),
+        Key("Numpad0"),
+        Key("Shift+E"),
+        WaitFor("extrude-dialog"),
+        Click(xyz(100, 50, 0)),
+        Click(ui("extrude-depth-field")),
+        Key("Ctrl+A"),
+        Type("50"),
+        Key("Enter"),
+        Key("F"),
+        Click(ui("part-row-part-1")),
+        Click(ui("view-mass")),
+        WaitFor("mass-dialog"),
+        Click(ui("mass-override")),
+        Click(ui("mass-override-value-field")),
+        Key("Ctrl+A"),
+        Type("6"),
+        Key("Tab"),
+        ExpectText("mass-principal-1", "6250.000"),
+        ExpectText("mass-principal-3", "25000.000"),
+        ExpectText("mass-axis-1", "1.000, 0.000, 0.000"),
+        ExpectText("mass-principal-2", "21250.000"),
+        ExpectText("mass-axis-2", "0.000, 1.000, 0.000"),
+        ExpectText("mass-axis-3", "0.000, 0.000, 1.000"),
+        ExpectText("mass-principal-heading", "Principal moments of inertia about the center of mass"),
+        ExpectText("mass-inertia-heading", "Mass moments of inertia (kg mm²)"),
+        Hover(world(197.5, 76)),
+        Wait(3),
+        Screenshot("01-principal-moments"),
+        Click(ui("mass-inertia-about")),
+        Click(xyz(200, 100, 50)),
+        ExpectText("mass-lzz", "100000.000"),
+        ExpectText("mass-lxy", "-30000.000"),
+        ExpectText("mass-principal-1", "6250.000"),
+        ExpectText("mass-inertia-heading", "Mass moments of inertia about the point (kg mm²)"),
+        ExpectText("mass-principal-heading", "about the center of mass"),
+        Hover(world(197.5, 76)),
+        Wait(3),
+        Screenshot("02-inertia-about-corner"),
+        // ✕ clears the point: the grid is about the centre of mass again.
+        Click(ui("mass-inertia-about-clear")),
+        ExpectText("mass-lxx", "6250.000"),
+        ExpectText("mass-lzz", "25000.000"),
+        ExpectText("mass-inertia-heading", "Mass moments of inertia (kg mm²)"),
+    ],
+)

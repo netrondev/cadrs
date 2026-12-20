@@ -11,6 +11,10 @@
 //!   alike; without materials, a uniform density): the centre stays, the inertia scales. Both
 //!   are the panel's settings for this measurement, not saved with the document (as a view
 //!   setting; nothing in the document changes).
+//! - #842: **Inertia about point**: click the field, then a vertex, a mate connector, a face or
+//!   edge (its implicit connector's origin) or the origin; the inertia grid is then about that
+//!   point (parallel axes, `cadrs_core::parts::MassOptions::about`), along the reference frame's
+//!   axes when there is one, and its heading says so. Empty (✕), it is about the centre of mass.
 //! - **Parts to measure**: the selected parts, one row each, a name in red while its part has no
 //!   material and black once it has one (as Onshape shows them). Clicking a part (in the view or
 //!   the Parts list) adds or removes it.
@@ -22,6 +26,10 @@
 //!   it (parallel axes). The inertia is about the centre of mass with axes parallel to the Part
 //!   Studio's (Onshape's convention without a reference mate connector; see
 //!   `cadrs_core::parts::mass_report`).
+//! - #842: **Principal moments of inertia** under the grid: the three moments about the centre of
+//!   mass, smallest first, each with its axis as a unit direction (in the reference frame's
+//!   coordinates when there is one), copyable like the other values
+//!   (`cadrs_core::parts::PrincipalInertia`).
 //! - Values are selectable text (drag, double-click, Ctrl+C), and a copy icon beside each,
 //!   shown on hover, copies it with its unit (`cadrs_ui::SelectableText`, #67).
 //! - Only the mass has an Override (Onshape's centre of mass and inertia Overrides did nothing
@@ -85,7 +93,9 @@ impl Plugin for MassPropsPlugin {
         .add_observer(on_override)
         .add_observer(on_override_value)
         .add_observer(on_reference_activate)
-        .add_observer(on_reference_clear);
+        .add_observer(on_reference_clear)
+        .add_observer(on_about_activate)
+        .add_observer(on_about_clear);
     }
 }
 
@@ -100,6 +110,11 @@ pub struct MassPanel {
     pub reference: Option<cadrs_core::mate::ConnectorRef>,
     /// The reference field takes the next pick.
     pub reference_active: bool,
+    /// Inertia about (#842): the point the inertia grid is about, a connector's origin (a
+    /// vertex's, a mate connector's or the model origin); `None` for the centre of mass.
+    pub about: Option<cadrs_core::mate::ConnectorRef>,
+    /// The Inertia about field takes the next pick.
+    pub about_active: bool,
     /// The other tab's selection, put back when it's shown again: each tab shows only what it
     /// measures (P3.10 judge: the Face tab kept the Part tab's whole part orange).
     pub other_tab: Vec<Pick>,
@@ -115,6 +130,10 @@ struct MassLayout {
 /// The reference frame field.
 #[derive(Component)]
 struct ReferenceField;
+
+/// The Inertia about field (#842).
+#[derive(Component)]
+struct AboutField;
 
 /// The Override mass number field.
 #[derive(Component)]
@@ -216,11 +235,20 @@ enum Value {
     Z,
     /// The inertia tensor's entry (row, column).
     Inertia(usize, usize),
+    /// The k-th principal moment, smallest first (#842).
+    Principal(usize),
+    /// The k-th principal moment's axis (#842).
+    Axis(usize),
 }
 
-/// The panel's heading for the inertia grid.
-#[derive(Component)]
-struct InertiaHeading;
+/// One of the panel's two inertia headings, kept in the panel's units.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+enum InertiaHeading {
+    /// The inertia grid's, about the centre of mass or the Inertia about point.
+    Grid,
+    /// The principal moments' (#842).
+    Principal,
+}
 
 #[derive(Component)]
 struct PartsField;
@@ -270,6 +298,10 @@ pub struct Readouts {
     pub center: [String; 3],
     /// Lxx … Lzz, row by row.
     pub inertia: [[String; 3]; 3],
+    /// The principal moments about the centre of mass, smallest first (#842).
+    pub principal: [String; 3],
+    /// Their axes, "0.000, 0.707, 0.707" (#842).
+    pub axes: [String; 3],
 }
 
 /// The panel's values for the measured parts, in `units` (empty when there is nothing to
@@ -315,8 +347,31 @@ pub fn values_with(
                 out.inertia[i][j] = units.inertia_of(m.inertia[(i, j)], largest);
             }
         }
+        let largest = m
+            .principal
+            .moments
+            .iter()
+            .fold(0.0f64, |a, v| a.max(v.abs()));
+        for k in 0..3 {
+            out.principal[k] = units.inertia_of(m.principal.moments[k], largest);
+            out.axes[k] = axis_text(&m.principal.axes[k]);
+        }
     }
     out
+}
+
+/// A principal axis as its unit direction's components, "0.000, 0.707, 0.707" (no unit; −0
+/// reads 0).
+fn axis_text(a: &nalgebra::Vector3<f64>) -> String {
+    let c = |v: f64| {
+        let t = format!("{v:.3}");
+        if t == "-0.000" {
+            "0.000".to_string()
+        } else {
+            t
+        }
+    };
+    format!("{}, {}, {}", c(a.x), c(a.y), c(a.z))
 }
 
 /// The faces measured on the Face tab: the selected faces.
@@ -418,6 +473,7 @@ fn on_tab(
         }
         p.face_tab = face_tab;
         p.reference_active = false;
+        p.about_active = false;
     }
 }
 
@@ -496,6 +552,33 @@ fn on_reference_activate(
         && let Some(mut p) = panel
     {
         p.reference_active = !p.reference_active;
+        p.about_active = false;
+    }
+}
+
+fn on_about_activate(
+    ev: On<cadrs_ui::SelectionFieldActivate>,
+    q: Query<(), With<AboutField>>,
+    panel: Option<ResMut<MassPanel>>,
+) {
+    if q.contains(ev.entity)
+        && let Some(mut p) = panel
+    {
+        p.about_active = !p.about_active;
+        p.reference_active = false;
+    }
+}
+
+fn on_about_clear(
+    ev: On<cadrs_ui::SelectionFieldClear>,
+    q: Query<(), With<AboutField>>,
+    panel: Option<ResMut<MassPanel>>,
+) {
+    if q.contains(ev.entity)
+        && let Some(mut p) = panel
+    {
+        p.about = None;
+        p.about_active = false;
     }
 }
 
@@ -532,7 +615,7 @@ fn on_remove(
 
 /// While the panel is open a click on a part (a face, edge or vertex of it) adds or removes the
 /// whole part (on the Face tab: the face); while the reference field is active, the pick is its
-/// mate connector.
+/// mate connector, and while the Inertia about field is, the pick's connector gives its point.
 fn mass_picks(
     mut picks: MessageReader<PickRequest>,
     panel: Option<ResMut<MassPanel>>,
@@ -544,7 +627,7 @@ fn mass_picks(
         return;
     };
     for p in picks.read() {
-        if panel.reference_active {
+        if panel.reference_active || panel.about_active {
             let features = doc
                 .as_ref()
                 .and_then(|d| d.active_element())
@@ -553,8 +636,13 @@ fn mass_picks(
             if let Some(c) =
                 p.0.and_then(|pick| crate::pattern::connector_of(&features, &cache, pick))
             {
-                panel.reference = Some(c);
+                if panel.about_active {
+                    panel.about = Some(c);
+                } else {
+                    panel.reference = Some(c);
+                }
                 panel.reference_active = false;
+                panel.about_active = false;
             }
             continue;
         }
@@ -741,15 +829,21 @@ fn heading(p: &mut ChildSpawner, t: &Theme, id: &str, label: &str) {
     })
     .with_children(|r| {
         let mut text = r.spawn(t.text(label.to_string(), 11.5, FontWeight::MEDIUM, t.foreground));
-        if id == "inertia" {
-            text.insert((InertiaHeading, Name::new("mass-inertia-heading")));
+        let kind = match id {
+            "inertia" => Some(InertiaHeading::Grid),
+            "principal" => Some(InertiaHeading::Principal),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            text.insert((kind, Name::new(format!("mass-{id}-heading"))));
         }
     });
 }
 
 /// The inertia grid's heading in the workspace units: "(kg mm²)" as in `ex1-step6.png`, and
-/// "(in² lb)" in inches and pounds as in `ex2-step10.png`.
-fn inertia_heading(units: &Units) -> String {
+/// "(in² lb)" in inches and pounds as in `ex2-step10.png`; "about the point" while the Inertia
+/// about field has a point that resolves (#842), and the principal moments' heading.
+fn inertia_heading(units: &Units, kind: InertiaHeading, about: bool) -> String {
     use cadrs_sketch::units::LengthUnit;
     let l = units.length.symbol();
     let m = units.mass.symbol();
@@ -757,7 +851,65 @@ fn inertia_heading(units: &Units) -> String {
         LengthUnit::Inch | LengthUnit::Foot | LengthUnit::Yard => format!("{l}² {m}"),
         _ => format!("{m} {l}²"),
     };
-    tr_with("model-mass-inertia-heading", &[("units", &units)])
+    let key = match kind {
+        InertiaHeading::Principal => "model-mass-principal-heading",
+        InertiaHeading::Grid if about => "model-mass-inertia-about-heading",
+        InertiaHeading::Grid => "model-mass-inertia-heading",
+    };
+    tr_with(key, &[("units", &units)])
+}
+
+/// A principal moment's row (#842): "I1" and its moment, then "Axis" and its direction, each
+/// underlined like the inertia grid's cells.
+fn principal_row(p: &mut ChildSpawner, t: &Theme, k: usize) {
+    let cell = |grow: f32| {
+        (
+            Node {
+                flex_grow: grow,
+                flex_basis: Val::Px(0.0),
+                border: UiRect::bottom(Val::Px(1.0)),
+                height: Val::Px(20.0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::SpaceBetween,
+                column_gap: Val::Px(4.0),
+                ..default()
+            },
+            BorderColor::all(Color::srgb_u8(0xd8, 0xd8, 0xd8)),
+        )
+    };
+    p.spawn(Node {
+        height: Val::Px(24.0),
+        column_gap: Val::Px(8.0),
+        align_items: AlignItems::Center,
+        ..default()
+    })
+    .with_children(|r| {
+        let n = k + 1;
+        r.spawn(cell(1.0)).with_children(|c| {
+            c.spawn(t.text(
+                format!("I{n}"),
+                11.0,
+                FontWeight::NORMAL,
+                t.muted_foreground,
+            ));
+            c.spawn((
+                value_text(t, format!("mass-principal-{n}"), 11.0),
+                Value::Principal(k),
+            ));
+        });
+        r.spawn(cell(2.0)).with_children(|c| {
+            c.spawn(t.text(
+                tr("model-mass-principal-axis"),
+                11.0,
+                FontWeight::NORMAL,
+                t.muted_foreground,
+            ));
+            c.spawn((
+                value_text(t, format!("mass-axis-{n}"), 11.0),
+                Value::Axis(k),
+            ));
+        });
+    });
 }
 
 /// The row or column of "Lxy"'s `k`-th letter (1: row, 2: column).
@@ -774,7 +926,7 @@ fn mass_dialog(
     t: &Theme,
     items: Vec<String>,
     red: Vec<bool>,
-    inertia: String,
+    (inertia, principal): (String, String),
     layout: MassLayout,
     override_text: String,
     placeholder: String,
@@ -856,6 +1008,18 @@ fn mass_dialog(
                     .and_modify(|mut n| {
                         n.flex_grow = 0.0;
                         n.margin = UiRect::vertical(Val::Px(3.0));
+                    });
+                    c.spawn((
+                        AboutField,
+                        cadrs_ui::SelectionField::new("mass-inertia-about")
+                            .placeholder(tr("model-mass-inertia-about"))
+                            .build(t),
+                    ))
+                    .insert(Tooltip::new(tr("model-mass-inertia-about-tip")))
+                    .entry::<Node>()
+                    .and_modify(|mut n| {
+                        n.flex_grow = 0.0;
+                        n.margin = UiRect::bottom(Val::Px(3.0));
                     });
                     c.spawn(
                         Checkbox::new("mass-variance")
@@ -999,6 +1163,11 @@ fn mass_dialog(
                             }
                         });
                     }
+                    // #842: the principal moments (about the centre of mass) and their axes.
+                    heading(c, t, "principal", &principal);
+                    for k in 0..3 {
+                        principal_row(c, t, k);
+                    }
                 });
             })
             .build(t),
@@ -1017,15 +1186,16 @@ fn sync_mass_panel(
     q_dialog: Query<Entity, With<MassDialog>>,
     mut q_field: Query<&mut SelectionListState, With<PartsField>>,
     mut q_values: Query<(&Value, &mut SelectableValue)>,
-    mut q_heading: Query<&mut Text, With<InertiaHeading>>,
+    mut q_heading: Query<(&InertiaHeading, &mut Text)>,
     (mut q_override, focus, q_edit): (
         Query<(Entity, &mut cadrs_ui::NumberFieldState), With<OverrideValue>>,
         Res<bevy::input_focus::InputFocus>,
         Query<&cadrs_ui::NumberFieldEdit>,
     ),
-    (q_layout, mut q_reference, mut q_faces, mut q_face_values, doc): (
+    (q_layout, mut q_reference, mut q_about, mut q_faces, mut q_face_values, doc): (
         Query<&MassLayout>,
-        Query<&mut cadrs_ui::SelectionFieldState, With<ReferenceField>>,
+        Query<&mut cadrs_ui::SelectionFieldState, (With<ReferenceField>, Without<AboutField>)>,
+        Query<&mut cadrs_ui::SelectionFieldState, With<AboutField>>,
         Query<&mut SelectionListState, (With<FacesField>, Without<PartsField>)>,
         Query<(&FaceValue, &mut SelectableValue), Without<Value>>,
         Option<Res<ActiveDocument>>,
@@ -1116,6 +1286,22 @@ fn sync_mass_panel(
             *f = want;
         }
     }
+    // #842: the point the inertia is about, a connector's origin.
+    let about = panel
+        .about
+        .as_ref()
+        .and_then(|c| reference_frame(&features, &cache, c))
+        .map(|f| nalgebra::Point3::from(f.origin));
+    for mut f in &mut q_about {
+        let want = cadrs_ui::SelectionFieldState {
+            value: panel.about.as_ref().map(|c| c.label(&features)),
+            active: panel.about_active,
+            error: panel.about.is_some() && about.is_none(),
+        };
+        if *f != want {
+            *f = want;
+        }
+    }
     let parts = measured(&selection, &cache);
     // In an assembly the root row is measured as one item, named as the assembly (P3B.1,
     // `intro-to-assemblies/ex1-step10.png`).
@@ -1155,7 +1341,10 @@ fn sync_mass_panel(
                 &theme,
                 items,
                 red,
-                inertia_heading(&units.0),
+                (
+                    inertia_heading(&units.0, InertiaHeading::Grid, about.is_some()),
+                    inertia_heading(&units.0, InertiaHeading::Principal, false),
+                ),
                 layout,
                 text,
                 placeholder,
@@ -1180,6 +1369,7 @@ fn sync_mass_panel(
     let opts = cadrs_core::parts::MassOptions {
         override_mass: panel.override_mass.as_ref().map(|(m, _)| *m),
         reference,
+        about,
     };
     let r = values_with(&cache, &parts, &units.0, opts);
     for (v, mut text) in &mut q_values {
@@ -1191,15 +1381,19 @@ fn sync_mass_panel(
             Value::Y => &r.center[1],
             Value::Z => &r.center[2],
             Value::Inertia(i, j) => &r.inertia[*i][*j],
+            Value::Principal(k) => &r.principal[*k],
+            Value::Axis(k) => &r.axes[*k],
         };
         if text.0 != *want {
             text.0 = want.clone();
         }
     }
-    let heading = inertia_heading(&units.0);
-    for mut t in &mut q_heading {
+    for (h, mut t) in &mut q_heading {
+        // The resolved point: one that is gone (its vertex edited away) leaves the grid about
+        // the centre of mass, and the field red.
+        let heading = inertia_heading(&units.0, *h, about.is_some());
         if t.0 != heading {
-            t.0 = heading.clone();
+            t.0 = heading;
         }
     }
 }

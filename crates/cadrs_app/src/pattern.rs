@@ -942,7 +942,8 @@ fn draw_connector_hover(
 }
 
 /// A connector field outside the applied dialogs (P3.10 judge): the Revolve axis's mate
-/// connector button, the sketch plane's (#616) and Mass properties' reference frame. While the
+/// connector button, the sketch plane's (#616), Mass properties' reference frame and its Inertia
+/// about point (#842, the connector whose origin the inertia is about). While the
 /// field takes a pick, the connector under the pointer shows its whole glyph (disc and triad) in
 /// the hover orange; once picked, its glyph stays in the selection orange, and a revolve axis is
 /// drawn along its Z.
@@ -978,8 +979,8 @@ fn draw_connector_fields(
         }
     }
     if let Some(m) = mass.as_ref().filter(|m| !m.face_tab) {
-        hover |= m.reference_active;
-        if let Some(c) = &m.reference {
+        hover |= m.reference_active || m.about_active;
+        for c in [&m.reference, &m.about].into_iter().flatten() {
             picked.extend(frame_of(c).map(|f| (f, false)));
         }
     }

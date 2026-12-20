@@ -430,8 +430,9 @@ pub struct MassReport {
     pub surface_area: f64,
     /// Every part has a material: the mass (kg), the centre of mass (mm) and the inertia
     /// tensor about it (kg·mm², axes parallel to the model's; see
-    /// [`cadrs_kernel::MassProperties::inertia`]). Onshape leaves these blank until the parts
-    /// have materials (`ex1-step6.png`).
+    /// [`cadrs_kernel::MassProperties::inertia`]); [`mass_report_with`] can shift the tensor to
+    /// [`MassOptions::about`] and turn it into a reference frame. Onshape leaves these blank
+    /// until the parts have materials (`ex1-step6.png`).
     pub mass: Option<MassOfMaterial>,
 }
 
@@ -439,7 +440,86 @@ pub struct MassReport {
 pub struct MassOfMaterial {
     pub mass: f64,
     pub center_of_mass: nalgebra::Point3<f64>,
+    /// About the centre of mass, or about [`MassOptions::about`] when one is given.
     pub inertia: nalgebra::Matrix3<f64>,
+    /// The principal moments and axes of the inertia about the centre of mass (#842), whatever
+    /// point [`MassOfMaterial::inertia`] is about.
+    pub principal: PrincipalInertia,
+}
+
+impl MassOfMaterial {
+    /// The mass, its centre and its inertia about that centre (round-off cleaned, see
+    /// [`clean_tensor`]), with the principal moments.
+    fn about_center(
+        mass: f64,
+        center_of_mass: nalgebra::Point3<f64>,
+        inertia: nalgebra::Matrix3<f64>,
+    ) -> Self {
+        let inertia = clean_tensor(inertia);
+        Self {
+            mass,
+            center_of_mass,
+            inertia,
+            principal: PrincipalInertia::of(&inertia),
+        }
+    }
+}
+
+/// Round-off (a product of ~1e-12 against moments of ~1e4) reads as zero: `v` within 1e-12 of
+/// `scale` is zeroed.
+fn snap(v: f64, scale: f64) -> f64 {
+    if v.abs() <= 1e-12 * scale { 0.0 } else { v }
+}
+
+/// [`snap`] for a tensor's entries, against its largest.
+fn clean_tensor(t: nalgebra::Matrix3<f64>) -> nalgebra::Matrix3<f64> {
+    let scale = t.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+    t.map(|v| snap(v, scale))
+}
+
+/// The principal moments of inertia and their axes (#842): the eigenvalues and eigenvectors of
+/// a symmetric inertia tensor, the axes about which it has no products.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PrincipalInertia {
+    /// Smallest first (kg·mm², as the tensor).
+    pub moments: [f64; 3],
+    /// Unit axes, `axes[k]` the one of `moments[k]`, in the tensor's coordinates, a
+    /// right-handed set (`axes[2] = axes[0] × axes[1]`, so they make a rotation, as a robot
+    /// description's inertial frame needs, #762). An axis is only defined up to its sign: the
+    /// first two are turned so that their largest component is positive (the first of two
+    /// within 1e-9 of each other, so a part turned 45° reads the same every time), so a part
+    /// lined up with the model's axes reads (1, 0, 0) rather than (−1, 0, 0); the third follows
+    /// from them and may point down an axis. Where two moments are equal (a cylinder about its
+    /// side, a cube) any axes in their plane are principal; the decomposition then gives the
+    /// tensor's own axes when it has no products.
+    pub axes: [nalgebra::Vector3<f64>; 3],
+}
+
+impl PrincipalInertia {
+    /// The decomposition of `tensor` (symmetric; its upper triangle is used). Moments within
+    /// 1e-12 of the largest, and axis components below 1e-12, read as zero, as the panel's grid
+    /// does.
+    pub fn of(tensor: &nalgebra::Matrix3<f64>) -> Self {
+        let sym = nalgebra::Matrix3::from_fn(|i, j| tensor[(i.min(j), i.max(j))]);
+        let eig = nalgebra::SymmetricEigen::new(sym);
+        let mut order = [0, 1, 2];
+        order.sort_by(|a, b| eig.eigenvalues[*a].total_cmp(&eig.eigenvalues[*b]));
+        let scale = eig.eigenvalues.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+        let moments = order.map(|k| snap(eig.eigenvalues[k], scale));
+        let axis = |k: usize| {
+            let a = eig.eigenvectors.column(k).into_owned().normalize();
+            let max = a.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            let big = (0..3).find(|i| a[*i].abs() >= max - 1e-9);
+            if big.is_some_and(|i| a[i] < 0.0) {
+                -a
+            } else {
+                a
+            }
+        };
+        let (a0, a1) = (axis(order[0]), axis(order[1]));
+        let axes = [a0, a1, a0.cross(&a1)].map(|a| a.map(|v| snap(v, 1.0)));
+        Self { moments, axes }
+    }
 }
 
 /// The material a part has, if any.
@@ -520,11 +600,7 @@ pub fn mass_report(parts: &[&Part], props: &[PartProps]) -> Option<MassReport> {
     let with_material = (all && mass > 0.0).then(|| {
         let c = nalgebra::Point3::from(moment / mass);
         let inertia = dens.iter().map(|(rho, m)| m.inertia_about(c) * *rho).sum();
-        MassOfMaterial {
-            mass,
-            center_of_mass: c,
-            inertia,
-        }
+        MassOfMaterial::about_center(mass, c, inertia)
     });
     Some(MassReport {
         volume: geo.volume,
@@ -533,8 +609,8 @@ pub fn mass_report(parts: &[&Part], props: &[PartProps]) -> Option<MassReport> {
     })
 }
 
-/// The Mass properties panel's options (P3.10, X7): an overridden mass (kg) and a reference
-/// mate connector's frame.
+/// The Mass properties panel's options (P3.10, X7): an overridden mass (kg), a reference
+/// mate connector's frame and the point the inertia is about (#842).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct MassOptions {
     /// Override mass: the parts weigh this much (their densities scaled alike), so the centre
@@ -544,6 +620,11 @@ pub struct MassOptions {
     /// The reference frame: the centre of mass is given in its coordinates and the inertia (still
     /// about the centre of mass) along its axes, `Rᵀ I R` with R's columns the frame's axes.
     pub reference: Option<cadrs_sketch::PlaneFrame>,
+    /// Inertia about (#842): the tensor is given about this point (model coordinates, mm)
+    /// instead of the centre of mass, `I_P = I_C + M (|d|² E − d dᵀ)` with `d = C − P`
+    /// (parallel axes), along the reference frame's axes when there is one. The principal
+    /// moments stay those about the centre of mass.
+    pub about: Option<nalgebra::Point3<f64>>,
 }
 
 /// [`mass_report`] with the panel's options (P3.10, X7).
@@ -555,11 +636,7 @@ pub fn mass_report_with(
     let mut r = mass_report(parts, props)?;
     if let Some(m) = opts.override_mass.filter(|m| *m > 0.0 && m.is_finite()) {
         r.mass = Some(match r.mass {
-            Some(x) => MassOfMaterial {
-                mass: m,
-                center_of_mass: x.center_of_mass,
-                inertia: x.inertia * (m / x.mass),
-            },
+            Some(x) => MassOfMaterial::about_center(m, x.center_of_mass, x.inertia * (m / x.mass)),
             // No materials: a uniform density m / V over all the parts.
             None => {
                 let geo = combined_mass(parts.iter().copied())?;
@@ -570,29 +647,37 @@ pub fn mass_report_with(
                     .filter_map(|p| p.mass)
                     .map(|x| x.inertia_about(c) * rho)
                     .sum();
-                MassOfMaterial {
-                    mass: m,
-                    center_of_mass: c,
-                    inertia,
-                }
+                MassOfMaterial::about_center(m, c, inertia)
             }
         });
     }
-    if let (Some(f), Some(x)) = (opts.reference, r.mass.as_mut()) {
+    let Some(x) = r.mass.as_mut() else {
+        return Some(r);
+    };
+    // About a point (#842): shifted in the model's coordinates, before the frame turns it.
+    let mut central = x.inertia;
+    let mut shown = central;
+    if let Some(p) = opts
+        .about
+        .filter(|p| p.coords.iter().all(|v| v.is_finite()))
+    {
+        let d = x.center_of_mass - p;
+        shown += (nalgebra::Matrix3::identity() * d.norm_squared() - d * d.transpose()) * x.mass;
+    }
+    if let Some(f) = opts.reference {
         let axis = |a: [f64; 3]| nalgebra::Vector3::new(a[0], a[1], a[2]);
         let n = f.normal();
         let rot = nalgebra::Matrix3::from_columns(&[axis(f.u), axis(f.v), axis(n)]);
         let d = x.center_of_mass.coords - axis(f.origin);
         x.center_of_mass = nalgebra::Point3::from(rot.transpose() * d);
-        x.inertia = rot.transpose() * x.inertia * rot;
+        central = rot.transpose() * central * rot;
+        shown = rot.transpose() * shown * rot;
     }
-    // Round-off (a product of ~1e-12 against moments of ~1e4) reads as zero.
-    if let Some(x) = r.mass.as_mut() {
-        let scale = x.inertia.iter().fold(0.0f64, |a, v| a.max(v.abs()));
-        x.inertia = x
-            .inertia
-            .map(|v| if v.abs() <= 1e-12 * scale { 0.0 } else { v });
+    // The frame turns the axes too, so the principal moments are taken again in its coordinates.
+    if opts.reference.is_some() {
+        x.principal = PrincipalInertia::of(&clean_tensor(central));
     }
+    x.inertia = clean_tensor(shown);
     Some(r)
 }
 
@@ -1336,4 +1421,82 @@ fn follow_links(old: &cadrs_sketch::Sketch, moved: cadrs_sketch::Sketch) -> cadr
         prev = s;
     }
     prev
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PrincipalInertia;
+    use nalgebra::{Matrix3, Vector3};
+
+    fn close(a: f64, b: f64) {
+        assert!((a - b).abs() <= 1e-9 * b.abs().max(1.0), "{a} against {b}");
+    }
+
+    #[test]
+    fn principal_of_a_diagonal_tensor_sorts_its_moments() {
+        // A tensor without products is already principal: its moments smallest first, on the
+        // model axes they are about.
+        let p = PrincipalInertia::of(&Matrix3::from_diagonal(&Vector3::new(30.0, 10.0, 20.0)));
+        assert_eq!(p.moments, [10.0, 20.0, 30.0]);
+        assert_eq!(p.axes, [Vector3::y(), Vector3::z(), Vector3::x()]);
+    }
+
+    #[test]
+    fn principal_of_a_turned_tensor_finds_its_axes() {
+        // diag(1, 2, 3) turned 30° about Z: R D Rᵀ has products in XY; the decomposition gives
+        // the moments back and R's columns as the axes, the second, (−sin, cos, 0), kept with its
+        // largest component (cos) positive, Z unchanged.
+        let (s, c) = 30f64.to_radians().sin_cos();
+        let r = Matrix3::new(c, -s, 0.0, s, c, 0.0, 0.0, 0.0, 1.0);
+        let t = r * Matrix3::from_diagonal(&Vector3::new(1.0, 2.0, 3.0)) * r.transpose();
+        let p = PrincipalInertia::of(&t);
+        for (m, want) in p.moments.iter().zip([1.0, 2.0, 3.0]) {
+            close(*m, want);
+        }
+        let want = [
+            Vector3::new(c, s, 0.0),
+            Vector3::new(-s, c, 0.0),
+            Vector3::z(),
+        ];
+        for (a, w) in p.axes.iter().zip(want) {
+            for k in 0..3 {
+                close(a[k], w[k]);
+            }
+        }
+    }
+
+    #[test]
+    fn principal_of_equal_moments_is_still_a_rotation() {
+        // diag(1, 1, 2) (a cylinder about its side has two equal moments): any axes in the XY
+        // plane are principal; whatever the decomposition picks, they are orthonormal and
+        // right-handed, with the moments in order and the odd one on Z.
+        let p = PrincipalInertia::of(&Matrix3::from_diagonal(&Vector3::new(1.0, 1.0, 2.0)));
+        assert_eq!(p.moments, [1.0, 1.0, 2.0]);
+        let r = Matrix3::from_columns(&p.axes);
+        assert!((r.transpose() * r - Matrix3::identity()).norm() < 1e-12);
+        close(r.determinant(), 1.0);
+        close(p.axes[2].z.abs(), 1.0);
+    }
+
+    #[test]
+    fn principal_axes_at_45_degrees_are_stable_and_right_handed() {
+        // Turned 45° the second axis's components tie in size, (−h, h, 0) or (h, −h, 0): the
+        // first of the two decides, so it reads (h, −h, 0) whatever round-off the decomposition
+        // left; the third is the first two's cross product, (h, h, 0) × (h, −h, 0) = −Z.
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let r = Matrix3::new(h, -h, 0.0, h, h, 0.0, 0.0, 0.0, 1.0);
+        let t = r * Matrix3::from_diagonal(&Vector3::new(1.0, 2.0, 3.0)) * r.transpose();
+        let p = PrincipalInertia::of(&t);
+        let want = [
+            Vector3::new(h, h, 0.0),
+            Vector3::new(h, -h, 0.0),
+            -Vector3::z(),
+        ];
+        for (a, w) in p.axes.iter().zip(want) {
+            for k in 0..3 {
+                close(a[k], w[k]);
+            }
+        }
+        close(p.axes[0].cross(&p.axes[1]).dot(&p.axes[2]), 1.0);
+    }
 }
