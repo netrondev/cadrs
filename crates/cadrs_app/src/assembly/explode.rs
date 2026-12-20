@@ -14,13 +14,24 @@
 //!   instances: the drag sets the distance and adds the step when released. **Add step** (or
 //!   **Update step**) and **Done**. Every change is one undo step
 //!   ([`cadrs_core::assembly::explode::SetExplodedView`]).
+//! - #847: **Auto explode** with a **Scale** (default 1, −100 to 100) appends one Move step per
+//!   top-level instance shown (suppressed and hidden ones, and those without geometry, are left
+//!   out): each moves radially away from the mean of the instances' assembled centres by the
+//!   scale times its distance from it ([`cadrs_core::assembly::explode::auto_steps`]). One undo
+//!   step; the steps are then edited, reordered or deleted like hand-made ones. Greyed with
+//!   fewer than two instances with geometry; when it still can't spread them (all on one point)
+//!   a toast says why. Pressing it again adds another set of steps after the first. A step along
+//!   none of X, Y, Z reads "Own direction 12 mm"; loaded into the editor it keeps its direction
+//!   (no axis lit) while its distance changes, until an axis is chosen or a triad arrow dragged
+//!   (from where the instances are along it).
 //!
 //! Names: `exploded-views-panel`, `exploded-view-add`, rows `exploded-view-row-<k>` (menu items
 //! `exploded-view-edit`, `…-rename`, `…-delete`), `exploded-view-slider`,
 //! `exploded-view-percent`, `exploded-view-trails`; the editor's `exploded-step-<k>` (with
 //! `…-up`, `…-down`, `…-delete`), `explode-step-instances`, `explode-kind-move`,
 //! `explode-kind-rotate`, `explode-axis-x|y|z`, `explode-amount`, `explode-step-add`,
-//! `exploded-view-done`; `exploded-view-export-image` (P3F.6: Export image… of the view shown).
+//! `exploded-view-done`; `exploded-view-export-image` (P3F.6: Export image… of the view shown);
+//! `explode-auto` and `explode-auto-factor` (#847).
 
 use std::collections::HashMap;
 
@@ -89,6 +100,7 @@ impl Plugin for ExplodePlugin {
             .add_observer(on_slider)
             .add_observer(on_trails)
             .add_observer(on_amount)
+            .add_observer(on_auto_factor)
             .add_observer(on_popup)
             .add_observer(on_row_menu)
             .add_observer(on_menu_action);
@@ -114,6 +126,12 @@ pub struct StepEdit {
     pub axis: usize,
     /// mm, or radians.
     pub amount: f64,
+    /// Auto explode's scale factor (#847).
+    pub auto_factor: f64,
+    /// A loaded Move step's own direction when it is along none of X, Y, Z (an Auto explode
+    /// step, #847): kept, with `amount` along it, until an axis is chosen or the triad dragged,
+    /// so changing its distance doesn't turn it onto an axis.
+    pub direction: Option<[f64; 3]>,
 }
 
 impl Default for StepEdit {
@@ -124,6 +142,8 @@ impl Default for StepEdit {
             rotate: false,
             axis: 0,
             amount: 0.0,
+            auto_factor: 1.0,
+            direction: None,
         }
     }
 }
@@ -194,8 +214,9 @@ fn edit_motion(e: &StepEdit, centre: Vec3) -> ExplodeMotion {
             angle: e.amount,
         }
     } else {
+        // A loaded oblique step keeps its own direction (#847).
         ExplodeMotion::Translate {
-            direction: a,
+            direction: e.direction.unwrap_or(a),
             distance: e.amount,
         }
     }
@@ -237,21 +258,28 @@ fn centre_of(cache: &PartCache, instances: &[InstanceId]) -> Option<Vec3> {
     (lo.x <= hi.x).then(|| (lo + hi) / 2.0)
 }
 
-/// The middle of an instance's source part (its own coordinates), for trails.
-fn anchor_of(doc: &ActiveDocument, parts: &mut super::AssemblyParts, id: InstanceId) -> [f64; 3] {
+/// The middle of the bounding box of each wanted top-level instance's parts, in its own
+/// coordinates (for trails, and Auto explode's centres): one pass over the assembly's
+/// occurrences, skipping the unwanted ones before their parts are built or walked. An instance
+/// without geometry has none.
+fn own_middles(
+    doc: &ActiveDocument,
+    parts: &mut super::AssemblyParts,
+    want: impl Fn(InstanceId) -> bool,
+) -> HashMap<InstanceId, [f64; 3]> {
     let Some(asm) = super::active_model(doc) else {
-        return [0.0; 3];
+        return HashMap::new();
     };
-    let mut lo = [f64::MAX; 3];
-    let mut hi = [f64::MIN; 3];
-    for o in cadrs_core::assembly::structure::occurrences(&doc.doc, asm)
-        .into_iter()
-        .filter(|o| o.top == id)
-    {
+    let mut boxes: HashMap<InstanceId, ([f64; 3], [f64; 3])> = HashMap::new();
+    for o in cadrs_core::assembly::structure::occurrences(&doc.doc, asm) {
+        if !want(o.top) {
+            continue;
+        }
         let Some(b) = parts.build(&doc.doc, o.element) else {
             continue;
         };
         let Some(p) = b.part(o.part) else { continue };
+        let (lo, hi) = boxes.entry(o.top).or_insert(([f64::MAX; 3], [f64::MIN; 3]));
         for q in &p.solid.positions {
             let w = o.in_top.apply(*q);
             for k in 0..3 {
@@ -260,10 +288,59 @@ fn anchor_of(doc: &ActiveDocument, parts: &mut super::AssemblyParts, id: Instanc
             }
         }
     }
-    if lo[0] > hi[0] {
-        return [0.0; 3];
+    boxes
+        .into_iter()
+        .filter(|(_, (lo, hi))| lo[0] <= hi[0])
+        .map(|(id, (lo, hi))| (id, [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0)))
+        .collect()
+}
+
+/// The assembled centres (assembly coordinates) of the top-level instances Auto explode spreads
+/// (#847): every one that is shown (not suppressed or hidden) and has geometry, in the
+/// Instances list's order.
+/// Assembled, not as shown: a view already exploded doesn't change where they start from.
+fn auto_centres(world: &mut World) -> Vec<(InstanceId, [f64; 3])> {
+    let Some(asm) = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| super::active_model(d).cloned())
+    else {
+        return Vec::new();
+    };
+    let middles = world.resource_scope(|world, mut parts: Mut<super::AssemblyParts>| {
+        own_middles(world.resource::<ActiveDocument>(), &mut parts, |_| true)
+    });
+    asm.instances
+        .iter()
+        .filter(|i| !i.suppressed && !i.hidden)
+        .filter_map(|i| Some((i.id, i.pose.apply(*middles.get(&i.id)?))))
+        .collect()
+}
+
+/// Auto explode (#847): the active view gains one Move step per instance, as one undo step.
+fn auto_explode(world: &mut World) {
+    let Some(mut v) = active_view(world) else {
+        return;
+    };
+    let Some(factor) = world
+        .resource::<ExplodeUi>()
+        .editing
+        .as_ref()
+        .map(|e| e.auto_factor)
+    else {
+        return;
+    };
+    let centres = auto_centres(world);
+    match explode::auto_steps(&centres, factor) {
+        Ok(steps) => {
+            v.steps.extend(steps);
+            set_view(world, v);
+        }
+        // Shown, not only logged: the click otherwise does nothing visible.
+        Err(e) => crate::linked::error_toast(
+            world,
+            tr_with("asm-explode-auto-failed", &[("reason", &e.to_string())]),
+        ),
     }
-    [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -347,6 +424,9 @@ fn triad_drag(
     };
     let mut a0 = [0.0f32; 3];
     a0[e.axis] = e.amount as f32;
+    if let Some(d) = e.direction {
+        a0 = d.map(|v| (v * e.amount) as f32);
+    }
     let origin = c - Vec3::from_array(a0);
     let v = view.view;
     let len = 70.0 * v.scale;
@@ -371,8 +451,11 @@ fn triad_drag(
         match input.action {
             PointerAction::Press(PointerButton::Primary) if over => {
                 let at = rect.offset(pos);
+                // The arrows are drawn at the shown centre; a loaded oblique step's origin is off
+                // their lines sideways, so they are hit where they are drawn (#847).
+                let from = if e.direction.is_some() { c } else { origin };
                 let hit = axes.iter().enumerate().find(|(_, ax)| {
-                    let (p0, p1) = (v.project(origin), v.project(origin + **ax * len));
+                    let (p0, p1) = (v.project(from), v.project(from + **ax * len));
                     let d = p1 - p0;
                     let t = ((at - p0).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
                     t > 0.15 && (p0 + d * t).distance(at) < 8.0
@@ -380,7 +463,13 @@ fn triad_drag(
                 if let Some((k, ax)) = hit
                     && let Some(t) = along(*ax, pos)
                 {
-                    let amount = if k == e.axis { e.amount } else { 0.0 };
+                    // Starts from where the instances are along that arrow, so they don't jump
+                    // back on the first move (an oblique step: its component along it).
+                    let amount = match e.direction {
+                        Some(d) => d[k] * e.amount,
+                        None if k == e.axis => e.amount,
+                        None => 0.0,
+                    };
                     ui.drag = Some((k, t - amount, amount));
                     grab.0 = true;
                 }
@@ -391,6 +480,7 @@ fn triad_drag(
                     && let Some(ed) = ui.editing.as_mut()
                 {
                     ed.axis = k;
+                    ed.direction = None;
                     ed.amount = ((t - start) * 100.0).round() / 100.0;
                 }
             }
@@ -435,6 +525,7 @@ fn commit_step(world: &mut World) {
                 instances: Vec::new(),
                 axis: e.axis,
                 rotate: e.rotate,
+                auto_factor: e.auto_factor,
                 ..StepEdit::default()
             };
         }
@@ -516,6 +607,15 @@ fn step_label(world: &World, st: &ExplodeStep) -> (String, String) {
             .unwrap_or(0)]
     };
     let what = match st.motion {
+        // A step along its own direction, as Auto explode makes (#847): "Own direction 12 mm".
+        ExplodeMotion::Translate {
+            direction,
+            distance,
+        } if oblique(direction) => format!(
+            "{} {}",
+            tr("asm-explode-own-direction"),
+            length_text(&units, distance)
+        ),
         ExplodeMotion::Translate {
             direction,
             distance,
@@ -634,8 +734,24 @@ fn rebuild(world: &mut World) {
             }
         })
         .unwrap_or_default();
+    // Auto explode (#847): its scale, and whether there are two instances to spread.
+    let auto_text = edit
+        .as_ref()
+        .map(|e| cadrs_core::hole::fmt(e.auto_factor))
+        .unwrap_or_default();
+    // Cheap (the panel rebuilds on every move of a triad drag): two instances shown with parts.
+    // Suppressed instances and ones without geometry have none in the cache.
+    let auto_ok = edit.is_some()
+        && world
+            .resource::<PartCache>()
+            .parts
+            .iter()
+            .map(|p| InstanceId::of_part(p.id))
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            >= 2;
     let key = PanelKey(format!(
-        "{:?}|{:?}|{:.4}|{:?}|{:?}|{:?}|{}",
+        "{:?}|{:?}|{:.4}|{:?}|{:?}|{:?}|{}|{auto_text}|{auto_ok}",
         asm.exploded_views
             .iter()
             .map(|v| (&v.id, &v.name, v.trails))
@@ -643,7 +759,8 @@ fn rebuild(world: &mut World) {
         active,
         ui.fraction,
         steps,
-        edit.as_ref().map(|e| (e.index, e.rotate, e.axis)),
+        edit.as_ref()
+            .map(|e| (e.index, e.rotate, e.axis, e.direction.is_some())),
         edit_items,
         amount_text
     ));
@@ -927,6 +1044,32 @@ fn rebuild(world: &mut World) {
                 }
             });
         }
+        // Auto explode (#847): a whole view's worth of steps from the instances' centres.
+        p.spawn(Node {
+            column_gap: Val::Px(6.0),
+            align_items: AlignItems::Center,
+            padding: UiRect::new(Val::Px(10.0), Val::Px(10.0), Val::Px(6.0), Val::Px(2.0)),
+            ..default()
+        })
+        .with_children(|r| {
+            r.spawn(
+                cadrs_ui::Button::new("explode-auto")
+                    .label(tr("asm-explode-auto"))
+                    .small()
+                    .disabled(!auto_ok)
+                    .build(&t),
+            )
+            .insert(Tooltip::new(tr("asm-explode-auto-tip")));
+            r.spawn(
+                NumberField::new("explode-auto-factor", tr("asm-explode-auto-factor"))
+                    .label_width(40.0)
+                    .text(auto_text.clone())
+                    .build(&t),
+            )
+            .insert(Tooltip::new(tr("asm-explode-auto-factor-tip")))
+            .entry::<Node>()
+            .and_modify(|mut nd| nd.flex_grow = 1.0);
+        });
         // The step editor.
         let head = match e.index {
             Some(i) => tr_with("asm-explode-change-step", &[("step", &(i + 1).to_string())]),
@@ -980,7 +1123,7 @@ fn rebuild(world: &mut World) {
                             .label(a.to_uppercase())
                             .small()
                             .ghost()
-                            .selected(e.axis == k)
+                            .selected(e.axis == k && e.direction.is_none())
                             .build(&t),
                     )
                     .insert(Tooltip::new(tr_with(
@@ -1109,12 +1252,14 @@ fn button(world: &mut World, n: &str) {
             ui.fraction = 1.0;
         }
         "explode-step-add" => commit_step(world),
+        "explode-auto" => auto_explode(world),
         "explode-kind-move" | "explode-kind-rotate" => {
             if let Some(e) = world.resource_mut::<ExplodeUi>().editing.as_mut() {
                 let rotate = n == "explode-kind-rotate";
                 if e.rotate != rotate {
                     e.rotate = rotate;
                     e.amount = 0.0;
+                    e.direction = None;
                 }
             }
         }
@@ -1125,6 +1270,7 @@ fn button(world: &mut World, n: &str) {
                     "explode-axis-y" => 1,
                     _ => 2,
                 };
+                e.direction = None;
             }
         }
         _ => {
@@ -1157,7 +1303,22 @@ fn step_action(world: &mut World, k: usize, action: &str) {
         }
         "select" => {
             let st = v.steps[k].clone();
+            let mut free = None;
             let (rotate, axis, amount) = match st.motion {
+                // An oblique Move keeps its direction and its distance along it.
+                ExplodeMotion::Translate {
+                    direction,
+                    distance,
+                } if oblique(direction) => {
+                    free = Some(direction);
+                    // The axis stays the editor's (no axis is lit while the direction is kept).
+                    let was = world
+                        .resource::<ExplodeUi>()
+                        .editing
+                        .as_ref()
+                        .map_or(0, |e| e.axis);
+                    (false, was, distance)
+                }
                 ExplodeMotion::Translate {
                     direction,
                     distance,
@@ -1182,6 +1343,8 @@ fn step_action(world: &mut World, k: usize, action: &str) {
                     rotate,
                     axis,
                     amount,
+                    auto_factor: e.auto_factor,
+                    direction: free,
                 };
             }
             return;
@@ -1190,8 +1353,15 @@ fn step_action(world: &mut World, k: usize, action: &str) {
     }
     if let Some(e) = world.resource_mut::<ExplodeUi>().editing.as_mut() {
         e.index = None;
+        // A new step is along an axis: a loaded step's own direction goes with it.
+        e.direction = None;
     }
     set_view(world, v);
+}
+
+/// A direction along none of X, Y, Z (more than one component off zero).
+fn oblique(a: [f64; 3]) -> bool {
+    a.iter().filter(|v| v.abs() > 1e-9).count() > 1
 }
 
 fn dominant(a: [f64; 3]) -> usize {
@@ -1221,6 +1391,37 @@ fn on_trails(ev: On<CheckboxChange>, q: Query<&Name>, mut commands: Commands) {
             set_view(world, v);
         }
     });
+}
+
+/// Auto explode's Scale: a number, expression or variable from −100 to 100, not 0; anything
+/// else is refused and shown in red (the scale stays what it was).
+fn on_auto_factor(
+    ev: On<NumberFieldCommit>,
+    q: Query<&Name>,
+    mut q_state: Query<&mut cadrs_ui::NumberFieldState>,
+    mut ui: ResMut<ExplodeUi>,
+    units: Res<crate::WorkspaceUnits>,
+    vars: Option<Res<crate::variables_ui::ActiveVariables>>,
+) {
+    if q.get(ev.entity).map(|n| n.as_str()) != Ok("explode-auto-factor") {
+        return;
+    }
+    // A number, an expression or a variable, as the other unitless factor fields take.
+    let v = match vars {
+        Some(vars) => vars.eval(&units.0, &ev.text, Quantity::Count),
+        None => units.0.eval(&ev.text, Quantity::Count),
+    }
+    .ok()
+    .filter(|v| *v != 0.0 && explode::AUTO_FACTOR_RANGE.contains(v));
+    if let Ok(mut st) = q_state.get_mut(ev.entity) {
+        st.error = v.is_none();
+        if v.is_none() {
+            st.text = ev.text.clone();
+        }
+    }
+    if let (Some(v), Some(e)) = (v, ui.editing.as_mut()) {
+        e.auto_factor = v;
+    }
 }
 
 fn on_amount(ev: On<NumberFieldCommit>, q: Query<&Name>, mut commands: Commands) {
@@ -1378,17 +1579,17 @@ fn compute_draw(world: &mut World) {
     let view = world.resource::<ViewportView>().view;
     let mut lines: Vec<(Vec<Vec3>, Color)> = Vec::new();
     if v.trails && t > 0.0 {
-        let ids: Vec<InstanceId> = v
+        let ids: std::collections::HashSet<InstanceId> = v
             .steps
             .iter()
             .flat_map(|s| s.instances.iter().copied())
             .collect();
+        // Only the moved instances' parts are walked (every frame while trails show).
         let anchors: HashMap<InstanceId, [f64; 3]> =
             world.resource_scope(|world, mut parts: Mut<super::AssemblyParts>| {
-                let doc = world.resource::<ActiveDocument>();
-                ids.iter()
-                    .map(|i| (*i, anchor_of(doc, &mut parts, *i)))
-                    .collect()
+                own_middles(world.resource::<ActiveDocument>(), &mut parts, |i| {
+                    ids.contains(&i)
+                })
             });
         for l in explode::trails(&asm, &v, t, |i| {
             anchors.get(&i).copied().unwrap_or([0.0; 3])
