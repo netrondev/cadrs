@@ -439,6 +439,19 @@ pub fn slots(kind: &mut FeatureKind, f: &mut dyn FnMut(Slot<'_>)) {
             );
             s("Face width", &mut x.width_expr, &mut x.width, L);
             s("Bore", &mut x.bore_expr, &mut x.bore, L);
+            s(
+                "Bore offset",
+                &mut x.bore_offset_expr,
+                &mut x.bore_offset,
+                L,
+            );
+            s(
+                "Profile shift",
+                &mut x.profile_shift_expr,
+                &mut x.profile_shift,
+                C,
+            );
+            s("Root clearance", &mut x.clearance_expr, &mut x.clearance, C);
             s("Rim thickness", &mut x.rim_expr, &mut x.rim, L);
             s(
                 "Pitch angle",

@@ -125,18 +125,32 @@ Gear makes involute gears, either cut into a face of an existing part or as a ne
   as new parts (see below).
 - **Teeth**, **Module** (pitch diameter over the number of teeth; only for a gear made whole, or a
   rack) and **Pressure angle**.
+- **Profile shift** (spur gears) moves the tooth profile outward by that many modules (negative:
+  inward): the teeth get thicker at the pitch circle and the tip and root circles larger. It is
+  the usual way to cut a pinion of few teeth without undercut. On a cylinder, the module then
+  follows from the cylinder and the shift.
+- **Root clearance** (spur, ring and rack) is how far the roots lie below the mating teeth's
+  tips, as a fraction of the module, from 0 to 0.6: 0.25 is the standard tooth, and printed gears
+  often want more. The root fillet grows with it.
+- Under them, a spur or ring gear made whole shows its pitch, base, tip and root diameters (in
+  mm), and a spur gear whose teeth would be undercut when cut by a hob shows the least profile
+  shift that avoids it. A shift so large that the teeth would come to a point lowers their tips
+  to keep a top land, with a warning.
 - **Tooth line**: **Straight**, **Helical** or **Herringbone** (not for bevel gears), with a
   **Helix angle** and a **Direction** (**Right-hand** or **Left-hand**). A helical bevel gear
   has a **Spiral**: **Face-milled (Gleason)**, cut **Cut as** the **Gear**, **Pinion (localised
   contact)** or **Pinion (conjugate)** of a pair, with a **Cutter radius (0: auto)**; or
   **Equiangular**.
-- A gear made whole has a **Face width**, a **Bore diameter** (spur and bevel), a **Rim
+- A gear made whole has a **Face width**, a **Bore diameter** (spur and bevel; a spur gear's can
+  be moved by a **Bore offset**, for an eccentric gear: along X for a gear on the Z axis, along
+  Z on the Y axis, along Y on the X axis), a **Rim
   thickness** (ring), a **Pitch angle** (bevel), a **Length** (rack) and a **Body thickness**
   (bevel and rack). **X**, **Y**, **Z** and **Axis** place it. A bevel gear can be placed
   **Position at the apex** instead of by its back face, and turned with **Tilt**.
 - **Rotation** turns the teeth about the axis. **Backlash** makes the teeth thinner so that two
-  gears run freely. A rack on a face has **Teeth across the face**, to space the teeth along the
-  face's short side.
+  gears run freely; with **Backlash side** set to **Thicker** it makes them thicker instead (for
+  a gear whose mate carries all of the backlash, or a press-fit allowance). A rack on a face has
+  **Teeth across the face**, to space the teeth along the face's short side.
 
 ### Hypoid pair, worm drive and gear pair
 
