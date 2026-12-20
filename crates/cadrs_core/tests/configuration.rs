@@ -868,6 +868,58 @@ fn a_derived_feature_derives_its_own_configuration() {
     rel(volume(&d), AREA * 10.0 - HOLE_VOLUME);
 }
 
+/// Renaming a custom property rewrites `{old name}` in a configuration table's text cells;
+/// removing it takes its column.
+#[test]
+fn a_property_rename_and_remove_reach_the_configuration_table() {
+    use cadrs_core::properties::{
+        self as props, AddPropertyDefinition, PropertyKey, PropertyKind, PropertyOwner,
+        RemovePropertyDefinition, RenamePropertyDefinition,
+    };
+    let mut d = Doc::sized();
+    d.run(&AddPropertyDefinition {
+        name: "Finish".into(),
+        kind: PropertyKind::Text,
+    });
+    let id = d.d.properties.definitions[0].id;
+    let size = d.input("Size").id;
+    for key in [PropertyKey::Description, PropertyKey::Custom(id)] {
+        d.run(&ConfigureParameter {
+            element: d.el,
+            input: size,
+            target: ParamTarget::Property {
+                part: PLATE_PART,
+                key,
+            },
+            name: None,
+        });
+    }
+    d.edit(|c| {
+        let i = c.input_mut(size).unwrap();
+        i.params[1].values[1] = CellValue::Expr("Plate {finish}".into());
+        i.params[2].values[1] = CellValue::Expr("Anodized".into());
+    });
+    d.run(&RenamePropertyDefinition {
+        id,
+        name: "Surface".into(),
+    });
+    assert_eq!(
+        d.input("Size").params[1].values[1],
+        CellValue::Expr("Plate {Surface}".into())
+    );
+    d.pick("Size", d.row("Size", "Thick"));
+    let owner = PropertyOwner::Part {
+        element: d.el,
+        part: PLATE_PART,
+    };
+    assert_eq!(
+        props::text(&d.d, owner, PropertyKey::Description, None),
+        "Plate Anodized"
+    );
+    d.run(&RemovePropertyDefinition { id });
+    assert_eq!(d.input("Size").params.len(), 2);
+}
+
 #[test]
 fn a_configuration_sets_part_properties() {
     use cadrs_core::properties::{
