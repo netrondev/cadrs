@@ -163,6 +163,10 @@ fn on_folder_menu(
         .item(MenuItem::new("folder-unpack", tr("view-folder-unpack")))
         // The folder with its features to the clipboard (`crate::tab_clipboard`).
         .item(MenuItem::new("folder-copy", tr("common-copy")))
+        .item(MenuItem::new(
+            "folder-configure-suppression",
+            tr("view-folder-configure-suppression"),
+        ))
         .separator()
         .item(MenuItem::new(
             "folder-delete",
@@ -189,6 +193,10 @@ fn on_folder_menu_action(
         }
         if item == "folder-copy" {
             crate::tab_clipboard::copy_folder(world, folder);
+            return;
+        }
+        if item == "folder-configure-suppression" {
+            crate::configuration_ui::configure_folder(world, folder);
             return;
         }
         let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {

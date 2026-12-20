@@ -23,9 +23,9 @@
 //!   Checkbox yet, a List named "Configuration" is made, with the row "Default". **Expose as
 //!   input ▸** makes a Value input of a field, at the value it has.
 //! - **Configure ▸** on a part's menu in the Parts list ([`configure_property_entries`]): its
-//!   Name, Part number, Description, Revision, Vendor, Category and custom properties (not
-//!   Mass, Unit of measure, Material or Appearance), each a text column "Part 1 · Part number"
-//!   (an empty cell: not set). The Properties dialog then edits the configuration shown.
+//!   Name, Part number, Description, Revision, Vendor, Category, custom properties, Material
+//!   (a drop-down of the libraries' materials) and Appearance (`#RRGGBB`, optionally ` 50%`),
+//!   each a text column "Part 1 · Part number" (an empty cell: not set). The Properties dialog then edits the configuration shown.
 //! - **Properties** in the panel of a studio that places instances ([`on_button`]): the
 //!   studio's own Part number, Description, Revision, Vendor, Category and custom properties
 //!   as an assembly, each a text column "Gearbox · Part number": what its row in a parent's
@@ -354,6 +354,13 @@ pub(crate) fn target_label(world: &World, el: &Element, target: &ParamTarget) ->
             .or_else(|| el.part_prop(part).and_then(|p| p.name.clone()))
             .unwrap_or_else(|| tr("view-part-fallback-name"))
     };
+    if let ParamTarget::FolderSuppressed { folder, .. } = target {
+        let folder = el.folders().iter().find(|f| f.id == *folder);
+        return format!(
+            "{} · Suppressed",
+            folder.map_or("(deleted)", |f| f.name.as_str())
+        );
+    }
     target.label(el.features(), &settings, &name)
 }
 
@@ -388,6 +395,13 @@ pub(crate) fn column_choices(
         .params
         .iter()
         .map(|p| {
+            if let ParamTarget::Property {
+                key: cadrs_core::properties::PropertyKey::Material,
+                ..
+            } = p.target
+            {
+                return material_names(doc);
+            }
             let ParamTarget::InstanceInput {
                 instance,
                 input: of,
@@ -412,6 +426,23 @@ pub(crate) fn column_choices(
             }
         })
         .collect()
+}
+
+/// The materials a Material column offers: the bundled library's, then the document's
+/// libraries'.
+fn material_names(doc: &cadrs_core::Document) -> Vec<String> {
+    let mut out: Vec<String> = cadrs_core::material::search("")
+        .iter()
+        .map(|m| m.name.to_string())
+        .collect();
+    for l in &doc.material_libraries {
+        for m in &l.materials {
+            if !out.contains(&m.name) {
+                out.push(m.name.clone());
+            }
+        }
+    }
+    out
 }
 
 fn rebuild(world: &mut World) {
@@ -604,6 +635,9 @@ fn rebuild(world: &mut World) {
                         },
                     },
                 );
+            }
+            if !c.inputs.is_empty() {
+                config_table::spawn_rules(b, &t, &c);
             }
         });
     }
@@ -1047,6 +1081,22 @@ fn table_inputs(c: &Configuration) -> Vec<&ConfigInput> {
     c.inputs.iter().collect()
 }
 
+/// The inputs `target` can be configured by, with their index in [`table_inputs`]: a Value input
+/// only for a parameter with a quantity (a length, an angle, a number), never for a property
+/// such as Material or for suppression.
+fn inputs_for<'a>(
+    c: &'a Configuration,
+    target: &ParamTarget,
+    features: &[cadrs_core::Feature],
+) -> Vec<(usize, &'a ConfigInput)> {
+    let numeric = target.quantity(features).is_some();
+    table_inputs(c)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, i)| numeric || !matches!(i.kind, InputKind::Value { .. }))
+        .collect()
+}
+
 /// A parameter's label in the Configure menu ("Depth", "D3", "Value").
 fn param_label(target: &ParamTarget, el: &Element) -> String {
     let full = target.label(el.features(), &Default::default(), &|_| String::new());
@@ -1106,11 +1156,26 @@ pub fn configure_entries(
         return None;
     }
     // **Expose as input ▸**: a Value input of its own, at the value the field has.
+    // Fields that can't be exposed are shown greyed with why: a List column already, or an
+    // expression rather than a plain value.
     let expose: Vec<MenuEntry> = cfg::configurable(f)
         .iter()
         .enumerate()
-        .filter(|(_, t)| cfg::exposable(el, t, units))
-        .map(|(p, t)| MenuItem::new(format!("feature-expose-{p}"), param_label(t, el)).into())
+        .filter(|(_, t)| t.quantity(el.features()).is_some())
+        .map(|(p, t)| {
+            let item = MenuItem::new(format!("feature-expose-{p}"), param_label(t, el));
+            if cfg::exposable(el, t, units) {
+                item
+            } else if let Some((i, _)) = c.param(t) {
+                item.disabled(true).tooltip(tr_with(
+                    "config-expose-configured",
+                    &[("input", i.name.as_str())],
+                ))
+            } else {
+                item.disabled(true).tooltip(tr("config-expose-not-plain"))
+            }
+            .into()
+        })
         .collect();
     if !expose.is_empty() {
         entries.push(MenuEntry::Separator);
@@ -1131,8 +1196,8 @@ pub fn configure_entries(
 /// Checkboxes when there are several (`feature-suppress-by-configuration-<i>`).
 pub fn suppress_entry(el: &Element, feature: FeatureId) -> MenuItem {
     let c = &el.configuration;
-    let inputs = table_inputs(c);
     let target = ParamTarget::Suppressed { feature };
+    let inputs = inputs_for(c, &target, el.features());
     let by = c.param(&target).map(|(i, _)| i.id);
     let item = MenuItem::new(
         "feature-suppress-by-configuration",
@@ -1143,7 +1208,6 @@ pub fn suppress_entry(el: &Element, feature: FeatureId) -> MenuItem {
         item.submenu(
             inputs
                 .iter()
-                .enumerate()
                 .map(|(k, i)| {
                     MenuItem::new(
                         format!("feature-suppress-by-configuration-{k}"),
@@ -1196,6 +1260,20 @@ pub fn configure_action(world: &mut World, feature: FeatureId, item: &str) {
     configure_target(world, element, &el, target, input);
 }
 
+/// A feature folder's **Configure suppression**: one column suppressing all its features, or
+/// removed when there is one (#850).
+pub fn configure_folder(world: &mut World, folder: FeatureId) {
+    let Some((element, el)) = studio(world) else {
+        return;
+    };
+    let features = cfg::folder_members(el.folders(), folder);
+    if features.is_empty() {
+        return;
+    }
+    let target = ParamTarget::FolderSuppressed { folder, features };
+    configure_target(world, element, &el, target, None);
+}
+
 /// Configures `target` by the `input`th table input (any when `None`; a new List when there is
 /// none), or removes its column when it is configured already; opens the Configuration panel.
 fn configure_target(
@@ -1205,16 +1283,16 @@ fn configure_target(
     target: ParamTarget,
     input: Option<usize>,
 ) {
-    let named = input.and_then(|k| table_inputs(&el.configuration).get(k).map(|i| i.id));
+    let fit = inputs_for(&el.configuration, &target, el.features());
+    let named = input.and_then(|k| fit.iter().find(|(j, _)| *j == k).map(|(_, i)| i.id));
+    let first = fit.first().map(|(_, i)| i.id);
     // A Value input: the parameter reads its `#name` (or no longer does).
-    let value = named
-        .or_else(|| table_inputs(&el.configuration).first().map(|i| i.id))
-        .filter(|id| {
-            matches!(
-                el.configuration.input(*id).map(|i| &i.kind),
-                Some(InputKind::Value { .. })
-            )
-        });
+    let value = named.or(first).filter(|id| {
+        matches!(
+            el.configuration.input(*id).map(|i| &i.kind),
+            Some(InputKind::Value { .. })
+        )
+    });
     if let Some(input) = value {
         if run(
             world,
@@ -1247,7 +1325,7 @@ fn configure_target(
         for i in &mut c.inputs {
             i.params.retain(|p| p.target != target);
         }
-        let id = match named.or_else(|| table_inputs(c).first().map(|i| i.id)) {
+        let id = match named.or(first) {
             Some(id) => id,
             None => {
                 let taken: Vec<String> = c.inputs.iter().map(|i| i.name.clone()).collect();
@@ -1323,7 +1401,7 @@ pub fn configure_assembly_action(world: &mut World, targets: &[ParamTarget], ite
 // ---- Configure ▸ (the part menu) -----------------------------------------------------------
 
 /// The part menu's **Configure ▸** entries for `part`'s properties (Name, Part number, …,
-/// custom ones; not Mass, Unit of measure, Material or Appearance): item `part-configure-<p>`
+/// custom ones, Material, Appearance; not Mass or Unit of measure): item `part-configure-<p>`
 /// (or `part-configure-<p>-<i>` with several Lists and Checkboxes), `p` indexing
 /// [`cfg::configurable_properties`] and `i` the table inputs. A ✓ on the configured ones.
 pub fn configure_property_entries(
@@ -1332,7 +1410,6 @@ pub fn configure_property_entries(
     part: cadrs_core::PartId,
 ) -> MenuItem {
     let c = &el.configuration;
-    let inputs = table_inputs(c);
     let entries: Vec<MenuEntry> = cfg::configurable_properties(part, settings)
         .iter()
         .enumerate()
@@ -1342,12 +1419,12 @@ pub fn configure_property_entries(
             };
             let label = key.label(settings);
             let by = c.param(t).map(|(i, _)| i.id);
+            let inputs = inputs_for(c, t, el.features());
             let item = MenuItem::new(format!("part-configure-{p}"), label).checked(by.is_some());
             if inputs.len() > 1 {
                 item.submenu(
                     inputs
                         .iter()
-                        .enumerate()
                         .map(|(k, i)| {
                             MenuItem::new(format!("part-configure-{p}-{k}"), i.name.clone())
                                 .checked(by == Some(i.id))

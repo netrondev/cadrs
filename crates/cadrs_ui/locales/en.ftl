@@ -1800,6 +1800,7 @@ view-derived-summary-connectors-many = { $count } connectors
 # A folder's context menu (feature list and parts list).
 view-folder-toggle = Open / close folder
 view-folder-unpack = Unpack folder
+view-folder-configure-suppression = Configure suppression
 view-folder-delete-with-features = Delete folder and its features
 # The label dragged with the pointer when several features are moved; { $count } is how many.
 view-drag-features = { $count } features
@@ -8213,6 +8214,14 @@ node-view-output-value = value
 config-value-unused = Nothing uses #{ $name } yet: right-click a feature, pick Configure, a field and { $name }, or type #{ $name } in the field. Typing a value in that field then sets { $name }, within its limits.
 # Under a Value input: the feature fields that use it ("Extrude 1 · Depth, Sketch 1 · D2").
 config-value-read-by = Used by { $list }. A value typed in these fields sets it, within its limits.
+# The Configuration panel's rules (#850): conditions that keep an input to some values.
+config-rules = Rules
+config-rule-enabled = On: the rule is checked
+config-rule-name = name
+config-rule-remove = Remove the rule
+config-rule-placeholder = New rule: if Material = Aluminium then Thickness: 3 mm; 5 mm
+config-rule-tooltip = if <input> = <value> then <input>: <values>. Compare with = != < <= > >=. Values: a range (5 mm .. 30 mm), a list split by ; (3 mm; 5 mm), or a List's rows (M3; M4). Without "if", the rule always holds. A configuration that breaks a rule is refused; an emptied rule is removed.
+config-pick-colour = Pick a colour
 # Tooltip of a configuration's heading in an input node.
 node-view-show-configuration = Show this configuration (double-click to rename)
 # An input node's button: a new output (a row, a value per configuration, wired out on the right).
@@ -8339,6 +8348,8 @@ config-preview-tooltip = See the form others get when they use this
 config-preview-note = What others see when they use this. Try it: nothing here changes the design.
 # Configure ▸ Expose as input ▸ a field: an input others can set.
 config-expose = Expose as input
+config-expose-configured = A column of { $input } already: pick it under Configure to remove the column, then expose it. For per-row limits, use a Value input and a rule such as: if Size = Small then Width: 600 mm .. 900 mm
+config-expose-not-plain = Its value is an expression, not a plain number: type a number in it first
 # An input's Properties dialog.
 config-input-title = Properties of { $name }
 config-input-description-hint = What it is for, shown to those who set it

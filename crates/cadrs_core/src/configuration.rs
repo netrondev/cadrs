@@ -32,9 +32,12 @@
 //!   nothing names them ([`refresh_copies`]). The features keep their ids, so mates survive a
 //!   change of configuration.
 //! - **Part properties** can be configured ([`ParamTarget::Property`]): Name, Part number,
-//!   Description, … (not Mass, Material or Appearance), text cells written into the part's
+//!   Description, …, Material and Appearance (not Mass), text cells written into the part's
 //!   [`PartProps`] for the configuration shown ([`apply_properties`]) and read back
 //!   ([`after_command`]).
+//! - **Limits and rules** (#850): a Value input's range and allowed values ([`ValueLimits`]) and
+//!   the configuration's [`rules`] are checked wherever values are set: the configuration
+//!   shown, an instance's, an assembly's column, a field typed over ([`follow_value_edits`]).
 //! - **Documents from the fork** (their columns without names, the values written into the
 //!   features) are read as they are and converted on load ([`migrate`]): each column named
 //!   after its parameter, the parameter reading `#name`.
@@ -46,6 +49,9 @@ pub use interface::{
     Access, Choice, ChosenPreset, ConfigChange, ConfigureInstances, EditOwnPreset, ExposeParameter,
     Offer, OwnPreset, OwnPresetEdit, Preset, ShowPreset, exposable, exposed_name, own_presets,
 };
+pub mod rules;
+
+pub use rules::{CompareOp, Condition, ConfigRule, Effect};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -89,10 +95,17 @@ pub struct Configuration {
     /// The preset the studio's own tab was last set to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_preset: Option<PresetId>,
+    /// Conditions on the inputs, in order ([`rules`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<ConfigRule>,
+    /// The materials a Material column names that aren't the bundled library's (a document
+    /// library's), kept so a configured copy finds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub materials: Vec<crate::material::Material>,
 }
 
 /// A part's own name and properties in one configuration (Part number, Description, …; its
-/// material and appearance are the studio's in every configuration).
+/// material and appearance follow a Material or Appearance column, else are the studio's).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConfiguredPartProps {
     /// The configuration ([`Configuration::complete`]).
@@ -336,6 +349,13 @@ impl Configuration {
             .any(|(k, t)| targets[..k].contains(t))
         {
             return Some("A parameter is configured twice".into());
+        }
+        if let Some(p) = self
+            .rules
+            .iter()
+            .find_map(|r| self.rule_definition_problem(r))
+        {
+            return Some(p);
         }
         self.presets_problem(units)
     }
@@ -907,6 +927,7 @@ impl ConfiguredParam {
         match &self.target {
             ParamTarget::Free { kind } => Some(*kind),
             ParamTarget::Suppressed { .. }
+            | ParamTarget::FolderSuppressed { .. }
             | ParamTarget::InstanceSuppressed { .. }
             | ParamTarget::MateSuppressed { .. } => Some(ColumnKind::Boolean),
             ParamTarget::Property { .. } | ParamTarget::AssemblyProperty { .. } => {
@@ -986,6 +1007,13 @@ pub enum ParamTarget {
     Variable { feature: FeatureId },
     /// Whether a feature is suppressed.
     Suppressed { feature: FeatureId },
+    /// Whether every feature of a feature-list folder is suppressed (#850): `features` are its
+    /// members, kept up to date from the folder ([`folder_members`]).
+    FolderSuppressed {
+        folder: FeatureId,
+        #[serde(default)]
+        features: Vec<FeatureId>,
+    },
     /// A part's property ([`PropertyKey::is_configurable`]): its text, empty for not set.
     Property { part: PartId, key: PropertyKey },
     /// No parameter: a variable of its own, read wherever an expression names it (a column
@@ -1037,6 +1065,9 @@ impl ParamTarget {
         }
         if let ParamTarget::Free { kind } = self {
             return format!("{kind:?}");
+        }
+        if let ParamTarget::FolderSuppressed { .. } = self {
+            return "Folder · Suppressed".into();
         }
         // (An instance's or a mate's is named with its studio: [`label_in`].)
         if let ParamTarget::AssemblyProperty { key } = self {
@@ -1219,7 +1250,7 @@ pub fn configurable_properties(part: PartId, settings: &PropertySettings) -> Vec
     settings
         .all_keys()
         .into_iter()
-        .filter(PropertyKey::is_configurable)
+        .filter(PropertyKey::is_part_configurable)
         .map(|key| ParamTarget::Property { part, key })
         .collect()
 }
@@ -1238,6 +1269,10 @@ pub fn current(
         return Some(CellValue::Expr(crate::properties::part_text(
             parts, *part, *key,
         )));
+    }
+    if let ParamTarget::FolderSuppressed { features: of, .. } = target {
+        return (!of.is_empty())
+            .then(|| CellValue::Bool(of.iter().all(|f| suppressed.contains(f))));
     }
     let f = features.iter().find(|f| Some(f.id) == target.feature())?;
     Some(match target {
@@ -1293,8 +1328,40 @@ pub fn label_in(
     el: &Element,
     part_name: &dyn Fn(PartId) -> String,
 ) -> String {
+    if let ParamTarget::FolderSuppressed { folder, .. } = target {
+        let name = el
+            .folders()
+            .iter()
+            .find(|f| f.id == *folder)
+            .map_or("(deleted)", |f| f.name.as_str());
+        return format!("{name} · Suppressed");
+    }
     assembly_targets::label(target, doc, el)
         .unwrap_or_else(|| target.label(el.features(), &doc.properties, part_name))
+}
+
+/// The features of the feature-list folder `folder`, those of folders inside it included.
+pub fn folder_members(
+    folders: &[crate::document::FeatureFolder],
+    folder: FeatureId,
+) -> Vec<FeatureId> {
+    let mut out = Vec::new();
+    let mut todo = vec![folder];
+    while let Some(id) = todo.pop() {
+        let Some(f) = folders.iter().find(|f| f.id == id) else {
+            continue;
+        };
+        for m in &f.features {
+            if folders.iter().any(|g| g.id == *m) {
+                if !todo.contains(m) && *m != folder {
+                    todo.push(*m);
+                }
+            } else if !out.contains(m) {
+                out.push(*m);
+            }
+        }
+    }
+    out
 }
 
 /// A value as a cell's text, as it would be typed: "16 mm", "4.618802153517006 mm", "30 deg",
@@ -1326,6 +1393,15 @@ fn suppression(name: &str) -> crate::variables::SuppressByVariable {
 
 /// Whether the parameter `target` reads `#name` (as [`bind`] makes it).
 fn is_bound(target: &ParamTarget, name: &str, features: &[Feature]) -> bool {
+    if let ParamTarget::FolderSuppressed { features: of, .. } = target {
+        let rule = suppression(name);
+        return !of.is_empty()
+            && of.iter().all(|id| {
+                features
+                    .iter()
+                    .any(|f| f.id == *id && f.suppress_by.as_ref() == Some(&rule))
+            });
+    }
     let Some(f) = features.iter().find(|f| Some(f.id) == target.feature()) else {
         return false;
     };
@@ -1360,6 +1436,13 @@ fn bind(
     features: &mut [Feature],
     suppressed: &mut Vec<FeatureId>,
 ) {
+    if let ParamTarget::FolderSuppressed { features: of, .. } = target {
+        for f in features.iter_mut().filter(|f| of.contains(&f.id)) {
+            f.suppress_by = Some(suppression(name));
+        }
+        suppressed.retain(|x| !of.contains(x));
+        return;
+    }
     let Some(f) = features.iter_mut().find(|f| Some(f.id) == target.feature()) else {
         return;
     };
@@ -1399,6 +1482,20 @@ fn unbind(
     suppressed: &mut Vec<FeatureId>,
     units: &Units,
 ) {
+    if let (ParamTarget::FolderSuppressed { features: of, .. }, CellValue::Bool(_)) =
+        (target, value)
+    {
+        for id in of {
+            unbind(
+                &ParamTarget::Suppressed { feature: *id },
+                value,
+                features,
+                suppressed,
+                units,
+            );
+        }
+        return;
+    }
     let Some(f) = features.iter_mut().find(|f| Some(f.id) == target.feature()) else {
         return;
     };
@@ -1567,12 +1664,96 @@ pub fn apply_properties(cfg: &Configuration, values: &ConfigValues, parts: &mut 
     for input in &cfg.inputs {
         let row = input.row_of(values.get(input.id));
         for p in &input.params {
-            if let (ParamTarget::Property { part, key }, Some(CellValue::Expr(t))) =
+            let (ParamTarget::Property { part, key }, Some(CellValue::Expr(t))) =
                 (&p.target, p.values.get(row))
-            {
-                crate::properties::set_part_text(parts, *part, *key, t);
+            else {
+                continue;
+            };
+            match key {
+                PropertyKey::Material | PropertyKey::Appearance => {
+                    let i = match parts.iter().position(|x| x.part == *part) {
+                        Some(i) => i,
+                        None => {
+                            parts.push(PartProps::new(*part));
+                            parts.len() - 1
+                        }
+                    };
+                    if *key == PropertyKey::Material {
+                        parts[i].material = cfg.material(t);
+                    } else {
+                        parts[i].appearance = crate::appearance::Appearance::from_text(t);
+                    }
+                }
+                _ => crate::properties::set_part_text(parts, *part, *key, t),
             }
         }
+    }
+}
+
+/// Keeps in `cfg.materials` the materials its Material cells name that aren't the bundled
+/// library's, found in `libraries` or as `parts` have them; why not, a name found nowhere.
+pub fn keep_materials(
+    cfg: &mut Configuration,
+    libraries: &[crate::material::MaterialLibrary],
+    parts: &[PartProps],
+) -> Result<(), String> {
+    let names: Vec<String> = cfg
+        .inputs
+        .iter()
+        .flat_map(|i| &i.params)
+        .filter(|p| {
+            matches!(
+                p.target,
+                ParamTarget::Property {
+                    key: PropertyKey::Material,
+                    ..
+                }
+            )
+        })
+        .flat_map(|p| &p.values)
+        .filter_map(|v| v.as_expr())
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let mut keep = Vec::new();
+    for n in names {
+        if crate::material::library(&n).is_some()
+            || keep.iter().any(|m: &crate::material::Material| m.name == n)
+        {
+            continue;
+        }
+        let found = cfg
+            .materials
+            .iter()
+            .find(|m| m.name == n)
+            .cloned()
+            .or_else(|| libraries.iter().find_map(|l| l.material(&n)))
+            .or_else(|| {
+                parts
+                    .iter()
+                    .filter_map(|p| p.material.as_ref())
+                    .find(|m| m.name == n)
+                    .cloned()
+            })
+            .ok_or_else(|| format!("no material named {n}"))?;
+        keep.push(found);
+    }
+    cfg.materials = keep;
+    Ok(())
+}
+
+impl Configuration {
+    /// The material named `name` (empty: none): one kept for it, or the bundled library's.
+    pub fn material(&self, name: &str) -> Option<crate::material::Material> {
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        self.materials
+            .iter()
+            .find(|m| m.name == name)
+            .cloned()
+            .or_else(|| crate::material::library(name))
     }
 }
 
@@ -1732,6 +1913,12 @@ pub fn follow_value_edits(
         }
     }
     for (element, values) in shown {
+        if let Some(p) = doc
+            .element(element)
+            .and_then(|e| e.configuration.rule_problem(&values))
+        {
+            return Err(CommandError::Invalid(p));
+        }
         activate(doc, element, &values)?;
     }
     Ok(())
@@ -1810,6 +1997,9 @@ impl Command for ConnectValue {
                 .admit(&InputValue::Number(x), &units)
                 .map_err(CommandError::Invalid)?;
             values.set(self.input, value);
+        }
+        if let Some(p) = el.configuration.rule_problem(&values) {
+            return Err(CommandError::Invalid(p));
         }
         if let Some(el) = doc.element_mut(self.element)
             && let ElementKind::PartStudio {
@@ -1900,6 +2090,7 @@ pub fn after_command(doc: &mut Document) -> bool {
         let active = el.configuration.active.clone();
         let mut cfg = std::mem::take(&mut el.configuration);
         let mut changed = false;
+        let mut materials = false;
         // Its instances' and mates' parameters: as the features' below.
         if cfg
             .inputs
@@ -1947,28 +2138,82 @@ pub fn after_command(doc: &mut Document) -> bool {
             features,
             suppressed,
             parts,
+            folders,
             ..
         } = &mut el.kind
         {
             for input in &mut cfg.inputs {
                 let row = input.row_of(active.get(input.id));
                 let before = input.params.len();
-                input.params.retain(|p| match p.target.feature() {
-                    Some(id) => features.iter().any(|f| f.id == id),
-                    None => true,
+                // A folder gone (unpacked, deleted): its features keep the row's suppression.
+                for p in &input.params {
+                    if let ParamTarget::FolderSuppressed {
+                        folder,
+                        features: of,
+                    } = &p.target
+                        && folder_members(folders, *folder).is_empty()
+                    {
+                        let rule = suppression(&p.name);
+                        let on = p.values.get(row) == Some(&CellValue::Bool(true));
+                        for f in features
+                            .iter_mut()
+                            .filter(|f| of.contains(&f.id) && f.suppress_by.as_ref() == Some(&rule))
+                        {
+                            f.suppress_by = None;
+                            if on && !suppressed.contains(&f.id) {
+                                suppressed.push(f.id);
+                            }
+                        }
+                    }
+                }
+                input.params.retain(|p| match &p.target {
+                    ParamTarget::FolderSuppressed { folder, .. } => {
+                        !folder_members(folders, *folder).is_empty()
+                    }
+                    t => match t.feature() {
+                        Some(id) => features.iter().any(|f| f.id == id),
+                        None => true,
+                    },
                 });
                 changed |= input.params.len() != before;
                 for p in &mut input.params {
                     if p.target.of_assembly() {
                         continue;
                     }
-                    if let ParamTarget::Property { .. } = p.target {
+                    // A folder's members follow the folder: one taken out reads the column no
+                    // more, one put in reads it.
+                    if let ParamTarget::FolderSuppressed {
+                        folder,
+                        features: of,
+                    } = &mut p.target
+                    {
+                        let now = folder_members(folders, *folder);
+                        if now != *of {
+                            let rule = suppression(&p.name);
+                            for f in features.iter_mut().filter(|f| {
+                                of.contains(&f.id)
+                                    && !now.contains(&f.id)
+                                    && f.suppress_by.as_ref() == Some(&rule)
+                            }) {
+                                f.suppress_by = None;
+                            }
+                            *of = now;
+                            changed = true;
+                        }
+                        if p.binds() && !is_bound(&p.target, &p.name, features) {
+                            bind(&p.target, &p.name, features, suppressed);
+                            changed = true;
+                        }
+                        continue;
+                    }
+                    if let ParamTarget::Property { key, .. } = p.target {
                         if let Some(now) = current(&p.target, features, suppressed, parts)
                             && let Some(cell) = p.values.get_mut(row)
                             && *cell != now
                         {
                             *cell = now;
                             changed = true;
+                            materials |= key == PropertyKey::Material;
                         }
                         continue;
                     }
@@ -2001,6 +2246,10 @@ pub fn after_command(doc: &mut Document) -> bool {
                     changed = true;
                 }
             }
+        }
+        // A material assigned in place that isn't the bundled library's: kept for the copies.
+        if materials {
+            let _ = keep_materials(&mut cfg, &[], el.part_props());
         }
         el.configuration = cfg;
         if changed {
@@ -2905,6 +3154,7 @@ impl Command for EditConfiguration {
                 }
             }
         }
+        forget_removed(&mut configuration);
         if let Some(p) = configuration.problem_in(&doc.units) {
             return Err(CommandError::Invalid(p));
         }
@@ -2917,6 +3167,8 @@ impl Command for EditConfiguration {
             return Err(CommandError::Invalid(format!("#{n} is already a variable")));
         }
         check_properties(&mut configuration, &doc.properties)?;
+        keep_materials(&mut configuration, &doc.material_libraries, el.part_props())
+            .map_err(CommandError::Invalid)?;
         for input in &configuration.inputs {
             for p in &input.params {
                 if let Some(id) = p.target.feature()
@@ -3069,7 +3321,12 @@ fn check_properties(
                 ParamTarget::AssemblyProperty { key } => (key, true),
                 _ => continue,
             };
-            if !key.is_configurable() || own && key == PropertyKey::Name {
+            let can = if own {
+                key.is_configurable() && key != PropertyKey::Name
+            } else {
+                key.is_part_configurable()
+            };
+            if !can {
                 return Err(CommandError::Invalid(format!(
                     "{}: {} can't be configured",
                     input.name,
@@ -3092,6 +3349,16 @@ fn check_properties(
                         .map_err(|e| {
                             CommandError::Invalid(format!("{}: {e}", key.label(settings)))
                         })?,
+                    PropertyKey::Appearance if !t.trim().is_empty() => {
+                        crate::appearance::Appearance::from_text(t)
+                            .map(|a| a.text())
+                            .ok_or_else(|| {
+                                CommandError::Invalid(format!(
+                                    "{}: {t} is not a colour (#RRGGBB, optionally its opacity: #RRGGBB 50%)",
+                                    input.name
+                                ))
+                            })?
+                    }
                     _ => t.trim().to_string(),
                 };
             }
@@ -3157,6 +3424,26 @@ impl Command for RenameConfigName {
     }
 }
 
+/// Drops the rules that name a removed input, and removed rows from the rules that keep a
+/// List to some.
+fn forget_removed(c: &mut Configuration) {
+    let inputs = c.inputs.clone();
+    let has = |id: ConfigInputId| inputs.iter().any(|i| i.id == id);
+    c.rules.retain_mut(|r| {
+        if r.when.as_ref().is_some_and(|w| !has(w.input)) || !has(r.then.input()) {
+            return false;
+        }
+        if let Effect::Rows { input, rows } = &mut r.then
+            && let Some(InputKind::List { rows: all, .. }) =
+                inputs.iter().find(|i| i.id == *input).map(|i| &i.kind)
+        {
+            rows.retain(|x| all.iter().any(|a| a.id == *x));
+            return !rows.is_empty();
+        }
+        true
+    });
+}
+
 /// Why new limits can't be set: the configuration shown, or an assembly instance's, has a
 /// value they refuse.
 fn limits_broken(doc: &Document, studio: ElementId, c: &Configuration) -> Option<String> {
@@ -3176,6 +3463,12 @@ fn limits_broken(doc: &Document, studio: ElementId, c: &Configuration) -> Option
             (ic.studio == studio).then_some((Some(e.name.as_str()), values))
         });
     for (place, values) in std::iter::once((None, &c.active)).chain(instances) {
+        if let Some(e) = c.rule_problem(values) {
+            return Some(match place {
+                None => format!("{e} in the configuration shown"),
+                Some(a) => format!("{e} in an instance in {a}"),
+            });
+        }
         for input in &c.inputs {
             let Some(v) = values.get(input.id) else {
                 continue;
@@ -3218,6 +3511,9 @@ impl Command for SetActiveConfiguration {
             let v = input.admit(v, &doc.units).map_err(CommandError::Invalid)?;
             values.set(*id, v);
         }
+        if let Some(p) = el.configuration.rule_problem(&values) {
+            return Err(CommandError::Invalid(p));
+        }
         activate(doc, self.element, &values)
     }
 }
@@ -3247,16 +3543,53 @@ impl Command for ConfigureParameter {
         if !el.is_studio() {
             return Err(CommandError::Invalid("configurations need a studio".into()));
         }
+        let target = match &self.target {
+            ParamTarget::FolderSuppressed { folder, .. } => {
+                let features = folder_members(el.folders(), *folder);
+                if features.is_empty() {
+                    return Err(CommandError::Invalid("the folder has no features".into()));
+                }
+                ParamTarget::FolderSuppressed {
+                    folder: *folder,
+                    features,
+                }
+            }
+            t => t.clone(),
+        };
+        let this = ConfigureParameter {
+            target,
+            ..self.clone()
+        };
+        this.apply_normalized(doc)
+    }
+}
+
+impl ConfigureParameter {
+    fn apply_normalized(&self, doc: &mut Document) -> Result<(), CommandError> {
+        let el = doc
+            .element(self.element)
+            .ok_or(CommandError::ElementNotFound(self.element))?;
+        let folder = |t: &ParamTarget| match t {
+            ParamTarget::FolderSuppressed { folder, .. } => Some(*folder),
+            _ => None,
+        };
         // (A plain output is a variable of its own: there are as many as are added.)
         if !matches!(self.target, ParamTarget::Free { .. })
-            && el.configuration.param(&self.target).is_some()
+            && (el.configuration.param(&self.target).is_some()
+                || folder(&self.target).is_some_and(|id| {
+                    el.configuration
+                        .inputs
+                        .iter()
+                        .flat_map(|i| &i.params)
+                        .any(|p| folder(&p.target) == Some(id))
+                }))
         {
             return Err(CommandError::Invalid(
                 "the parameter is already configured".into(),
             ));
         }
         if match self.target {
-            ParamTarget::Property { key, .. } => !key.is_configurable(),
+            ParamTarget::Property { key, .. } => !key.is_part_configurable(),
             ParamTarget::AssemblyProperty { key } => {
                 !key.is_configurable() || key == PropertyKey::Name
             }
@@ -3310,6 +3643,8 @@ impl Command for ConfigureParameter {
             values: vec![now; n],
             name: name.clone(),
         });
+        let parts = el.part_props().to_vec();
+        keep_materials(&mut el.configuration, &[], &parts).map_err(CommandError::Invalid)?;
         if !name.is_empty() && self.target.of_assembly() {
             assembly_targets::bind(&self.target, &name, &mut el.assembly);
         } else if !name.is_empty()

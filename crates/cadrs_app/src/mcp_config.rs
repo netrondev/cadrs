@@ -230,6 +230,11 @@ fn configurable(world: &World, el: &Element) -> Vec<(ParamTarget, String)> {
                 .flat_map(cfg::assembly_targets::configurable_mate),
         )
         .chain(cfg::assembly_targets::configurable_own(el, &settings))
+        // A folder's suppression, as "<folder> · Suppressed".
+        .chain(el.folders().iter().map(|f| ParamTarget::FolderSuppressed {
+            folder: f.id,
+            features: cfg::folder_members(el.folders(), f.id),
+        }))
         .map(|t| {
             let label = label(world, el, &t);
             (t, label)
@@ -365,6 +370,11 @@ pub fn describe(world: &World, element: ElementId) -> Result<Value, String> {
             "name": p.name, "modified": modified,
         })),
         "active": values_json(c, &c.active),
+        "rules": c.rules.iter().map(|r| json!({
+            "name": r.name,
+            "enabled": r.enabled,
+            "rule": c.rule_text(r),
+        })).collect::<Vec<_>>(),
         "shows": c.describe(&c.active),
         "problem": c.problem(),
         "configurable": configurable,
@@ -582,6 +592,7 @@ fn build(
                 .iter()
                 .map(|v| match target {
                     ParamTarget::Suppressed { .. }
+                    | ParamTarget::FolderSuppressed { .. }
                     | ParamTarget::InstanceSuppressed { .. }
                     | ParamTarget::MateSuppressed { .. }
                     | ParamTarget::InstanceInput {
@@ -634,6 +645,20 @@ pub fn set_configuration(world: &mut World, p: &tools::SetConfiguration) -> Resu
     let units = units(world);
     let (element, el) = studio_el(world, p.part_studio.as_deref())?;
     let mut c = build(world, &el, &p.inputs, &units)?;
+    if let Some(rules) = &p.rules {
+        c.rules.clear();
+        for r in rules {
+            let (when, then) = c
+                .parse_rule(&r.rule, &units)
+                .map_err(|e| format!("{}: {e}", r.rule))?;
+            c.rules.push(cfg::ConfigRule {
+                name: r.name.clone().unwrap_or_default(),
+                enabled: r.enabled.unwrap_or(true),
+                when,
+                then,
+            });
+        }
+    }
     if let Some(map) = &p.active {
         c.active = values_of(&c, map, &c.active, &units)?;
     }

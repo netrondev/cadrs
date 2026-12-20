@@ -448,6 +448,10 @@ fn set_input(
         .map_or_else(ConfigValues::default, |c| c.values.clone());
     values.set(input, v);
     let values = child.complete(&values);
+    if let Some(p) = child.rule_problem(&values) {
+        super::note_breach(format!("an assembly instance's {p}"));
+        return false;
+    }
     if i.configuration.as_ref().is_some_and(|c| c.values == values) {
         return false;
     }
