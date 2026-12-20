@@ -1,0 +1,66 @@
+// #857: the Free instances report on the Ex2 end state (`fixtures/pneumatic_cylinder_ex2.cadrs`).
+// Six hex cap screws are inserted on the Retaining Plate's holes with their Fastened mates, then
+// two of those mates are deleted: those two screws sit where they were dropped. (The counts are
+// asserted in `cadrs_core`: `assembly::free`'s tests and `standard_content`'s
+// `a_screw_inserted_without_a_mate_is_a_free_unseated_fastener`.)
+// 01 The empty-space menu: Free instances, beside Check interference.
+// 02 The panel: the summary ("… free instances, 2 unseated fasteners"), the two screws with the
+//    red warning, 6 DOF and no constraints, and the instances the cylinder's mates leave free.
+// 03 An unseated screw's row (Hex cap screw <5>) clicked: the screw selected and zoomed to.
+Scenario(
+    start: Some("document"),
+    steps: [
+        Custom("fixture pneumatic_cylinder_ex2"),
+        Click(ui("tab-cylinder-assembly")),
+        Hover(ui("instance-row-14")),
+        Wait(3),
+        RightClick(ui("instance-row-14")),
+        WaitFor("asm-hide"),
+        Click(ui("asm-hide")),
+        RightClick(ui("instance-row-3")),
+        WaitFor("asm-zoom-selection"),
+        Click(ui("asm-zoom-selection")),
+        Key("Escape"),
+        Key("Escape"),
+        // The plate's six hole edges, a screw on each (as course_asm_std_batch).
+        Click(xyz(17.348, 0.0, 168.275)),
+        Click(xyz(8.674, 15.024, 168.275)),
+        Click(xyz(-8.674, 15.024, 168.275)),
+        Click(xyz(-17.348, 0.0, 168.275)),
+        Click(xyz(-8.674, -15.024, 168.275)),
+        Click(xyz(8.674, -15.024, 168.275)),
+        Click(ui("insert")),
+        WaitFor("insert-dialog"),
+        Click(ui("insert-source-2")),
+        Click(ui("std-size")),
+        Click(ui("std-size-option-1")),
+        Click(ui("std-insert")),
+        Click(ui("insert-dialog-accept")),
+        Key("Escape"),
+        // Two of their Fastened mates deleted.
+        Click(ui("feature-fastened-17")),
+        Key("Delete"),
+        Click(ui("feature-fastened-16")),
+        Key("Delete"),
+        Key("Escape"),
+        Key("F"),
+        RightClick(world(-120, -120)),
+        WaitFor("asm-free-instances-all"),
+        Hover(ui("asm-free-instances-all")),
+        Wait(3),
+        Screenshot("01-empty-space-menu"),
+        Click(ui("asm-free-instances-all")),
+        WaitFor("free-instances-dialog"),
+        ExpectText("free-instances-status", "2 unseated fasteners"),
+        ExpectText("free-instance-row-6-dof", "6 DOF"),
+        ExpectText("free-instance-row-6-mates", "no constraints"),
+        WaitFor("free-instance-row-6-unseated"),
+        Hover(world(-120, -120)),
+        Wait(3),
+        Screenshot("02-free-instances-report"),
+        Click(ui("free-instance-row-6")),
+        Hover(world(-120, -120)),
+        Wait(5),
+        Screenshot("03-row-selects-and-zooms"),
+    ],
+)

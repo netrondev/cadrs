@@ -2413,6 +2413,12 @@ fn scenario_course_asm_interference() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_asm_free_instances() {
+    run_scenario("asm_free_instances");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_asm_items() {
     run_scenario("course_asm_items");
 }

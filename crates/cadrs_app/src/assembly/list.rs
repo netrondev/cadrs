@@ -434,25 +434,9 @@ fn rows(
             .cloned()
             .unwrap_or_else(|| tr_with("asm-missing-part", &[("index", &i.index.to_string())]))
     };
+    // (Shared with the Free instances report, #857.)
     let dof_of = |i: &cadrs_core::assembly::Instance| -> u32 {
-        if i.fixed {
-            return 0;
-        }
-        if i.source.is_composite() {
-            // A rigid subassembly moves as its first part does. (Its own occurrences: the
-            // rows of a grid of thousands of robots worked the whole of it out for that, a
-            // twentieth of a second whenever the parts changed, the pointer moving onto
-            // another robot.)
-            let one = cadrs_core::assembly::Assembly {
-                instances: std::iter::once(i.clone()).collect(),
-                ..Default::default()
-            };
-            return cadrs_core::assembly::structure::occurrences(&doc.doc, &one)
-                .first()
-                .and_then(|o| dofs.dofs.get(&o.id).copied())
-                .unwrap_or(if i.flexible { 0 } else { 6 });
-        }
-        dofs.dofs.get(&i.id).copied().unwrap_or(6)
+        cadrs_core::assembly::free::instance_dof(&doc.doc, i, &dofs.dofs)
     };
     let filter = ui.filter.as_ref();
     let folder_name = |f: Option<&cadrs_core::document::FeatureFolder>| f.map(|f| f.name.clone());

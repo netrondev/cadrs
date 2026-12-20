@@ -210,6 +210,21 @@ Along the bottom: **Flip primary axis** turns the constraint over (for Tangent, 
 each other's other side), **Reorient secondary axis** turns it a quarter turn about Z, **Animate
 constraint DOF** plays the constraint's first motion once, and **Solve** solves all the assembly's constraints.
 
+### Free instances
+
+To find what is still loose, right-click empty space in the view and choose **Free instances**
+(or right-click instances to check only those). The panel lists every instance that is not
+fixed and can still move, with its degrees of freedom and how many constraints hold it, under a
+summary such as "7 free instances, 2 unseated fasteners". Hidden instances are listed too.
+
+A standard fastener (screw, nut, washer) that no constraint or group joins to another instance
+gets a red warning: it sits where it was dropped. A constraint to the assembly's origin or to a
+suppressed instance doesn't seat it in a part; copies a Replicate or pattern made are seated as
+their seed is.
+
+Click a row to select the instance and zoom to it. The panel updates as constraints are added or
+removed; ✕ or <kbd>Esc</kbd> closes it.
+
 ## Connector
 
 A connector (a mate connector) is a coordinate system on an instance (an origin and X, Y, Z axes) that constraints

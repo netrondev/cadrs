@@ -85,6 +85,19 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// A fastener (screw, nut, washer): an instance of it that no mate seats on another part is
+    /// an unseated fastener (#857, [`super::free`]). Every kind is one today; a kind added later
+    /// (a bearing, which a shaft runs in) has to say.
+    pub fn is_fastener(self) -> bool {
+        match self {
+            Kind::HexCapScrew
+            | Kind::PanHeadScrew
+            | Kind::SocketHeadCapScrew
+            | Kind::HexNut
+            | Kind::PlainWasher => true,
+        }
+    }
+
     /// A bolt or screw (externally threaded: it goes into a hole, auto-size rounds down).
     pub fn is_screw(self) -> bool {
         matches!(

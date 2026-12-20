@@ -22,6 +22,7 @@ pub mod connector;
 pub mod context;
 pub mod explode;
 pub mod folders;
+pub mod free;
 pub mod instances;
 pub mod interference;
 pub mod items;
