@@ -58,7 +58,9 @@ impl Plugin for ConfigTablePlugin {
             .add_observer(on_config_text)
             .add_observer(on_config_checkbox)
             .add_observer(on_context_menu)
-            .add_observer(on_menu_action);
+            .add_observer(on_menu_action)
+            .add_observer(on_cell_colour)
+            .add_systems(Update, commit_cell_colour);
     }
 }
 
@@ -74,6 +76,12 @@ pub(crate) enum ConfigRole {
     Pick(ConfigInputId),
     /// A Value typed in a configuration form ([`crate::config_form`]), not a table.
     Form(Entity, ConfigInputId),
+    /// A rule's on/off, name, text and removal (by its index); the field that adds one.
+    RuleEnabled(usize),
+    RuleName(usize),
+    RuleText(usize),
+    RemoveRule(usize),
+    NewRule,
     /// A configuration's heading (its index): clicked, shown; double-clicked, renamed.
     Show(ConfigInputId, usize),
     /// [+]: a configuration (a List's) added, a copy of the last.
@@ -87,6 +95,8 @@ pub(crate) enum ConfigRole {
     OutputName(ConfigInputId, Option<usize>),
     OutputKind(ConfigInputId, usize),
     Cell(ConfigInputId, usize, usize),
+    /// An Appearance cell's swatch: clicked, a colour editor opens for the cell.
+    Swatch(ConfigInputId, usize, usize),
     RemoveOutput(ConfigInputId, usize),
     RemoveInput(ConfigInputId),
     /// A Checkbox's own `#name` removed (what read it keeps its value); a Switch output
@@ -552,9 +562,39 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
                                             ));
                                         }
                                         v => {
+                                            // An Appearance cell: its colour's swatch, then its code.
+                                            let look = matches!(
+                                                p.target,
+                                                cfg::ParamTarget::Property {
+                                                    key: cadrs_core::properties::PropertyKey::Appearance,
+                                                    ..
+                                                }
+                                            );
+                                            let field_w = if look {
+                                                let colour = v
+                                                    .as_expr()
+                                                    .and_then(cadrs_core::appearance::Appearance::from_text);
+                                                r.spawn((
+                                                    ConfigRole::Swatch(id, j, row_at),
+                                                    cadrs_ui::ColorSwatch::new(
+                                                        format!("{name}-swatch"),
+                                                        colour.map_or(Color::NONE, |a| {
+                                                            Color::srgba_u8(
+                                                                a.rgb[0], a.rgb[1], a.rgb[2], a.alpha,
+                                                            )
+                                                        }),
+                                                    )
+                                                    .size(SWATCH_W)
+                                                    .tooltip(tr("config-pick-colour"))
+                                                    .build(t),
+                                                ));
+                                                cell_w - SWATCH_W - OUT_GAP
+                                            } else {
+                                                cell_w
+                                            };
                                             let mut field = TextInput::new(name)
                                                 .value(v.as_expr().unwrap_or_default().to_string())
-                                                .width(Val::Px(cell_w))
+                                                .width(Val::Px(field_w))
                                                 .height(22.0)
                                                 .select_all_on_focus();
                                             let at = ProblemAt::Cell {
@@ -663,6 +703,128 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
         ));
     });
 }
+
+/// Rule `at` typed over with `value` (emptied: removed), or a new rule (`None`).
+fn commit_rule(world: &mut World, element: ElementId, at: Option<usize>, value: &str) {
+    let units = world.resource::<ActiveDocument>().doc.units;
+    let Some((c, _)) = config_of(world, element) else {
+        return;
+    };
+    if value.trim().is_empty() {
+        if let Some(k) = at {
+            edit_config(world, element, "Remove configuration rule", |c, _| {
+                (k < c.rules.len()).then(|| c.rules.remove(k)).is_some()
+            });
+        }
+    } else {
+        match c.parse_rule(value, &units) {
+            Ok((when, then)) => {
+                edit_config(world, element, "Edit configuration rule", |c, _| match at {
+                    Some(k) => match c.rules.get_mut(k) {
+                        Some(r) if r.when != when || r.then != then => {
+                            r.when = when;
+                            r.then = then;
+                            true
+                        }
+                        _ => false,
+                    },
+                    None => {
+                        c.rules.push(cfg::ConfigRule {
+                            name: String::new(),
+                            enabled: true,
+                            when,
+                            then,
+                        });
+                        true
+                    }
+                });
+            }
+            Err(e) => toast(world, e),
+        }
+    }
+    // (Shown again as it is when the edit was refused or the new rule added.)
+    world.resource_mut::<ActiveDocument>().set_changed();
+}
+
+/// The panel's Rules: each rule's on/off, name and text (typed over to change it, emptied to
+/// remove it) and ×; a field to type a new one in.
+pub(crate) fn spawn_rules(b: &mut ChildSpawner, t: &Theme, c: &Configuration) {
+    b.spawn((
+        t.text(
+            tr("config-rules"),
+            t.font_sm,
+            FontWeight::SEMIBOLD,
+            t.foreground,
+        ),
+        Node {
+            margin: UiRect::new(Val::Px(10.0), Val::ZERO, Val::Px(10.0), Val::Px(2.0)),
+            ..default()
+        },
+    ));
+    let line = || Node {
+        min_height: Val::Px(28.0),
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(OUT_GAP),
+        padding: UiRect::left(Val::Px(10.0)),
+        flex_shrink: 0.0,
+        ..default()
+    };
+    for (k, r) in c.rules.iter().enumerate() {
+        let name = format!("configuration-rule-{}", k + 1);
+        b.spawn((Name::new(name.clone()), line()))
+            .with_children(|l| {
+                l.spawn((
+                    ConfigRole::RuleEnabled(k),
+                    cadrs_ui::Checkbox::new(format!("{name}-enabled"))
+                        .checked(r.enabled)
+                        .build(t),
+                    Tooltip::new(tr("config-rule-enabled")),
+                ));
+                l.spawn((
+                    ConfigRole::RuleName(k),
+                    TextInput::new(format!("{name}-name"))
+                        .value(r.name.clone())
+                        .placeholder(tr("config-rule-name"))
+                        .width(Val::Px(OUT_NAME_W))
+                        .height(22.0)
+                        .select_all_on_focus()
+                        .build(t),
+                ));
+                l.spawn((
+                    ConfigRole::RuleText(k),
+                    TextInput::new(format!("{name}-text"))
+                        .value(c.rule_text(r))
+                        .width(Val::Px(RULE_W))
+                        .height(22.0)
+                        .select_all_on_focus()
+                        .build(t),
+                    Tooltip::new(tr("config-rule-tooltip")),
+                ));
+                l.spawn((
+                    ConfigRole::RemoveRule(k),
+                    IconButton::new(format!("{name}-remove"), "close")
+                        .icon_size(12.0)
+                        .tooltip(tr("config-rule-remove"))
+                        .build(t),
+                ));
+            });
+    }
+    b.spawn((Name::new("configuration-new-rule"), line()))
+        .with_children(|l| {
+            l.spawn((
+                ConfigRole::NewRule,
+                TextInput::new("configuration-new-rule-text")
+                    .placeholder(tr("config-rule-placeholder"))
+                    .width(Val::Px(OUT_NAME_W + RULE_W + OUT_GAP))
+                    .height(22.0)
+                    .build(t),
+                Tooltip::new(tr("config-rule-tooltip")),
+            ));
+        });
+}
+
+/// A rule's text field.
+const RULE_W: f32 = 300.0;
 
 /// Under a Value's row: the limits it keeps to, and what reads it (or how to make something
 /// read it).
@@ -1280,6 +1442,124 @@ fn remove_output(world: &mut World, element: ElementId, input: ConfigInputId, j:
 // ---------------------------------------------------------------------------------------------
 // Observers
 
+/// An Appearance cell's swatch.
+const SWATCH_W: f32 = 18.0;
+
+/// The colour editor opened from an Appearance cell's swatch, and the cell it sets.
+#[derive(Component, Debug, Clone, Copy)]
+struct CellColour {
+    element: ElementId,
+    input: ConfigInputId,
+    param: usize,
+    row: usize,
+}
+
+/// A colour picked for a cell, written once picking pauses (a drag in the mixer is one edit).
+#[derive(Resource, Debug, Clone)]
+struct PendingCellColour {
+    cell: CellColour,
+    text: String,
+    at: f64,
+}
+
+/// Opens a colour editor at the pointer for the Appearance cell `cell`, showing its colour.
+fn open_cell_colour(world: &mut World, cell: CellColour) {
+    let now = config_of(world, cell.element)
+        .and_then(|(c, _)| {
+            let v = c
+                .input(cell.input)?
+                .params
+                .get(cell.param)?
+                .values
+                .get(cell.row)?;
+            cadrs_core::appearance::Appearance::from_text(v.as_expr()?)
+        })
+        .unwrap_or_else(|| cadrs_core::appearance::Appearance::rgb(0x9b, 0xc1, 0xd8));
+    let at = world
+        .query::<&Window>()
+        .iter(world)
+        .next()
+        .and_then(|w| w.cursor_position())
+        .unwrap_or_default();
+    let theme = world.resource::<Theme>().clone();
+    let editor = cadrs_ui::ColorEditor::new("config-colour")
+        .presets(cadrs_core::appearance::SWATCHES.iter().map(|a| a.rgb))
+        .color([now.rgb[0], now.rgb[1], now.rgb[2], now.alpha])
+        .opacity()
+        .build(&theme);
+    let mut commands = world.commands();
+    let panel = commands
+        .spawn((
+            Name::new("config-colour-popup"),
+            Node {
+                padding: UiRect::all(Val::Px(10.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(6.0)),
+                ..default()
+            },
+            BackgroundColor(theme.popover),
+            BorderColor::all(theme.separator),
+        ))
+        .with_children(|p| {
+            p.spawn((editor, cell));
+        })
+        .id();
+    let anchor = cadrs_ui::menu::open_context_menu(&mut commands, at, ());
+    commands.entity(panel).insert(ChildOf(anchor));
+    world.flush();
+}
+
+fn on_cell_colour(
+    ev: On<cadrs_ui::ColorEditorChange>,
+    q: Query<&CellColour>,
+    time: Res<Time<Real>>,
+    mut commands: Commands,
+) {
+    let Ok(cell) = q.get(ev.entity).copied() else {
+        return;
+    };
+    let [r, g, b, a] = ev.rgba;
+    let text = cadrs_core::appearance::Appearance::rgb(r, g, b)
+        .with_alpha(a)
+        .text();
+    commands.insert_resource(PendingCellColour {
+        cell,
+        text,
+        at: time.elapsed_secs_f64(),
+    });
+}
+
+/// Writes a picked colour into its cell once picking has paused for a moment.
+fn commit_cell_colour(world: &mut World) {
+    let Some(p) = world.get_resource::<PendingCellColour>().cloned() else {
+        return;
+    };
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    if now - p.at < COLOUR_PAUSE {
+        return;
+    }
+    world.remove_resource::<PendingCellColour>();
+    let c = p.cell;
+    edit_config(world, c.element, "Edit configuration table", |cfg, _| {
+        let Some(v) = cfg
+            .input_mut(c.input)
+            .and_then(|i| i.params.get_mut(c.param))
+            .and_then(|p| p.values.get_mut(c.row))
+        else {
+            return false;
+        };
+        let new = cfg::CellValue::Expr(p.text.clone());
+        if *v == new {
+            return false;
+        }
+        *v = new;
+        true
+    });
+}
+
+/// Seconds without a new pick before a colour is written into its cell.
+const COLOUR_PAUSE: f64 = 0.3;
+
 fn on_config_button(a: On<Activate>, mut commands: Commands) {
     let e = a.entity;
     commands.queue(move |world: &mut World| {
@@ -1287,6 +1567,15 @@ fn on_config_button(a: On<Activate>, mut commands: Commands) {
             return;
         };
         match role {
+            ConfigRole::Swatch(input, param, row) => open_cell_colour(
+                world,
+                CellColour {
+                    element,
+                    input,
+                    param,
+                    row,
+                },
+            ),
             ConfigRole::Show(input, k) => show_configuration(world, element, input, k),
             ConfigRole::AddRow(input) => add_row(world, element, input, None),
             ConfigRole::AddOutput(input) => {
@@ -1315,6 +1604,11 @@ fn on_config_button(a: On<Activate>, mut commands: Commands) {
                 })
             }
             ConfigRole::RemoveVariable(input) => remove_variable(world, element, input),
+            ConfigRole::RemoveRule(k) => {
+                edit_config(world, element, "Remove configuration rule", |c, _| {
+                    (k < c.rules.len()).then(|| c.rules.remove(k)).is_some()
+                })
+            }
             _ => {}
         }
     });
@@ -1337,6 +1631,21 @@ fn remove_variable(world: &mut World, element: ElementId, input: ConfigInputId) 
 fn on_config_checkbox(ev: On<CheckboxChange>, mut commands: Commands) {
     let (e, checked) = (ev.entity, ev.checked);
     commands.queue(move |world: &mut World| {
+        if let Some((element, ConfigRole::RuleEnabled(k))) = config_role(world, e) {
+            edit_config(
+                world,
+                element,
+                "Turn configuration rule on or off",
+                |c, _| match c.rules.get_mut(k) {
+                    Some(r) if r.enabled != checked => {
+                        r.enabled = checked;
+                        true
+                    }
+                    _ => false,
+                },
+            );
+            return;
+        }
         // A switch's value (a suppression) in a configuration.
         if let Some((element, ConfigRole::Cell(input, j, row))) = config_role(world, e) {
             edit_config(world, element, "Edit configuration table", |c, _| {
@@ -1601,7 +1910,10 @@ fn commit_on_blur(
             role @ (ConfigRole::OutputName(..)
             | ConfigRole::Value(_)
             | ConfigRole::Cell(..)
-            | ConfigRole::Form(..)),
+            | ConfigRole::Form(..)
+            | ConfigRole::RuleName(_)
+            | ConfigRole::RuleText(_)
+            | ConfigRole::NewRule),
         ),
         Some(element),
     ) = (role, element)
@@ -1658,6 +1970,23 @@ fn commit_text(world: &mut World, element: ElementId, role: ConfigRole, value: S
             }
         }
         ConfigRole::Form(form, input) => crate::config_form::typed(world, form, input, &value),
+        ConfigRole::RuleName(k) => {
+            edit_config(
+                world,
+                element,
+                "Rename configuration rule",
+                |c, _| match c.rules.get_mut(k) {
+                    Some(r) if r.name != value.trim() => {
+                        r.name = value.trim().to_string();
+                        true
+                    }
+                    _ => false,
+                },
+            );
+            world.resource_mut::<ActiveDocument>().set_changed();
+        }
+        ConfigRole::RuleText(k) => commit_rule(world, element, Some(k), &value),
+        ConfigRole::NewRule => commit_rule(world, element, None, &value),
         // An output's value in a configuration: a property's text as typed (empty: not
         // set), an expression with a bare number taking the unit.
         ConfigRole::Cell(input, j, row) => {

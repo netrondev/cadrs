@@ -32,9 +32,12 @@
 //!   nothing names them ([`refresh_copies`]). The features keep their ids, so mates survive a
 //!   change of configuration.
 //! - **Part properties** can be configured ([`ParamTarget::Property`]): Name, Part number,
-//!   Description, … (not Mass, Material or Appearance), text cells written into the part's
+//!   Description, …, Material and Appearance (not Mass), text cells written into the part's
 //!   [`PartProps`] for the configuration shown ([`apply_properties`]) and read back
 //!   ([`after_command`]).
+//! - **Limits and rules** (#850): a Value input's range and allowed values ([`ValueLimits`]) and
+//!   the configuration's [`rules`] are checked wherever values are set: the configuration
+//!   shown, an instance's, an assembly's column, a field typed over ([`follow_value_edits`]).
 //! - **Documents from the fork** (their columns without names, the values written into the
 //!   features) are read as they are and converted on load ([`migrate`]): each column named
 //!   after its parameter, the parameter reading `#name`.
@@ -46,6 +49,9 @@ pub use interface::{
     Access, Choice, ChosenPreset, ConfigChange, ConfigureInstances, EditOwnPreset, ExposeParameter,
     Offer, OwnPreset, OwnPresetEdit, Preset, ShowPreset, exposable, exposed_name, own_presets,
 };
+pub mod rules;
+
+pub use rules::{CompareOp, Condition, ConfigRule, Effect};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -89,10 +95,17 @@ pub struct Configuration {
     /// The preset the studio's own tab was last set to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_preset: Option<PresetId>,
+    /// Conditions on the inputs, in order ([`rules`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<ConfigRule>,
+    /// The materials a Material column names that aren't the bundled library's (a document
+    /// library's), kept so a configured copy finds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub materials: Vec<crate::material::Material>,
 }
 
 /// A part's own name and properties in one configuration (Part number, Description, …; its
-/// material and appearance are the studio's in every configuration).
+/// material and appearance follow a Material or Appearance column, else are the studio's).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConfiguredPartProps {
     /// The configuration ([`Configuration::complete`]).
@@ -336,6 +349,13 @@ impl Configuration {
             .any(|(k, t)| targets[..k].contains(t))
         {
             return Some("A parameter is configured twice".into());
+        }
+        if let Some(p) = self
+            .rules
+            .iter()
+            .find_map(|r| self.rule_definition_problem(r))
+        {
+            return Some(p);
         }
         self.presets_problem(units)
     }
@@ -1219,7 +1239,7 @@ pub fn configurable_properties(part: PartId, settings: &PropertySettings) -> Vec
     settings
         .all_keys()
         .into_iter()
-        .filter(PropertyKey::is_configurable)
+        .filter(PropertyKey::is_part_configurable)
         .map(|key| ParamTarget::Property { part, key })
         .collect()
 }
@@ -1567,12 +1587,96 @@ pub fn apply_properties(cfg: &Configuration, values: &ConfigValues, parts: &mut 
     for input in &cfg.inputs {
         let row = input.row_of(values.get(input.id));
         for p in &input.params {
-            if let (ParamTarget::Property { part, key }, Some(CellValue::Expr(t))) =
+            let (ParamTarget::Property { part, key }, Some(CellValue::Expr(t))) =
                 (&p.target, p.values.get(row))
-            {
-                crate::properties::set_part_text(parts, *part, *key, t);
+            else {
+                continue;
+            };
+            match key {
+                PropertyKey::Material | PropertyKey::Appearance => {
+                    let i = match parts.iter().position(|x| x.part == *part) {
+                        Some(i) => i,
+                        None => {
+                            parts.push(PartProps::new(*part));
+                            parts.len() - 1
+                        }
+                    };
+                    if *key == PropertyKey::Material {
+                        parts[i].material = cfg.material(t);
+                    } else {
+                        parts[i].appearance = crate::appearance::Appearance::from_text(t);
+                    }
+                }
+                _ => crate::properties::set_part_text(parts, *part, *key, t),
             }
         }
+    }
+}
+
+/// Keeps in `cfg.materials` the materials its Material cells name that aren't the bundled
+/// library's, found in `libraries` or as `parts` have them; why not, a name found nowhere.
+pub fn keep_materials(
+    cfg: &mut Configuration,
+    libraries: &[crate::material::MaterialLibrary],
+    parts: &[PartProps],
+) -> Result<(), String> {
+    let names: Vec<String> = cfg
+        .inputs
+        .iter()
+        .flat_map(|i| &i.params)
+        .filter(|p| {
+            matches!(
+                p.target,
+                ParamTarget::Property {
+                    key: PropertyKey::Material,
+                    ..
+                }
+            )
+        })
+        .flat_map(|p| &p.values)
+        .filter_map(|v| v.as_expr())
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let mut keep = Vec::new();
+    for n in names {
+        if crate::material::library(&n).is_some()
+            || keep.iter().any(|m: &crate::material::Material| m.name == n)
+        {
+            continue;
+        }
+        let found = cfg
+            .materials
+            .iter()
+            .find(|m| m.name == n)
+            .cloned()
+            .or_else(|| libraries.iter().find_map(|l| l.material(&n)))
+            .or_else(|| {
+                parts
+                    .iter()
+                    .filter_map(|p| p.material.as_ref())
+                    .find(|m| m.name == n)
+                    .cloned()
+            })
+            .ok_or_else(|| format!("no material named {n}"))?;
+        keep.push(found);
+    }
+    cfg.materials = keep;
+    Ok(())
+}
+
+impl Configuration {
+    /// The material named `name` (empty: none): one kept for it, or the bundled library's.
+    pub fn material(&self, name: &str) -> Option<crate::material::Material> {
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        self.materials
+            .iter()
+            .find(|m| m.name == name)
+            .cloned()
+            .or_else(|| crate::material::library(name))
     }
 }
 
@@ -1732,6 +1836,12 @@ pub fn follow_value_edits(
         }
     }
     for (element, values) in shown {
+        if let Some(p) = doc
+            .element(element)
+            .and_then(|e| e.configuration.rule_problem(&values))
+        {
+            return Err(CommandError::Invalid(p));
+        }
         activate(doc, element, &values)?;
     }
     Ok(())
@@ -1810,6 +1920,9 @@ impl Command for ConnectValue {
                 .admit(&InputValue::Number(x), &units)
                 .map_err(CommandError::Invalid)?;
             values.set(self.input, value);
+        }
+        if let Some(p) = el.configuration.rule_problem(&values) {
+            return Err(CommandError::Invalid(p));
         }
         if let Some(el) = doc.element_mut(self.element)
             && let ElementKind::PartStudio {
@@ -1900,6 +2013,7 @@ pub fn after_command(doc: &mut Document) -> bool {
         let active = el.configuration.active.clone();
         let mut cfg = std::mem::take(&mut el.configuration);
         let mut changed = false;
+        let mut materials = false;
         // Its instances' and mates' parameters: as the features' below.
         if cfg
             .inputs
@@ -1962,13 +2076,14 @@ pub fn after_command(doc: &mut Document) -> bool {
                     if p.target.of_assembly() {
                         continue;
                     }
-                    if let ParamTarget::Property { .. } = p.target {
+                    if let ParamTarget::Property { key, .. } = p.target {
                         if let Some(now) = current(&p.target, features, suppressed, parts)
                             && let Some(cell) = p.values.get_mut(row)
                             && *cell != now
                         {
                             *cell = now;
                             changed = true;
+                            materials |= key == PropertyKey::Material;
                         }
                         continue;
                     }
@@ -2001,6 +2116,10 @@ pub fn after_command(doc: &mut Document) -> bool {
                     changed = true;
                 }
             }
+        }
+        // A material assigned in place that isn't the bundled library's: kept for the copies.
+        if materials {
+            let _ = keep_materials(&mut cfg, &[], el.part_props());
         }
         el.configuration = cfg;
         if changed {
@@ -2905,6 +3024,7 @@ impl Command for EditConfiguration {
                 }
             }
         }
+        forget_removed(&mut configuration);
         if let Some(p) = configuration.problem_in(&doc.units) {
             return Err(CommandError::Invalid(p));
         }
@@ -2917,6 +3037,8 @@ impl Command for EditConfiguration {
             return Err(CommandError::Invalid(format!("#{n} is already a variable")));
         }
         check_properties(&mut configuration, &doc.properties)?;
+        keep_materials(&mut configuration, &doc.material_libraries, el.part_props())
+            .map_err(CommandError::Invalid)?;
         for input in &configuration.inputs {
             for p in &input.params {
                 if let Some(id) = p.target.feature()
@@ -3069,7 +3191,12 @@ fn check_properties(
                 ParamTarget::AssemblyProperty { key } => (key, true),
                 _ => continue,
             };
-            if !key.is_configurable() || own && key == PropertyKey::Name {
+            let can = if own {
+                key.is_configurable() && key != PropertyKey::Name
+            } else {
+                key.is_part_configurable()
+            };
+            if !can {
                 return Err(CommandError::Invalid(format!(
                     "{}: {} can't be configured",
                     input.name,
@@ -3092,6 +3219,16 @@ fn check_properties(
                         .map_err(|e| {
                             CommandError::Invalid(format!("{}: {e}", key.label(settings)))
                         })?,
+                    PropertyKey::Appearance if !t.trim().is_empty() => {
+                        crate::appearance::Appearance::from_text(t)
+                            .map(|a| a.text())
+                            .ok_or_else(|| {
+                                CommandError::Invalid(format!(
+                                    "{}: {t} is not a colour (#RRGGBB, optionally its opacity: #RRGGBB 50%)",
+                                    input.name
+                                ))
+                            })?
+                    }
                     _ => t.trim().to_string(),
                 };
             }
@@ -3157,6 +3294,26 @@ impl Command for RenameConfigName {
     }
 }
 
+/// Drops the rules that name a removed input, and removed rows from the rules that keep a
+/// List to some.
+fn forget_removed(c: &mut Configuration) {
+    let inputs = c.inputs.clone();
+    let has = |id: ConfigInputId| inputs.iter().any(|i| i.id == id);
+    c.rules.retain_mut(|r| {
+        if r.when.as_ref().is_some_and(|w| !has(w.input)) || !has(r.then.input()) {
+            return false;
+        }
+        if let Effect::Rows { input, rows } = &mut r.then
+            && let Some(InputKind::List { rows: all, .. }) =
+                inputs.iter().find(|i| i.id == *input).map(|i| &i.kind)
+        {
+            rows.retain(|x| all.iter().any(|a| a.id == *x));
+            return !rows.is_empty();
+        }
+        true
+    });
+}
+
 /// Why new limits can't be set: the configuration shown, or an assembly instance's, has a
 /// value they refuse.
 fn limits_broken(doc: &Document, studio: ElementId, c: &Configuration) -> Option<String> {
@@ -3176,6 +3333,12 @@ fn limits_broken(doc: &Document, studio: ElementId, c: &Configuration) -> Option
             (ic.studio == studio).then_some((Some(e.name.as_str()), values))
         });
     for (place, values) in std::iter::once((None, &c.active)).chain(instances) {
+        if let Some(e) = c.rule_problem(values) {
+            return Some(match place {
+                None => format!("{e} in the configuration shown"),
+                Some(a) => format!("{e} in an instance in {a}"),
+            });
+        }
         for input in &c.inputs {
             let Some(v) = values.get(input.id) else {
                 continue;
@@ -3218,6 +3381,9 @@ impl Command for SetActiveConfiguration {
             let v = input.admit(v, &doc.units).map_err(CommandError::Invalid)?;
             values.set(*id, v);
         }
+        if let Some(p) = el.configuration.rule_problem(&values) {
+            return Err(CommandError::Invalid(p));
+        }
         activate(doc, self.element, &values)
     }
 }
@@ -3256,7 +3422,7 @@ impl Command for ConfigureParameter {
             ));
         }
         if match self.target {
-            ParamTarget::Property { key, .. } => !key.is_configurable(),
+            ParamTarget::Property { key, .. } => !key.is_part_configurable(),
             ParamTarget::AssemblyProperty { key } => {
                 !key.is_configurable() || key == PropertyKey::Name
             }
@@ -3310,6 +3476,8 @@ impl Command for ConfigureParameter {
             values: vec![now; n],
             name: name.clone(),
         });
+        let parts = el.part_props().to_vec();
+        keep_materials(&mut el.configuration, &[], &parts).map_err(CommandError::Invalid)?;
         if !name.is_empty() && self.target.of_assembly() {
             assembly_targets::bind(&self.target, &name, &mut el.assembly);
         } else if !name.is_empty()
