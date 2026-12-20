@@ -70,4 +70,5 @@ Right-click a part, or several, and choose **Export…**:
 | BREP | OpenCASCADE programs (FreeCAD, CadQuery): exact geometry only |
 | cadrs | the tab with its features, to import into another document |
 
-DWG needs LibreDWG or the ODA File Converter installed. Drawings export from their own tab.
+DWG needs LibreDWG or the ODA File Converter installed. Drawings export from their own tab, or all at once into a zip with
+[Export drawings to zip](../features/drawing.md#export-drawings-to-zip).

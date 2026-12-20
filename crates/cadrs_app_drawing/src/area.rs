@@ -33,6 +33,7 @@ pub(crate) fn register(app: &mut App) {
         create_of_part: crate::create_dialog::open_create_drawing_of_part,
         create_of_flat: crate::create_dialog::open_create_drawing_flat,
         export: crate::export_dialog::open_drawing_export,
+        export_zip: crate::auto_export::export_drawings_zip,
     })
     .insert_resource(InsertViewBrowser {
         browse,

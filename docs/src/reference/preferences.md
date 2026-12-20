@@ -152,7 +152,7 @@ What is exported, and where, each time a document gets a new version.
   The name of the drawing sheet exported in each format. Leave one empty to skip that format.
 - **File name**
 
-  Pick properties to name the files, such as {Part number} {Revision}; type separators between them. The version is added at the end. Empty: the drawing's name.
+  Pick properties to name the files, such as {Part number} {Revision}; type separators between them. The version is added at the end. Empty: the drawing's name. Export drawings to zip (the cadrs menu) names its zip from the main assembly's properties.
 
 ## Collaboration
 

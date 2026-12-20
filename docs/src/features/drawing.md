@@ -596,3 +596,24 @@ whole drawing is drawn with, such as its units, precision, text heights and arro
 
 A single dimension can differ from the drawing's properties through its
 [Dimension palette](#dimension).
+
+## Export drawings to zip
+
+**Export drawings to zip**, in the cadrs menu at the top left, puts the drawings of the whole
+document into one zip, with the settings of **Preferences** › **Exports**:
+
+- Each drawing's sheet named as the **PDF sheet** goes in as PDF, and its sheet named as the
+  **DXF sheet** as DXF, drawn as at the document's latest version (as it is now when it has
+  no version). A drawing with neither sheet is left out.
+- The files in the zip are named as the automatic exports name them: the **File name** with the
+  drawing's properties, then the version.
+- The zip goes into the **Export folder**, named by the **File name** read from the
+  document's **main assembly**, then the version: `{Part number} {Revision}` makes
+  `ASM-100 B V3.zip`. An empty File name names it after the document.
+- The main assembly is the Assembly tab that no other tab of the document inserts (not a
+  subassembly). With several, it is the first in tab order.
+- When the main assembly has no value for a property the File name reads, nothing is exported:
+  a message lists the properties to fill in first, in
+  [Assembly properties](assembly.md#assembly-properties). `{Document name}` always has one; a drawing's or sheet's own properties
+  mean nothing for the zip.
+- A zip of the same name in the folder is replaced.

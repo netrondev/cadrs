@@ -68,6 +68,8 @@ pub struct DrawingCalls {
     pub create_of_flat: fn(&mut World, ObjectRef),
     /// A drawing's Export dialog.
     pub export: fn(&mut World, ElementId),
+    /// Export drawings to zip: every drawing's sheets named in Preferences › Exports.
+    pub export_zip: fn(&mut World),
 }
 
 fn calls(world: &World) -> Option<DrawingCalls> {
@@ -99,6 +101,13 @@ pub fn open_create_drawing_of_flat(world: &mut World, r: ObjectRef) {
 pub fn open_drawing_export(world: &mut World, element: ElementId) {
     if let Some(c) = calls(world) {
         (c.export)(world, element);
+    }
+}
+
+/// Exports the document's drawings to one zip (see [`DrawingCalls::export_zip`]).
+pub fn export_drawings_zip(world: &mut World) {
+    if let Some(c) = calls(world) {
+        (c.export_zip)(world);
     }
 }
 
