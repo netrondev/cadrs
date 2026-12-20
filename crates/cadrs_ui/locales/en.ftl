@@ -2903,6 +2903,9 @@ model-transform-scale-z = Z scale
 
 ## crates/cadrs_app/src/surfacing_ui.rs
 model-thicken-entities = Faces and surfaces to thicken
+# Thicken's checkbox, on its Remove tab only: each part the cut takes material from also
+# gives a new part of exactly the material taken out of it (e.g. a seal cut from a housing).
+model-thicken-keep-removed = Keep removed material
 # A helix's type: around a cylindrical or conical face.
 model-helix-cylinder-cone = Cylinder/Cone
 # A helix's type, and its field: an axis.

@@ -3036,6 +3036,12 @@ fn scenario_surfacing_thicken() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_surfacing_thicken_keep_removed() {
+    run_scenario("surfacing_thicken_keep_removed");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_pcb_component_documents() {
     run_scenario("course_pcb_component_documents");
 }

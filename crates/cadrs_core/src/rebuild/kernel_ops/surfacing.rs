@@ -139,6 +139,7 @@ impl Rebuilder {
             scope_set: false,
             skip: &[],
             surface: false,
+            keep_removed: x.keep_removed,
         };
         let geoms = state.geoms.clone();
         let mut o = self.combine(id, &merge, tool, state, geoms)?;
@@ -201,6 +202,7 @@ impl Rebuilder {
             scope_set: false,
             skip: &[],
             surface: false,
+            keep_removed: false,
         };
         let geoms = state.geoms.clone();
         let mut o = self.combine(id, &merge, tool, state, geoms)?;
@@ -468,6 +470,7 @@ impl Rebuilder {
             scope_set: false,
             skip: &[],
             surface: true,
+            keep_removed: false,
         };
         let geoms = state.geoms.clone();
         self.combine(id, &merge, tool, &state, geoms)
@@ -717,6 +720,7 @@ impl Rebuilder {
                         scope_set: false,
                         skip: &[],
                         surface: false,
+                        keep_removed: false,
                     };
                     let geoms = state.geoms.clone();
                     let mut o = self.combine(id, &merge, solid, state, geoms)?;
@@ -734,6 +738,7 @@ impl Rebuilder {
                     scope_set: true,
                     skip: &[],
                     surface: true,
+                    keep_removed: false,
                 };
                 if let Ok(o) = self.combine(id, &merge, tool.clone(), state, state.geoms.clone())
                     && o.state.parts.len() < state.parts.len() + 1
@@ -749,6 +754,7 @@ impl Rebuilder {
             scope_set: false,
             skip: &[],
             surface: true,
+            keep_removed: false,
         };
         let geoms = state.geoms.clone();
         let mut o = self.combine(id, &merge, tool, state, geoms)?;

@@ -54,6 +54,7 @@ impl Rebuilder {
             scope_set: false,
             skip: &[],
             surface: true,
+            keep_removed: false,
         };
         let geoms = state.geoms.clone();
         let mut out = self.combine(id, &merge, tool, state, geoms)?;
