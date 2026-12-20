@@ -2059,6 +2059,12 @@ model-appearance-feature = Kenmerkvoorkoms
 model-appearance-sketch = Sketsvoorkoms
 model-appearance-curve = Krommevoorkoms
 model-appearance-update-color = Dateer kleur op
+model-appearance-from-face = Op hierdie vlak gestel
+model-appearance-from-feature = Van kenmerk { $name }
+model-appearance-from-part = Van die onderdeel se voorkoms
+model-appearance-from-imported = Van die ingevoerde model
+model-appearance-from-material = Van materiaal { $name }
+model-appearance-from-default = Verstek-onderdeelkleur
 
 ## crates/cadrs_app/src/analysis.rs
 model-analysis-exit-draft = Verlaat lossingshoekontleding
@@ -3186,6 +3192,8 @@ render-material-create-library = Skep 'n materiaalbiblioteek
 render-material-search = Soek materiale
 render-material-add-to = Voeg by { $library }
 render-material-remove = Verwyder materiaal
+render-material-color = Kleur
+render-material-color-hex = Kleur (hex)
 
 ## crates/cadrs_app_render/src/lib.rs
 render-error-no-source = Kies 'n Part Studio of 'n samestelling om te lewer.

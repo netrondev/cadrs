@@ -2059,6 +2059,12 @@ model-appearance-feature = 特征外观
 model-appearance-sketch = 草图外观
 model-appearance-curve = 曲线外观
 model-appearance-update-color = 更新颜色
+model-appearance-from-face = 在此面上设置
+model-appearance-from-feature = 来自特征 { $name }
+model-appearance-from-part = 来自零件外观
+model-appearance-from-imported = 来自导入的模型
+model-appearance-from-material = 来自材料 { $name }
+model-appearance-from-default = 默认零件颜色
 
 ## crates/cadrs_app/src/analysis.rs
 model-analysis-exit-draft = 退出拔模分析
@@ -3186,6 +3192,8 @@ render-material-create-library = 创建材料库
 render-material-search = 搜索材料
 render-material-add-to = 添加到 { $library }
 render-material-remove = 移除材料
+render-material-color = 颜色
+render-material-color-hex = 颜色（十六进制）
 
 ## crates/cadrs_app_render/src/lib.rs
 render-error-no-source = 请选择要渲染的零件工作室或装配体。

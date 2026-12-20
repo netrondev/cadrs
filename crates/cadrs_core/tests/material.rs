@@ -371,3 +371,347 @@ fn palette_colours_are_stable() {
     let p3 = parts.iter().find(|p| p.feature == extrudes[2]).unwrap();
     assert_eq!(part_appearance(p3, &doc.props()), PALETTE[2]);
 }
+
+/// #852: a material's default look colours a part until something more specific does. The
+/// order is face, feature, part, material, palette; assigning an appearance leaves the material
+/// (and so the mass) alone, assigning a material leaves an appearance alone, and taking the
+/// part's appearance off shows the material's look again.
+#[test]
+fn a_material_colour_shows_until_the_part_has_its_own() {
+    use cadrs_core::appearance::{Appearance, Source, face_appearance, part_appearance_source};
+    use cadrs_core::commands::{SetFaceAppearance, SetFeatureAppearance, SetPartAppearance};
+
+    let mut doc = Doc::new();
+    let s = doc.sketch(PlaneRef::Top, vec![rect(0.0, 0.0, 10.0, 10.0)]);
+    let e = doc.extrude(s, &[Vec2::new(5.0, 5.0)], 10.0, BooleanOp::New);
+    let part = doc.parts()[0].clone();
+    let face = part.solid.faces[0].name;
+    let el = doc.el;
+    let look = |doc: &Doc| {
+        let p = doc.parts()[0].clone();
+        part_appearance_source(&p, &doc.props())
+    };
+    let face_look = |doc: &Doc| {
+        let p = doc.parts()[0].clone();
+        let features = doc.d.element(el).unwrap().feature_appearances().to_vec();
+        face_appearance(&p, &face, &doc.props(), &features)
+    };
+    assert_eq!(look(&doc), (palette(part.palette), Source::Default));
+
+    // Aluminium: the part turns aluminium-coloured, every face with it.
+    let aluminium = Appearance::rgb(214, 218, 222);
+    doc.assign(vec![part.id], material::library("Aluminum - 6061"));
+    assert_eq!(look(&doc), (aluminium, Source::Material));
+    assert_eq!(face_look(&doc), (aluminium, Source::Material));
+
+    // The part's own appearance wins and leaves the material (and the mass) as they were.
+    let red = Appearance::rgb(200, 30, 30);
+    let set_part = |doc: &mut Doc, a: Option<Appearance>| {
+        doc.h
+            .execute(
+                &mut doc.d,
+                &SetPartAppearance {
+                    element: el,
+                    parts: vec![part.id],
+                    appearance: a,
+                },
+            )
+            .unwrap();
+    };
+    set_part(&mut doc, Some(red));
+    assert_eq!(look(&doc), (red, Source::Part));
+    assert_eq!(face_look(&doc), (red, Source::Part));
+    let props = doc.props();
+    let m = props[0].material.as_ref().unwrap();
+    assert_eq!(m.name, "Aluminum - 6061");
+    close(
+        mass_report(&[&doc.parts()[0]], &props)
+            .unwrap()
+            .mass
+            .unwrap()
+            .mass,
+        2.7e-3,
+        1e-12,
+    );
+
+    // Assigning another material keeps the part's appearance.
+    doc.assign(vec![part.id], material::library("Brass"));
+    assert_eq!(look(&doc), (red, Source::Part));
+
+    // A feature's appearance colours the faces it made; a face's own wins over that.
+    let blue = Appearance::rgb(30, 30, 200);
+    doc.h
+        .execute(
+            &mut doc.d,
+            &SetFeatureAppearance {
+                element: el,
+                feature: e,
+                appearance: Some(blue),
+                label: "Feature appearance".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(face_look(&doc), (blue, Source::Feature(e)));
+    let green = Appearance::rgb(30, 200, 30);
+    doc.h
+        .execute(
+            &mut doc.d,
+            &SetFaceAppearance {
+                element: el,
+                part: part.id,
+                faces: vec![face],
+                appearance: Some(green),
+            },
+        )
+        .unwrap();
+    assert_eq!(face_look(&doc), (green, Source::Face));
+    assert_eq!(look(&doc), (red, Source::Part), "the part's own decides");
+
+    // Default on the part: the material's look shows again (brass now).
+    set_part(&mut doc, None);
+    assert_eq!(
+        look(&doc),
+        (Appearance::rgb(225, 190, 110), Source::Material)
+    );
+    // Undo puts the part's own back, redo takes it off again.
+    doc.h.undo(&mut doc.d).unwrap();
+    assert_eq!(look(&doc), (red, Source::Part));
+    doc.h.redo(&mut doc.d).unwrap();
+    assert_eq!(look(&doc).1, Source::Material);
+
+    // A custom material without a colour (or a material stored before looks): the palette.
+    doc.assign(vec![part.id], Some(Material::custom("Resin", 1100.0)));
+    assert_eq!(look(&doc), (palette(part.palette), Source::Default));
+    // With one, that colour.
+    let teal = Appearance::rgb(20, 150, 140);
+    doc.assign(
+        vec![part.id],
+        Some(Material {
+            appearance: Some(teal),
+            ..Material::custom("Resin", 1100.0)
+        }),
+    );
+    assert_eq!(look(&doc), (teal, Source::Material));
+    // No material: the palette colour.
+    doc.assign(vec![part.id], None);
+    assert_eq!(look(&doc), (palette(part.palette), Source::Default));
+}
+
+/// #852's edge cases of the order: a pattern or mirror copy shows its seed's material colour; an
+/// imported part coloured on every face keeps its colours over the material's, while a partly
+/// coloured one shows the material on its uncoloured faces; a keep-out given a material shows
+/// the material, not the keep-out grey.
+#[test]
+fn material_colours_on_copies_imports_and_keep_outs() {
+    use cadrs_core::appearance::{
+        Appearance, KEEP_GREY, Source, face_appearance, part_appearance_source,
+    };
+
+    let mut doc = Doc::new();
+    let s = doc.sketch(PlaneRef::Top, vec![rect(0.0, 0.0, 10.0, 10.0)]);
+    doc.extrude(s, &[Vec2::new(5.0, 5.0)], 10.0, BooleanOp::New);
+    let part = doc.parts()[0].clone();
+    doc.assign(vec![part.id], material::library("Copper"));
+    let copper = Appearance::rgb(230, 150, 120);
+    let props = doc.props();
+
+    // A copy (its settings are its seed's).
+    let mut copy = part.clone();
+    copy.id = PartId::new(part.id.feature, part.id.index + 1);
+    copy.source = Some(part.id);
+    assert_eq!(
+        part_appearance_source(&copy, &props),
+        (copper, Source::Material)
+    );
+
+    // Imported colours on every face win; on some faces only, the rest show the material.
+    let red = Appearance::rgb(200, 30, 30);
+    let mut imported = part.clone();
+    let faces: Vec<_> = imported.solid.faces.iter().map(|f| f.name).collect();
+    imported.solid.make_mut().looks = faces.iter().map(|f| (*f, red)).collect();
+    assert_eq!(
+        part_appearance_source(&imported, &props),
+        (red, Source::Imported)
+    );
+    assert_eq!(
+        face_appearance(&imported, &faces[1], &props, &[]),
+        (red, Source::Imported)
+    );
+    imported.solid.make_mut().looks.truncate(1);
+    assert_eq!(
+        part_appearance_source(&imported, &props),
+        (copper, Source::Material)
+    );
+    assert_eq!(
+        face_appearance(&imported, &faces[0], &props, &[]),
+        (red, Source::Imported)
+    );
+    assert_eq!(
+        face_appearance(&imported, &faces[1], &props, &[]),
+        (copper, Source::Material)
+    );
+
+    // A keep-out: grey without a material, the material's colour with one.
+    let mut keep_out = props.clone();
+    keep_out[0].name = Some("Keep-out 1".into());
+    assert_eq!(
+        part_appearance_source(&part, &keep_out),
+        (copper, Source::Material)
+    );
+    keep_out[0].material = None;
+    assert_eq!(
+        part_appearance_source(&part, &keep_out),
+        (KEEP_GREY, Source::Default)
+    );
+}
+
+/// #852: the Properties dialog and the BOM's Appearance column give the colour a part shows (its
+/// material's), and the Render Studio's Materials list finishes the part as the render does: a
+/// library metal in its own colour, a custom metal with a colour in that colour.
+#[test]
+fn properties_and_render_show_the_material_colour() {
+    use cadrs_core::appearance::Appearance;
+    use cadrs_core::properties::{self, PropertyKey, PropertyOwner};
+
+    let mut doc = Doc::new();
+    let s = doc.sketch(PlaneRef::Top, vec![rect(0.0, 0.0, 10.0, 10.0)]);
+    doc.extrude(s, &[Vec2::new(5.0, 5.0)], 10.0, BooleanOp::New);
+    let part = doc.parts()[0].clone();
+    let owner = PropertyOwner::Part {
+        element: doc.el,
+        part: part.id,
+    };
+    let build = rebuild::build(&doc.features());
+    let appearance =
+        |doc: &Doc, build| properties::text(&doc.d, owner, PropertyKey::Appearance, build);
+    assert_eq!(appearance(&doc, Some(&build)), palette(part.palette).hex());
+    doc.assign(vec![part.id], material::library("Aluminum - 6061"));
+    assert_eq!(appearance(&doc, Some(&build)), "#D6DADE");
+    // Without the rebuild only a part's own appearance is known.
+    assert_eq!(appearance(&doc, None), "");
+
+    let srgb = |m: cadrs_render::Material| {
+        m.base_color
+            .map(|c| (cadrs_render::math::linear_to_srgb(c) * 255.0).round() as u8)
+    };
+    let pbr = cadrs_core::render::part_pbr(&part, &doc.props());
+    assert_eq!(pbr.metallic, 1.0);
+    assert_eq!(&srgb(pbr)[..3], &[214, 218, 222]);
+    let gold = Appearance::rgb(212, 175, 55);
+    doc.assign(
+        vec![part.id],
+        Some(Material {
+            appearance: Some(gold),
+            ..Material::custom("Gold anodised aluminium", 2700.0)
+        }),
+    );
+    let pbr = cadrs_core::render::part_pbr(&part, &doc.props());
+    assert_eq!(pbr.metallic, 1.0);
+    assert_eq!(&srgb(pbr)[..3], &gold.rgb);
+}
+
+/// #852: a document saved before materials had colours (its parts' materials have no
+/// `appearance`) loads unchanged: its parts keep their palette colours.
+#[test]
+fn an_old_document_keeps_its_palette_colours() {
+    use cadrs_core::appearance::{Source, part_appearance_source};
+
+    let mut doc = Doc::new();
+    let s = doc.sketch(PlaneRef::Top, vec![rect(0.0, 0.0, 10.0, 10.0)]);
+    doc.extrude(s, &[Vec2::new(5.0, 5.0)], 10.0, BooleanOp::New);
+    let part = doc.parts()[0].clone();
+    doc.assign(vec![part.id], material::library("Steel"));
+    let text = ron::ser::to_string_pretty(&doc.d, ron::ser::PrettyConfig::default()).unwrap();
+    // The file as it was written before: the material without its `appearance`.
+    let start = text
+        .find("appearance: Some((")
+        .expect("the material's look is saved");
+    let end = start + text[start..].find(")),").unwrap() + ")),".len();
+    let old = format!("{}{}", &text[..start], &text[end..]);
+    assert!(!old.contains("appearance"), "{old}");
+    let loaded: cadrs_core::document::Document = ron::from_str(&old).unwrap();
+    let props = loaded.element(doc.el).unwrap().part_props().to_vec();
+    let m = props[0].material.as_ref().unwrap();
+    assert_eq!((m.name.as_str(), m.appearance), ("Steel", None));
+    assert_eq!(
+        part_appearance_source(&part, &props),
+        (palette(part.palette), Source::Default)
+    );
+}
+
+/// #852: an assembly instance shows its part's material colour, and an instance's own
+/// appearance wins over it (a second instance of the same part, without one, keeps the
+/// material's). A Derived part shows its source part's material colour, and its source part's
+/// appearance over that (which the render then keeps, as a chosen colour, over a metal's own).
+#[test]
+fn instances_and_derived_parts_show_the_material_colour() {
+    use cadrs_core::appearance::{Appearance, Source, part_appearance_source};
+    use cadrs_core::assembly::commands::InsertInstance;
+    use cadrs_core::assembly::{Instance, InstanceId, InstanceSource, Pose, instance_parts};
+
+    let mut doc = Doc::new();
+    let s = doc.sketch(PlaneRef::Top, vec![rect(0.0, 0.0, 10.0, 10.0)]);
+    doc.extrude(s, &[Vec2::new(5.0, 5.0)], 10.0, BooleanOp::New);
+    let part = doc.parts()[0].clone();
+    doc.assign(vec![part.id], material::library("Aluminum - 6061"));
+    let aluminium = Appearance::rgb(214, 218, 222);
+    let red = Appearance::rgb(200, 30, 30);
+
+    let asm = doc
+        .d
+        .elements
+        .iter()
+        .find(|e| e.assembly_model().is_some())
+        .expect("a new document has an assembly")
+        .id;
+    let source = InstanceSource::Part {
+        element: doc.el,
+        part: part.id,
+    };
+    let plain = Instance::new(InstanceId::new(), source.clone(), Pose::IDENTITY);
+    let mut coloured = Instance::new(InstanceId::new(), source, Pose::IDENTITY);
+    coloured.appearance = Some(red);
+    for instance in [plain, coloured] {
+        doc.h
+            .execute(
+                &mut doc.d,
+                &InsertInstance {
+                    element: asm,
+                    instance,
+                },
+            )
+            .unwrap();
+    }
+    let features = doc.features();
+    let model = doc.d.element(asm).unwrap().assembly_model().unwrap();
+    let (parts, props) = instance_parts(&doc.d, model, |_| Some(rebuild::build(&features)));
+    let looks: Vec<_> = parts
+        .iter()
+        .map(|p| part_appearance_source(p, &props))
+        .collect();
+    assert_eq!(
+        looks,
+        [(aluminium, Source::Material), (red, Source::Part)],
+        "the plain instance, then the one with its own appearance"
+    );
+
+    // A Derived part: its source part's material, and its source part's appearance over that.
+    let mut derived = part.clone();
+    let mut from = cadrs_core::PartProps::new(part.id);
+    from.material = material::library("Aluminum - 6061");
+    derived.derived = Some(std::sync::Arc::new(from.clone()));
+    assert_eq!(
+        part_appearance_source(&derived, &[]),
+        (aluminium, Source::Material)
+    );
+    from.appearance = Some(red);
+    derived.derived = Some(std::sync::Arc::new(from));
+    assert_eq!(part_appearance_source(&derived, &[]), (red, Source::Part));
+    let pbr = cadrs_core::render::part_pbr(&derived, &[]);
+    assert_eq!(pbr.metallic, 1.0);
+    assert!(
+        pbr.base_color[0] > 4.0 * pbr.base_color[2],
+        "rendered red: {:?}",
+        pbr.base_color
+    );
+}

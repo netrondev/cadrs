@@ -8,8 +8,10 @@
 //!   type), and the chosen material's properties: Name, Density,
 //!   Poisson's ratio, Young's modulus, the tensile and compressive yield and ultimate strengths,
 //!   in the workspace units (kg/m³ and MPa in a metric workspace, lb/in³ and Psi in inches, as
-//!   the course's screenshot shows them).
-//! - **Custom** tab: your own name and values, stored with the part; with a custom library
+//!   the course's screenshot shows them), and its **Color**: the default look a part of that
+//!   material shows while it has no appearance of its own (#852, a swatch and its hex code).
+//! - **Custom** tab: your own name and values, stored with the part, and a **Color (hex)**
+//!   ("#RRGGBB"; empty: none, so the part keeps its palette colour); with a custom library
 //!   chosen, **Add to library** saves the material in it (PS10.3), saved with the document.
 //! - ✓ assigns the material to the parts (one undoable step); **Remove material** takes it
 //!   off. The Mass properties panel then shows the mass, centre of mass and inertia (PS10.4).
@@ -189,6 +191,26 @@ enum CustomField {
     UltimateTensile,
     CompressiveYield,
     UltimateCompressive,
+    /// The default look's colour, a hex code (#852).
+    Color,
+}
+
+/// The index of the colour row in [`property_rows`].
+const COLOR_ROW: usize = 8;
+
+/// A material's default look's colour as its row shows it ("#D6DADE"; empty without one).
+fn color_text(m: &Material) -> String {
+    m.appearance.map(|a| a.hex()).unwrap_or_default()
+}
+
+/// The Custom tab's colour field's text read: empty takes the colour off, a hex code
+/// ("#D6DADE", "d6dade", "#ddd") sets an opaque colour. `None`: not a colour, nothing changes.
+fn parse_color(text: &str) -> Option<Option<cadrs_core::Appearance>> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Some(None);
+    }
+    cadrs_core::Appearance::from_hex(text).map(Some)
 }
 
 /// "Psi" in an imperial workspace, else "MPa"; and Pa per unit.
@@ -235,6 +257,7 @@ pub fn property_rows(m: &Material, units: &Units) -> Vec<(String, String)> {
             tr_with("render-material-ultimate-compressive", &[("unit", su)]),
             stress(m.ultimate_compressive),
         ),
+        (tr("render-material-color"), color_text(m)),
     ]
 }
 
@@ -370,14 +393,7 @@ fn on_add_to_library(a: On<Activate>, q: Query<&Name>, mut commands: Commands) {
         let Some(lib) = libraries.get_mut(s.library - 1) else {
             return;
         };
-        let m = Material {
-            library: None,
-            ..s.custom.clone()
-        };
-        match lib.materials.iter_mut().find(|x| x.name == m.name) {
-            Some(x) => *x = m.clone(),
-            None => lib.materials.push(m.clone()),
-        }
+        let m = add_to_library(lib, &s.custom);
         let label = format!("Add {} to {}", m.name, lib.name);
         if save_libraries(world, libraries, &label)
             && let Some(mut s) = world.get_resource_mut::<MaterialSession>()
@@ -386,6 +402,21 @@ fn on_add_to_library(a: On<Activate>, q: Query<&Name>, mut commands: Commands) {
             s.chosen = Some(m.name);
         }
     });
+}
+
+/// Saves the Custom tab's material in a document library, in place of one of the same name, with
+/// its values and colour (#852); returns it as stored (no library of its own: the library's
+/// [`MaterialLibrary::material`] marks it).
+fn add_to_library(lib: &mut MaterialLibrary, custom: &Material) -> Material {
+    let m = Material {
+        library: None,
+        ..custom.clone()
+    };
+    match lib.materials.iter_mut().find(|x| x.name == m.name) {
+        Some(x) => *x = m.clone(),
+        None => lib.materials.push(m.clone()),
+    }
+    m
 }
 
 fn on_tab(ev: On<TabStripSelect>, q: Query<&Name>, mut commands: Commands) {
@@ -450,6 +481,11 @@ fn on_custom_commit(ev: On<NumberFieldCommit>, q: Query<&CustomField>, mut comma
             CustomField::UltimateTensile => m.ultimate_tensile = num.map(|v| v * pa),
             CustomField::CompressiveYield => m.compressive_yield = num.map(|v| v * pa),
             CustomField::UltimateCompressive => m.ultimate_compressive = num.map(|v| v * pa),
+            CustomField::Color => {
+                if let Some(a) = parse_color(&text) {
+                    m.appearance = a;
+                }
+            }
         }
         s.set_changed();
     });
@@ -543,7 +579,16 @@ fn material_keys(
     }
 }
 
-fn prop_row(p: &mut ChildSpawner, t: &Theme, i: usize, label: String, value: String) {
+/// A property's row: its label and its value; the colour row puts a swatch of `color` before
+/// the hex code.
+fn prop_row(
+    p: &mut ChildSpawner,
+    t: &Theme,
+    i: usize,
+    label: String,
+    value: String,
+    color: Option<cadrs_core::Appearance>,
+) {
     p.spawn((
         Name::new(format!("material-prop-{i}")),
         Node {
@@ -563,15 +608,56 @@ fn prop_row(p: &mut ChildSpawner, t: &Theme, i: usize, label: String, value: Str
             FontWeight::NORMAL,
             Color::srgb_u8(0x6b, 0x6b, 0x6b),
         ));
-        r.spawn(t.text(value, 12.0, FontWeight::MEDIUM, t.tool_foreground));
+        r.spawn(Node {
+            column_gap: Val::Px(6.0),
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|v| {
+            if let Some(a) = color {
+                v.spawn(color_chip(Some(a), &format!("material-prop-{i}-swatch")));
+            }
+            v.spawn(t.text(value, 12.0, FontWeight::MEDIUM, t.tool_foreground));
+        });
     });
 }
+
+/// A small square of a material's colour (shown as it is in both colour schemes), clear
+/// without one.
+fn color_chip(a: Option<cadrs_core::Appearance>, name: &str) -> impl Bundle {
+    (
+        Name::new(name.to_string()),
+        Node {
+            width: Val::Px(14.0),
+            height: Val::Px(14.0),
+            flex_shrink: 0.0,
+            border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(3.0)),
+            ..default()
+        },
+        BackgroundColor(chip_color(a)),
+        cadrs_ui::KeepFill,
+        BorderColor::all(Color::srgba(0.0, 0.0, 0.0, 0.3)),
+    )
+}
+
+/// A chip's fill: the colour, or clear without one.
+fn chip_color(a: Option<cadrs_core::Appearance>) -> Color {
+    a.map_or(Color::NONE, |a| {
+        Color::srgba_u8(a.rgb[0], a.rgb[1], a.rgb[2], a.alpha)
+    })
+}
+
+/// The Custom tab's swatch of the colour typed.
+#[derive(Component)]
+struct CustomColorChip;
 
 fn spawn_props(p: &mut ChildSpawner, t: &Theme, s: &MaterialSession, units: &Units) {
     match s.chosen.as_deref().and_then(|n| find(s, n)) {
         Some(m) => {
             for (i, (l, v)) in property_rows(&m, units).into_iter().enumerate() {
-                prop_row(p, t, i, l, v);
+                let color = if i == COLOR_ROW { m.appearance } else { None };
+                prop_row(p, t, i, l, v, color);
             }
         }
         None => {
@@ -599,10 +685,11 @@ fn custom_text(s: &MaterialSession, f: CustomField, units: &Units) -> String {
         CustomField::UltimateTensile => rows[5].1.clone(),
         CustomField::CompressiveYield => rows[6].1.clone(),
         CustomField::UltimateCompressive => rows[7].1.clone(),
+        CustomField::Color => rows[COLOR_ROW].1.clone(),
     }
 }
 
-const CUSTOM_FIELDS: [(CustomField, &str); 8] = [
+const CUSTOM_FIELDS: [(CustomField, &str); 9] = [
     (CustomField::Name, "material-custom-name"),
     (CustomField::Density, "material-custom-density"),
     (CustomField::Poisson, "material-custom-poisson"),
@@ -620,6 +707,7 @@ const CUSTOM_FIELDS: [(CustomField, &str); 8] = [
         CustomField::UltimateCompressive,
         "material-custom-ultimate-compressive",
     ),
+    (CustomField::Color, "material-custom-color"),
 ];
 
 fn material_dialog(t: &Theme, s: &MaterialSession, units: Units) -> impl Bundle {
@@ -725,13 +813,36 @@ fn material_dialog(t: &Theme, s: &MaterialSession, units: Units) -> impl Bundle 
                 ))
                 .with_children(|c| {
                     for (i, (f, name)) in CUSTOM_FIELDS.iter().enumerate() {
-                        c.spawn((
-                            NumberField::new(*name, labels[i].clone())
+                        let field = (
+                            NumberField::new(*name, custom_label(*f, &labels[i]))
                                 .label_width(170.0)
                                 .text(custom_text(&s, *f, &units))
                                 .build(t),
                             *f,
-                        ));
+                        );
+                        if *f != CustomField::Color {
+                            c.spawn(field);
+                            continue;
+                        }
+                        // The colour's field, with a swatch of the colour after it.
+                        c.spawn(Node {
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(6.0),
+                            ..default()
+                        })
+                        .with_children(|r| {
+                            r.spawn(Node {
+                                flex_grow: 1.0,
+                                flex_direction: FlexDirection::Column,
+                                ..default()
+                            })
+                            // A colour, not a number: the wheel doesn't step it.
+                            .with_child((field, cadrs_ui::dialog_fields::NoWheelStep));
+                            r.spawn((
+                                color_chip(s.custom.appearance, "material-custom-color-swatch"),
+                                CustomColorChip,
+                            ));
+                        });
                     }
                     // PS10.3: with one of the document's libraries shown, the material can be
                     // saved in it.
@@ -781,6 +892,7 @@ fn sync_material_dialog(
     mut q_tabs: Query<(&Name, &mut TabStripState)>,
     q_props: Query<Entity, With<MaterialProps>>,
     mut q_fields: Query<(&CustomField, &mut NumberFieldState)>,
+    mut q_chip: Query<&mut BackgroundColor, With<CustomColorChip>>,
     mut last: Local<Option<(usize, Option<String>, Units, usize)>>,
     mut commands: Commands,
 ) {
@@ -864,6 +976,20 @@ fn sync_material_dialog(
             st.text = text;
         }
     }
+    let fill = chip_color(s.custom.appearance);
+    for mut bg in &mut q_chip {
+        if bg.0 != fill {
+            bg.0 = fill;
+        }
+    }
+}
+
+/// A Custom tab field's label: the property's, with "(hex)" on the colour.
+fn custom_label(f: CustomField, label: &str) -> String {
+    match f {
+        CustomField::Color => tr("render-material-color-hex"),
+        _ => label.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -895,6 +1021,55 @@ mod tests {
             property_rows(&pp, &mm)[3],
             ("Young's modulus (MPa)".into(), "1470".into())
         );
+    }
+
+    /// #852: the colour row shows a material's default look as a hex code (empty without
+    /// one), and the Custom tab's colour field reads a hex code, takes the colour off when
+    /// emptied and ignores anything else.
+    #[test]
+    fn the_color_row_and_field() {
+        let mm = Units::default();
+        let al = material::library("Aluminum - 6061").unwrap();
+        let rows = property_rows(&al, &mm);
+        assert_eq!(rows.len(), COLOR_ROW + 1);
+        assert_eq!(rows[COLOR_ROW], ("Color".into(), "#D6DADE".into()));
+        let custom = Material::custom("Custom material", 1000.0);
+        assert_eq!(property_rows(&custom, &mm)[COLOR_ROW].1, "");
+        let green = cadrs_core::Appearance::rgb(0x2e, 0x8b, 0x57);
+        assert_eq!(parse_color("#2E8B57"), Some(Some(green)));
+        assert_eq!(parse_color("  2e8b57 "), Some(Some(green)));
+        assert_eq!(
+            parse_color("#fff"),
+            Some(Some(cadrs_core::Appearance::rgb(255, 255, 255)))
+        );
+        assert_eq!(parse_color(""), Some(None));
+        assert_eq!(parse_color("   "), Some(None));
+        assert_eq!(parse_color("green"), None);
+        assert_eq!(parse_color("#2E8B5"), None);
+        assert_eq!(custom_label(CustomField::Color, "Color"), "Color (hex)");
+        assert_eq!(custom_label(CustomField::Name, "Name"), "Name");
+    }
+
+    /// #852: Add to library keeps the Custom tab's colour, replaces a material of the same name
+    /// (its colour too), and the library's copy is marked as from that library.
+    #[test]
+    fn add_to_library_keeps_the_color() {
+        let green = cadrs_core::Appearance::rgb(0x2e, 0x8b, 0x57);
+        let mut lib = MaterialLibrary {
+            name: "Library 1".into(),
+            materials: Vec::new(),
+        };
+        let mut resin = Material::custom("Green resin", 1100.0);
+        resin.appearance = Some(green);
+        add_to_library(&mut lib, &resin);
+        let stored = lib.material("Green resin").unwrap();
+        assert_eq!(stored.appearance, Some(green));
+        assert_eq!(stored.library.as_deref(), Some("Library 1"));
+        // The same name again, without a colour: one entry, the colour gone.
+        add_to_library(&mut lib, &Material::custom("Green resin", 1200.0));
+        assert_eq!(lib.materials.len(), 1);
+        assert_eq!(lib.material("Green resin").unwrap().appearance, None);
+        assert_eq!(lib.materials[0].density, 1200.0);
     }
 
     /// The material list holds more than its eight rows show: the wheel and a scrollbar scroll
@@ -935,5 +1110,18 @@ mod tests {
         let mut bars = world.query::<&cadrs_ui::scrollbar::SlimScrollbar>();
         assert!(bars.iter(&world).any(|b| b.target == list));
         assert_eq!(names(&s).len(), material::LIBRARY.len());
+        // #852: the Custom tab's colour is a hex code, not a number: the wheel doesn't step it.
+        let color = named(&mut world, "material-custom-color").expect("the colour field");
+        assert!(
+            world
+                .get::<cadrs_ui::dialog_fields::NoWheelStep>(color)
+                .is_some()
+        );
+        let density = named(&mut world, "material-custom-density").unwrap();
+        assert!(
+            world
+                .get::<cadrs_ui::dialog_fields::NoWheelStep>(density)
+                .is_none()
+        );
     }
 }

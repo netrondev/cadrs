@@ -2059,6 +2059,12 @@ model-appearance-feature = Apparence de la fonction
 model-appearance-sketch = Apparence de l'esquisse
 model-appearance-curve = Apparence de la courbe
 model-appearance-update-color = Mettre à jour la couleur
+model-appearance-from-face = Définie sur cette face
+model-appearance-from-feature = De la fonction { $name }
+model-appearance-from-part = De l'apparence de la pièce
+model-appearance-from-imported = Du modèle importé
+model-appearance-from-material = Du matériau { $name }
+model-appearance-from-default = Couleur de pièce par défaut
 
 ## crates/cadrs_app/src/analysis.rs
 model-analysis-exit-draft = Quitter l'analyse de dépouille
@@ -3186,6 +3192,8 @@ render-material-create-library = Créer une bibliothèque de matériaux
 render-material-search = Rechercher des matériaux
 render-material-add-to = Ajouter à { $library }
 render-material-remove = Retirer le matériau
+render-material-color = Couleur
+render-material-color-hex = Couleur (hex)
 
 ## crates/cadrs_app_render/src/lib.rs
 render-error-no-source = Choisissez un Part Studio ou un assemblage à rendre.

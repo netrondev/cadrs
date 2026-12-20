@@ -5302,6 +5302,10 @@
                                     compressive_yield: None,
                                     ultimate_compressive: Some(0.0),
                                     library: Some("Standard materials"),
+                                    appearance: Some((
+                                        rgb: (196, 198, 200),
+                                        alpha: 255,
+                                    )),
                                 )),
                             ),
                         ],

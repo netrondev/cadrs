@@ -8,10 +8,11 @@
 //!   exposure.
 //! - [`scene`] turns parts into the path tracer's triangles with **PBR materials** from the
 //!   parts' appearances and materials ([`pbr`]): the colour is the face's appearance (face,
-//!   feature, part) and its opacity; a metal material (aluminium, steel, iron, brass, bronze,
-//!   copper, titanium) makes the surface metallic with that metal's roughness, and a part with
-//!   no appearance of its own shows the metal's colour; plastics and unassigned parts are
-//!   dielectrics.
+//!   feature, part, the material's default look, [`appearance::part_appearance_source`]) and
+//!   its opacity; a metal material (aluminium, steel, iron, brass, bronze, copper, titanium)
+//!   makes the surface metallic with that metal's roughness, and a part that only has its
+//!   palette colour (or an imported file's colours) shows the metal's colour; plastics and
+//!   unassigned parts are dielectrics.
 //! - [`camera`] frames the model from the chosen view; [`settings`] maps the tab's settings.
 
 use std::sync::Arc;
@@ -342,8 +343,9 @@ fn plastic_roughness(name: &str) -> f32 {
 }
 
 /// A face's PBR material: its appearance's colour and opacity, finished by the part's material.
-/// `explicit` is true when the colour was chosen (a face, feature or part appearance), not the
-/// default palette colour: a metal without a chosen colour shows the metal's own.
+/// `explicit` is true when the colour was chosen (a face, feature or part appearance, or the
+/// material's default look), not the default palette colour: a metal without a chosen colour
+/// shows the metal's own.
 pub fn pbr(
     appearance: Appearance,
     explicit: bool,
@@ -380,6 +382,36 @@ pub fn describe(part: &Part, props: &[PartProps]) -> String {
     }
 }
 
+/// Whether a look from `source` was chosen for the part (a render keeps its colour): a face's,
+/// feature's or part's appearance, or its material's default look. The palette colour and an
+/// imported file's colours leave a metal its own colour.
+fn chosen(source: appearance::Source) -> bool {
+    use appearance::Source;
+    match source {
+        Source::Face | Source::Feature(_) | Source::Part | Source::Material => true,
+        Source::Imported | Source::Default => false,
+    }
+}
+
+/// Whether the part or its pattern seed has an appearance of its own.
+fn own_colour(part: &Part, props: &[PartProps]) -> bool {
+    props
+        .iter()
+        .any(|p| (p.part == part.id || Some(p.part) == part.source) && p.appearance.is_some())
+}
+
+/// A part's PBR material as a whole, as [`scene`] renders the part's faces that no face or
+/// feature appearance colours (and the Render Studio's Materials list shows it): its appearance
+/// ([`appearance::part_appearance_source`]) finished by its material.
+pub fn part_pbr(part: &Part, props: &[PartProps]) -> cadrs_render::Material {
+    let (a, source) = appearance::part_appearance_source(part, props);
+    pbr(
+        a,
+        own_colour(part, props) || chosen(source),
+        crate::parts::part_material(part, props),
+    )
+}
+
 /// The parts shown (not hidden) as the path tracer's scene.
 pub fn scene(
     parts: &[Part],
@@ -393,25 +425,18 @@ pub fn scene(
         }
         let s = &part.solid;
         let material = crate::parts::part_material(part, props);
-        let own_colour = props
-            .iter()
-            .any(|p| (p.part == part.id || Some(p.part) == part.source) && p.appearance.is_some());
+        let own_colour = own_colour(part, props);
         // Each face's material, by triangle.
         let mut tri_material = vec![u32::MAX; s.indices.len() / 3];
         for f in &s.faces {
             let (a, source) = appearance::face_appearance(part, &f.name, props, appearances);
-            let explicit = own_colour || source != appearance::Source::Part;
-            let m = b.material(pbr(a, explicit, material));
+            let m = b.material(pbr(a, own_colour || chosen(source), material));
             for k in f.first_triangle..(f.first_triangle + f.triangle_count).min(tri_material.len())
             {
                 tri_material[k] = m;
             }
         }
-        let fallback = b.material(pbr(
-            appearance::part_appearance(part, props),
-            own_colour,
-            material,
-        ));
+        let fallback = b.material(part_pbr(part, props));
         let pos: Vec<[f32; 3]> = s
             .positions
             .iter()
@@ -553,5 +578,32 @@ mod tests {
         assert_eq!(m.metallic, 0.0);
         assert!((m.opacity - 128.0 / 255.0).abs() < 1e-6);
         assert_eq!(pbr(blue, false, None).metallic, 0.0);
+    }
+
+    /// #852: a library metal's default look is the render's own metal colour, so the modelling
+    /// view and a render agree; a material's look counts as chosen, the palette colour doesn't.
+    #[test]
+    fn material_looks_match_the_render() {
+        let mut metals = 0;
+        for m in crate::material::LIBRARY {
+            if let Some((rgb, _)) = metal(m.name) {
+                assert_eq!(m.rgb, rgb, "{}", m.name);
+                metals += 1;
+            }
+        }
+        assert_eq!(metals, 13);
+        use appearance::Source;
+        assert!(chosen(Source::Material) && chosen(Source::Part) && chosen(Source::Face));
+        assert!(!chosen(Source::Default) && !chosen(Source::Imported));
+        // A custom metal with a colour of its own renders in that colour.
+        let gold = Appearance::rgb(212, 175, 55);
+        let mut m = crate::material::Material::custom("Anodised aluminium", 2700.0);
+        m.appearance = Some(gold);
+        let pbr = pbr(gold, chosen(Source::Material), Some(&m));
+        assert_eq!(pbr.metallic, 1.0);
+        assert_eq!(
+            pbr.base_color,
+            cadrs_render::Material::from_srgb(gold.rgb, 1.0, 0.32, 1.0).base_color
+        );
     }
 }

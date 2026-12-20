@@ -906,7 +906,8 @@ impl Command for SetPartsHidden {
 }
 
 /// Sets or clears the appearance of parts (Edit appearance, the palette on the part's context
-/// menu; PS9.1–9.3). `None` goes back to the palette colour.
+/// menu; PS9.1–9.3). `None` goes back to its material's look, else its palette colour
+/// ([`crate::appearance::part_appearance_source`]).
 #[derive(Debug, Clone)]
 pub struct SetPartAppearance {
     pub element: ElementId,
