@@ -186,6 +186,7 @@ fn shell_of(e: &Element) -> Element {
             curve_appearances,
             folders,
             suppressed,
+            taken_along,
             rollback,
             node_layout,
         } => ElementKind::PartStudio {
@@ -199,6 +200,7 @@ fn shell_of(e: &Element) -> Element {
             curve_appearances: curve_appearances.clone(),
             folders: folders.clone(),
             suppressed: suppressed.clone(),
+            taken_along: taken_along.clone(),
             rollback: *rollback,
         },
         other => other.clone(),

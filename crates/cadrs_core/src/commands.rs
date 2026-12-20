@@ -8,7 +8,7 @@ pub use applied::{
 };
 pub use drawing::{EditDrawing, InsertElement};
 mod list;
-pub use list::{DeleteFolder, SetRollback, SetSuppressByVariable, SetSuppressed};
+pub use list::{Cascade, DeleteFolder, SetRollback, SetSuppressByVariable, SetSuppressed};
 mod part_folders;
 pub use part_folders::{CreatePartFolder, MovePartsToFolder, SetPartFolder, UnpackPartFolder};
 

@@ -119,6 +119,8 @@ fn the_variable_suppresses_and_unsuppresses_the_cut() {
             features: vec![HOLE],
             suppressed: true,
             label: "Suppress".into(),
+            cascade: Default::default(),
+            parents: None,
         },
     )
     .unwrap();
