@@ -2785,7 +2785,7 @@ pub fn rename_in(expr: &str, from: &str, to: &str) -> String {
 
 /// Every expression of a feature list (feature fields, sketch dimensions, Variables and
 /// suppression variables), rewritten by `f`.
-fn rewrite_expressions(features: &mut [Feature], f: &dyn Fn(&str) -> String) {
+pub(crate) fn rewrite_expressions(features: &mut [Feature], f: &dyn Fn(&str) -> String) {
     for feat in features.iter_mut() {
         if let Some(r) = &mut feat.suppress_by {
             r.expr = f(&r.expr);

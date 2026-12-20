@@ -38,6 +38,12 @@ pub struct SetVariable {
     /// Its description; omitted: as it is.
     #[serde(default)]
     pub description: Option<String>,
+    /// A new name, with or without its `#`: every expression that uses the variable is
+    /// rewritten to it (fields, dimensions, other variables, configuration cells, and for a
+    /// Variable Studio the other tabs). Refused if the name is already taken or used where
+    /// the variable is. Omitted: the name stays.
+    #[serde(default)]
+    pub new_name: Option<String>,
     /// The tab's name (a Part Studio or a Variable Studio); omitted: the active tab.
     #[serde(default)]
     pub tab: Option<String>,

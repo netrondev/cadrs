@@ -561,7 +561,7 @@ pub fn refresh(
 
 /// Every expression of a studio's instances and mates (the assembly Variables', the offsets',
 /// the suppression variables', the instances' inputs'), rewritten by `f`.
-pub(super) fn rewrite_expressions(asm: &mut Assembly, f: &dyn Fn(&str) -> String) {
+pub(crate) fn rewrite_expressions(asm: &mut Assembly, f: &dyn Fn(&str) -> String) {
     if asm.mates.iter().any(|m| {
         m.suppress_by.is_some() || !m.exprs.is_empty() || matches!(m.kind, MateKind::Variable(_))
     }) {
