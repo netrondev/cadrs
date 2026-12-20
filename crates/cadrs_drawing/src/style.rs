@@ -110,6 +110,12 @@ pub struct DrawingStyle {
     pub dim_arrow_length: f64,
     pub extension_gap: f64,
     pub extension_beyond: f64,
+    /// Where a new distance's dimension line snaps: this far from the nearer measured point.
+    #[serde(default = "default_first_offset")]
+    pub dim_first_offset: f64,
+    /// And this far past a parallel dimension line already there, as baselines stack.
+    #[serde(default = "default_next_offset")]
+    pub dim_next_offset: f64,
     // Annotations
     pub note_text_height: f64,
     pub leader_arrow: ArrowStyle,
@@ -172,6 +178,8 @@ impl DrawingStyle {
             dim_arrow_length: if inch { 0.125 * 25.4 } else { 3.0 },
             extension_gap: if inch { 0.0625 * 25.4 } else { 1.0 },
             extension_beyond: if inch { 0.125 * 25.4 } else { 2.0 },
+            dim_first_offset: if inch { 0.375 * 25.4 } else { 10.0 },
+            dim_next_offset: if inch { 0.25 * 25.4 } else { 7.0 },
             note_text_height: if inch { 0.12 * 25.4 } else { 3.5 },
             leader_arrow: ArrowStyle::Filled,
             hidden_lines: false,
@@ -252,6 +260,8 @@ impl DrawingStyle {
             "dim_arrow_length" => Choice(len(key, self.dim_arrow_length)),
             "extension_gap" => Choice(len(key, self.extension_gap)),
             "extension_beyond" => Choice(len(key, self.extension_beyond)),
+            "dim_first_offset" => Choice(len(key, self.dim_first_offset)),
+            "dim_next_offset" => Choice(len(key, self.dim_next_offset)),
             "note_text_height" => Choice(len(key, self.note_text_height)),
             "leader_arrow" => Choice(self.leader_arrow as usize),
             "hidden_lines" => Bool(self.hidden_lines),
@@ -323,6 +333,8 @@ impl DrawingStyle {
                     "dim_arrow_length" => self.dim_arrow_length = preset(key),
                     "extension_gap" => self.extension_gap = preset(key),
                     "extension_beyond" => self.extension_beyond = preset(key),
+                    "dim_first_offset" => self.dim_first_offset = preset(key),
+                    "dim_next_offset" => self.dim_next_offset = preset(key),
                     "note_text_height" => self.note_text_height = preset(key),
                     "leader_arrow" => self.leader_arrow = ARROWS[i],
                     "tangent_edges" => {
@@ -406,6 +418,16 @@ impl DrawingStyle {
     }
 }
 
+/// The millimetre default of [`DrawingStyle::dim_first_offset`], for drawings saved before it.
+fn default_first_offset() -> f64 {
+    DrawingStyle::default().dim_first_offset
+}
+
+/// The millimetre default of [`DrawingStyle::dim_next_offset`].
+fn default_next_offset() -> f64 {
+    DrawingStyle::default().dim_next_offset
+}
+
 const UNIT_CHOICES: [LengthUnit; 5] = [
     LengthUnit::Inch,
     LengthUnit::Millimeter,
@@ -438,6 +460,7 @@ fn length_presets(key: &str) -> &'static [f64] {
     const TEXT: &[f64] = &[1.8, 2.5, 3.048, 3.5, 5.0, 7.0];
     const SMALL: &[f64] = &[0.5, 1.0, 1.5875, 2.0, 3.0, 3.175, 5.0];
     const ROW: &[f64] = &[5.0, 6.35, 7.0, 8.0, 10.0];
+    const OFFSET: &[f64] = &[5.0, 6.0, 6.35, 7.0, 8.0, 9.525, 10.0, 12.0, 12.7, 15.0];
     match key {
         "dim_text_height" | "note_text_height" | "table_text_height" => TEXT,
         "dim_arrow_length"
@@ -446,6 +469,7 @@ fn length_presets(key: &str) -> &'static [f64] {
         | "centermark_size"
         | "centerline_extension" => SMALL,
         "table_row_height" => ROW,
+        "dim_first_offset" | "dim_next_offset" => OFFSET,
         _ => &[],
     }
 }
@@ -670,6 +694,18 @@ pub const FIELDS: &[StyleField] = &[
         "Extension lines",
         "Extension beyond",
     ),
+    f(
+        "dim_first_offset",
+        S::Dimensions,
+        "Dimension lines",
+        "First line from geometry",
+    ),
+    f(
+        "dim_next_offset",
+        S::Dimensions,
+        "Dimension lines",
+        "Next line from previous",
+    ),
     f("note_text_height", S::Annotations, "Notes", "Text height"),
     f("leader_arrow", S::Annotations, "Leaders", "Arrow style"),
     f("hidden_lines", S::Views, "Display", "Show hidden lines"),
@@ -738,6 +774,33 @@ mod tests {
             ron::from_str::<DrawingStyle>(&old).unwrap(),
             DrawingStyle::default()
         );
+    }
+
+    #[test]
+    fn a_style_saved_before_dimension_line_offsets_still_loads() {
+        let saved = ron::to_string(&DrawingStyle::default()).unwrap();
+        let old = saved
+            .replace("dim_first_offset:10.0,", "")
+            .replace("dim_next_offset:7.0,", "");
+        assert_eq!(old.matches("offset").count(), 0, "{old}");
+        assert_eq!(
+            ron::from_str::<DrawingStyle>(&old).unwrap(),
+            DrawingStyle::default()
+        );
+    }
+
+    #[test]
+    fn dimension_line_offsets_default_to_the_sheet_units() {
+        let label = |s: &DrawingStyle, k: &str| match s.get(k).unwrap() {
+            FieldValue::Choice(i) => s.options(k)[i].clone(),
+            FieldValue::Bool(b) => b.to_string(),
+        };
+        let mm = DrawingStyle::for_units(DrawingUnits::Millimeter, Standard::Iso);
+        assert_eq!(label(&mm, "dim_first_offset"), "10 mm");
+        assert_eq!(label(&mm, "dim_next_offset"), "7 mm");
+        let inch = DrawingStyle::for_units(DrawingUnits::Inch, Standard::Ansi);
+        assert_eq!(label(&inch, "dim_first_offset"), "0.375 in");
+        assert_eq!(label(&inch, "dim_next_offset"), "0.25 in");
     }
 
     #[test]

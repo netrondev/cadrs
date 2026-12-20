@@ -10,16 +10,19 @@
 //!   Hovering geometry with a tool shows its snap points in orange (D6.3): line ends and
 //!   midpoints, arc ends and centres, circle centres; a click near one picks the point, else the
 //!   edge. Once the picks make a dimension it follows the cursor in orange (D6.8) and a click
-//!   places it. Esc drops the picks, then ends the tool.
+//!   places it; a distance's line snaps to the Drawing properties' first and next line offsets.
+//!   Esc drops the picks, then ends the tool.
 //! - **Editing.** A click selects an annotation (orange, D6.8; Ctrl adds); dragging it moves its
-//!   text. A selected annotation shows its grips: dragging a dimension's or callout's attachment
+//!   text (a distance's text snaps back to the middle of its span, and its line to the offsets).
+//!   A selected annotation shows its grips: dragging a dimension's or callout's attachment
 //!   grip onto other geometry re-attaches it and the value updates (D6.5), with the current
 //!   attachment highlighted blue; dragging a centerline's end extends it. Delete removes the
 //!   selection. Every change is one undoable drawing edit.
 //! - **Drawing.** Thin black lines, filled arrowheads and Inter text (the ⌴ ⌵ ↧ symbols as
 //!   vector strokes, see `cadrs_drawing::annotation`); orange while selected or being placed.
-//! - A right-click on an annotation opens its menu (Edit… for hole callouts, Delete); the
-//!   dimension palette and the Hole callout dialog are in [`super::dim_palette`].
+//! - A right-click on an annotation opens its menu (Edit… for hole callouts, Center text for
+//!   distances, Delete); the dimension palette and the Hole callout dialog are in
+//!   [`super::dim_palette`].
 
 use cadrs_ui::ShortcutKey;
 use std::sync::Arc;
@@ -38,10 +41,10 @@ use cadrs_app::GizmoGroups;
 use cadrs_core::views::ViewGeometry;
 use cadrs_drawing::annotation::{
     self as ann, AnnGraphics, Annotation, AnnotationId, AnnotationKind, Centerline, CenterlineKind,
-    CircleCenterline, DimKind, DimTool, EdgeRef, GripKind, HoleCallout, Pick, PointOf, PointRef,
-    Shape,
+    CircleCenterline, DimKind, DimTool, Dimension, EdgeRef, GripKind, HoleCallout, Pick, PointOf,
+    PointRef, Shape,
 };
-use cadrs_drawing::{Drawing, DrawingOp, View, ViewId};
+use cadrs_drawing::{Drawing, DrawingOp, DrawingStyle, View, ViewId};
 use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::prelude::*;
 
@@ -54,6 +57,10 @@ use cadrs_app::viewport::{ActiveKind, ViewportArea, ViewportRect};
 use cadrs_app::{ActiveDocument, AppState};
 
 pub struct AnnotationsPlugin;
+
+/// How near (screen px) a dimension's line snaps to the drawing's offsets and a dragged text to
+/// its middle.
+const SNAP_PX: f64 = 6.0;
 
 /// The annotation systems that draw (after the views).
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -232,6 +239,9 @@ pub struct GripDrag {
     pub start: Vec2,
     pub at: Vec2,
     pub moving: bool,
+    /// How near (sheet mm) a dragged dimension's text snaps to its middle and its line to the
+    /// drawing's offsets.
+    pub capture: f64,
 }
 
 /// Annotation tool and selection state (not saved).
@@ -524,13 +534,17 @@ fn tool_accepts(
     }
 }
 
-/// The annotation the tool makes once it has enough picks (with the text at `cursor`).
+/// The annotation the tool makes once it has enough picks (with the text at `cursor`); a
+/// distance's line snaps to the drawing's offsets within `capture` (paper mm).
+#[allow(clippy::too_many_arguments)]
 fn complete(
     tool: AnnTool,
+    style: &DrawingStyle,
     v: &View,
     g: &ViewGeometry,
     picks: &[Pick],
     cursor: [f64; 2],
+    capture: f64,
     specs: &super::symbol_cards::SymbolSpecs,
 ) -> Option<Annotation> {
     use cadrs_drawing::annotation_more as more;
@@ -568,7 +582,7 @@ fn complete(
                 targets: vec![*target],
                 orient,
                 text: cursor,
-                spacing: 2.6 * cadrs_drawing::DrawingStyle::default().dim_text_height,
+                spacing: style.dim_next_offset,
             })
         }
         (AnnTool::Dimension(DimTool::Ordinate), [Pick::Point(o)]) => {
@@ -622,6 +636,8 @@ fn complete(
         }),
         (AnnTool::Dimension(t), _) => {
             let mut d = ann::propose(t, v, g, picks, cursor)?;
+            let others: Vec<&Dimension> = dimensions(v, None).collect();
+            ann::snap_dimension_line(style, v, g, &mut d, &others, capture);
             // #307: a distance's value sits in the middle of its span unless placed outside it.
             ann::centre_text_between(v, g, &mut d);
             AnnotationKind::Dimension(d)
@@ -672,8 +688,15 @@ fn complete(
     };
     let a = Annotation::new(kind);
     // It has to draw.
-    let style = cadrs_drawing::DrawingStyle::default();
-    ann::annotation_graphics(&style, v, g, &a).map(|_| a)
+    ann::annotation_graphics(style, v, g, &a).map(|_| a)
+}
+
+/// The dimensions of `v`, but for `except`.
+fn dimensions(v: &View, except: Option<AnnotationId>) -> impl Iterator<Item = &Dimension> {
+    v.annotations.iter().filter_map(move |a| match &a.kind {
+        AnnotationKind::Dimension(d) if Some(a.id) != except => Some(d),
+        _ => None,
+    })
 }
 
 /// Whether the tool places its annotation with a click of its own (dimensions and callouts),
@@ -842,6 +865,7 @@ fn annotation_pointer(
                         start: p,
                         at: p,
                         moving: false,
+                        capture: SNAP_PX * px,
                     });
                     continue;
                 }
@@ -872,6 +896,7 @@ fn annotation_pointer(
                             start: p,
                             at: p,
                             moving: false,
+                            capture: SNAP_PX * px,
                         });
                     }
                     None => {
@@ -923,7 +948,9 @@ fn annotation_pointer(
         (tool, Some(vid), Some(p)) if placed(tool) && !ui.picks.is_empty() => view_of(vid)
             .and_then(|(v, g)| {
                 let cursor = v.from_sheet([p.x as f64, p.y as f64]);
-                complete(tool, &v, &g, &ui.picks, cursor, &specs).map(|a| (vid, a))
+                let capture = SNAP_PX * px;
+                complete(tool, &d.style, &v, &g, &ui.picks, cursor, capture, &specs)
+                    .map(|a| (vid, a))
             }),
         _ => None,
     };
@@ -940,7 +967,7 @@ fn annotation_pointer(
             GripKind::Attach(_) => hover_in(&v, &g, drag.at, 5.0 * px, 7.0 * px, |_| true),
             _ => None,
         };
-        dragged(&v, &g, &a, drag, target).map(|a| (drag.view, a))
+        dragged(&d.style, &v, &g, &a, drag, target).map(|a| (drag.view, a))
     });
     // A callout dragged by its text lines up with the others (D11.6).
     let dp = dp.map(|(vid, mut a)| {
@@ -996,12 +1023,14 @@ fn snap_callout(
 
 /// An annotation after its grip was dragged to `drag.at` (and dropped on `target`).
 fn dragged(
+    style: &DrawingStyle,
     v: &View,
     g: &ViewGeometry,
     a: &Annotation,
     drag: GripDrag,
     target: Option<Hover>,
 ) -> Option<Annotation> {
+    let id = a.id;
     let mut a = a.clone();
     let delta = v.from_sheet([drag.at.x as f64, drag.at.y as f64]);
     let start = v.from_sheet([drag.start.x as f64, drag.start.y as f64]);
@@ -1009,6 +1038,9 @@ fn dragged(
     match (&mut a.kind, drag.grip) {
         (AnnotationKind::Dimension(d), GripKind::Text) => {
             d.text = [d.text[0] + dv[0], d.text[1] + dv[1]];
+            let others: Vec<&Dimension> = dimensions(v, Some(id)).collect();
+            ann::snap_dimension_line(style, v, g, d, &others, drag.capture);
+            ann::snap_text_to_centre(v, g, d, drag.capture);
         }
         (AnnotationKind::HoleCallout(c), GripKind::Text) => {
             c.text = [c.text[0] + dv[0], c.text[1] + dv[1]];
@@ -1104,7 +1136,7 @@ fn finish_drag(w: &mut World, drag: GripDrag, target: Option<Hover>) {
     let Some(g) = w.resource::<ViewCache>().geometry(&v) else {
         return;
     };
-    let Some(mut new) = dragged(&v, &g, &a, drag, target) else {
+    let Some(mut new) = dragged(&d.style, &v, &g, &a, drag, target) else {
         return;
     };
     if drag.grip == GripKind::Text
@@ -1250,7 +1282,15 @@ fn tool_click(w: &mut World, tool: AnnTool, hover: Option<Hover>, p: Vec2) {
         let Some((v, g)) = view_of(vid) else { return };
         let cursor = v.from_sheet([p.x as f64, p.y as f64]);
         let specs = w.resource::<super::symbol_cards::SymbolSpecs>().clone();
-        if let Some(a) = complete(tool, &v, &g, &new_picks, cursor, &specs) {
+        let Some(style) = w
+            .get_resource::<ActiveDocument>()
+            .and_then(|doc| active_drawing(doc))
+            .map(|(_, d)| d.style.clone())
+        else {
+            return;
+        };
+        // Tools placed on their last pick have no distance to snap.
+        if let Some(a) = complete(tool, &style, &v, &g, &new_picks, cursor, 0.0, &specs) {
             edit_drawing(
                 w,
                 DrawingOp::AddAnnotation {
@@ -1406,6 +1446,16 @@ pub fn open_annotation_menu(world: &mut World, pos: Vec2) -> bool {
             tr("drawing-format-ellipsis"),
         ));
     }
+    if let AnnotationKind::Dimension(Dimension {
+        kind: DimKind::Distance { .. },
+        ..
+    }) = a.kind
+    {
+        menu = menu.item(MenuItem::new(
+            "annotation-menu-center-text",
+            tr("drawing-center-text"),
+        ));
+    }
     menu = menu.item(MenuItem::new("annotation-menu-delete", tr("common-delete")));
     let mut commands = world.commands();
     let anchor = open_context_menu(&mut commands, pos, menu.build(&theme));
@@ -1434,6 +1484,7 @@ fn on_annotation_menu(ev: On<MenuAction>, q: Query<&AnnotationMenuFor>, mut comm
                 super::dim_palette::open_callout_dialog(w, t.0, t.1);
             }
         }
+        "annotation-menu-center-text" => center_text(w, t.0, t.1),
         "annotation-menu-palette" => {
             let mut ui = w.resource_mut::<AnnotationUi>();
             ui.selected = vec![(t.0, t.1)];
@@ -1450,6 +1501,35 @@ fn on_annotation_menu(ev: On<MenuAction>, q: Query<&AnnotationMenuFor>, mut comm
         }
         _ => {}
     });
+}
+
+/// Puts a distance's text back in the middle of its span, as one undo step.
+fn center_text(w: &mut World, view: ViewId, id: AnnotationId) {
+    let Some((v, a)) = w
+        .get_resource::<ActiveDocument>()
+        .and_then(|doc| active_drawing(doc))
+        .and_then(|(_, d)| find_annotation(d, view, id))
+    else {
+        return;
+    };
+    let Some(g) = w.resource::<ViewCache>().geometry(&v) else {
+        return;
+    };
+    let mut new = a.clone();
+    let AnnotationKind::Dimension(d) = &mut new.kind else {
+        return;
+    };
+    ann::centre_text_in_span(&v, &*g, d);
+    if new != a {
+        edit_drawing(
+            w,
+            DrawingOp::SetAnnotation {
+                view,
+                annotation: new,
+                label: "Center dimension text".to_string(),
+            },
+        );
+    }
 }
 
 /// The toolbar ▾ menus of the dimension and centerline buttons.
