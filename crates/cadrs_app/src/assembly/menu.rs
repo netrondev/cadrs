@@ -910,7 +910,20 @@ pub fn open_empty_menu(world: &mut World, at: Vec2) {
             .icon("file-new"),
         )
         .item(MenuItem::new("asm-zoom-fit", tr("common-zoom-to-fit")))
-        .item(MenuItem::new("asm-isometric", tr("asm-menu-isometric")));
+        .item(MenuItem::new("asm-isometric", tr("asm-menu-isometric")))
+        .item(MenuItem::new(
+            "asm-toggle-mate-markers",
+            tr(
+                if world
+                    .resource::<super::mate_display::MateDisplay>()
+                    .markers_hidden
+                {
+                    "view-ctx-show-mate-markers"
+                } else {
+                    "view-ctx-hide-mate-markers"
+                },
+            ),
+        ));
     let theme = world.resource::<Theme>().clone();
     let mut commands = world.commands();
     let anchor = open_context_menu(&mut commands, at, menu.build(&theme));
@@ -1465,6 +1478,10 @@ fn act(world: &mut World, menu: &AsmMenu, handle: TriadHandle, item: &str) {
             }
         }
         "asm-zoom-fit" => crate::viewport::zoom_to_fit(world),
+        "asm-toggle-mate-markers" => {
+            let mut d = world.resource_mut::<super::mate_display::MateDisplay>();
+            d.markers_hidden = !d.markers_hidden;
+        }
         "asm-zoom-selection" => zoom_to(world, &parts),
         // P3E.3a (A3.3, X15): a section through the instance.
         "asm-section" => crate::section_view::open_for_instance(world, &parts),

@@ -2268,6 +2268,9 @@ view-ctx-sketch-appearance = Edit sketch appearance…
 view-ctx-curve-appearance = Edit curve appearance…
 view-ctx-hide-planes = Hide planes
 view-ctx-show-planes = Show planes
+# The view's right-click menu on empty space: every mate's marker (a Fastened mate's crossed box…) on or off.
+view-ctx-hide-mate-markers = Hide constraint markers
+view-ctx-show-mate-markers = Show constraint markers
 # Every plane of the Part Studio: its three default planes and its Plane features.
 view-ctx-show-all-planes = Show all planes
 view-ctx-hide-all-planes = Hide all planes
