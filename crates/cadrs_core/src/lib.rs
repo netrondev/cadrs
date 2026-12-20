@@ -105,6 +105,7 @@ pub mod variable_studio;
 pub mod variables;
 pub mod vector_import;
 pub mod views;
+pub mod window_place;
 pub mod workspace_merge;
 
 pub use appearance::Appearance;

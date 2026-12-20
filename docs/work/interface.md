@@ -61,3 +61,17 @@ Windows' "Microsoft Basic Render Driver", where the issue's crash was.
   person's start was moved to DirectX 12 by `crash.rs` after a Vulkan start that ended early
   (asked on the issue); whether the dialog should offer "don't show again" (it shows at every
   such start now).
+
+### ☐ The window's place is put back untried on Windows and macOS
+Preferences › Interface › *Remember size and position* (`cadrs_app::window_place`) was built and
+tested on Linux without a display; no one has yet seen it put a window back on Windows with
+several monitors.
+
+- **Wanted:** on Windows 11 with two monitors, the window reopens where it was, maximized on the
+  monitor it was maximized on, and in the middle of the main monitor once its own is unplugged.
+- **Done when:** those three are seen on Windows, and the window moved onto a monitor with
+  another display scale reopens at its size.
+- **Known:** the place is winit's outer position and inner size in physical pixels; a monitor
+  that is switched off but still reported (HDMI often keeps it listed) counts as there, so the
+  window can still open on it. Wayland gives no position: only the size and maximized come back.
+- **Open:** whether a monitor that is listed but asleep can be told apart (default: no).

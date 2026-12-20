@@ -199,6 +199,8 @@ pub mod viewport_menu;
 pub mod walk;
 #[cfg(target_os = "linux")]
 mod wayland;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod window_place;
 pub mod window_title;
 pub mod workspaces;
 

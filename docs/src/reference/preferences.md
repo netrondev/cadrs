@@ -39,6 +39,9 @@ How cadrs looks, and what the 3D view shows.
 - **Profiling:** Time systems, off by default.
 
   Shows where each frame's CPU time goes, system by system. It slows cadrs down, so it's off unless you need it. Takes effect at the next start.
+- **Window:** Remember size and position, off by default.
+
+  At the next start the window opens where it was, as big, and maximized if it was. If that monitor is no longer connected, it opens in the middle of the main monitor instead.
 
 ## Navigation
 

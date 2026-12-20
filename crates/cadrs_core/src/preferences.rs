@@ -673,6 +673,10 @@ pub struct Preferences {
     /// as fast as they are made, which shows what a frame really costs but uses more power.
     #[serde(default = "default_vsync")]
     pub vsync: bool,
+    /// Put the window back where it was, as big, and maximized if it was, at the next start
+    /// ([`crate::window_place`]). Off unless the user turns it on.
+    #[serde(default)]
+    pub remember_window: bool,
     /// The interface's language (issue #178; `cadrs_ui::i18n`). One this cadrs doesn't know (a
     /// newer one's) reads as English, the other preferences kept.
     #[serde(default)]
@@ -1063,6 +1067,7 @@ impl Default for Preferences {
             public_documents: true,
             profile_cpu: false,
             vsync: true,
+            remember_window: false,
             language: Language::English,
             last_slicer: None,
             keep_camera_up: false,
@@ -1428,6 +1433,7 @@ mod tests {
             public_documents: false,
             profile_cpu: true,
             vsync: false,
+            remember_window: true,
             language: Language::PortugueseBrazil,
             last_slicer: Some(0),
             keep_camera_up: true,

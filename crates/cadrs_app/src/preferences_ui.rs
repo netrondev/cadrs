@@ -55,6 +55,9 @@ impl Plugin for PreferencesPlugin {
         crate::part_numbering::plugin(app);
         crate::copy_part_numbers::plugin(app);
         crate::auto_export::plugin(app);
+        // A page's window is the browser's.
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::window_place::plugin(app);
     }
 }
 

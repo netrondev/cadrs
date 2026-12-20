@@ -290,6 +290,7 @@ impl PrefsDialog {
                 p.display_quality = d.display_quality;
                 p.vsync = d.vsync;
                 p.profile_cpu = d.profile_cpu;
+                p.remember_window = d.remember_window;
             }
             Section::Navigation => {
                 p.mouse = d.mouse;
@@ -672,6 +673,15 @@ fn groups(section: Section, s: &PrefsDialog, facts: &Facts) -> Vec<Group> {
                         Control::Switch(tr("shell-prefs-time-systems"), p.profile_cpu),
                     )
                     .note("shell-prefs-time-systems-note"),
+                );
+                display.push(
+                    Row::new(
+                        "pref-remember-window",
+                        tr("preferences-window"),
+                        "window size position location place maximized monitor screen display restore start",
+                        Control::Switch(tr("preferences-remember-window"), p.remember_window),
+                    )
+                    .note("preferences-remember-window-note"),
                 );
             }
             vec![
@@ -1850,6 +1860,7 @@ fn previewed(base: Preferences, draft: &Preferences, kept: &Preferences) -> Pref
         frame_stats: draft.frame_stats,
         display_quality: draft.display_quality,
         vsync: draft.vsync,
+        remember_window: draft.remember_window,
         mouse: draft.mouse,
         keep_camera_up: draft.keep_camera_up,
         orbit_about_pointer: draft.orbit_about_pointer,
@@ -2032,6 +2043,7 @@ fn on_switch(ev: On<SwitchChange>, q: Query<&Name>, mut commands: Commands) {
     let on = ev.on;
     let change: fn(&mut PrefsDialog, bool) = match name.as_str() {
         "pref-vsync" => |s, on| s.draft.vsync = on,
+        "pref-remember-window" => |s, on| s.draft.remember_window = on,
         "pref-show-shortcuts" => |s, on| s.draft.show_shortcuts = on,
         "pref-profile-cpu" => |s, on| s.draft.profile_cpu = on,
         "pref-keep-camera-up" => |s, on| s.draft.keep_camera_up = on,
@@ -3016,6 +3028,19 @@ mod tests {
         assert!(world.get::<SwitchState>(e).unwrap().on);
         edit(&mut world, |s| s.draft.vsync = false);
         assert!(!world.resource::<LocalPreferences>().0.vsync);
+    }
+
+    /// Remember window: off at first, the switch shows it, and Restore Defaults turns it off.
+    #[test]
+    fn remember_window_switch_follows_and_restores() {
+        let mut world = world();
+        open_preferences(&mut world);
+        let e = named::<SwitchState>(&mut world, "pref-remember-window").unwrap();
+        assert!(!world.get::<SwitchState>(e).unwrap().on);
+        edit(&mut world, |s| s.draft.remember_window = true);
+        assert!(world.resource::<LocalPreferences>().0.remember_window);
+        edit(&mut world, |s| s.restore_section());
+        assert!(!world.resource::<LocalPreferences>().0.remember_window);
     }
 
     #[test]
