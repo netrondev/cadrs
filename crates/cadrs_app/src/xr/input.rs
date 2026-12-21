@@ -288,6 +288,8 @@ pub(super) fn point(
     mut pointed: ResMut<PointedAt>,
     time: Res<Time>,
     tool: Res<super::tools::VrTool>,
+    cache: Res<crate::parts::PartCache>,
+    view: Res<crate::viewport::ViewportView>,
 ) {
     // The hand that clicks takes the pointer; the right one has it to begin with.
     for (e, hand, _) in &hands {
@@ -303,12 +305,17 @@ pub(super) fn point(
             };
             // (The other tools take the trigger on the model: `tools`.) Where the desktop view
             // sees the face, the trigger clicks there (below); where it doesn't, the face is
-            // picked as a click on it would pick it.
+            // picked as a click on it would pick it, or the edge of it the ray is beside.
             if hand.rose(|b| b.select)
                 && *tool == super::tools::VrTool::Select
                 && matches!(aiming.0, Aim::Model { desk: None, .. })
             {
-                picks.write(crate::viewport::PickRequest(Some(Pick::Face(part, face))));
+                // An edge of the face near where the ray meets it, within the edge pick's
+                // reach as the eye sees it there.
+                let reach = crate::parts::EDGE_PICK_PX * view.view.px_at(at);
+                let pick = crate::parts::edge_of_face_near(&cache, part, &face, at, reach)
+                    .map_or(Pick::Face(part, face), |e| Pick::Edge(part, e));
+                picks.write(crate::viewport::PickRequest(Some(pick)));
             }
         }
     }

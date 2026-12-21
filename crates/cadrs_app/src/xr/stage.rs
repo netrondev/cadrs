@@ -175,12 +175,6 @@ pub fn snap_turn(stick: Vec2, threshold: f32, step: f32) -> Option<f32> {
     }
 }
 
-/// The world size (mm) a pixel covers at `distance` (mm) from the eye, for a view `fov`
-/// radians tall drawn `pixels` high: what a pick tolerance or a glyph's size follows in a
-/// perspective view (the angle a pixel subtends, times the distance).
-pub fn pixel_size_at(distance: f32, fov: f32, pixels: f32) -> f32 {
-    2.0 * distance * (fov / 2.0).tan() / pixels.max(1.0)
-}
 
 #[cfg(test)]
 mod tests {
@@ -302,9 +296,13 @@ mod tests {
     #[test]
     fn a_pixel_covers_the_angle_it_subtends_times_the_distance() {
         // A 90° view 1000 px tall: at 500 mm the view is 1000 mm tall, a pixel 1 mm.
-        let s = pixel_size_at(500.0, std::f32::consts::FRAC_PI_2, 1000.0);
+        let mut clip = bevy::math::Mat4::IDENTITY;
+        clip.y_axis.y = 1.0 / std::f32::consts::FRAC_PI_4.tan();
+        let per = super::super::pixel_per_distance(clip, 1000.0).unwrap();
+        let s = crate::camera::pixel_at(Vec3::ZERO, per, Vec3::new(0.0, 500.0, 0.0));
         assert!((s - 1.0).abs() < 1e-4);
         // Twice as far, twice as large.
-        assert!((pixel_size_at(1000.0, std::f32::consts::FRAC_PI_2, 1000.0) - 2.0 * s).abs() < 1e-4);
+        let far = crate::camera::pixel_at(Vec3::ZERO, per, Vec3::new(0.0, 0.0, 1000.0));
+        assert!((far - 2.0 * s).abs() < 1e-4);
     }
 }

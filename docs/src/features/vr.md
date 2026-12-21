@@ -69,7 +69,9 @@ With **Select** on the wrist, the trigger on the model clicks it as the mouse cl
 spot on the monitor, so a dialog that picks in the view (a mate's connectors, a fillet's edges,
 an extrude's faces, a sketch's plane) takes what you point at. Open the dialog on the monitor,
 then point at the parts on the table or round you. To make a mate, choose its type and pull the
-trigger on each part where it should meet the other.
+trigger on each part where it should meet the other. Where the monitor's view doesn't see the spot (it
+looks from elsewhere), the trigger picks the face you point at, or its edge if you point next to
+one.
 
 Files open in cadrs's own file picker on the monitor, not the system's (which would open on the
 desktop). A link opens in the desktop's browser, and a toast says so.

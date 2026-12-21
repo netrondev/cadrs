@@ -3619,3 +3619,10 @@ fn scenario_vr_ai_confirm() {
 fn scenario_vr_mate() {
     run_scenario("vr_mate");
 }
+
+/// VR, simulated: the hand picks an edge the desktop view, turned to the back, does not see.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_hidden_edge() {
+    run_scenario("vr_hidden_edge");
+}

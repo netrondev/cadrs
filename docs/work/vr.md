@@ -26,13 +26,15 @@ No OpenXR runtime on the build machine; the OpenXR path is compiled, the simulat
   shows the answer; A shows the keyboard and typing reaches a field; B undoes; Y table ↔ life;
   Menu recenters; SpaceMouse moves the model; Leave VR returns to the desktop in the document.
 
-### ◐ Each eye draws the trio
+### ● Each eye draws the trio
 `xr::eye_passes`: each eye (and the spectator) draws the occluded and overlay passes after its
 main pass, into its own target; the eyes' passes are `XrCamera`s too, so OpenXR gives them the
 eye's view, projection and late pose.
 
-- **Left:** overlays sized in pixels by `ViewState.scale` (sketch dots, arrows) want the angle a
-  pixel subtends in the headset (`xr::stage::pixel_size_at`).
+- Overlays sized in pixels (arrows, triads, connector glyphs, vertex and sketch dots) take
+  `ViewState::px_at` / `px_flat`, which in VR is the headset's pixel at that point: the viewer
+  camera's frustum height over its pixels (`xr::pixel_per_distance`), times the distance from
+  the head (`camera::set_headset_pixel`, each frame).
 
 ### ✓ Reviewer: the approve right
 `Rights::approve` (`#[serde(default)]`, by name in MessagePack: older owners' rights read
@@ -82,5 +84,6 @@ swaps the buttons and the wrist; Measure and Section (a knife cut along the palm
 (`xr::tools`, `SectionRef::Free`); the in-app file picker in VR, links toasted.
 
 ### ○ Still open
-- Edges and vertices the desktop view doesn't see from where it looks: the hand then picks the
-  face it is on (an edge wants the view turned, as on the desktop).
+- Vertices the desktop view doesn't see from where it looks: the hand picks the edge or face
+  they are on. (Edges it doesn't see are picked: `parts::edge_of_face_near`, an edge of the
+  face the ray meets within the edge pick's reach in headset pixels; `vr_hidden_edge`.)

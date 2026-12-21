@@ -6935,6 +6935,43 @@ fn edge_under(
         .map(|(d, f, n, p, _)| (f, n, d, p))
 }
 
+/// The edge of `face` (of part `part`) nearest `at`, a point on that face, if it is within
+/// `reach` (mm) of it: what a ray meeting the face at `at` picks as an edge. The ray is on the
+/// face, so an edge it is near bounds that face, and is seen wherever the face is: a hand in VR
+/// picks it whether or not the desktop view sees it.
+pub fn edge_of_face_near(
+    cache: &PartCache,
+    part: PartId,
+    face: &FaceName,
+    at: Vec3,
+    reach: f32,
+) -> Option<EdgeName> {
+    let part = cache.part(part)?;
+    let (solid, pose) = placed_or_made(part);
+    let place = |q: [f64; 3]| v3(pose.map_or(q, |p| p.apply(q)));
+    solid
+        .edges
+        .iter()
+        .filter(|e| e.name.touches(face))
+        .filter_map(|e| {
+            let d = e
+                .points
+                .windows(2)
+                .map(|w| distance_to_segment(at, place(w[0]), place(w[1])))
+                .reduce(f32::min)?;
+            (d <= reach).then_some((d, e.name))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, n)| n)
+}
+
+/// How far `p` is from the segment `a`–`b`.
+fn distance_to_segment(p: Vec3, a: Vec3, b: Vec3) -> f32 {
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_squared().max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
+}
+
 /// A circular edge of a hole that another part fills (a rod through it, P3B.6 / A21.14): the
 /// point is hidden only by that part's cylindrical face, coaxial with the circle and of its
 /// radius. Such an edge stays pickable all round, as Onshape lets you pick a hole edge with its
@@ -8279,6 +8316,40 @@ mod tests {
                 .map(|e| e.1.len())
                 .sum::<usize>(),
             drawn
+        );
+    }
+
+    /// A point on a cylinder's top a little in from its rim picks the rim, the one edge it
+    /// bounds there; the middle of the top, as far from the rim as the radius, picks none. On
+    /// the side, near the top, the same rim: the edge shared by the two faces.
+    #[test]
+    fn a_point_on_a_face_near_its_edge_picks_that_edge() {
+        let circle = cadrs_sketch::SketchOp::AddCircle {
+            center: cadrs_sketch::Vec2::new(0.0, 0.0),
+            radius: 10.0,
+            construction: false,
+        };
+        let part = extruded(circle, &[10.0]).remove(0);
+        let (top, side) = {
+            let faces = &part.solid.faces;
+            let top = faces
+                .iter()
+                .find(|f| f.plane.is_some_and(|p| p.origin[2] > 5.0))
+                .unwrap()
+                .name;
+            let side = faces.iter().find(|f| f.plane.is_none()).unwrap().name;
+            (top, side)
+        };
+        let id = part.id;
+        let mut cache = PartCache::default();
+        cache.parts.set(vec![part]);
+        let reach = 0.5;
+        let rim = edge_of_face_near(&cache, id, &top, Vec3::new(9.8, 0.0, 10.0), reach).unwrap();
+        assert!(rim.touches(&top) && rim.touches(&side));
+        assert_eq!(edge_of_face_near(&cache, id, &top, Vec3::new(0.0, 0.0, 10.0), reach), None);
+        assert_eq!(
+            edge_of_face_near(&cache, id, &side, Vec3::new(10.0, 0.0, 9.8), reach),
+            Some(rim)
         );
     }
 
