@@ -119,6 +119,7 @@ say into it.
 Hold X and say what you want ("make this hole 10 mm", while pointing at it). The wrist panel
 on your left hand shows what the assistant heard, what it is doing and its answer, and the
 toasts. The assistant can ask what you point at (`get_pointer_target`) and place the model for
-you (`place_in_vr`). When it asks before a change (an export, a deletion, a new tab), the
+you (`place_in_vr`), and show you what it means by selecting it (`highlight`: "this face
+here"). When it asks before a change (an export, a deletion, a new tab), the
 wrist asks too: **Allow** or **Deny** there. See [AI chat and voice](ai-chat.md) for choosing the AI and the speech
 service.

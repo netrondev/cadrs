@@ -1615,6 +1615,15 @@ pub struct VersionName {
     pub name: String,
 }
 
+/// What to show the user in the 3D view (and in VR, round them).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct Highlight {
+    /// Faces and edges: their `ref`s as get_selection, list_faces and list_edges give them.
+    /// Empty: nothing is highlighted (the selection is cleared).
+    #[serde(default)]
+    pub refs: Vec<serde_json::Value>,
+}
+
 /// Where the model stands in VR.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct PlaceInVr {

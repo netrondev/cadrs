@@ -83,7 +83,12 @@ pub fn is_read_only(name: &str) -> bool {
         || name.starts_with("list_")
         || matches!(
             name,
-            "screenshot" | "show_feature" | "show_section" | "open_tab" | "place_in_vr"
+            "screenshot"
+                | "show_feature"
+                | "show_section"
+                | "open_tab"
+                | "place_in_vr"
+                | "highlight"
         )
 }
 

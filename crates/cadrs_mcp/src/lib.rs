@@ -74,6 +74,7 @@ pub enum Call {
     GetSelection,
     GetPointerTarget,
     PlaceInVr(PlaceInVr),
+    Highlight(Highlight),
     GetCamera,
     Undo,
     CreateVersion(CreateVersion),
@@ -1194,6 +1195,19 @@ impl Cadrs {
         Parameters(p): Parameters<PlaceInVr>,
     ) -> Result<CallToolResult, ErrorData> {
         self.call(Call::PlaceInVr(p)).await
+    }
+
+    #[tool(
+        description = "Shows the user faces and edges (their refs, as get_selection, list_faces and \
+        list_edges give them) by selecting them in the 3D view, in place of what was selected: on the \
+        desktop and in VR round them, for \"this face here\". An empty list clears the selection. \
+        Changes nothing in the document."
+    )]
+    async fn highlight(
+        &self,
+        Parameters(p): Parameters<Highlight>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(Call::Highlight(p)).await
     }
 
     #[tool(

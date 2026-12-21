@@ -386,6 +386,7 @@ pub(crate) fn run(world: &mut World, call: &Call) -> Result<Value, String> {
         Call::GetSelection => get_selection(world),
         Call::GetPointerTarget => get_pointer_target(world),
         Call::PlaceInVr(p) => place_in_vr(world, p),
+        Call::Highlight(p) => highlight(world, p),
         Call::GetCamera => get_camera(world),
         Call::Undo => {
             let mut d = doc_mut(world)?;
@@ -3613,6 +3614,33 @@ fn get_pointer_target(world: &mut World) -> Result<Value, String> {
 }
 
 /// place_in_vr: the model on the table, life size, or so many times smaller.
+/// highlight: the faces and edges of `p.refs` as the view's selection.
+fn highlight(world: &mut World, p: &cadrs_mcp::tools::Highlight) -> Result<Value, String> {
+    let picks = highlight_picks(&p.refs)?;
+    let n = picks.len();
+    world
+        .get_resource_mut::<crate::viewport::Selection>()
+        .ok_or("no view is open")?
+        .0 = picks;
+    Ok(json!({ "highlighted": n }))
+}
+
+/// The view's picks for face and edge refs (each as list_faces or list_edges gives it).
+fn highlight_picks(refs: &[Value]) -> Result<Vec<crate::viewport::Pick>, String> {
+    use crate::viewport::Pick;
+    refs.iter()
+        .map(|r| {
+            if let Ok(f) = serde_json::from_value::<cadrs_core::FaceRef>(r.clone()) {
+                Ok(Pick::Face(f.part, f.face))
+            } else if let Ok(e) = serde_json::from_value::<cadrs_core::EdgeRef>(r.clone()) {
+                Ok(Pick::Edge(e.part, e.edge))
+            } else {
+                Err(format!("{r} is not a face's or an edge's ref"))
+            }
+        })
+        .collect()
+}
+
 fn place_in_vr(world: &mut World, p: &cadrs_mcp::tools::PlaceInVr) -> Result<Value, String> {
     use crate::xr::stage::LIFE_SIZE;
     if !world.get_resource::<crate::xr::VrMode>().is_some_and(|m| m.on()) {
@@ -5625,5 +5653,40 @@ mod tests {
                 assert_eq!(patched(&make(), &d).unwrap(), make(), "{}", t.name);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod highlight_tests {
+    use super::*;
+    use crate::viewport::Pick;
+
+    /// A face's ref highlights that face and an edge's that edge, as get_selection gives them;
+    /// anything else is refused.
+    #[test]
+    fn refs_highlight_their_faces_and_edges() {
+        let part = cadrs_core::PartId::new(FeatureId::new(), 0);
+        let cap = |end| {
+            cadrs_sketch::FaceName::new(
+                uuid::Uuid::new_v4(),
+                cadrs_sketch::FaceOrigin::Cap { region: 0, end },
+            )
+        };
+        let face = cadrs_core::FaceRef {
+            part,
+            face: cap(false),
+            seed: [1.0, 2.0, 3.0],
+        };
+        let edge = cadrs_core::EdgeRef {
+            part,
+            edge: cadrs_sketch::EdgeName::new(cap(false), cap(true), 0),
+            seed: [0.0; 3],
+        };
+        let picks =
+            highlight_picks(&[serde_json::to_value(face).unwrap(), serde_json::to_value(edge).unwrap()])
+                .unwrap();
+        assert_eq!(picks, vec![Pick::Face(part, face.face), Pick::Edge(part, edge.edge)]);
+        assert!(highlight_picks(&[json!({ "part": "nope" })]).is_err());
+        assert!(highlight_picks(&[]).unwrap().is_empty());
     }
 }
