@@ -264,6 +264,7 @@ cadrs_sldprt = { path = "crates/cadrs_sldprt" }
 cadrs_solidworks = { path = "crates/cadrs_solidworks" }
 cadrs_sheetmetal = { path = "crates/cadrs_sheetmetal" }
 cadrs_mcp = { path = "crates/cadrs_mcp" }
+cadrs_ai = { path = "crates/cadrs_ai" }
 
 # Small optimization for our own code, full optimization for dependencies (Bevy is slow in pure debug).
 [profile.dev]

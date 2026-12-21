@@ -95,7 +95,7 @@ mod tests {
             base_url: format!("http://127.0.0.1:{port}/v1"),
             model: "tiny".into(),
             language: "en".into(),
-            send_at_once: true,
+            ..SttConfig::default()
         };
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let wav = crate::audio::wav(&[0.0; 160], crate::audio::SPEECH_RATE);

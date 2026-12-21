@@ -47,7 +47,7 @@ impl Plugin for InputPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (fix_selection_end, grow_with_text)
+                (fix_selection_end, grow_with_text, grow_lines)
                     .in_set(bevy::ui::UiSystems::PostLayout)
                     .after(bevy::ui::widget::update_editable_text_layout),
             );
@@ -127,6 +127,18 @@ pub struct GrowWithText {
     pub max: f32,
 }
 
+/// On a field that sends with Enter ([`TextInput::grow_lines`]): Enter submits, Shift+Enter
+/// starts a new line.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct EnterSends;
+
+/// On a field that grows with its text ([`TextInput::grow_lines`]): from one line up to `max`,
+/// then it scrolls inside.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct GrowLines {
+    pub max: usize,
+}
+
 /// Overrides the caret blink period of every text input (the harness sets a very long period so
 /// screenshots always show the caret).
 #[derive(Resource, Debug, Clone, Copy)]
@@ -145,6 +157,8 @@ pub struct TextInput {
     autofocus: bool,
     max_characters: Option<usize>,
     lines: usize,
+    /// [`TextInput::grow_lines`]: the most lines it grows to.
+    grow: Option<usize>,
     font: Option<(f32, FontWeight)>,
     padding: Option<f32>,
     focus_border: Option<(f32, Color)>,
@@ -169,6 +183,7 @@ impl TextInput {
             autofocus: false,
             max_characters: None,
             lines: 1,
+            grow: None,
             font: None,
             padding: None,
             focus_border: None,
@@ -282,6 +297,13 @@ impl TextInput {
         self
     }
 
+    /// A message field (a chat's): one line that grows with its text up to `max` lines, its text
+    /// wrapping; Enter submits ([`TextSubmit`]) and Shift+Enter starts a new line.
+    pub fn grow_lines(mut self, max: usize) -> Self {
+        self.grow = Some(max.max(1));
+        self
+    }
+
     pub fn max_characters(mut self, n: usize) -> Self {
         self.max_characters = Some(n);
         self
@@ -333,6 +355,7 @@ impl TextInput {
             autofocus,
             max_characters,
             lines,
+            grow,
             font: _,
             padding: _,
             focus_border: _,
@@ -343,6 +366,7 @@ impl TextInput {
             border: _,
             radius,
         } = self;
+        let multi = lines > 1 || grow.is_some();
         let icon_size = (font_size + 3.0).round();
         let icon_color = theme.muted_foreground;
         // The placeholder and chips start where the text does.
@@ -366,19 +390,19 @@ impl TextInput {
             Node {
                 width,
                 // A field of several lines is as tall as they are.
-                height: if lines > 1 {
+                height: if multi {
                     Val::Auto
                 } else {
                     Val::Px(height.unwrap_or(theme.input_height))
                 },
-                padding: if lines > 1 {
+                padding: if multi {
                     UiRect::axes(Val::Px(pad), Val::Px(5.0))
                 } else {
                     UiRect::horizontal(Val::Px(pad))
                 },
                 border: UiRect::all(Val::Px(1.0)),
                 border_radius: BorderRadius::all(Val::Px(radius.unwrap_or(theme.radius))),
-                align_items: if lines > 1 {
+                align_items: if multi {
                     AlignItems::FlexStart
                 } else {
                     AlignItems::Center
@@ -411,13 +435,18 @@ impl TextInput {
                     editable.allow_newlines = true;
                     editable.visible_lines = Some(lines as f32);
                 }
-                p.spawn((
+                // (Enter is ours to read: Shift+Enter puts the new line in, `on_field_key`.)
+                if grow.is_some() {
+                    editable.allow_newlines = false;
+                    editable.visible_lines = Some(1.0);
+                }
+                let mut field = p.spawn((
                     Name::new(field_name),
                     TextInputField,
                     editable,
                     font.clone(),
                     TextColor(fg),
-                    if lines > 1 {
+                    if multi {
                         TextLayout::new(Justify::Left, LineBreak::WordBoundary)
                     } else {
                         TextLayout::no_wrap()
@@ -434,6 +463,9 @@ impl TextInput {
                         autofocus,
                     },
                 ));
+                if let Some(max) = grow {
+                    field.insert((EnterSends, GrowLines { max }));
+                }
                 if chips {
                     p.spawn((
                         TextInputChips {
@@ -544,18 +576,31 @@ fn on_init_field(mut world: DeferredWorld, ctx: HookContext) {
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn on_field_key(
     ev: On<FocusedInput<KeyboardInput>>,
-    q_field: Query<(&EditableText, Has<InteractionDisabled>), With<TextInputField>>,
+    mut q_field: Query<
+        (&mut EditableText, Has<InteractionDisabled>, Has<EnterSends>),
+        With<TextInputField>,
+    >,
+    keys: Option<Res<ButtonInput<KeyCode>>>,
     mut commands: Commands,
 ) {
-    let Ok((text, disabled)) = q_field.get(ev.focused_entity) else {
+    let Ok((mut text, disabled, enter_sends)) = q_field.get_mut(ev.focused_entity) else {
         return;
     };
     if disabled || ev.input.state != ButtonState::Pressed || text.is_composing() {
         return;
     }
     match ev.input.shortcut_code() {
+        KeyCode::Enter | KeyCode::NumpadEnter
+            if enter_sends
+                && keys
+                    .as_ref()
+                    .is_some_and(|k| k.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])) =>
+        {
+            text.queue_edit(bevy::text::TextEdit::Insert("\n".into()));
+        }
         KeyCode::Enter | KeyCode::NumpadEnter => {
             commands.trigger(TextSubmit {
                 entity: ev.focused_entity,
@@ -568,6 +613,28 @@ fn on_field_key(
             });
         }
         _ => {}
+    }
+}
+
+/// The lines a laid-out text takes: its glyphs' lines, and one more for a new line typed at its
+/// end (no glyph there yet).
+pub fn laid_out_lines(layout: &bevy::text::TextLayoutInfo, value: &str) -> usize {
+    let glyph_lines = layout
+        .glyphs
+        .iter()
+        .map(|g| g.line_index as usize + 1)
+        .max()
+        .unwrap_or(1);
+    glyph_lines + usize::from(value.ends_with('\n'))
+}
+
+/// Grows a [`GrowLines`] field to the lines its text takes, up to its max.
+fn grow_lines(mut q: Query<(&GrowLines, &bevy::text::TextLayoutInfo, &mut EditableText)>) {
+    for (g, layout, mut text) in &mut q {
+        let want = laid_out_lines(layout, &text.value()).clamp(1, g.max) as f32;
+        if text.visible_lines != Some(want) {
+            text.visible_lines = Some(want);
+        }
     }
 }
 

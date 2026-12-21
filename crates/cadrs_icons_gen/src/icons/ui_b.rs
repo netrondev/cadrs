@@ -105,6 +105,11 @@ pub fn icons() -> Vec<Def> {
         ),
         def("ruler", Line, "Measure a distance", ruler),
         def("clock", Line, "Clock", clock),
+        def("mic", Line, "Microphone", mic),
+        def("mic-off", Line, "Microphone off", mic_off),
+        def("send", Line, "Send", send),
+        def("vr-headset", Line, "VR headset", vr_headset),
+        def("controller", Line, "VR controller", controller),
     ]
 }
 
@@ -1183,5 +1188,62 @@ fn device_add() -> Vec<String> {
         rect(4.0, 3.0, 9.5, 18.0, R, "", ""),
         path("M7.5 6 H10", "", ""),
         acc(plus(18.25, 12.0))
+    ]
+}
+
+fn mic_body() -> Vec<String> {
+    // A capsule on a cradle, on a stand: the capsule is 6 wide and 11 tall.
+    els![
+        rect(9.0, 3.0, 6.0, 11.0, 3.0, "", ""),
+        path("M5.5 11 A6.5 6.5 0 0 0 18.5 11", "", ""),
+        line(12.0, 17.5, 12.0, 21.0, ""),
+        line(8.5, 21.0, 15.5, 21.0, ""),
+    ]
+}
+
+fn mic() -> Vec<String> {
+    // The capsule in accent: it is what listens.
+    let mut e = mic_body();
+    e[0] = acc(e[0].clone());
+    e
+}
+
+fn mic_off() -> Vec<String> {
+    // The microphone struck through, the stroke in accent.
+    let mut e = mic_body();
+    e.push(acc(line(4.0, 4.0, 20.0, 20.0, "")));
+    e
+}
+
+fn send() -> Vec<String> {
+    // A paper plane flying right: its wing, and the fold from the tail to the nose in accent.
+    els![
+        path("M3.5 11 L20.5 4 L14 20.5 L11 13 Z", "", ""),
+        acc(line(11.0, 13.0, 20.5, 4.0, "")),
+    ]
+}
+
+fn vr_headset() -> Vec<String> {
+    // A headset seen from the front: the visor with a nose notch, the strap ends, and the
+    // lenses in accent.
+    els![
+        path(
+            "M5 7 H19 A2.5 2.5 0 0 1 21.5 9.5 V15 A2.5 2.5 0 0 1 19 17.5 H15.5 L13.5 14.5 H10.5 L8.5 17.5 H5 A2.5 2.5 0 0 1 2.5 15 V9.5 A2.5 2.5 0 0 1 5 7 Z",
+            "",
+            ""
+        ),
+        acc_all(vec![
+            circle(7.75, 12.0, 2.0, "", ""),
+            circle(16.25, 12.0, 2.0, "", ""),
+        ]),
+    ]
+}
+
+fn controller() -> Vec<String> {
+    // A VR controller: a grip below a tracking ring, the trigger in accent.
+    els![
+        circle(12.0, 7.5, 4.5, "", ""),
+        path("M10 11.5 L9 20 A1.5 1.5 0 0 0 10.5 21.5 H13.5 A1.5 1.5 0 0 0 15 20 L14 11.5", "", ""),
+        acc(circle(12.0, 7.5, 1.25, INK, "")),
     ]
 }

@@ -306,6 +306,8 @@ mod tests {
             assignee: None,
             resolved: false,
             edited: None,
+            anchor: None,
+            decision: None,
         };
         let c = CommentChanged::new(document, "a", &CommentOp::Add(comment.clone())).unwrap();
         let back: CommentChanged = postcard::from_bytes(&postcard::to_stdvec(&c).unwrap()).unwrap();

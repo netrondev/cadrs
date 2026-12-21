@@ -129,7 +129,8 @@ pub enum Entry {
         turn: TurnId,
         message: String,
     },
-    /// The turn's end, when it isn't a plain finish (stopped, the tool round limit).
+    /// The turn's end: how it ended (the panel shows a stop or the tool round limit, and
+    /// "Undo this turn" after a turn that edited).
     Ended {
         turn: TurnId,
         outcome: Outcome,
@@ -275,11 +276,7 @@ impl Transcript {
                         *status = ToolStatus::Denied;
                     }
                 }
-                if outcome == Outcome::Finished {
-                    Change::None
-                } else {
-                    self.push(Entry::Ended { turn, outcome })
-                }
+                self.push(Entry::Ended { turn, outcome })
             }
         }
     }
@@ -389,7 +386,7 @@ mod tests {
         assert_eq!(t.busy, Some(turn));
         t.apply(Event::TurnDone { turn, outcome: Outcome::Finished });
         assert_eq!(t.busy, None);
-        assert_eq!(t.entries.len(), 3);
+        assert!(matches!(t.entries[3], Entry::Ended { outcome: Outcome::Finished, .. }));
     }
 
     #[test]

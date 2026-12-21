@@ -338,6 +338,10 @@ fn main() -> AppExit {
         None if scripted || opts.headless => Some(opts.resolved_out_dir().join("machines")),
         _ => cadrs_app::user_machines::default_dir(),
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    if scripted || opts.headless {
+        app.insert_resource(cadrs_app::ai_chat::NoKeyring);
+    }
     if !scripted && !opts.headless {
         // Only a person's own runs ask GitHub for a newer release and the star count, and show
         // the licence notice.

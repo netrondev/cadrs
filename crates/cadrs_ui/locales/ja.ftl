@@ -1240,6 +1240,7 @@ view-shortcut-search-tools = ツールを検索
 view-shortcut-look-here = ここを見て：共有ドキュメントの全員に場所を示します
 view-shortcut-shortcut-toolbar = ショートカットツールバー
 view-shortcut-tab-manager = タブマネージャー
+view-shortcut-push-to-talk = 押している間 AI チャットに話しかける
 view-shortcut-document-tab = ドキュメントのタブ 1～9
 view-shortcut-cycle-tabs = 最近のタブを順に切り替え
 view-shortcut-delete-features = 選択したフィーチャーを削除
@@ -2124,6 +2125,8 @@ shell-mcp-port = ポート: { $port }…
 shell-mcp-port-tooltip = AI アシスタントが接続する、このコンピューターのポート
 shell-mcp-port-reset = ポートを既定に戻す（{ $port }）
 shell-mcp-copy-endpoint = エンドポイントをコピー
+# The AI assistants menu's item that opens the AI chat panel.
+shell-mcp-chat = チャット
 shell-mcp-copied = { $url } をコピーしました
 shell-mcp-port-title = MCP サーバーのポート
 shell-mcp-port-invalid = ポートではありません: { $text }（1〜65535 の数値）
@@ -4907,3 +4910,105 @@ cam-side-on-no-kerf = 線上(カーフ補正なし)
 cam-machine-limits = 制限
 config-properties = プロパティ
 config-properties-tooltip = アセンブリに構成ごとの部品番号、説明、その他のプロパティを設定します
+
+## crates/cadrs_app/src/ai_chat.rs
+# The AI chat panel's title.
+ai-chat-title = AI チャット
+ai-chat-new = 新規チャット
+ai-chat-settings = AI チャットの設定
+ai-chat-close = 閉じる
+# The input's hint.
+ai-chat-placeholder = 質問するか、してほしいことを入力…
+ai-chat-send = 送信 (Enter)
+ai-chat-stop = 停止
+ai-chat-attach = ファイルを添付
+ai-chat-unattach = 除去
+ai-chat-mic-start = 話す（プッシュ・トゥ・トーク）
+ai-chat-mic-stop = 停止して送信
+# The pill at the bottom of the chat when something new came while scrolled up.
+ai-chat-new-activity = 新しいアクティビティ
+ai-chat-thinking = 考え中…
+ai-chat-thought = 思考
+ai-chat-tool-waiting = あなたの応答待ち
+ai-chat-tool-running = 実行中…
+ai-chat-tool-denied = 拒否
+ai-chat-tool-failed = 失敗
+ai-chat-tool-input = 入力
+ai-chat-tool-output = 出力
+# { $tool } is the name of the tool the assistant wants to use.
+ai-chat-confirm = アシスタントに { $tool } の使用を許可しますか？
+ai-chat-allow = 許可
+ai-chat-deny = 拒否
+ai-chat-stopped = 停止しました。
+ai-chat-turn-limit = 停止しました：1 つのメッセージで使えるツールの上限に達しました。
+ai-chat-undo-turn = このターンを元に戻す
+# Marks a message that was spoken, not typed.
+ai-chat-spoken = 音声入力
+ai-chat-busy = 回答を待つか、停止を押してください。
+# { $provider } is the AI provider's name (Anthropic, OpenAI…).
+ai-chat-needs-key = { $provider } には API キーが必要です：環境設定 › AI アシスタントで設定してください。
+ai-chat-local-only = ローカルモデルのみ許可されています：Ollama かネットワーク上のサーバーを選んでください。
+# { $provider } is the AI provider's name.
+ai-chat-consent = メッセージ、画像、アシスタントが参照するドキュメントの部分が { $provider } に送られます。送信に同意しますか？
+ai-chat-stt-consent = 話した内容はテキストに変換するために OpenAI に送られます。送信に同意しますか？
+ai-chat-agree = 同意する
+ai-chat-open-settings = 設定
+# { $name } is a file's name.
+ai-chat-attach-unreadable = { $name } は画像でもテキストでもありません。
+ai-chat-pasted-image = 貼り付けた画像
+ai-chat-voice-off = 音声のテキスト変換はオフです：環境設定 › AI アシスタントでサービスを選んでください。
+ai-chat-listening = 聞いています… もう一度マイクを押すと送信します。
+ai-chat-transcribing = 音声をテキストに変換中…
+ai-chat-heard-nothing = 何も聞こえませんでした。
+# { $why } is the error.
+ai-chat-mic-failed = マイクを開けませんでした：{ $why }
+# { $why } is the error.
+ai-chat-transcribe-failed = 音声のテキスト変換に失敗しました：{ $why }
+ai-chat-no-mic-build = このビルドの cadrs はマイクに対応していません。
+
+## crates/cadrs_app/src/preferences_dialog.rs (AI chat)
+ai-prefs-heading = AI チャット
+ai-prefs-provider = プロバイダー
+ai-prefs-provider-note = クラウドプロバイダーには API キーが必要です。Ollama はこのコンピューターかネットワーク上の別のコンピューターでモデルを実行します。
+ai-prefs-base-url = サーバー
+ai-prefs-model = モデル
+ai-prefs-key = API キー
+ai-prefs-key-placeholder = 新しいキーを入力して保存
+ai-prefs-key-none = キーは保存されていません。
+ai-prefs-key-keyring = キーはシステムのキーリングに保存されています。
+ai-prefs-key-file = キーは環境設定の横の非公開ファイルに保存されています。
+ai-prefs-key-env = キーは環境変数から取得しています。
+# { $why } is the error.
+ai-prefs-key-not-kept = API キーを保存できませんでした：{ $why }
+ai-prefs-thinking = 思考
+ai-prefs-thinking-off = オフ
+ai-prefs-thinking-low = 低
+ai-prefs-thinking-medium = 中
+ai-prefs-thinking-high = 高
+ai-prefs-confirm = 事前に確認
+ai-prefs-confirm-never = しない（削除、インポート、エクスポートを除く）
+ai-prefs-confirm-edits = ドキュメントの変更
+ai-prefs-confirm-always = すべてのツール
+ai-prefs-confirm-note = 削除、インポート、エクスポート、バージョンの復元は常に確認します。
+ai-prefs-tools = ツール
+ai-prefs-tools-view = 閲覧のみ
+ai-prefs-tools-model = モデリング
+ai-prefs-tools-cam = 加工
+ai-prefs-tools-all = すべて
+ai-prefs-local-only = ローカルモデルのみ
+ai-prefs-local-only-note = クラウドプロバイダーには何も送りません：Ollama かネットワーク上のサーバーのみ。
+ai-prefs-instructions = 指示
+ai-prefs-instructions-placeholder = 毎回のメッセージと一緒にアシスタントに伝えます
+ai-prefs-voice-heading = 音声
+ai-prefs-stt = 音声のテキスト変換
+ai-prefs-stt-note = チャットに話した内容はこのサービスでテキストに変換されます。ネットワーク上の Whisper サーバーならローカルに留まります。
+ai-prefs-stt-off = オフ
+ai-prefs-stt-openai = OpenAI
+ai-prefs-stt-compatible = Whisper サーバー（OpenAI 互換）
+ai-prefs-stt-language = 言語
+ai-prefs-stt-language-note = en や de などの言語コード。空欄ならサービスが判別します。
+ai-prefs-stt-send = 話した内容をすぐに送信
+ai-prefs-space-mouse = SpaceMouse のボタン
+ai-prefs-space-mouse-off = なし
+ai-prefs-space-mouse-button = ボタン { $number }
+ai-prefs-push-to-talk-note = 押している間（または F9）AI チャットに話しかけ、離すと送信します。

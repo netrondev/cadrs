@@ -96,6 +96,8 @@ pub mod copy_part_numbers;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod ai_chat;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod mcp_assembly;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp_button;
@@ -1243,7 +1245,7 @@ impl Plugin for CadrsAppPlugin {
                 ),
             );
         #[cfg(not(target_arch = "wasm32"))]
-        app.add_plugins((mcp::McpPlugin, mcp_button::McpButtonPlugin));
+        app.add_plugins((mcp::McpPlugin, mcp_button::McpButtonPlugin, ai_chat::AiChatPlugin));
     }
 
     fn finish(&self, app: &mut App) {

@@ -1240,6 +1240,7 @@ view-shortcut-search-tools = Rechercher des outils
 view-shortcut-look-here = Regardez ici : le montrer à tous dans un document partagé
 view-shortcut-shortcut-toolbar = Barre d'outils de raccourcis
 view-shortcut-tab-manager = Gestionnaire d'onglets
+view-shortcut-push-to-talk = Maintenir pour parler au chat IA
 view-shortcut-document-tab = Onglet 1 à 9 du document
 view-shortcut-cycle-tabs = Parcourir les onglets récents
 view-shortcut-delete-features = Supprimer les fonctions sélectionnées
@@ -2124,6 +2125,8 @@ shell-mcp-port = Port : { $port }…
 shell-mcp-port-tooltip = Le port de cet ordinateur auquel se connectent les assistants IA
 shell-mcp-port-reset = Réinitialiser le port par défaut ({ $port })
 shell-mcp-copy-endpoint = Copier le point de terminaison
+# The AI assistants menu's item that opens the AI chat panel.
+shell-mcp-chat = Chat
 shell-mcp-copied = { $url } copié
 shell-mcp-port-title = Port du serveur MCP
 shell-mcp-port-invalid = Port non valide : { $text } (un nombre de 1 à 65535)
@@ -4907,3 +4910,105 @@ cam-side-on-no-kerf = Sur la ligne (sans compensation de saignée)
 cam-machine-limits = Limites
 config-properties = Propriétés
 config-properties-tooltip = Donner à l'assemblage son propre numéro de pièce, sa description ou une autre propriété dans chaque configuration
+
+## crates/cadrs_app/src/ai_chat.rs
+# The AI chat panel's title.
+ai-chat-title = Chat IA
+ai-chat-new = Nouveau chat
+ai-chat-settings = Paramètres du chat IA
+ai-chat-close = Fermer
+# The input's hint.
+ai-chat-placeholder = Posez une question ou dites-lui quoi faire…
+ai-chat-send = Envoyer (Enter)
+ai-chat-stop = Arrêter
+ai-chat-attach = Joindre des fichiers
+ai-chat-unattach = Retirer
+ai-chat-mic-start = Parler (appuyer pour parler)
+ai-chat-mic-stop = Arrêter et envoyer
+# The pill at the bottom of the chat when something new came while scrolled up.
+ai-chat-new-activity = Nouvelle activité
+ai-chat-thinking = Réflexion…
+ai-chat-thought = Réflexion
+ai-chat-tool-waiting = attend votre réponse
+ai-chat-tool-running = en cours…
+ai-chat-tool-denied = refusé
+ai-chat-tool-failed = échec
+ai-chat-tool-input = Entrée
+ai-chat-tool-output = Sortie
+# { $tool } is the name of the tool the assistant wants to use.
+ai-chat-confirm = Laisser l'assistant utiliser { $tool } ?
+ai-chat-allow = Autoriser
+ai-chat-deny = Refuser
+ai-chat-stopped = Arrêté.
+ai-chat-turn-limit = Arrêté : il a utilisé autant d'outils qu'un message le permet.
+ai-chat-undo-turn = Annuler ce tour
+# Marks a message that was spoken, not typed.
+ai-chat-spoken = Dicté
+ai-chat-busy = Attendez la réponse ou appuyez sur Arrêter.
+# { $provider } is the AI provider's name (Anthropic, OpenAI…).
+ai-chat-needs-key = { $provider } a besoin d'une clé API : définissez-la dans Préférences › Assistants IA.
+ai-chat-local-only = Seuls les modèles locaux sont autorisés : choisissez Ollama ou un serveur de votre réseau.
+# { $provider } is the AI provider's name.
+ai-chat-consent = Vos messages, vos images et les parties du document que l'assistant consulte sont envoyés à { $provider }. Acceptez-vous de les envoyer ?
+ai-chat-stt-consent = Ce que vous dites est envoyé à OpenAI pour être transcrit en texte. Acceptez-vous de l'envoyer ?
+ai-chat-agree = Accepter
+ai-chat-open-settings = Paramètres
+# { $name } is a file's name.
+ai-chat-attach-unreadable = { $name } n'est ni une image ni du texte.
+ai-chat-pasted-image = Image collée
+ai-chat-voice-off = La transcription vocale est désactivée : choisissez un service dans Préférences › Assistants IA.
+ai-chat-listening = Écoute… appuyez de nouveau sur le microphone pour envoyer.
+ai-chat-transcribing = Transcription de la voix en texte…
+ai-chat-heard-nothing = Rien entendu.
+# { $why } is the error.
+ai-chat-mic-failed = Le microphone ne s'est pas ouvert : { $why }
+# { $why } is the error.
+ai-chat-transcribe-failed = La transcription vocale a échoué : { $why }
+ai-chat-no-mic-build = Cette version de cadrs ne prend pas en charge le microphone.
+
+## crates/cadrs_app/src/preferences_dialog.rs (AI chat)
+ai-prefs-heading = Chat IA
+ai-prefs-provider = Fournisseur
+ai-prefs-provider-note = Les fournisseurs cloud demandent une clé API ; Ollama exécute les modèles sur cet ordinateur ou un autre de votre réseau.
+ai-prefs-base-url = Serveur
+ai-prefs-model = Modèle
+ai-prefs-key = Clé API
+ai-prefs-key-placeholder = Saisissez une nouvelle clé pour l'enregistrer
+ai-prefs-key-none = Aucune clé enregistrée.
+ai-prefs-key-keyring = Une clé est enregistrée dans le trousseau du système.
+ai-prefs-key-file = Une clé est enregistrée dans un fichier privé à côté des préférences.
+ai-prefs-key-env = La clé vient d'une variable d'environnement.
+# { $why } is the error.
+ai-prefs-key-not-kept = La clé API n'a pas été enregistrée : { $why }
+ai-prefs-thinking = Réflexion
+ai-prefs-thinking-off = Désactivée
+ai-prefs-thinking-low = Faible
+ai-prefs-thinking-medium = Moyenne
+ai-prefs-thinking-high = Élevée
+ai-prefs-confirm = Demander avant
+ai-prefs-confirm-never = Jamais (sauf suppression, import et export)
+ai-prefs-confirm-edits = Modifications du document
+ai-prefs-confirm-always = Chaque outil
+ai-prefs-confirm-note = La suppression, l'import, l'export et la restauration d'une version demandent toujours.
+ai-prefs-tools = Outils
+ai-prefs-tools-view = Consultation seule
+ai-prefs-tools-model = Modélisation
+ai-prefs-tools-cam = Usinage
+ai-prefs-tools-all = Tous
+ai-prefs-local-only = Modèles locaux uniquement
+ai-prefs-local-only-note = Rien n'est envoyé à un fournisseur cloud : seulement Ollama ou un serveur de votre réseau.
+ai-prefs-instructions = Instructions
+ai-prefs-instructions-placeholder = Transmises à l'assistant avec chaque message
+ai-prefs-voice-heading = Voix
+ai-prefs-stt = Transcription vocale
+ai-prefs-stt-note = Ce que vous dites au chat est transcrit en texte par ce service : un serveur Whisper sur votre réseau le garde en local.
+ai-prefs-stt-off = Désactivée
+ai-prefs-stt-openai = OpenAI
+ai-prefs-stt-compatible = Serveur Whisper (compatible OpenAI)
+ai-prefs-stt-language = Langue
+ai-prefs-stt-language-note = Un code de langue comme en ou de ; vide, le service la détecte.
+ai-prefs-stt-send = Envoyer aussitôt ce qui a été dit
+ai-prefs-space-mouse = Bouton du SpaceMouse
+ai-prefs-space-mouse-off = Aucun
+ai-prefs-space-mouse-button = Bouton { $number }
+ai-prefs-push-to-talk-note = Maintenez-le, ou F9, pour parler au chat IA ; relâchez pour envoyer.

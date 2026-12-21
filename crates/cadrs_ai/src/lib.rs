@@ -13,6 +13,7 @@
 pub mod agent;
 pub mod audio;
 pub mod config;
+pub mod markdown;
 #[cfg(feature = "mic")]
 pub mod mic;
 pub mod model;

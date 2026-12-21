@@ -1240,6 +1240,7 @@ view-shortcut-search-tools = Soek gereedskap
 view-shortcut-look-here = Kyk hier: wys dit vir almal in 'n gedeelde dokument uit
 view-shortcut-shortcut-toolbar = Kortpadnutsbalk
 view-shortcut-tab-manager = Oortjiebestuurder
+view-shortcut-push-to-talk = Hou ingedruk om met die KI-klets te praat
 view-shortcut-document-tab = Dokument-oortjie 1 tot 9
 view-shortcut-cycle-tabs = Blaai deur onlangse oortjies
 view-shortcut-delete-features = Skrap gekose kenmerke
@@ -2124,6 +2125,8 @@ shell-mcp-port = Poort: { $port }…
 shell-mcp-port-tooltip = Die poort op hierdie rekenaar waaraan KI-assistente koppel
 shell-mcp-port-reset = Herstel poort na verstek ({ $port })
 shell-mcp-copy-endpoint = Kopieer eindpunt
+# The AI assistants menu's item that opens the AI chat panel.
+shell-mcp-chat = Klets
 shell-mcp-copied = { $url } gekopieer
 shell-mcp-port-title = MCP-bediener se poort
 shell-mcp-port-invalid = Nie 'n poort nie: { $text } ('n getal van 1 tot 65535)
@@ -4907,3 +4910,105 @@ cam-side-on-no-kerf = Op die lyn (geen kerfkompensasie)
 cam-machine-limits = Perke
 config-properties = Eienskappe
 config-properties-tooltip = Gee die samestelling sy eie onderdeelnommer, beskrywing of ander eienskap in elke konfigurasie
+
+## crates/cadrs_app/src/ai_chat.rs
+# The AI chat panel's title.
+ai-chat-title = KI-klets
+ai-chat-new = Nuwe klets
+ai-chat-settings = KI-klets-instellings
+ai-chat-close = Maak toe
+# The input's hint.
+ai-chat-placeholder = Vra, of sê wat dit moet doen…
+ai-chat-send = Stuur (Enter)
+ai-chat-stop = Stop
+ai-chat-attach = Heg lêers aan
+ai-chat-unattach = Verwyder
+ai-chat-mic-start = Praat (druk om te praat)
+ai-chat-mic-stop = Stop en stuur
+# The pill at the bottom of the chat when something new came while scrolled up.
+ai-chat-new-activity = Nuwe aktiwiteit
+ai-chat-thinking = Dink…
+ai-chat-thought = Gedagtes
+ai-chat-tool-waiting = wag vir jou
+ai-chat-tool-running = loop…
+ai-chat-tool-denied = geweier
+ai-chat-tool-failed = misluk
+ai-chat-tool-input = Toevoer
+ai-chat-tool-output = Uitset
+# { $tool } is the name of the tool the assistant wants to use.
+ai-chat-confirm = Laat die assistent { $tool } gebruik?
+ai-chat-allow = Laat toe
+ai-chat-deny = Weier
+ai-chat-stopped = Gestop.
+ai-chat-turn-limit = Gestop: dit het soveel nutsgoed gebruik as wat een boodskap mag.
+ai-chat-undo-turn = Ontdoen hierdie beurt
+# Marks a message that was spoken, not typed.
+ai-chat-spoken = Gepraat
+ai-chat-busy = Wag vir die antwoord, of druk Stop.
+# { $provider } is the AI provider's name (Anthropic, OpenAI…).
+ai-chat-needs-key = { $provider } het 'n API-sleutel nodig: stel dit in Voorkeure › KI-assistente.
+ai-chat-local-only = Net plaaslike modelle word toegelaat: kies Ollama of 'n bediener op jou netwerk.
+# { $provider } is the AI provider's name.
+ai-chat-consent = Jou boodskappe, prente en die dele van die dokument waarna die assistent kyk, gaan na { $provider }. Stem jy in om dit te stuur?
+ai-chat-stt-consent = Wat jy sê, word na OpenAI gestuur om in teks omgesit te word. Stem jy in om dit te stuur?
+ai-chat-agree = Stem in
+ai-chat-open-settings = Instellings
+# { $name } is a file's name.
+ai-chat-attach-unreadable = { $name } is nóg 'n prent nóg teks.
+ai-chat-pasted-image = Geplakte prent
+ai-chat-voice-off = Spraak na teks is af: kies 'n diens in Voorkeure › KI-assistente.
+ai-chat-listening = Luister… druk weer die mikrofoon om te stuur.
+ai-chat-transcribing = Sit spraak in teks om…
+ai-chat-heard-nothing = Niks gehoor nie.
+# { $why } is the error.
+ai-chat-mic-failed = Die mikrofoon het nie oopgegaan nie: { $why }
+# { $why } is the error.
+ai-chat-transcribe-failed = Spraak na teks het misluk: { $why }
+ai-chat-no-mic-build = Hierdie bou van cadrs het geen mikrofoonsteun nie.
+
+## crates/cadrs_app/src/preferences_dialog.rs (AI chat)
+ai-prefs-heading = KI-klets
+ai-prefs-provider = Verskaffer
+ai-prefs-provider-note = Wolkverskaffers het 'n API-sleutel nodig; Ollama laat modelle op hierdie rekenaar loop of op 'n ander op jou netwerk.
+ai-prefs-base-url = Bediener
+ai-prefs-model = Model
+ai-prefs-key = API-sleutel
+ai-prefs-key-placeholder = Tik 'n nuwe sleutel om dit te bewaar
+ai-prefs-key-none = Geen sleutel bewaar nie.
+ai-prefs-key-keyring = 'n Sleutel is in die stelsel se sleutelring bewaar.
+ai-prefs-key-file = 'n Sleutel is in 'n private lêer langs die voorkeure bewaar.
+ai-prefs-key-env = Die sleutel kom uit 'n omgewingsveranderlike.
+# { $why } is the error.
+ai-prefs-key-not-kept = Die API-sleutel is nie bewaar nie: { $why }
+ai-prefs-thinking = Dink
+ai-prefs-thinking-off = Af
+ai-prefs-thinking-low = Laag
+ai-prefs-thinking-medium = Medium
+ai-prefs-thinking-high = Hoog
+ai-prefs-confirm = Vra vooraf
+ai-prefs-confirm-never = Nooit (behalwe skrap, invoer en uitvoer)
+ai-prefs-confirm-edits = Veranderinge aan die dokument
+ai-prefs-confirm-always = Elke nutsding
+ai-prefs-confirm-note = Skrap, invoer, uitvoer en 'n weergawe herstel vra altyd.
+ai-prefs-tools = Nutsgoed
+ai-prefs-tools-view = Kyk net
+ai-prefs-tools-model = Modellering
+ai-prefs-tools-cam = Masjinering
+ai-prefs-tools-all = Alle
+ai-prefs-local-only = Net plaaslike modelle
+ai-prefs-local-only-note = Niks word na 'n wolkverskaffer gestuur nie: net Ollama of 'n bediener op jou netwerk.
+ai-prefs-instructions = Instruksies
+ai-prefs-instructions-placeholder = Saam met elke boodskap aan die assistent gegee
+ai-prefs-voice-heading = Stem
+ai-prefs-stt = Spraak na teks
+ai-prefs-stt-note = Wat jy vir die klets sê, sit hierdie diens in teks om: 'n Whisper-bediener op jou netwerk hou dit plaaslik.
+ai-prefs-stt-off = Af
+ai-prefs-stt-openai = OpenAI
+ai-prefs-stt-compatible = Whisper-bediener (OpenAI-versoenbaar)
+ai-prefs-stt-language = Taal
+ai-prefs-stt-language-note = 'n Taalkode soos en of de; leeg laat die diens self bepaal.
+ai-prefs-stt-send = Stuur dadelik wat gesê is
+ai-prefs-space-mouse = SpaceMouse-knoppie
+ai-prefs-space-mouse-off = Geen
+ai-prefs-space-mouse-button = Knoppie { $number }
+ai-prefs-push-to-talk-note = Hou dit, of F9, ingedruk om met die KI-klets te praat; los dit om te stuur.

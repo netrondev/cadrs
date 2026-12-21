@@ -23,6 +23,7 @@ In cadrs, **Shift+/** (or the app menu's **Keyboard shortcuts**) opens this list
 | <kbd>Tab</kbd> | Shortcut toolbar |
 | <kbd>Ctrl</kbd>+<kbd>1 … Ctrl</kbd>+<kbd>9</kbd> | Document tab 1 to 9 |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Undo |
+| <kbd>F9</kbd> | Hold to talk to the AI chat |
 
 ## Part Studio
 

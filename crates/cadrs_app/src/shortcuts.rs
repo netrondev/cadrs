@@ -72,6 +72,8 @@ pub const SHORTCUTS: &[(usize, &str, &str, u8)] = &[
     (0, "Ctrl+1 … Ctrl+9", "view-shortcut-document-tab", 0),
     (0, "Ctrl+Space", "view-shortcut-cycle-tabs", OFF),
     (0, "Ctrl+Z", "common-undo", LOCKED),
+    // Held: `crate::ai_chat::PUSH_TO_TALK_KEY`.
+    (0, "F9", "view-shortcut-push-to-talk", 0),
     (1, "Delete", "view-shortcut-delete-features", LOCKED),
     (1, "Shift+E", "common-extrude", 0),
     (1, "Shift+F", "view-shortcut-fillet", 0),

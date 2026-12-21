@@ -220,7 +220,7 @@ impl SttKind {
     }
 
     /// The key store's name for its key (OpenAI's shares the chat's).
-    pub fn key_code(self) -> &'static str {
+    pub fn secret_name(self) -> &'static str {
         match self {
             SttKind::Off | SttKind::OpenAi => ProviderKind::OpenAi.code(),
             SttKind::OpenAiCompatible => "stt-openai-compatible",
@@ -245,6 +245,10 @@ pub struct SttConfig {
     /// Send what was said as soon as it is recognised (otherwise it waits in the input).
     #[serde(default = "yes")]
     pub send_at_once: bool,
+    /// The SpaceMouse button (0 the first) held to talk; none: the device's buttons are left
+    /// alone.
+    #[serde(default)]
+    pub space_mouse_button: Option<u8>,
 }
 
 impl Default for SttConfig {
@@ -255,6 +259,7 @@ impl Default for SttConfig {
             model: String::new(),
             language: String::new(),
             send_at_once: true,
+            space_mouse_button: None,
         }
     }
 }
@@ -427,6 +432,7 @@ mod tests {
                 model: "small".into(),
                 language: "en".into(),
                 send_at_once: false,
+                space_mouse_button: Some(1),
             },
         };
         assert_eq!(AiConfig::from_ron(&c.to_ron()).unwrap(), c);

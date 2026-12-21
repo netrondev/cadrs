@@ -1240,6 +1240,7 @@ view-shortcut-search-tools = 도구 검색
 view-shortcut-look-here = 여기 보기: 공유 문서의 모든 사람에게 위치를 알립니다
 view-shortcut-shortcut-toolbar = 바로 가기 도구 모음
 view-shortcut-tab-manager = 탭 관리자
+view-shortcut-push-to-talk = 누르고 있는 동안 AI 채팅에 말하기
 view-shortcut-document-tab = 문서 탭 1~9
 view-shortcut-cycle-tabs = 최근 탭 순환
 view-shortcut-delete-features = 선택한 피처 삭제
@@ -2124,6 +2125,8 @@ shell-mcp-port = 포트: { $port }…
 shell-mcp-port-tooltip = AI 어시스턴트가 연결하는 이 컴퓨터의 포트
 shell-mcp-port-reset = 포트를 기본값으로 재설정 ({ $port })
 shell-mcp-copy-endpoint = 엔드포인트 복사
+# The AI assistants menu's item that opens the AI chat panel.
+shell-mcp-chat = 채팅
 shell-mcp-copied = { $url } 복사됨
 shell-mcp-port-title = MCP 서버 포트
 shell-mcp-port-invalid = 포트가 아닙니다: { $text } (1~65535 사이의 숫자)
@@ -4907,3 +4910,105 @@ cam-side-on-no-kerf = 선 위 (커프 보정 없음)
 cam-machine-limits = 한계
 config-properties = 속성
 config-properties-tooltip = 어셈블리에 구성마다 고유한 부품 번호, 설명 또는 다른 속성을 지정합니다
+
+## crates/cadrs_app/src/ai_chat.rs
+# The AI chat panel's title.
+ai-chat-title = AI 채팅
+ai-chat-new = 새 채팅
+ai-chat-settings = AI 채팅 설정
+ai-chat-close = 닫기
+# The input's hint.
+ai-chat-placeholder = 질문하거나 할 일을 말하세요…
+ai-chat-send = 보내기 (Enter)
+ai-chat-stop = 중지
+ai-chat-attach = 파일 첨부
+ai-chat-unattach = 제거
+ai-chat-mic-start = 말하기 (눌러서 말하기)
+ai-chat-mic-stop = 중지하고 보내기
+# The pill at the bottom of the chat when something new came while scrolled up.
+ai-chat-new-activity = 새 활동
+ai-chat-thinking = 생각 중…
+ai-chat-thought = 생각
+ai-chat-tool-waiting = 응답 대기 중
+ai-chat-tool-running = 실행 중…
+ai-chat-tool-denied = 거부됨
+ai-chat-tool-failed = 실패
+ai-chat-tool-input = 입력
+ai-chat-tool-output = 출력
+# { $tool } is the name of the tool the assistant wants to use.
+ai-chat-confirm = 어시스턴트가 { $tool }을(를) 사용하도록 허용할까요?
+ai-chat-allow = 허용
+ai-chat-deny = 거부
+ai-chat-stopped = 중지됨.
+ai-chat-turn-limit = 중지됨: 메시지 하나에 허용된 만큼 도구를 사용했습니다.
+ai-chat-undo-turn = 이 턴 실행 취소
+# Marks a message that was spoken, not typed.
+ai-chat-spoken = 음성
+ai-chat-busy = 답변을 기다리거나 중지를 누르세요.
+# { $provider } is the AI provider's name (Anthropic, OpenAI…).
+ai-chat-needs-key = { $provider }에는 API 키가 필요합니다: 환경설정 › AI 어시스턴트에서 설정하세요.
+ai-chat-local-only = 로컬 모델만 허용됩니다: Ollama 또는 네트워크의 서버를 선택하세요.
+# { $provider } is the AI provider's name.
+ai-chat-consent = 메시지, 그림, 어시스턴트가 보는 문서의 부분이 { $provider }(으)로 전송됩니다. 보내는 데 동의하시겠습니까?
+ai-chat-stt-consent = 말한 내용은 텍스트로 바꾸기 위해 OpenAI로 전송됩니다. 보내는 데 동의하시겠습니까?
+ai-chat-agree = 동의
+ai-chat-open-settings = 설정
+# { $name } is a file's name.
+ai-chat-attach-unreadable = { $name }은(는) 그림도 텍스트도 아닙니다.
+ai-chat-pasted-image = 붙여 넣은 그림
+ai-chat-voice-off = 음성 텍스트 변환이 꺼져 있습니다: 환경설정 › AI 어시스턴트에서 서비스를 선택하세요.
+ai-chat-listening = 듣는 중… 보내려면 마이크를 다시 누르세요.
+ai-chat-transcribing = 음성을 텍스트로 변환 중…
+ai-chat-heard-nothing = 아무것도 들리지 않았습니다.
+# { $why } is the error.
+ai-chat-mic-failed = 마이크를 열지 못했습니다: { $why }
+# { $why } is the error.
+ai-chat-transcribe-failed = 음성 텍스트 변환 실패: { $why }
+ai-chat-no-mic-build = 이 cadrs 빌드는 마이크를 지원하지 않습니다.
+
+## crates/cadrs_app/src/preferences_dialog.rs (AI chat)
+ai-prefs-heading = AI 채팅
+ai-prefs-provider = 제공자
+ai-prefs-provider-note = 클라우드 제공자는 API 키가 필요합니다. Ollama는 이 컴퓨터나 네트워크의 다른 컴퓨터에서 모델을 실행합니다.
+ai-prefs-base-url = 서버
+ai-prefs-model = 모델
+ai-prefs-key = API 키
+ai-prefs-key-placeholder = 저장할 새 키를 입력하세요
+ai-prefs-key-none = 저장된 키가 없습니다.
+ai-prefs-key-keyring = 키가 시스템 키링에 저장되어 있습니다.
+ai-prefs-key-file = 키가 환경설정 옆의 비공개 파일에 저장되어 있습니다.
+ai-prefs-key-env = 키를 환경 변수에서 가져옵니다.
+# { $why } is the error.
+ai-prefs-key-not-kept = API 키를 저장하지 못했습니다: { $why }
+ai-prefs-thinking = 생각
+ai-prefs-thinking-off = 끔
+ai-prefs-thinking-low = 낮음
+ai-prefs-thinking-medium = 중간
+ai-prefs-thinking-high = 높음
+ai-prefs-confirm = 먼저 묻기
+ai-prefs-confirm-never = 안 함 (삭제, 가져오기, 내보내기 제외)
+ai-prefs-confirm-edits = 문서 변경
+ai-prefs-confirm-always = 모든 도구
+ai-prefs-confirm-note = 삭제, 가져오기, 내보내기, 버전 복원은 항상 묻습니다.
+ai-prefs-tools = 도구
+ai-prefs-tools-view = 보기만
+ai-prefs-tools-model = 모델링
+ai-prefs-tools-cam = 가공
+ai-prefs-tools-all = 모두
+ai-prefs-local-only = 로컬 모델만
+ai-prefs-local-only-note = 클라우드 제공자에게 아무것도 보내지 않습니다: Ollama 또는 네트워크의 서버만.
+ai-prefs-instructions = 지침
+ai-prefs-instructions-placeholder = 메시지마다 어시스턴트에게 전달됩니다
+ai-prefs-voice-heading = 음성
+ai-prefs-stt = 음성 텍스트 변환
+ai-prefs-stt-note = 채팅에 말한 내용은 이 서비스가 텍스트로 바꿉니다. 네트워크의 Whisper 서버를 쓰면 로컬에 머뭅니다.
+ai-prefs-stt-off = 끔
+ai-prefs-stt-openai = OpenAI
+ai-prefs-stt-compatible = Whisper 서버 (OpenAI 호환)
+ai-prefs-stt-language = 언어
+ai-prefs-stt-language-note = en, de 같은 언어 코드. 비워 두면 서비스가 판단합니다.
+ai-prefs-stt-send = 말한 내용을 바로 보내기
+ai-prefs-space-mouse = SpaceMouse 버튼
+ai-prefs-space-mouse-off = 없음
+ai-prefs-space-mouse-button = 버튼 { $number }
+ai-prefs-push-to-talk-note = 누르고 있는 동안(또는 F9) AI 채팅에 말하고, 놓으면 보냅니다.

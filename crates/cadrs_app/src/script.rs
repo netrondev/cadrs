@@ -1500,6 +1500,8 @@ fn run_script_commands(
             }
             // P3I.6: `crate::sketch_dxf` reads its own folder command.
             _ if m.0.starts_with("sketch-dxf-dir ") => {}
+            // `crate::ai_chat` reads its own (a scripted assistant).
+            _ if m.0.starts_with("ai-chat-") => {}
             _ => warn!("unknown script command {:?}", m.0),
         }
     }

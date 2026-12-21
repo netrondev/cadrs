@@ -1240,6 +1240,7 @@ view-shortcut-search-tools = Поиск инструментов
 view-shortcut-look-here = «Взгляните сюда»: показать место всем в общем документе
 view-shortcut-shortcut-toolbar = Панель быстрого доступа
 view-shortcut-tab-manager = Диспетчер вкладок
+view-shortcut-push-to-talk = Удерживать, чтобы говорить с ИИ-чатом
 view-shortcut-document-tab = Вкладка документа 1–9
 view-shortcut-cycle-tabs = Переключение недавних вкладок
 view-shortcut-delete-features = Удалить выбранные элементы
@@ -2124,6 +2125,8 @@ shell-mcp-port = Порт: { $port }…
 shell-mcp-port-tooltip = Порт этого компьютера, к которому подключаются ИИ-ассистенты
 shell-mcp-port-reset = Сбросить порт по умолчанию ({ $port })
 shell-mcp-copy-endpoint = Копировать адрес
+# The AI assistants menu's item that opens the AI chat panel.
+shell-mcp-chat = Чат
 shell-mcp-copied = Скопировано: { $url }
 shell-mcp-port-title = Порт сервера MCP
 shell-mcp-port-invalid = Это не порт: { $text } (число от 1 до 65535)
@@ -4907,3 +4910,105 @@ cam-side-on-no-kerf = По линии (без компенсации реза)
 cam-machine-limits = Пределы
 config-properties = Свойства
 config-properties-tooltip = Задать сборке собственный номер детали, описание или другое свойство в каждой конфигурации
+
+## crates/cadrs_app/src/ai_chat.rs
+# The AI chat panel's title.
+ai-chat-title = ИИ-чат
+ai-chat-new = Новый чат
+ai-chat-settings = Настройки ИИ-чата
+ai-chat-close = Закрыть
+# The input's hint.
+ai-chat-placeholder = Спросите или скажите, что сделать…
+ai-chat-send = Отправить (Enter)
+ai-chat-stop = Остановить
+ai-chat-attach = Прикрепить файлы
+ai-chat-unattach = Убрать
+ai-chat-mic-start = Говорить (нажмите, чтобы говорить)
+ai-chat-mic-stop = Остановить и отправить
+# The pill at the bottom of the chat when something new came while scrolled up.
+ai-chat-new-activity = Новые события
+ai-chat-thinking = Думает…
+ai-chat-thought = Размышления
+ai-chat-tool-waiting = ждёт вас
+ai-chat-tool-running = выполняется…
+ai-chat-tool-denied = отклонено
+ai-chat-tool-failed = ошибка
+ai-chat-tool-input = Ввод
+ai-chat-tool-output = Вывод
+# { $tool } is the name of the tool the assistant wants to use.
+ai-chat-confirm = Разрешить ассистенту использовать { $tool }?
+ai-chat-allow = Разрешить
+ai-chat-deny = Отклонить
+ai-chat-stopped = Остановлено.
+ai-chat-turn-limit = Остановлено: использовано столько инструментов, сколько допускает одно сообщение.
+ai-chat-undo-turn = Отменить этот ход
+# Marks a message that was spoken, not typed.
+ai-chat-spoken = Голосом
+ai-chat-busy = Дождитесь ответа или нажмите «Остановить».
+# { $provider } is the AI provider's name (Anthropic, OpenAI…).
+ai-chat-needs-key = { $provider } требует API-ключ: задайте его в «Настройки › ИИ-ассистенты».
+ai-chat-local-only = Разрешены только локальные модели: выберите Ollama или сервер в вашей сети.
+# { $provider } is the AI provider's name.
+ai-chat-consent = Ваши сообщения, изображения и части документа, которые смотрит ассистент, отправляются в { $provider }. Согласны отправить их?
+ai-chat-stt-consent = Сказанное вами отправляется в OpenAI для преобразования в текст. Согласны отправить?
+ai-chat-agree = Согласен
+ai-chat-open-settings = Настройки
+# { $name } is a file's name.
+ai-chat-attach-unreadable = { $name } — не изображение и не текст.
+ai-chat-pasted-image = Вставленное изображение
+ai-chat-voice-off = Распознавание речи выключено: выберите сервис в «Настройки › ИИ-ассистенты».
+ai-chat-listening = Слушаю… нажмите микрофон ещё раз, чтобы отправить.
+ai-chat-transcribing = Преобразование речи в текст…
+ai-chat-heard-nothing = Ничего не слышно.
+# { $why } is the error.
+ai-chat-mic-failed = Не удалось открыть микрофон: { $why }
+# { $why } is the error.
+ai-chat-transcribe-failed = Ошибка распознавания речи: { $why }
+ai-chat-no-mic-build = Эта сборка cadrs не поддерживает микрофон.
+
+## crates/cadrs_app/src/preferences_dialog.rs (AI chat)
+ai-prefs-heading = ИИ-чат
+ai-prefs-provider = Провайдер
+ai-prefs-provider-note = Облачным провайдерам нужен API-ключ; Ollama запускает модели на этом компьютере или на другом в вашей сети.
+ai-prefs-base-url = Сервер
+ai-prefs-model = Модель
+ai-prefs-key = API-ключ
+ai-prefs-key-placeholder = Введите новый ключ, чтобы сохранить его
+ai-prefs-key-none = Ключ не сохранён.
+ai-prefs-key-keyring = Ключ сохранён в системной связке ключей.
+ai-prefs-key-file = Ключ сохранён в закрытом файле рядом с настройками.
+ai-prefs-key-env = Ключ берётся из переменной окружения.
+# { $why } is the error.
+ai-prefs-key-not-kept = API-ключ не сохранён: { $why }
+ai-prefs-thinking = Размышления
+ai-prefs-thinking-off = Выкл.
+ai-prefs-thinking-low = Низкий
+ai-prefs-thinking-medium = Средний
+ai-prefs-thinking-high = Высокий
+ai-prefs-confirm = Спрашивать перед
+ai-prefs-confirm-never = Никогда (кроме удаления, импорта и экспорта)
+ai-prefs-confirm-edits = Изменениями документа
+ai-prefs-confirm-always = Каждым инструментом
+ai-prefs-confirm-note = Перед удалением, импортом, экспортом и восстановлением версии вопрос задаётся всегда.
+ai-prefs-tools = Инструменты
+ai-prefs-tools-view = Только просмотр
+ai-prefs-tools-model = Моделирование
+ai-prefs-tools-cam = Обработка
+ai-prefs-tools-all = Все
+ai-prefs-local-only = Только локальные модели
+ai-prefs-local-only-note = Ничего не отправляется облачному провайдеру: только Ollama или сервер в вашей сети.
+ai-prefs-instructions = Инструкции
+ai-prefs-instructions-placeholder = Передаются ассистенту с каждым сообщением
+ai-prefs-voice-heading = Голос
+ai-prefs-stt = Распознавание речи
+ai-prefs-stt-note = Сказанное в чат этот сервис превращает в текст: сервер Whisper в вашей сети оставляет всё локально.
+ai-prefs-stt-off = Выкл.
+ai-prefs-stt-openai = OpenAI
+ai-prefs-stt-compatible = Сервер Whisper (совместимый с OpenAI)
+ai-prefs-stt-language = Язык
+ai-prefs-stt-language-note = Код языка, например en или de; если пусто, сервис определит сам.
+ai-prefs-stt-send = Сразу отправлять сказанное
+ai-prefs-space-mouse = Кнопка SpaceMouse
+ai-prefs-space-mouse-off = Нет
+ai-prefs-space-mouse-button = Кнопка { $number }
+ai-prefs-push-to-talk-note = Удерживайте её или F9, чтобы говорить с ИИ-чатом; отпустите, чтобы отправить.

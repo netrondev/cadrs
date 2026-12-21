@@ -791,6 +791,8 @@ fn add(world: &mut World) {
         assignee,
         resolved: false,
         edited: None,
+        anchor: None,
+        decision: None,
     };
     match post(world, CommentOp::Add(comment)) {
         Ok(()) => {

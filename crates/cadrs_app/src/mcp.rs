@@ -206,12 +206,20 @@ fn answer_built(world: &mut World) {
     world.resource_mut::<WaitingBuilds>().0.extend(still);
 }
 
+/// The calls of the assistant in the app's own chat (`crate::ai_chat`), which talks to the same
+/// tools without the port.
+#[derive(Resource)]
+pub struct InProcessMcp(pub cadrs_mcp::in_process::Requests);
+
 fn run_calls(world: &mut World) {
     answer_built(world);
-    let Some(server) = world.resource::<McpServer>().server.as_ref() else {
-        return;
+    let mut requests: Vec<_> = match world.resource::<McpServer>().server.as_ref() {
+        Some(server) => std::iter::from_fn(|| server.try_next()).collect(),
+        None => Vec::new(),
     };
-    let requests: Vec<_> = std::iter::from_fn(|| server.try_next()).collect();
+    if let Some(chat) = world.get_resource::<InProcessMcp>() {
+        requests.extend(std::iter::from_fn(|| chat.0.try_next()));
+    }
     for req in requests {
         if let Call::RunScenario(p) = &req.call {
             let ron = p.scenario.clone();

@@ -3530,3 +3530,35 @@ fn scenario_public_documents_phone() {
 fn scenario_software_gpu_dialog() {
     run_scenario("software_gpu_dialog");
 }
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_ai_chat() {
+    run_scenario("ai_chat");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_ai_chat_follow() {
+    run_scenario("ai_chat_follow");
+}
+
+/// The AI chat's settings chosen in Preferences are saved in the store's `ai.ron`.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_ai_preferences() {
+    let Some(out) = run_scenario("ai_preferences") else {
+        return;
+    };
+    let ron = std::fs::read_to_string(out.join("data/ai.ron")).expect("ai.ron saved");
+    for want in [
+        "Ollama",
+        "http://192.168.1.50:11434/",
+        "qwen3:14b",
+        "local_only: true",
+        "OpenAiCompatible",
+        "http://192.168.1.50:8000/v1/",
+    ] {
+        assert!(ron.contains(want), "ai.ron lacks {want}:\n{ron}");
+    }
+}

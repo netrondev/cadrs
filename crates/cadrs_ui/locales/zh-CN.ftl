@@ -1240,6 +1240,7 @@ view-shortcut-search-tools = 搜索工具
 view-shortcut-look-here = 请看这里：在共享文档中向所有人指出该处
 view-shortcut-shortcut-toolbar = 快捷工具栏
 view-shortcut-tab-manager = 选项卡管理器
+view-shortcut-push-to-talk = 按住与 AI 聊天对话
 view-shortcut-document-tab = 文档选项卡 1 到 9
 view-shortcut-cycle-tabs = 循环切换最近的选项卡
 view-shortcut-delete-features = 删除所选特征
@@ -2124,6 +2125,8 @@ shell-mcp-port = 端口：{ $port }…
 shell-mcp-port-tooltip = AI 助手连接到的本机端口
 shell-mcp-port-reset = 将端口重置为默认值（{ $port }）
 shell-mcp-copy-endpoint = 复制端点
+# The AI assistants menu's item that opens the AI chat panel.
+shell-mcp-chat = 聊天
 shell-mcp-copied = 已复制 { $url }
 shell-mcp-port-title = MCP 服务器端口
 shell-mcp-port-invalid = 不是有效端口：{ $text }（1 到 65535 之间的数字）
@@ -4907,3 +4910,105 @@ cam-side-on-no-kerf = 沿线(无割缝补偿)
 cam-machine-limits = 限制
 config-properties = 属性
 config-properties-tooltip = 为装配体在每个配置中设置各自的零件号、描述或其他属性
+
+## crates/cadrs_app/src/ai_chat.rs
+# The AI chat panel's title.
+ai-chat-title = AI 聊天
+ai-chat-new = 新建聊天
+ai-chat-settings = AI 聊天设置
+ai-chat-close = 关闭
+# The input's hint.
+ai-chat-placeholder = 提问，或告诉它要做什么…
+ai-chat-send = 发送 (Enter)
+ai-chat-stop = 停止
+ai-chat-attach = 附加文件
+ai-chat-unattach = 移除
+ai-chat-mic-start = 说话（按下说话）
+ai-chat-mic-stop = 停止并发送
+# The pill at the bottom of the chat when something new came while scrolled up.
+ai-chat-new-activity = 新动态
+ai-chat-thinking = 思考中…
+ai-chat-thought = 思考过程
+ai-chat-tool-waiting = 等待你确认
+ai-chat-tool-running = 运行中…
+ai-chat-tool-denied = 已拒绝
+ai-chat-tool-failed = 失败
+ai-chat-tool-input = 输入
+ai-chat-tool-output = 输出
+# { $tool } is the name of the tool the assistant wants to use.
+ai-chat-confirm = 允许助手使用 { $tool } 吗？
+ai-chat-allow = 允许
+ai-chat-deny = 拒绝
+ai-chat-stopped = 已停止。
+ai-chat-turn-limit = 已停止：已用到一条消息允许的工具数量上限。
+ai-chat-undo-turn = 撤销这一轮
+# Marks a message that was spoken, not typed.
+ai-chat-spoken = 语音
+ai-chat-busy = 请等待回答，或按停止。
+# { $provider } is the AI provider's name (Anthropic, OpenAI…).
+ai-chat-needs-key = { $provider } 需要 API 密钥：请在 首选项 › AI 助手 中设置。
+ai-chat-local-only = 只允许本地模型：请选择 Ollama 或你网络中的服务器。
+# { $provider } is the AI provider's name.
+ai-chat-consent = 你的消息、图片以及助手查看的文档部分会发送到 { $provider }。同意发送吗？
+ai-chat-stt-consent = 你说的话会发送到 OpenAI 转成文字。同意发送吗？
+ai-chat-agree = 同意
+ai-chat-open-settings = 设置
+# { $name } is a file's name.
+ai-chat-attach-unreadable = { $name } 既不是图片也不是文本。
+ai-chat-pasted-image = 粘贴的图片
+ai-chat-voice-off = 语音转文字已关闭：请在 首选项 › AI 助手 中选择服务。
+ai-chat-listening = 正在聆听… 再按一次麦克风即发送。
+ai-chat-transcribing = 正在将语音转成文字…
+ai-chat-heard-nothing = 什么也没听到。
+# { $why } is the error.
+ai-chat-mic-failed = 麦克风未能打开：{ $why }
+# { $why } is the error.
+ai-chat-transcribe-failed = 语音转文字失败：{ $why }
+ai-chat-no-mic-build = 此版本的 cadrs 不支持麦克风。
+
+## crates/cadrs_app/src/preferences_dialog.rs (AI chat)
+ai-prefs-heading = AI 聊天
+ai-prefs-provider = 提供商
+ai-prefs-provider-note = 云提供商需要 API 密钥；Ollama 在此计算机或你网络中的另一台计算机上运行模型。
+ai-prefs-base-url = 服务器
+ai-prefs-model = 模型
+ai-prefs-key = API 密钥
+ai-prefs-key-placeholder = 输入新密钥以保存
+ai-prefs-key-none = 未保存密钥。
+ai-prefs-key-keyring = 密钥已保存在系统钥匙串中。
+ai-prefs-key-file = 密钥已保存在首选项旁的私有文件中。
+ai-prefs-key-env = 密钥来自环境变量。
+# { $why } is the error.
+ai-prefs-key-not-kept = API 密钥未保存：{ $why }
+ai-prefs-thinking = 思考
+ai-prefs-thinking-off = 关
+ai-prefs-thinking-low = 低
+ai-prefs-thinking-medium = 中
+ai-prefs-thinking-high = 高
+ai-prefs-confirm = 事先询问
+ai-prefs-confirm-never = 从不（删除、导入和导出除外）
+ai-prefs-confirm-edits = 对文档的更改
+ai-prefs-confirm-always = 每个工具
+ai-prefs-confirm-note = 删除、导入、导出和恢复版本总会询问。
+ai-prefs-tools = 工具
+ai-prefs-tools-view = 仅查看
+ai-prefs-tools-model = 建模
+ai-prefs-tools-cam = 加工
+ai-prefs-tools-all = 全部
+ai-prefs-local-only = 仅本地模型
+ai-prefs-local-only-note = 不向云提供商发送任何内容：仅 Ollama 或你网络中的服务器。
+ai-prefs-instructions = 指令
+ai-prefs-instructions-placeholder = 随每条消息告知助手
+ai-prefs-voice-heading = 语音
+ai-prefs-stt = 语音转文字
+ai-prefs-stt-note = 你对聊天说的话由此服务转成文字：使用你网络中的 Whisper 服务器可保持在本地。
+ai-prefs-stt-off = 关
+ai-prefs-stt-openai = OpenAI
+ai-prefs-stt-compatible = Whisper 服务器（兼容 OpenAI）
+ai-prefs-stt-language = 语言
+ai-prefs-stt-language-note = 语言代码，如 en 或 de；留空则由服务判断。
+ai-prefs-stt-send = 立即发送所说内容
+ai-prefs-space-mouse = SpaceMouse 按钮
+ai-prefs-space-mouse-off = 无
+ai-prefs-space-mouse-button = 按钮 { $number }
+ai-prefs-push-to-talk-note = 按住它或 F9 与 AI 聊天对话，松开即发送。

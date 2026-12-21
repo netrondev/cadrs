@@ -26,6 +26,7 @@ use rmcp::transport::streamable_http_server::tower::StreamableHttpService;
 use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
 use tokio_util::sync::CancellationToken;
 
+pub mod in_process;
 pub mod tools;
 
 use tools::*;

@@ -1,0 +1,41 @@
+// The AI chat (the robot menu › Chat) with an assistant that answers from a script: the message
+// typed and sent with Enter, its thinking and a read-only tool call that runs at once, a change
+// (Add Part Studio) that waits for Allow, the markdown answer, then "Undo this turn" taking the
+// change back. The panel's New chat empties it.
+Scenario(
+    start: Some("document"),
+    steps: [
+        Custom("ai-chat-scripted"),
+        WaitFor("mcp"),
+        Click(ui("mcp")),
+        WaitFor("mcp-chat"),
+        Screenshot("01-menu"),
+        Click(ui("mcp-chat")),
+        WaitFor("ai-chat-panel"),
+        Screenshot("02-empty"),
+        Click(ui("ai-chat-input-field")),
+        Type("Add a Part Studio called AI studio"),
+        Screenshot("03-typed"),
+        Key("Enter"),
+        Wait(10),
+        Screenshot("04-sent"),
+        WaitFor("ai-chat-allow"),
+        ExpectText("ai-chat-list", "Let me look at the document first."),
+        ExpectText("ai-chat-list", "get_document"),
+        Screenshot("03-confirm"),
+        Click(ui("ai-chat-allow")),
+        WaitFor("ai-chat-undo-turn-1"),
+        ExpectText("ai-chat-list", "Done."),
+        ExpectText("ai-chat-list", "AI studio"),
+        ExpectText("tab-strip", "AI studio"),
+        Screenshot("04-done"),
+        Click(ui("ai-chat-undo-turn-1")),
+        Wait(5),
+        Screenshot("05-undone"),
+        Click(ui("ai-chat-new")),
+        Wait(5),
+        Screenshot("06-new-chat"),
+        Click(ui("ai-chat-close")),
+        Wait(2),
+    ],
+)

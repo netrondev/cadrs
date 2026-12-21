@@ -22,6 +22,8 @@ serde.workspace = true
 serde_json.workspace = true
 ron.workspace = true
 web-time.workspace = true
+# The assistant's markdown for the chat panel (`markdown`; MIT).
+pulldown-cmark = { version = "0.13", default-features = false }
 
 # The system keyring for API keys (`secrets`): pure Rust on every platform.
 # The microphone (the `mic` feature): on Linux the PulseAudio protocol in pure Rust (PipeWire

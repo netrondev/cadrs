@@ -53,6 +53,12 @@ wasm-bindgen-futures.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 cadrs_mcp.workspace = true
+# The AI chat (`ai_chat`): providers, the agent loop, keys, speech to text.
+cadrs_ai.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
+base64.workspace = true
+# Pictures pasted into the AI chat (`ai_chat::paste_image`; not in the browser).
+bevy = { workspace = true, features = ["clipboard_image"] }
 # Updates from GitHub releases (`update`).
 ureq.workspace = true
 tar.workspace = true
@@ -86,3 +92,5 @@ default = []
 native-import = ["cadrs_core/native-import", "dep:cadrs_fusion"]
 # Voice while editing together (`collab::voice`; cadrs_net's `voice`).
 voice = ["cadrs_net/voice"]
+# Speaking to the AI chat (`ai_chat`; the microphone through cadrs_ai's `mic`).
+voice-input = ["cadrs_ai/mic"]

@@ -1993,6 +1993,7 @@ view-shortcut-search-tools = Search tools
 view-shortcut-look-here = Look here: point it out to everyone in a shared document
 view-shortcut-shortcut-toolbar = Shortcut toolbar
 view-shortcut-tab-manager = Tab manager
+view-shortcut-push-to-talk = Hold to talk to the AI chat
 view-shortcut-document-tab = Document tab 1 to 9
 view-shortcut-cycle-tabs = Cycle recent tabs
 view-shortcut-delete-features = Delete selected features
@@ -3323,6 +3324,8 @@ shell-mcp-access = Access: { $who }
 # { $port } is the default port (7680).
 shell-mcp-port-reset = Reset port to default ({ $port })
 shell-mcp-copy-endpoint = Copy endpoint
+# The AI assistants menu's item that opens the AI chat panel.
+shell-mcp-chat = Chat
 # A notice: { $url } is the address copied.
 shell-mcp-copied = Copied { $url }
 # The title of the box to type the port in.
@@ -8452,3 +8455,107 @@ cam-decimal-places-note = For positions and lengths. Feeds, speeds and dwell tim
 cam-machine-mating-note = Where the parts sit on the machine's table, for the simulation and the travel check. The program doesn't change with it.
 cam-material-number-note = QtPlasmaC only: the program selects this material of its material table (M190 P…) for the torch's heights and pierce delay.
 cam-assembly-number-note = The number the program calls this tool by (T…) and its length offset (H…).
+
+## crates/cadrs_app/src/ai_chat.rs
+# The AI chat panel's title.
+ai-chat-title = AI chat
+ai-chat-new = New chat
+ai-chat-settings = AI chat settings
+ai-chat-close = Close
+# The input's hint.
+ai-chat-placeholder = Ask, or tell it what to do…
+ai-chat-send = Send (Enter)
+ai-chat-stop = Stop
+ai-chat-attach = Attach files
+ai-chat-unattach = Remove
+ai-chat-mic-start = Speak (push to talk)
+ai-chat-mic-stop = Stop and send
+# The pill at the bottom of the chat when something new came while scrolled up.
+ai-chat-new-activity = New activity
+ai-chat-thinking = Thinking…
+ai-chat-thought = Thought
+ai-chat-tool-waiting = waiting for you
+ai-chat-tool-running = running…
+ai-chat-tool-denied = denied
+ai-chat-tool-failed = failed
+ai-chat-tool-input = Input
+ai-chat-tool-output = Output
+# { $tool } is the name of the tool the assistant wants to use.
+ai-chat-confirm = Let the assistant use { $tool }?
+ai-chat-allow = Allow
+ai-chat-deny = Deny
+ai-chat-stopped = Stopped.
+ai-chat-turn-limit = Stopped: it used as many tools as one message may.
+ai-chat-undo-turn = Undo this turn
+# Marks a message that was spoken, not typed.
+ai-chat-spoken = Spoken
+ai-chat-busy = Wait for the answer, or press Stop.
+# { $provider } is the AI provider's name (Anthropic, OpenAI…).
+ai-chat-needs-key = { $provider } needs an API key: set it in Preferences › AI assistants.
+ai-chat-local-only = Only local models are allowed: choose Ollama or a server on your network.
+# { $provider } is the AI provider's name.
+ai-chat-consent = Your messages, pictures and the parts of the document the assistant looks at go to { $provider }. Agree to send them?
+ai-chat-stt-consent = What you say is sent to OpenAI to be turned into text. Agree to send it?
+ai-chat-agree = Agree
+ai-chat-open-settings = Settings
+# { $name } is a file's name.
+ai-chat-attach-unreadable = { $name } is neither a picture nor text.
+ai-chat-pasted-image = Pasted picture
+ai-chat-voice-off = Speech to text is off: choose a service in Preferences › AI assistants.
+ai-chat-listening = Listening… press the microphone again to send.
+ai-chat-transcribing = Turning speech into text…
+ai-chat-heard-nothing = Heard nothing.
+# { $why } is the error.
+ai-chat-mic-failed = The microphone did not open: { $why }
+# { $why } is the error.
+ai-chat-transcribe-failed = Speech to text failed: { $why }
+ai-chat-no-mic-build = This build of cadrs has no microphone support.
+
+## crates/cadrs_app/src/preferences_dialog.rs (AI chat)
+ai-prefs-heading = AI chat
+ai-prefs-provider = Provider
+ai-prefs-provider-note = Cloud providers need an API key; Ollama runs models on this computer or another on your network.
+ai-prefs-base-url = Server
+ai-prefs-model = Model
+ai-prefs-key = API key
+ai-prefs-key-placeholder = Type a new key to store it
+ai-prefs-key-none = No key stored.
+ai-prefs-key-keyring = A key is stored in the system keyring.
+ai-prefs-key-file = A key is stored in a private file beside the preferences.
+ai-prefs-key-env = The key comes from an environment variable.
+# { $why } is the error.
+ai-prefs-key-not-kept = The API key was not stored: { $why }
+ai-prefs-thinking = Thinking
+ai-prefs-thinking-off = Off
+ai-prefs-thinking-low = Low
+ai-prefs-thinking-medium = Medium
+ai-prefs-thinking-high = High
+ai-prefs-confirm = Ask before
+ai-prefs-confirm-never = Never (except deleting, importing and exporting)
+ai-prefs-confirm-edits = Changes to the document
+ai-prefs-confirm-always = Every tool
+ai-prefs-confirm-note = Deleting, importing, exporting and restoring a version always ask.
+ai-prefs-tools = Tools
+ai-prefs-tools-view = Look only
+ai-prefs-tools-model = Modelling
+ai-prefs-tools-cam = Machining
+ai-prefs-tools-all = All
+ai-prefs-local-only = Local models only
+ai-prefs-local-only-note = Nothing is sent to a cloud provider: only Ollama or a server on your network.
+ai-prefs-instructions = Instructions
+ai-prefs-instructions-placeholder = Told to the assistant with every message
+ai-prefs-voice-heading = Voice
+ai-prefs-stt = Speech to text
+ai-prefs-stt-note = What you say to the chat is turned into text by this service: a Whisper server on your network keeps it local.
+ai-prefs-stt-off = Off
+ai-prefs-stt-openai = OpenAI
+ai-prefs-stt-compatible = Whisper server (OpenAI-compatible)
+ai-prefs-stt-language = Language
+ai-prefs-stt-language-note = A language code such as en or de; empty lets the service tell.
+ai-prefs-stt-send = Send what was said at once
+# The SpaceMouse button held to talk to the AI chat.
+ai-prefs-space-mouse = SpaceMouse button
+ai-prefs-space-mouse-off = None
+# { $number } counts from 1.
+ai-prefs-space-mouse-button = Button { $number }
+ai-prefs-push-to-talk-note = Hold it, or F9, to talk to the AI chat; let go to send.
