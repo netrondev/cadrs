@@ -1,6 +1,6 @@
-// VR: the hand picks an edge the desktop view does not see. The desktop view looks at
+// VR: the hand picks an edge and a corner the desktop view does not see. The desktop view looks at
 // the box from the back; the hand, in front, clicks just under the front face's top edge (the
-// edge), then the middle of the top (the face).
+// edge), then the middle of the top (the face), then beside the front's corner (the corner).
 Scenario(
     start: Some("document"),
     vr: true,
@@ -64,5 +64,15 @@ Scenario(
         Wait(2),
         ExpectValue("selected", 2.0),
         ExpectValue("edges-selected", 1.0),
+        // Beside the front's top right corner: the corner (a vertex before an edge, as on the
+        // desktop).
+        Custom("xr-aim-world 39 -25 4.9"),
+        Wait(3),
+        Custom("xr-button right select on"),
+        Wait(2),
+        Custom("xr-button right select off"),
+        Wait(2),
+        ExpectValue("selected", 3.0),
+        ExpectValue("vertices-selected", 1.0),
     ],
 )

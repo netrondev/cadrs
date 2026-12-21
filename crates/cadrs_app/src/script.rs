@@ -183,7 +183,7 @@ fn axis_of(what: &str) -> usize {
 /// - `parts`: how many parts it has; `errors`: how many features failed to rebuild;
 ///   `features`: how many features it has; `thread-textures`: how many cosmetic threads'
 ///   textures are on its parts (one a thread and part, `crate::threads_ui`; #493);
-/// - `selected`: how many things are selected (`edges-selected`: of them edges); `undo-steps`: how many steps Ctrl+Z has to go;
+/// - `selected`: how many things are selected (`edges-selected`, `vertices-selected`: of them edges, vertices); `undo-steps`: how many steps Ctrl+Z has to go;
 /// - `curves-shown`: how many curve features (a Helix, a package's edges) the view draws;
 ///   `curves-selected`: how many of them are selected (#634);
 /// - `tools-without-detail`: how many of the toolbar buttons on screen have no detail for their
@@ -373,12 +373,17 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
     if what == "selected" {
         return Ok(world.resource::<crate::viewport::Selection>().0.len() as f64);
     }
-    // `edges-selected`, how many of them are edges.
-    if what == "edges-selected" {
+    // `edges-selected` / `vertices-selected`, how many of them are edges / vertices.
+    if what == "edges-selected" || what == "vertices-selected" {
         let selected = &world.resource::<crate::viewport::Selection>().0;
+        let edges = what == "edges-selected";
         return Ok(selected
             .iter()
-            .filter(|p| matches!(p, crate::viewport::Pick::Edge(..)))
+            .filter(|p| match p {
+                crate::viewport::Pick::Edge(..) => edges,
+                crate::viewport::Pick::Vertex(..) => !edges,
+                _ => false,
+            })
             .count() as f64);
     }
     // `curves-shown`, the curve features (a Helix, a package's edges) the view draws;

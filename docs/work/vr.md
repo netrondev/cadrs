@@ -83,7 +83,8 @@ The controls on the monitor the first time (`xr::intro`, `Preferences.vr`), the 
 swaps the buttons and the wrist; Measure and Section (a knife cut along the palm) on the wrist
 (`xr::tools`, `SectionRef::Free`); the in-app file picker in VR, links toasted.
 
-### ○ Still open
-- Vertices the desktop view doesn't see from where it looks: the hand picks the edge or face
-  they are on. (Edges it doesn't see are picked: `parts::edge_of_face_near`, an edge of the
-  face the ray meets within the edge pick's reach in headset pixels; `vr_hidden_edge`.)
+### ✓ Picks the desktop view doesn't see
+Where the desktop view doesn't see the spot, the hand picks a corner, else an edge, of the face
+the ray meets, within the vertex and edge picks' reach in headset pixels
+(`parts::vertex_of_face_near`, `parts::edge_of_face_near`; `vr_hidden_edge`): a ray beside a
+vertex or an edge meets a face that it bounds.

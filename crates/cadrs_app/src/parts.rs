@@ -6965,6 +6965,28 @@ pub fn edge_of_face_near(
         .map(|(_, n)| n)
 }
 
+/// The corner of `face` (of part `part`) nearest `at`, a point on that face, if it is within
+/// `reach` (mm): as [`edge_of_face_near`], a ray beside a vertex meets a face it is a corner of.
+pub fn vertex_of_face_near(
+    cache: &PartCache,
+    part: PartId,
+    face: &FaceName,
+    at: Vec3,
+    reach: f32,
+) -> Option<cadrs_sketch::VertexName> {
+    let part = cache.part(part)?;
+    let (solid, pose) = placed_or_made(part);
+    let place = |q: [f64; 3]| v3(pose.map_or(q, |p| p.apply(q)));
+    solid
+        .vertices
+        .iter()
+        .filter(|v| v.name.faces.contains(face))
+        .map(|v| (place(v.point).distance(at), v.name))
+        .filter(|(d, _)| *d <= reach)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, n)| n)
+}
+
 /// How far `p` is from the segment `a`–`b`.
 fn distance_to_segment(p: Vec3, a: Vec3, b: Vec3) -> f32 {
     let ab = b - a;
@@ -8351,6 +8373,41 @@ mod tests {
             edge_of_face_near(&cache, id, &side, Vec3::new(10.0, 0.0, 9.8), reach),
             Some(rim)
         );
+    }
+
+    /// A point on a box's top beside one of its corners picks that corner, one of the top's
+    /// own; beside the middle of an edge, none (the edge's ends are half its length away).
+    #[test]
+    fn a_point_on_a_face_near_its_corner_picks_that_corner() {
+        let v = cadrs_sketch::Vec2::new;
+        let rect = cadrs_sketch::SketchOp::AddCenterRectangle {
+            center: v(0.0, 0.0),
+            corners: [v(-40.0, -25.0), v(40.0, -25.0), v(40.0, 25.0), v(-40.0, 25.0)],
+            construction: false,
+        };
+        let part = extruded(rect, &[5.0]).remove(0);
+        let top = part
+            .solid
+            .faces
+            .iter()
+            .find(|f| f.plane.is_some_and(|p| p.origin[2] > 2.5))
+            .unwrap()
+            .name;
+        let id = part.id;
+        let corner = part
+            .solid
+            .vertices
+            .iter()
+            .find(|v| v3(v.point).distance(Vec3::new(40.0, 25.0, 5.0)) < 1e-3)
+            .map(|v| v.name)
+            .unwrap();
+        let mut cache = PartCache::default();
+        cache.parts.set(vec![part]);
+        let at = Vec3::new(39.7, 24.8, 5.0);
+        assert_eq!(vertex_of_face_near(&cache, id, &top, at, 0.5), Some(corner));
+        assert!(corner.faces.contains(&top));
+        let mid = Vec3::new(0.0, 24.8, 5.0);
+        assert_eq!(vertex_of_face_near(&cache, id, &top, mid, 0.5), None);
     }
 
     /// Issue 400: a part and its settings are found by id through an index, which follows

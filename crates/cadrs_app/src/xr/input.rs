@@ -305,16 +305,24 @@ pub(super) fn point(
             };
             // (The other tools take the trigger on the model: `tools`.) Where the desktop view
             // sees the face, the trigger clicks there (below); where it doesn't, the face is
-            // picked as a click on it would pick it, or the edge of it the ray is beside.
+            // picked as a click on it would pick it, or the corner or edge the ray is beside.
             if hand.rose(|b| b.select)
                 && *tool == super::tools::VrTool::Select
                 && matches!(aiming.0, Aim::Model { desk: None, .. })
             {
-                // An edge of the face near where the ray meets it, within the edge pick's
-                // reach as the eye sees it there.
-                let reach = crate::parts::EDGE_PICK_PX * view.view.px_at(at);
-                let pick = crate::parts::edge_of_face_near(&cache, part, &face, at, reach)
-                    .map_or(Pick::Face(part, face), |e| Pick::Edge(part, e));
+                // A corner, else an edge, of the face near where the ray meets it, within the
+                // vertex and edge picks' reach as the eye sees it there (as the desktop prefers
+                // them to the face).
+                let px = view.view.px_at(at);
+                let vertex = crate::parts::VERTEX_PICK_PX * px;
+                let edge = crate::parts::EDGE_PICK_PX * px;
+                let pick = crate::parts::vertex_of_face_near(&cache, part, &face, at, vertex)
+                    .map(|v| Pick::Vertex(part, v))
+                    .or_else(|| {
+                        crate::parts::edge_of_face_near(&cache, part, &face, at, edge)
+                            .map(|e| Pick::Edge(part, e))
+                    })
+                    .unwrap_or(Pick::Face(part, face));
                 picks.write(crate::viewport::PickRequest(Some(pick)));
             }
         }
