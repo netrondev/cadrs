@@ -148,6 +148,8 @@ pub enum SectionRef {
     Instance(PartId),
     /// A drawing's section view: its cutting plane ([`crate::drawing_sections`]).
     Drawing(cadrs_drawing::ViewId),
+    /// A plane placed by hand in VR, on nothing in the model (`crate::xr::tools`).
+    Free,
 }
 
 /// The most section planes a section has (the shaders' clip planes).
@@ -875,7 +877,7 @@ fn reference_pick(r: SectionRef) -> Option<Pick> {
         SectionRef::Plane(k) => Some(Pick::Plane(k)),
         SectionRef::Face(p, f) => Some(Pick::Face(p, f)),
         SectionRef::Feature(f) => Some(Pick::Feature(f)),
-        SectionRef::Instance(_) | SectionRef::Drawing(_) => None,
+        SectionRef::Instance(_) | SectionRef::Drawing(_) | SectionRef::Free => None,
     }
 }
 

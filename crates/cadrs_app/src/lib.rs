@@ -306,6 +306,8 @@ pub fn open_url(url: &str) {
         if let Err(e) = cmd.arg(url).spawn() {
             warn!("cannot open {url}: {e}");
         }
+        // In VR the browser opens on the desktop, out of sight: VR says so.
+        xr::opened_on_desktop(url);
     }
 }
 

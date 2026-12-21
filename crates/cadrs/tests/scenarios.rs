@@ -3577,3 +3577,10 @@ fn scenario_vr_sim() {
 fn scenario_comments_review() {
     run_scenario("comments_review");
 }
+
+/// VR's hand tools, simulated: Measure and Section chosen on the wrist panel.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_tools() {
+    run_scenario("vr_tools");
+}

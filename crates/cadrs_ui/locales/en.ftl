@@ -8585,3 +8585,18 @@ vr-intro-other = Other hand: hold the lower button and talk to the assistant. Th
 vr-intro-pointing = Pointing hand: the lower button shows the keyboard, and the upper button undoes.
 vr-intro-left-handed = I point with my left hand
 vr-intro-done = Got it
+# The wrist panel's tools: what the trigger does on the model.
+vr-tool-select = Select
+vr-tool-measure = Measure
+vr-tool-section = Section
+vr-tool-explode = Explode
+vr-explode-hint = Hold the trigger and pull your hand towards you to explode the assembly; push it away to put it back together.
+vr-explode-none = This assembly has no exploded view: add one in the Exploded views panel.
+vr-measure-hint = Pull the trigger on two points of the model.
+# { $mm } is the distance between the two points, in millimetres.
+vr-measure-distance = Distance: { $mm } mm
+vr-section-hint = Hold the trigger and turn your hand: the model is cut across it.
+# The section plane's name when it was placed by hand.
+vr-section-hand = By hand
+# A link opened from VR: { $url } is the address.
+vr-opened-on-desktop = Opened on the desktop: { $url }

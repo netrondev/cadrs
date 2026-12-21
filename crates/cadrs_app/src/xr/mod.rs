@@ -19,6 +19,7 @@ pub mod panel;
 pub mod presence;
 pub mod sim;
 pub mod stage;
+pub mod tools;
 pub mod wrist;
 
 use bevy::asset::RenderAssetUsages;
@@ -123,6 +124,7 @@ pub fn prepare(app: &mut App, mode: VrMode) {
     if !mode.on() {
         return;
     }
+    ON.store(true, std::sync::atomic::Ordering::Relaxed);
     let surface = app.world().resource::<RenderSurface>().clone();
     let image = target_image(surface.size);
     let monitor = app.world_mut().resource_mut::<Assets<Image>>().add(image);
@@ -137,6 +139,9 @@ pub fn prepare(app: &mut App, mode: VrMode) {
     })
     .insert_resource(cadrs_ui::ShotTarget(surface.target))
     .insert_resource(mode)
+    // The system's file dialog would open on the desktop, out of sight: the in-app picker
+    // shows on the monitor.
+    .insert_resource(cadrs_ui::file_picker::NativeFileDialogs(false))
     // The mouse is ours: it drives the pointer on the panels ([`input::desk_mouse`]).
     .insert_resource(bevy::picking::input::PointerInputSettings {
         is_touch_enabled: true,
@@ -186,7 +191,7 @@ impl Plugin for VrPlugin {
             )
             .add_systems(
                 Update,
-                (place_for_model, follow_head_until_placed).run_if(vr_on),
+                (place_for_model, follow_head_until_placed, tell_opened).run_if(vr_on),
             )
             .add_systems(
                 Update,
@@ -203,6 +208,7 @@ impl Plugin for VrPlugin {
         wrist::build(app);
         keyboard::build(app);
         jog::build(app);
+        tools::build(app);
         intro::build(app);
         presence::build(app);
         #[cfg(feature = "xr")]
@@ -406,6 +412,42 @@ pub fn recenter(world: &mut World, model: bool) {
 /// Why `--xr` ran on the desktop (no headset, or a build without VR): told once, as a toast.
 #[derive(Resource, Clone, Debug)]
 pub struct VrRefused(pub String);
+
+/// Links opened while in VR (they open in the desktop's browser), for a toast. Filled by
+/// [`crate::open_url`] from wherever it is called, which has no world.
+static OPENED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// VR is on in this process ([`prepare`]).
+static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Notes, in VR, that `url` was opened on the desktop.
+pub fn opened_on_desktop(url: &str) {
+    if ON.load(std::sync::atomic::Ordering::Relaxed)
+        && let Ok(mut o) = OPENED.lock()
+    {
+        o.push(url.to_string());
+    }
+}
+
+/// The links opened on the desktop, as toasts on the monitor (and so on the wrist).
+fn tell_opened(world: &mut World) {
+    let opened: Vec<String> = match OPENED.lock() {
+        Ok(mut o) if !o.is_empty() => o.drain(..).collect(),
+        _ => return,
+    };
+    let theme = world.resource::<cadrs_ui::Theme>().clone();
+    let mut c = world.commands();
+    for url in opened {
+        cadrs_ui::toast::show_notification(
+            &mut c,
+            &theme,
+            cadrs_ui::toast::Notification::info(cadrs_ui::i18n::tr_with(
+                "vr-opened-on-desktop",
+                &[("url", url.as_str())],
+            ))
+            .seconds(6.0),
+        );
+    }
+}
 
 fn tell_refused(world: &mut World) {
     let Some(VrRefused(why)) = world.remove_resource::<VrRefused>() else {

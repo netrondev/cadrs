@@ -241,6 +241,7 @@ pub fn image_target(image: &Handle<Image>) -> Option<NormalizedRenderTarget> {
 /// Where a pointer goes when it is on no panel (nothing is there: hovering ends).
 const NOWHERE: Vec2 = Vec2::splat(-1.0);
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn point(
     hands: Query<(Entity, &VrHand, &Aiming)>,
     panels: Query<&VrPanel>,
@@ -249,6 +250,7 @@ pub(super) fn point(
     mut selection: Option<ResMut<Selection>>,
     mut pointed: ResMut<PointedAt>,
     time: Res<Time>,
+    tool: Res<super::tools::VrTool>,
 ) {
     // The hand that clicks takes the pointer; the right one has it to begin with.
     for (e, hand, _) in &hands {
@@ -262,7 +264,9 @@ pub(super) fn point(
                 hit: Some((part, face, at)),
                 secs: time.elapsed_secs_f64(),
             };
+            // (Measure and Section take the trigger on the model: `tools`.)
             if hand.rose(|b| b.select)
+                && *tool == super::tools::VrTool::Select
                 && let Some(sel) = selection.as_mut()
             {
                 sel.toggle(Pick::Face(part, face));

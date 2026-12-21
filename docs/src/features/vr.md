@@ -36,6 +36,20 @@ and carries the wrist panel, and the left hand's buttons show the keyboard and u
 The keyboard also comes up by itself when a text field takes the focus. A keyboard and mouse on
 your desk still work: the mouse moves the pointer on the monitor.
 
+## Tools on the wrist
+
+The wrist panel's buttons choose what the trigger does on the model:
+
+- **Select** selects a face (the default).
+- **Measure**: pull the trigger on two points of the model; the line between them is drawn and
+  the wrist reads the distance. A third point starts again.
+- **Section**: hold the trigger and your hand is a knife. The model is cut along your palm, in
+  the direction your hand points, and the side to its right goes. Turn your wrist to turn the
+  cut, and let go to keep it. **Section** again ends it.
+
+Files open in cadrs's own file picker on the monitor, not the system's (which would open on the
+desktop). A link opens in the desktop's browser, and a toast says so.
+
 ## Ways of working
 
 - **Seated at a desk**: the monitor where a screen would be, the model on the table. A

@@ -297,7 +297,21 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         let mut q = world.query::<&cadrs_ui::ToolbarTabs>();
         return Ok(q.iter(world).next().map_or(-1.0, |t| t.active as f64));
     }
-    if what == "document-tab" {
+    if what == "section-planes" {
+        // How many planes cut the active tab (0: no section).
+        let tab = world
+            .get_resource::<crate::ActiveDocument>()
+            .and_then(|d| d.active);
+        return Ok(tab
+            .and_then(|t| {
+                world
+                    .resource::<crate::section_view::SectionViews>()
+                    .per
+                    .get(&t)
+            })
+            .map_or(0, |s| s.planes.len()) as f64);
+    }
+        if what == "document-tab" {
         return Ok(f64::from(crate::document::active_tab_place(world)));
     }
     if what == "cursor-badge" {

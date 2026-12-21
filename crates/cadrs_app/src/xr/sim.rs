@@ -268,15 +268,39 @@ fn run(world: &mut World, words: &[String]) {
     }
 }
 
-/// Where in the world (mm) the middle of the UI element `name` shows on the monitor.
+/// Where in the world (mm) the middle of the UI element `name` shows: on the monitor, or on
+/// the panel (the wrist, the keyboard) whose image its interface is drawn into.
 fn ui_point(world: &mut World, name: &str) -> Option<Vec3> {
-    let mut q = world.query::<(&Name, &bevy::ui::UiGlobalTransform, &InheritedVisibility)>();
-    let pixel = q
+    let mut q = world.query::<(Entity, &Name, &bevy::ui::UiGlobalTransform, &InheritedVisibility)>();
+    let (node, pixel) = q
         .iter(world)
-        .find(|(n, _, v)| n.as_str() == name && v.get())
-        .map(|(_, t, _)| t.translation)?;
-    let mut monitors = world.query_filtered::<(&super::VrPanel, &GlobalTransform), With<super::VrMonitor>>();
-    let (panel, g) = monitors.iter(world).next()?;
+        .find(|(_, n, _, v)| n.as_str() == name && v.get())
+        .map(|(e, _, t, _)| (e, t.translation))?;
+    // The camera its interface draws with (none: the main interface's, on the monitor).
+    let mut camera = None;
+    let mut at = Some(node);
+    while let Some(e) = at {
+        if let Some(c) = world.get::<bevy::ui::UiTargetCamera>(e) {
+            camera = Some(c.entity());
+            break;
+        }
+        at = world.get::<ChildOf>(e).map(ChildOf::parent);
+    }
+    let image = camera
+        .and_then(|c| world.get::<bevy::camera::RenderTarget>(c))
+        .and_then(|t| match t {
+            bevy::camera::RenderTarget::Image(i) => Some(i.handle.id()),
+            _ => None,
+        });
+    let mut panels = world.query::<(
+        &super::VrPanel,
+        &GlobalTransform,
+        Has<super::VrMonitor>,
+    )>();
+    let (panel, g, _) = panels.iter(world).find(|(p, _, monitor)| match image {
+        Some(id) => p.image.id() == id,
+        None => *monitor,
+    })?;
     let uv = pixel / panel.pixels.as_vec2();
     let local = Vec3::new((uv.x - 0.5) * panel.size.x, (0.5 - uv.y) * panel.size.y, 0.0);
     Some(g.transform_point(local))

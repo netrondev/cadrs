@@ -28,12 +28,25 @@ overlay cameras of `viewport.rs`) are not drawn per eye; the monitor still shows
 - **Wanted:** each eye draws the trio, with the overlay sized by the angle a pixel subtends
   (`xr::stage::pixel_size_at`) rather than `ViewState.scale`.
 
-### ○ Co-presence
-Others in a shared document see a VR user's pointer on the monitor only. Head and hand poses
-need a new room message (postcard cannot grow `Person`).
+### ✓ Co-presence
+`HeadAndHands` (its own room message, so older peers ignore it) sent from VR as `Pointer` is
+(`xr::presence`); `collab::bodies` draws each one's head and hands in their colour, at the size
+of their room.
 
 ### ✓ Operator: jog by grabbing the tool
 `xr::jog`: the grip on the spindle's nose takes the tool; the slides follow the hand (one linear
 solve: with the turns held the tool's place over the table is affine in the slides), the
 Machine Builder previews, the wrist reads out the axes, letting go is one "Jog machine" step
 (`mcp_machine::commit_jog`). Left: anchoring the stage at the machine's home, jogging turns.
+
+### ✓ First run, handedness, tools
+The controls on the monitor the first time (`xr::intro`, `Preferences.vr`), the pointing hand
+swaps the buttons and the wrist; Measure and Section (a knife cut along the palm) on the wrist
+(`xr::tools`, `SectionRef::Free`); the in-app file picker in VR, links toasted.
+
+### ○ Still open
+- Explode as a VR tool; ray sketching on a plane in the room; pulling faces to extrude;
+  mates by grabbing parts.
+- The operator's stage anchored at the machine's home; the CAM preview bar on the wrist with
+  the thumbstick scrubbing; collisions highlighted.
+- A vignette while turning and teleporting; seat height in the first run.

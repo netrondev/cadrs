@@ -94,6 +94,20 @@ fn spawn(
             ..default()
         },
         children![
+            (
+                Name::new("vr-wrist-tools"),
+                Node {
+                    column_gap: Val::Px(WRIST_PAD / 2.0),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                children![
+                    tool_button(&theme, super::tools::BUTTONS[0]),
+                    tool_button(&theme, super::tools::BUTTONS[1]),
+                    tool_button(&theme, super::tools::BUTTONS[2]),
+                    tool_button(&theme, super::tools::BUTTONS[3]),
+                ],
+            ),
             text(Line::Status, WRIST_TITLE_FONT),
             text(Line::Heard, WRIST_FONT),
             text(Line::Reply, WRIST_FONT),
@@ -164,10 +178,16 @@ fn attach(
     }
 }
 
+/// A tool's button: named, and labelled, as its catalog key.
+fn tool_button(theme: &Theme, key: &'static str) -> impl Bundle {
+    cadrs_ui::Button::new(key).label(tr(key)).small().build(theme)
+}
+
 /// The assistant's state, what it heard, its last reply, and the toasts on screen.
 fn fill(
     chat: Option<Res<crate::ai_chat::AiChat>>,
     jog: Option<Res<super::jog::VrJog>>,
+    tool: Res<super::tools::VrTool>,
     toasts: Query<Entity, With<cadrs_ui::toast::Toast>>,
     children: Query<&Children>,
     texts: Query<&Text, Without<Line>>,
@@ -176,6 +196,8 @@ fn fill(
     let status = match chat.as_deref() {
         // A jog in hand: the axes as they read.
         _ if jog.is_some() => jog.as_deref().map(|j| j.readout.clone()).unwrap_or_default(),
+        // Measuring or cutting: what the tool says.
+        _ if tool.readout().is_some() => tool.readout().unwrap_or_default(),
         Some(c) if c.recording() => tr("vr-wrist-listening"),
         Some(c) if c.transcribing() => tr("ai-chat-transcribing"),
         Some(c) if c.busy() => tr("ai-chat-thinking"),
