@@ -167,6 +167,14 @@ pub struct ArrowState {
     second_axis: Option<(Vec3, f64, Vec3)>,
 }
 
+impl ArrowState {
+    /// The extrude's direction (before its flip, a unit vector) and how far its end is along it
+    /// (signed, mm), while its arrow is shown: for a drag from elsewhere (a hand in VR).
+    pub fn axis(&self) -> Option<(Vec3, f64)> {
+        self.axis.map(|(n, signed, _)| (n, signed))
+    }
+}
+
 /// An arrow drag in progress.
 #[derive(Debug, Clone)]
 pub struct ArrowDrag {

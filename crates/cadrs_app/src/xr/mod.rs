@@ -9,6 +9,7 @@
 //! Everything in the room (panels, hands, rays) is a child of the stage root, in metres; the model
 //! stays where it is in millimetres, and the root's transform says where the room is in it.
 
+pub mod comfort;
 pub mod input;
 pub mod intro;
 pub mod jog;
@@ -208,6 +209,7 @@ impl Plugin for VrPlugin {
         wrist::build(app);
         keyboard::build(app);
         jog::build(app);
+        comfort::build(app);
         tools::build(app);
         intro::build(app);
         presence::build(app);
@@ -228,6 +230,55 @@ pub fn room_layers() -> RenderLayers {
     RenderLayers::from_layers(&[0, VR_LAYER])
 }
 
+/// One of a view's later passes (as `viewport.rs` draws its trio): over an eye or the
+/// spectator, into the same target, after it. The occluded pass loads the main pass's depth
+/// (what it draws hides behind the parts); the overlay pass draws over everything.
+#[derive(Component)]
+pub struct EyePass;
+
+/// The two later passes of a view whose main pass is drawn at `order` into `target`.
+pub fn eye_passes(target: RenderTarget, projection: Projection, order: isize) -> [impl Bundle; 2] {
+    use crate::viewport::{OCCLUDED_LAYER, OVERLAY_LAYER};
+    let pass = move |name: &'static str, layer: usize, k: isize, depth| {
+        (
+            Name::new(name),
+            EyePass,
+            Camera3d {
+                depth_load_op: depth,
+                ..default()
+            },
+            target.clone(),
+            Camera {
+                order: order + k,
+                clear_color: ClearColorConfig::None,
+                ..default()
+            },
+            projection.clone(),
+            RenderLayers::layer(layer),
+            Tonemapping::None,
+            DebandDither::Disabled,
+            Transform::default(),
+        )
+    };
+    [
+        pass(
+            "vr-occluded-pass",
+            OCCLUDED_LAYER,
+            1,
+            bevy::camera::Camera3dDepthLoadOp::Load,
+        ),
+        pass(
+            "vr-overlay-pass",
+            OVERLAY_LAYER,
+            2,
+            bevy::camera::Camera3dDepthLoadOp::Clear(0.0),
+        ),
+    ]
+}
+
+/// The orders a view's three passes take: each view has its own three in a row.
+pub const PASSES: isize = 3;
+
 fn setup(
     mut commands: Commands,
     surfaces: Res<VrSurfaces>,
@@ -242,7 +293,14 @@ fn setup(
             .id(),
     };
     let eyes = Vec3::new(0.0, SEATED_EYES, 0.0);
-    commands.spawn((
+    let projection = Projection::Perspective(PerspectiveProjection {
+        fov: SPECTATOR_FOV_DEG.to_radians(),
+        near: SPECTATOR_NEAR,
+        // Culling only (the projection is infinite): past anything in the room or model.
+        far: f32::MAX.sqrt(),
+        ..default()
+    });
+    let spectator = commands.spawn((
         Name::new("vr-spectator"),
         VrHead,
         ChildOf(root),
@@ -252,19 +310,16 @@ fn setup(
             order: SPECTATOR_ORDER,
             ..default()
         },
-        Projection::Perspective(PerspectiveProjection {
-            fov: SPECTATOR_FOV_DEG.to_radians(),
-            near: SPECTATOR_NEAR,
-            // Culling only (the projection is infinite): past anything in the room or model.
-            far: f32::MAX.sqrt(),
-            ..default()
-        }),
+        projection.clone(),
         room_layers(),
         crate::part_batches::render::DrawsPartBatches::default(),
         Tonemapping::None,
         DebandDither::Disabled,
         Transform::from_translation(eyes),
-    ));
+    )).id();
+    for pass in eye_passes(surfaces.spectator.clone(), projection, SPECTATOR_ORDER) {
+        commands.spawn((pass, ChildOf(spectator)));
+    }
     let size = Vec2::new(
         MONITOR_WIDTH,
         MONITOR_WIDTH * surfaces.size.y as f32 / surfaces.size.x.max(1) as f32,
@@ -344,6 +399,9 @@ pub const TABLE_REACH: f32 = 0.55;
 pub const TABLE_SIZE: f32 = 0.6;
 /// How far in front a model shown life size stands (m): a step or two away.
 pub const LIFE_DISTANCE: f32 = 1.5;
+/// How far ahead (m) a machine's spindle is put at life size: an arm's length, so a hand can
+/// take it.
+pub const OPERATOR_REACH: f32 = 0.6;
 
 /// Puts the model on the table in front of the user, once there is one.
 fn place_for_model(world: &mut World) {
@@ -381,8 +439,19 @@ pub fn place(world: &mut World, life: bool) -> bool {
     let yaw = facing_yaw(forward);
     let floor = Vec3::new(head.translation.x, 0.0, head.translation.z);
     let stage = if life {
-        let base = Vec3::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0, lo.z);
-        Stage::life_size(base, floor + forward * LIFE_DISTANCE, yaw)
+        match machine_tool_at_home(world) {
+            // A machine: on the floor, its spindle at home an arm's length ahead, in reach of
+            // the grip that jogs it (`jog`).
+            Some(tool) => Stage::life_size(
+                Vec3::new(tool.x, tool.y, lo.z),
+                floor + forward * OPERATOR_REACH,
+                yaw,
+            ),
+            None => {
+                let base = Vec3::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0, lo.z);
+                Stage::life_size(base, floor + forward * LIFE_DISTANCE, yaw)
+            }
+        }
     } else {
         let centre = (lo + hi) / 2.0;
         let size = (hi - lo).max_element();
@@ -394,6 +463,20 @@ pub fn place(world: &mut World, life: bool) -> bool {
     };
     world.resource_mut::<VrStage>().stage = stage;
     true
+}
+
+/// Where the active assembly's machine has its tool mount (the spindle's nose) at home, if
+/// the tab is a working machine.
+pub fn machine_tool_at_home(world: &World) -> Option<Vec3> {
+    let element = world.get_resource::<crate::ActiveDocument>().and_then(|d| {
+        let e = d.active_element()?;
+        e.assembly_model()?.machine.as_ref()?;
+        Some(e.id)
+    })?;
+    let mut draft = crate::mcp_machine::machine_draft(world, element).ok()?;
+    draft.go_home();
+    let (tool, _) = draft.resolved.as_ref()?.mounts(&draft.values());
+    Some(Vec3::from_array(tool?.origin.map(|x| x as f32)))
 }
 
 /// Puts the monitor back in front of the head (and the model, if `model`).

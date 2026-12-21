@@ -297,7 +297,16 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         let mut q = world.query::<&cadrs_ui::ToolbarTabs>();
         return Ok(q.iter(world).next().map_or(-1.0, |t| t.active as f64));
     }
-    if what == "section-planes" {
+    #[cfg(not(target_arch = "wasm32"))]
+    if what == "vr-spindle-reach" {
+        // How far (m, level) the active machine's spindle at home stands from the head.
+        let tool = crate::xr::machine_tool_at_home(world).ok_or("not a machine")?;
+        let stage = world.resource::<crate::xr::VrStage>().stage;
+        let head = crate::xr::head(world).translation;
+        let at = stage.to_stage(tool);
+        return Ok(f64::from(at.with_y(0.0).distance(head.with_y(0.0))));
+    }
+        if what == "section-planes" {
         // How many planes cut the active tab (0: no section).
         let tab = world
             .get_resource::<crate::ActiveDocument>()

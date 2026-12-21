@@ -106,6 +106,7 @@ fn spawn(
                     tool_button(&theme, super::tools::BUTTONS[1]),
                     tool_button(&theme, super::tools::BUTTONS[2]),
                     tool_button(&theme, super::tools::BUTTONS[3]),
+                    tool_button(&theme, super::tools::BUTTONS[4]),
                 ],
             ),
             text(Line::Status, WRIST_TITLE_FONT),

@@ -301,7 +301,8 @@ enum Voice {
         recorder: cadrs_ai::mic::Recorder,
         push: bool,
     },
-    /// The recording is being turned into text.
+    /// The recording is being turned into text. (Never, without a microphone.)
+    #[cfg_attr(not(feature = "voice-input"), allow(dead_code))]
     Transcribing(Mutex<mpsc::Receiver<Result<String, String>>>),
 }
 
@@ -337,6 +338,7 @@ pub struct AiChat {
     /// A line under the input (why sending failed, what the microphone is doing).
     status: Option<String>,
     /// The collaboration voice was muted for recording (and is unmuted after).
+    #[cfg_attr(not(feature = "voice-input"), allow(dead_code))]
     muted_collab: bool,
     /// The text field that had the focus when the user started talking (not the chat's): what
     /// they say is typed into it (dictating a comment, a name) instead of sent to the assistant.
@@ -1243,6 +1245,7 @@ pub fn release_to_talk(world: &mut World) {
 
 /// Mutes the collaboration voice while the user talks to the assistant (`on`), and unmutes it
 /// after if it was this that muted it.
+#[cfg_attr(not(feature = "voice-input"), allow(dead_code))]
 fn mute_collab(world: &mut World, on: bool) {
     let Some(ui) = world.get_resource::<crate::collab::presence::VoiceUi>() else {
         return;

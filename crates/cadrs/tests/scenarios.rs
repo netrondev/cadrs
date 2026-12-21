@@ -3584,3 +3584,10 @@ fn scenario_comments_review() {
 fn scenario_vr_tools() {
     run_scenario("vr_tools");
 }
+
+/// The operator in VR, simulated: a machine placed in reach and jogged by the hand.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_machine() {
+    run_scenario("vr_machine");
+}

@@ -4,6 +4,7 @@
 //! Bindings are suggested for the common controllers (Touch, Index, Vive, Windows Mixed
 //! Reality, and the simple controller every runtime has); the runtime maps others onto one.
 
+use bevy::camera::RenderTarget;
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::math::Isometry3d;
 use bevy::prelude::*;
@@ -310,15 +311,26 @@ fn read_hands(
 }
 
 /// The eyes draw the room (the model, panels and hands), after the interface's image is drawn.
-fn eyes(mut commands: Commands, mut added: Query<(Entity, &XrCamera, &mut Camera), Added<XrCamera>>) {
-    for (e, eye, mut camera) in &mut added {
-        camera.order = EYE_ORDER + eye.0 as isize;
+/// Each eye draws the room and the model, then the viewport's hidden-edge and overlay passes
+/// (`super::eye_passes`). The passes are eyes to the OpenXR plugin too (`XrCamera`): it gives
+/// them the eye's view, projection and late pose, so the three passes line up.
+fn eyes(
+    mut commands: Commands,
+    mut added: Query<(Entity, &XrCamera, &mut Camera, &RenderTarget), (Added<XrCamera>, Without<super::EyePass>)>,
+) {
+    for (e, eye, mut camera, target) in &mut added {
+        let order = EYE_ORDER + super::PASSES * eye.0 as isize;
+        camera.order = order;
         commands.entity(e).insert((
             room_layers(),
             crate::part_batches::render::DrawsPartBatches::default(),
             Tonemapping::None,
             DebandDither::Disabled,
         ));
+        let projection = Projection::custom(bevy_mod_xr::camera::XrProjection::default());
+        for pass in super::eye_passes(target.clone(), projection.clone(), order) {
+            commands.spawn((pass, XrCamera(eye.0)));
+        }
     }
 }
 

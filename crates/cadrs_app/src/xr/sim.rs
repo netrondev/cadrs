@@ -185,7 +185,9 @@ fn aim_hand(
 ///   monitor's quad and the spectator's camera, as a hand's ray would come back).
 /// - `xr-aim-world <x> <y> <z>`: aims at a point of the model (mm).
 /// - `xr-hand-at <x> <y> <z>`: holds the right hand at a point of the model (mm);
+///   `xr-hand-at spindle` at the active machine's spindle nose where it is now;
 ///   `xr-hand-at` alone puts it back out along the aim.
+/// - `xr-hand-move <dx> <dy> <dz>`: moves the held hand (mm).
 /// - `xr-place <table|life>`, `xr-recenter`.
 fn script(mut msgs: MessageReader<cadrs_ui::ScriptCommand>, mut commands: Commands) {
     for m in msgs.read() {
@@ -252,10 +254,20 @@ fn run(world: &mut World, words: &[String]) {
             }
         }
         "xr-hand-at" => {
-            world.resource_mut::<SimHead>().hold = match (num(1), num(2), num(3)) {
-                (Some(x), Some(y), Some(z)) => Some(Vec3::new(x, y, z)),
+            let at = match (words.get(1).map(String::as_str), num(1), num(2), num(3)) {
+                (Some("spindle"), ..) => machine_spindle(world),
+                (_, Some(x), Some(y), Some(z)) => Some(Vec3::new(x, y, z)),
                 _ => None,
             };
+            world.resource_mut::<SimHead>().hold = at;
+        }
+        "xr-hand-move" => {
+            if let (Some(x), Some(y), Some(z)) = (num(1), num(2), num(3)) {
+                let mut h = world.resource_mut::<SimHead>();
+                if let Some(p) = h.hold.as_mut() {
+                    *p += Vec3::new(x, y, z);
+                }
+            }
         }
         "xr-place" => {
             let life = words.get(1).map(String::as_str) == Some("life");
@@ -266,6 +278,17 @@ fn run(world: &mut World, words: &[String]) {
         "xr-recenter" => super::recenter(world, false),
         _ => warn!("unknown VR command {words:?}"),
     }
+}
+
+/// Where the active machine's spindle nose is now (model mm).
+fn machine_spindle(world: &World) -> Option<Vec3> {
+    let element = world
+        .get_resource::<crate::ActiveDocument>()?
+        .active_element()?
+        .id;
+    let draft = crate::mcp_machine::machine_draft(world, element).ok()?;
+    let (tool, _) = draft.resolved.as_ref()?.mounts(&draft.values());
+    Some(Vec3::from_array(tool?.origin.map(|x| x as f32)))
 }
 
 /// Where in the world (mm) the middle of the UI element `name` shows: on the monitor, or on

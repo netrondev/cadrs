@@ -5,7 +5,10 @@
 //! the hand's right goes; turning the wrist turns the cut; let go and the section stays;
 //! Section again ends it) and **Explode** (an assembly's exploded view, its first unless one is
 //! shown: holding the trigger, the hand pulled back towards the body explodes it and pushed
-//! away puts it back together, an arm's reach for the whole way).
+//! away puts it back together, an arm's reach for the whole way) and **Pull** (the trigger on
+//! a part's flat face starts an Extrude of it, as selecting the face and pressing Shift+E does;
+//! while the trigger is held the depth follows the hand along the face's normal, previewed as
+//! the Extrude dialog's arrow previews a drag; let go and the extrude is made, one step).
 
 use bevy::prelude::*;
 use cadrs_ui::i18n::{tr, tr_with};
@@ -17,6 +20,10 @@ use super::{VrGizmos, VrHead, VrStage, vr_on};
 /// How far (m) the hand moves, towards the body or away, to play an exploded view from
 /// assembled to exploded: about an arm's comfortable reach.
 pub const EXPLODE_REACH: f32 = 0.5;
+
+/// How finely a hand is placed (m): about a millimetre. A pulled depth snaps to the extrude
+/// arrow's steps no finer than that, in the model's millimetres.
+pub const HAND_RESOLUTION: f32 = 0.001;
 
 pub(super) fn build(app: &mut App) {
     app.init_resource::<VrTool>()
@@ -39,6 +46,9 @@ pub enum VrTool {
     /// Playing an exploded view: while the trigger is held, where the hand took it (m, the
     /// room) and the view's place then (0 assembled … 1 exploded).
     Explode(Option<(Vec3, f64)>),
+    /// Pulling a face: while the trigger is held, where the hand took it (m, the room) and,
+    /// once the extrude's arrow is there, its direction and depth then (signed, mm).
+    Pull(Option<(Vec3, Option<(Vec3, f64)>)>),
 }
 
 impl VrTool {
@@ -49,6 +59,7 @@ impl VrTool {
             VrTool::Measure(_) => "vr-tool-measure",
             VrTool::Section => "vr-tool-section",
             VrTool::Explode(_) => "vr-tool-explode",
+            VrTool::Pull(_) => "vr-tool-pull",
         }
     }
 
@@ -65,16 +76,18 @@ impl VrTool {
             }),
             VrTool::Section => Some(tr("vr-section-hint")),
             VrTool::Explode(_) => Some(tr("vr-explode-hint")),
+            VrTool::Pull(_) => Some(tr("vr-pull-hint")),
         }
     }
 }
 
 /// The wrist's tool buttons, in their order (each named as its catalog key).
-pub const BUTTONS: [&str; 4] = [
+pub const BUTTONS: [&str; 5] = [
     "vr-tool-select",
     "vr-tool-measure",
     "vr-tool-section",
     "vr-tool-explode",
+    "vr-tool-pull",
 ];
 
 fn on_tool_button(
@@ -90,6 +103,7 @@ fn on_tool_button(
         "vr-tool-measure" => VrTool::Measure(Vec::new()),
         "vr-tool-section" => VrTool::Section,
         "vr-tool-explode" => VrTool::Explode(None),
+        "vr-tool-pull" => VrTool::Pull(None),
         _ => return,
     };
     commands.queue(move |w: &mut World| {
@@ -203,8 +217,95 @@ fn use_tool(world: &mut World) {
             ui.fraction = exploded_at(start, pulled);
             *world.resource_mut::<VrTool>() = VrTool::Explode(Some((from, start)));
         }
+        VrTool::Pull(held) => pull(world, &h, aim, pose, held),
         VrTool::Select => {}
     }
+}
+
+/// Pull: the trigger on a flat face starts its extrude; held, the depth follows the hand; let
+/// go, the extrude is made.
+fn pull(
+    world: &mut World,
+    h: &VrHand,
+    aim: Aim,
+    pose: Transform,
+    held: Option<(Vec3, Option<(Vec3, f64)>)>,
+) {
+    use crate::extrude::{ArrowState, ExtrudeSession};
+    let stage = world.resource::<VrStage>().stage;
+    match held {
+        None => {
+            let Aim::Model { part, face, .. } = aim else {
+                return;
+            };
+            if !h.rose(|b| b.select) || world.contains_resource::<ExtrudeSession>() {
+                return;
+            }
+            if let Some(mut sel) = world.get_resource_mut::<crate::viewport::Selection>() {
+                sel.0 = vec![crate::viewport::Pick::Face(part, face)];
+            }
+            crate::extrude::begin_extrude(world);
+            if world.contains_resource::<ExtrudeSession>() {
+                *world.resource_mut::<VrTool>() = VrTool::Pull(Some((pose.translation, None)));
+            }
+        }
+        Some((from, axis)) => {
+            let Some(session) = world.get_resource::<ExtrudeSession>().cloned() else {
+                *world.resource_mut::<VrTool>() = VrTool::Pull(None);
+                return;
+            };
+            if !h.buttons.select {
+                // Let go: the depth as one step, and the extrude made.
+                let shown = world
+                    .resource::<crate::parts::PartOverride>()
+                    .extrude
+                    .clone();
+                world.resource_mut::<crate::parts::PartOverride>().extrude = None;
+                if let Some((_, e)) = shown {
+                    crate::extrude::set_params(world, e, "Drag depth");
+                }
+                crate::extrude::accept_extrude(world);
+                *world.resource_mut::<VrTool>() = VrTool::Pull(None);
+                return;
+            }
+            // The arrow comes a frame after the extrude starts: its direction and depth then.
+            let Some((n, start)) = axis.or_else(|| world.resource::<ArrowState>().axis()) else {
+                return;
+            };
+            *world.resource_mut::<VrTool>() = VrTool::Pull(Some((from, Some((n, start)))));
+            let Some(mut e) = crate::extrude::params(world) else {
+                return;
+            };
+            let moved = stage.to_world(pose.translation) - stage.to_world(from);
+            let (depth, flip) = pulled_depth(start, moved.dot(n), stage.scale);
+            e.end = cadrs_core::document::EndType::Blind;
+            e.up_to = None;
+            e.offset = None;
+            e.depth = depth;
+            e.flip = flip;
+            e.depth_expr = world
+                .resource::<crate::WorkspaceUnits>()
+                .0
+                .with_unit(depth, cadrs_sketch::units::Quantity::Length);
+            let want = Some((session.feature, e));
+            let mut over = world.resource_mut::<crate::parts::PartOverride>();
+            if over.extrude != want {
+                over.extrude = want;
+            }
+        }
+    }
+}
+
+/// The depth (mm, never zero) and flip of a face pulled `along` mm along its normal from the
+/// signed depth `start`, snapped as the extrude arrow snaps a drag, no finer than a hand is
+/// placed in a room of `scale` mm per metre.
+pub fn pulled_depth(start: f64, along: f32, scale: f32) -> (f64, bool) {
+    let signed = start + f64::from(along);
+    // `snap_step` takes the steps no finer than 2.5 of its "pixels": a hand's millimetre of the
+    // room (in the model's mm) is 2.5 of them.
+    let step = crate::extrude::snap_step(2.5 / (HAND_RESOLUTION * scale));
+    let depth = ((signed.abs() / step).round() * step).max(step);
+    (depth, signed < 0.0)
 }
 
 /// Where an exploded view is played to: from `start`, by the hand pulled `pulled` m towards
@@ -261,6 +362,16 @@ mod tests {
         let two = VrTool::Measure(vec![Vec3::ZERO, Vec3::new(3.0, 4.0, 0.0)]);
         assert!(two.readout().unwrap().contains("5.000"), "{:?}", two.readout());
         assert_eq!(VrTool::Select.readout(), None);
+    }
+
+    /// A face pulled 12.3 mm out from a 5 mm extrude, at life size: 17 mm (the step no finer
+    /// than a hand's millimetre, 1 mm); pushed back through the face, the other way.
+    #[test]
+    fn a_pulled_face_snaps_to_the_hand() {
+        assert_eq!(pulled_depth(5.0, 12.3, 1000.0), (17.0, false));
+        assert_eq!(pulled_depth(5.0, -9.0, 1000.0), (4.0, true));
+        // On a table a tenth of life size, a hand's millimetre is 10 mm of the model.
+        assert_eq!(pulled_depth(5.0, 22.0, 10000.0), (30.0, false));
     }
 
     /// Pulled an arm's reach towards the body an assembled view is all exploded; pushed away
