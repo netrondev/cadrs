@@ -63,6 +63,14 @@ tool works as it does with the mouse (pick it on the monitor or the keyboard), s
 trigger at the start and end of a line, the centre and edge of a circle. The plane takes the ray
 even through a part, as the desktop sketches through parts; only the panels are in front of it.
 
+## Dialogs
+
+With **Select** on the wrist, the trigger on the model clicks it as the mouse clicks the same
+spot on the monitor, so a dialog that picks in the view (a mate's connectors, a fillet's edges,
+an extrude's faces, a sketch's plane) takes what you point at. Open the dialog on the monitor,
+then point at the parts on the table or round you. To make a mate, choose its type and pull the
+trigger on each part where it should meet the other.
+
 Files open in cadrs's own file picker on the monitor, not the system's (which would open on the
 desktop). A link opens in the desktop's browser, and a toast says so.
 
@@ -88,7 +96,8 @@ stops.
 At life size a machine stands on the floor with its spindle at home an arm's length ahead, in
 reach. On an assembly set up as a machine, grip the spindle's nose (the hand on it) to take the tool:
 move your hand and the machine's slides follow, so that the tool goes where your hand goes as
-the table sees it. The turns stay as they are. The Machine Builder shows the jog as you move and
+the table sees it. Turn your wrist (more than a few degrees, so a steady hand doesn't wobble
+it) and the machine's turns follow too, pointing the tool as your hand points it. The Machine Builder shows the jog as you move and
 the wrist panel reads out the axes; each slide stops at the end of its travel. Let go and the
 machine moves there, in one step you can undo.
 

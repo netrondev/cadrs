@@ -3612,3 +3612,10 @@ fn scenario_vr_cam() {
 fn scenario_vr_ai_confirm() {
     run_scenario("vr_ai_confirm");
 }
+
+/// The designer in VR, simulated: a mate made by pointing at the parts on the table.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_mate() {
+    run_scenario("vr_mate");
+}

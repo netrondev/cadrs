@@ -3,12 +3,19 @@
 //! Machine Builder shows the jog as it happens and the wrist reads out the axes; letting go
 //! moves the machine there in one undo step ("Jog machine").
 //!
-//! Only the slides move: the turns stay as they are, so the tool keeps its direction. With the
-//! turns held, where the tool is over the table is an affine function of the slides' values (each
-//! slide adds its travel along a direction its fixed turns give), so one unit step of each slide
-//! gives its column exactly and the slides' values come from one linear solve, not a search.
+//! Moved without a turn of the wrist, only the slides move: the turns stay as they are, so the
+//! tool keeps its direction. With the turns held, where the tool is over the table is an affine
+//! function of the slides' values (each slide adds its travel along a direction its fixed turns
+//! give), so one unit step of each slide gives its column exactly and the slides' values come
+//! from one linear solve, not a search.
+//!
+//! Turned (past [`TURN_FROM_DEG`], a held hand's wobble), the tool's axis as the table sees it
+//! turns as the hand has since it took the spindle, carried into the table's frame as the move
+//! is ([`turned_axis`]), and the machine's own inverse kinematics (`Chain::solve`, exact, the
+//! solution nearest where the axes are) give every axis. Where no solution is within travel the
+//! turns hold and the slides follow alone.
 
-use bevy::math::DVec3;
+use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use cadrs_core::assembly::machine::Resolved;
 use cadrs_core::assembly::mate::Dof;
@@ -17,6 +24,10 @@ use nalgebra::{DMatrix, DVector};
 use super::input::{Systems, VrHand};
 use super::{VrGizmos, VrStage, vr_on};
 use crate::assembly::machine_builder::{Draft, MachineBuilder};
+
+/// A hand held still wobbles a few degrees: turned less than this since it took the spindle, the
+/// turns hold, so a jog of the slides doesn't wobble the head; past it, the turn less this.
+pub const TURN_FROM_DEG: f64 = 5.0;
 
 /// How near (m, in the room) a hand must be to the spindle's nose for the grip to take it and
 /// not the room: about a controller's half-width, so a hand that touches the spindle has it.
@@ -54,6 +65,8 @@ pub struct VrJog {
     slides: Vec<usize>,
     table: cadrs_core::assembly::Pose,
     start_rel: DVec3,
+    /// The hand's turn in the room when it took the spindle.
+    grip: Quat,
     /// The axes as they now read: "X 120.000  Y 40.500  Z −12.000".
     pub readout: String,
     /// Where the spindle's nose is now (model mm).
@@ -104,6 +117,26 @@ pub fn slide_tool(
     Some(out)
 }
 
+/// The hand's turn `turn` less a held hand's wobble ([`TURN_FROM_DEG`]): `None` within it.
+pub fn held_turn(turn: DQuat) -> Option<DQuat> {
+    let (axis, angle) = turn.to_axis_angle();
+    // (`to_axis_angle` gives 0 to 2π: past π it is the other way round.)
+    let angle = if angle > std::f64::consts::PI {
+        angle - std::f64::consts::TAU
+    } else {
+        angle
+    };
+    let from = TURN_FROM_DEG.to_radians();
+    (angle.abs() > from).then(|| DQuat::from_axis_angle(axis, angle - from.copysign(angle)))
+}
+
+/// The tool's axis `axis` as the table (at `table`) sees it, turned by `turn` in the world:
+/// carried out of the table's frame, turned, and back.
+pub fn turned_axis(axis: [f64; 3], table: &cadrs_core::assembly::Pose, turn: DQuat) -> [f64; 3] {
+    let w = turn * DVec3::from_array(table.rotate(axis));
+    table.inverse().rotate(w.to_array())
+}
+
 /// The axes as they read, with their names.
 fn readout(draft: &Draft) -> String {
     let q = draft.values();
@@ -125,10 +158,10 @@ fn jog(world: &mut World) {
         return;
     }
     let mut q = world.query::<(Entity, &VrHand, &Transform)>();
-    let Some((hand, at)) = q
+    let Some((hand, at, grip)) = q
         .iter(world)
         .find(|(_, h, _)| h.tracked && h.rose(|b| b.squeeze))
-        .map(|(e, _, t)| (e, t.translation))
+        .map(|(e, _, t)| (e, t.translation, t.rotation))
     else {
         return;
     };
@@ -176,6 +209,7 @@ fn jog(world: &mut World) {
         slides,
         table: table.pose(),
         start_rel,
+        grip,
         readout,
         nose,
     });
@@ -197,8 +231,8 @@ fn hold(world: &mut World, mut j: VrJog) {
         .get::<VrHand>(j.hand)
         .zip(world.get::<Transform>(j.hand))
         .filter(|(h, _)| h.tracked && h.buttons.squeeze)
-        .map(|(_, t)| t.translation);
-    let Some(at) = held else {
+        .map(|(_, t)| (t.translation, t.rotation));
+    let Some((at, rotation)) = held else {
         let draft = world.get_resource::<MachineBuilder>().map(|b| b.draft.clone());
         if let Some(mut b) = world.get_resource_mut::<MachineBuilder>() {
             b.dragging = false;
@@ -222,6 +256,29 @@ fn hold(world: &mut World, mut j: VrJog) {
         return;
     };
     let Some(r) = b.draft.resolved.clone() else { return };
+    // The hand's turn since it took the spindle, in the world (the stage turns the room).
+    let turn = {
+        let s = stage.rotation();
+        (s * rotation * j.grip.inverse() * s.inverse()).as_dquat()
+    };
+    let chain = r.chain();
+    let turned = held_turn(turn)
+        .filter(|_| !chain.rotaries().is_empty())
+        .and_then(|turn| {
+            let axis = turned_axis(chain.locate(&j.start, 0.0).axis, &j.table, turn);
+            let cl = cadrs_core::cam::cadrs_cam::kinematics::Cl::new(want.to_array(), axis);
+            chain.solve(&cl, 0.0, &b.draft.values()).ok()
+        });
+    if let Some(q) = turned {
+        let all: Vec<(usize, f64)> = q.iter().copied().enumerate().collect();
+        b.jog_axes(&all, true);
+        j.readout = readout(&b.draft);
+        if let (Some(tool), _) = r.mounts(&q) {
+            j.nose = Vec3::from_array(tool.origin.map(|x| x as f32));
+        }
+        world.insert_resource(j);
+        return;
+    }
     let Some(q) = slide_tool(|q| tool_over_table(&r, q), &j.start, &j.slides, want) else {
         return;
     };
@@ -339,6 +396,52 @@ mod tests {
                 assert_eq!(q1[i], q0[i], "{} turned", a.name);
             }
         }
+    }
+
+    /// The hand turned 35° about the world's X takes the 5-axis mill's tool 30° round (less a
+    /// held hand's 5° wobble): its axis as the table sees it is the start's turned so, carried
+    /// through the table's frame, and its tip where the hand took it. A 3° turn is a wobble.
+    #[test]
+    fn a_turned_hand_turns_the_tool() {
+        use crate::ActiveDocument;
+        use cadrs_core::samples::cnc_machines as cnc;
+        assert!(held_turn(DQuat::from_rotation_x(3f64.to_radians())).is_none());
+        let mut w = World::new();
+        let mut doc = ActiveDocument::new(cnc::document().unwrap());
+        doc.set_active(cnc::MILL_5);
+        w.insert_resource(doc);
+        w.insert_resource(crate::side_panel::SidePanel::default());
+        w.insert_resource(VrStage::default());
+        let stage = w.resource::<VrStage>().stage;
+        let draft = crate::mcp_machine::machine_draft(&w, cnc::MILL_5).unwrap();
+        let r = draft.resolved.clone().unwrap();
+        let q0 = draft.values();
+        let (tool, table) = r.mounts(&q0);
+        let (tool, table) = (tool.unwrap(), table.unwrap().pose());
+        let nose = Vec3::from_array(tool.origin.map(|x| x as f32));
+        let start = r.chain().locate(&q0, 0.0);
+        let mut hand = VrHand::new(super::super::input::Side::Right);
+        hand.tracked = true;
+        hand.buttons.squeeze = true;
+        let h = w
+            .spawn((hand, Transform::from_translation(stage.to_stage(nose))))
+            .id();
+        jog(&mut w);
+        let mut held = w.get_mut::<VrHand>(h).unwrap();
+        held.was = held.buttons;
+        // 35° about the world's X: in the room, the stage's turn undone.
+        let world_turn = DQuat::from_rotation_x(35f64.to_radians());
+        let s = stage.rotation().as_dquat();
+        let room = (s.inverse() * world_turn * s).as_quat();
+        w.get_mut::<Transform>(h).unwrap().rotation = room;
+        jog(&mut w);
+        let q = w.resource::<MachineBuilder>().draft.values();
+        let got = r.chain().locate(&q, 0.0);
+        let want = turned_axis(start.axis, &table, DQuat::from_rotation_x(30f64.to_radians()));
+        let off = |a: [f64; 3], b: [f64; 3]| DVec3::from_array(a).distance(DVec3::from_array(b));
+        // (The hand's turn went through the room in f32.)
+        assert!(off(got.axis, want) < 1e-5, "{:?} != {want:?}", got.axis);
+        assert!(off(got.tip, start.tip) < 1e-3, "{:?} != {:?}", got.tip, start.tip);
     }
 
     /// No slides: nothing to move.

@@ -18,9 +18,10 @@ use crate::ActiveDocument;
 /// ray and the plane's normal is taken as zero (a hand's ray is a unit vector).
 const GRAZING: f32 = 1e-4;
 
-/// What the sketch ray needs to find where a hand meets the open sketch's plane.
+/// The desktop view as the monitor shows it: where a point of the model is on the monitor, and
+/// the open sketch's plane.
 #[derive(SystemParam)]
-pub struct SketchPlane<'w, 's> {
+pub struct Desk<'w, 's> {
     session: Option<Res<'w, SketchSession>>,
     doc: Option<Res<'w, ActiveDocument>>,
     view: Res<'w, ViewportView>,
@@ -40,9 +41,40 @@ pub struct OnPlane {
     monitor: Entity,
 }
 
-impl SketchPlane<'_, '_> {
+impl Desk<'_, '_> {
+    /// The desktop view, its rectangle, the monitor's pixels per logical pixel, the monitor.
+    fn view(&self) -> Option<(crate::camera::ViewState, Rect, f32, Entity)> {
+        let area = self.area.iter().next()?;
+        Some((
+            self.view.view,
+            self.rect.0,
+            1.0 / area.inverse_scale_factor(),
+            self.monitor.iter().next()?,
+        ))
+    }
+
+    /// Where the desktop view shows the model's point `at` on the face `face` of `part`, if it
+    /// sees that face there (no other face in front of it from where that view looks): the
+    /// monitor and its pixel. A click there picks what the hand points at, through every pick
+    /// the desktop's clicks make (a dialog's faces, edges, a mate's connectors).
+    pub fn seen(
+        &self,
+        cache: &crate::parts::PartCache,
+        at: Vec3,
+        part: cadrs_core::PartId,
+        face: cadrs_sketch::FaceName,
+    ) -> Option<(Entity, Vec2)> {
+        let (view, rect, px, monitor) = self.view()?;
+        let offset = view.project(at);
+        if !rect.contains(rect.center() + offset) {
+            return None;
+        }
+        let (p, f, _) = crate::parts::pick_face(cache, &view, offset)?;
+        ((p, f) == (part, face)).then_some((monitor, (rect.center() + offset) * px))
+    }
+
     /// The open sketch's plane, once it has one (none while it waits for its plane).
-    pub fn get(&self) -> Option<OnPlane> {
+    pub fn sketch_plane(&self) -> Option<OnPlane> {
         let s = self.session.as_deref().filter(|s| !s.waiting_for_plane)?;
         let plane = self
             .doc
@@ -53,14 +85,14 @@ impl SketchPlane<'_, '_> {
             .sketch()?
             .plane?;
         let f = plane.frame();
-        let area = self.area.iter().next()?;
+        let (view, rect, px, monitor) = self.view()?;
         Some(OnPlane {
             origin: v3(f.origin),
             normal: v3(f.normal()).normalize(),
-            view: self.view.view,
-            rect: self.rect.0,
-            px: 1.0 / area.inverse_scale_factor(),
-            monitor: self.monitor.iter().next()?,
+            view,
+            rect,
+            px,
+            monitor,
         })
     }
 }

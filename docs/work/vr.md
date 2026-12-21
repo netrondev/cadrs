@@ -39,7 +39,9 @@ of their room.
 solve: with the turns held the tool's place over the table is affine in the slides), the
 Machine Builder previews, the wrist reads out the axes, letting go is one "Jog machine" step
 (`mcp_machine::commit_jog`). Life size, a machine stands with its spindle at home an arm's
-length ahead (`xr::machine_tool_at_home`, `scenarios/vr_machine.ron`). Left: jogging turns.
+length ahead (`xr::machine_tool_at_home`, `scenarios/vr_machine.ron`). A wrist turned past
+`jog::TURN_FROM_DEG` turns the tool's axis as the table sees it, and `Chain::solve` gives every
+axis (the slides alone where no solution is within travel).
 
 ### ✓ Operator: the run on the wrist
 `xr::scrub::WristRun`: the CAM preview (`cadrs_app_cam::preview::wrist`) shows its progress and
@@ -52,7 +54,10 @@ Export dialog; the assistant's exports, deletions and imports always ask, and th
 `xr::tools` Pull (the Extrude dialog's arrow drag, from the hand along the face's normal),
 Move (`assembly::drag::hand_begin`/`hand_move`/`hand_end`, the view's drag in 3D) and
 `xr::sketch_ray` (the hand on the sketch plane is the mouse where the desktop view shows that
-point, so every sketch tool takes it; `scenarios/vr_sketch.ron`).
+point, so every sketch tool takes it; `scenarios/vr_sketch.ron`). The same for the model: where
+the desktop view sees the face the hand is on (`Desk::seen`), the trigger is a click there, so
+every dialog's picks (mates, fillets, a sketch's plane) take the hand; where it doesn't, the
+face is sent as a `PickRequest` (`scenarios/vr_mate.ron`).
 
 ### ✓ Comfort
 `xr::comfort`: a vignette on the head darkens the edges while the stage slides, turns or
@@ -65,6 +70,5 @@ swaps the buttons and the wrist; Measure and Section (a knife cut along the palm
 (`xr::tools`, `SectionRef::Free`); the in-app file picker in VR, links toasted.
 
 ### ○ Still open
-- Jogging the machine's turns by hand (twisting the grip).
-- New mates made in VR (the Mate dialog's picks by ray work on the monitor; picking the two
-  connectors on the parts in the room is not yet a tool).
+- Edges and vertices the desktop view doesn't see from where it looks: the hand then picks the
+  face it is on (an edge wants the view turned, as on the desktop).

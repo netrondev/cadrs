@@ -43,7 +43,7 @@ Scenario(
         Custom("xr-button right select off"),
         WaitFor("sketch-dialog"),
         Screenshot("ray-on-monitor"),
-        Key("Escape"),
+        Click(ui("sketch-dialog-cancel")),
         Wait(5),
         // The ray on the model: the box's top face (5 mm up, the extrude's default depth).
         Custom("xr-aim-world 0 0 5"),
