@@ -15,6 +15,11 @@ No OpenXR runtime on the build machine; the OpenXR path is compiled, the simulat
 - **Wanted:** the model in stereo at the headset's rate on SteamVR and Monado (its simulated
   device too), controllers bound on Touch, Index, Vive, WMR.
 - **Done when:** the manual checklist below passes on two runtimes.
+- **Monado without a headset:** `sudo apt install monado-service libopenxr1-monado`, then
+  `QWERTY_ENABLE=1 monado-service` (its qwerty driver: a simulated headset and controllers on
+  the keyboard and mouse) and `cargo run -r -p cadrs -F xr -- --xr`. Unpacking the packages
+  under `target/` without installing them is not enough: `monado-service` links OpenCV, whose
+  image codecs pull in GDAL and its many libraries.
 - **Checklist:** Enter VR from a document; monitor in front, readable; trigger clicks the
   toolbar; thumbstick scrolls the feature list; trigger on the model selects a face; grip
   drags, two grips turn and scale; snap turn; teleport; X talks to the assistant and the wrist
