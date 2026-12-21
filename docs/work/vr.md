@@ -21,12 +21,13 @@ No OpenXR runtime on the build machine; the OpenXR path is compiled, the simulat
   shows the answer; A shows the keyboard and typing reaches a field; B undoes; Y table ↔ life;
   Menu recenters; SpaceMouse moves the model; Leave VR returns to the desktop in the document.
 
-### ◐ The eyes draw the main pass only
-The eye cameras draw layer 0 and the VR layer: hidden-edge and overlay passes (the occluded and
-overlay cameras of `viewport.rs`) are not drawn per eye; the monitor still shows them.
+### ◐ Each eye draws the trio
+`xr::eye_passes`: each eye (and the spectator) draws the occluded and overlay passes after its
+main pass, into its own target; the eyes' passes are `XrCamera`s too, so OpenXR gives them the
+eye's view, projection and late pose.
 
-- **Wanted:** each eye draws the trio, with the overlay sized by the angle a pixel subtends
-  (`xr::stage::pixel_size_at`) rather than `ViewState.scale`.
+- **Left:** overlays sized in pixels by `ViewState.scale` (sketch dots, arrows) want the angle a
+  pixel subtends in the headset (`xr::stage::pixel_size_at`).
 
 ### ✓ Co-presence
 `HeadAndHands` (its own room message, so older peers ignore it) sent from VR as `Pointer` is
@@ -37,7 +38,26 @@ of their room.
 `xr::jog`: the grip on the spindle's nose takes the tool; the slides follow the hand (one linear
 solve: with the turns held the tool's place over the table is affine in the slides), the
 Machine Builder previews, the wrist reads out the axes, letting go is one "Jog machine" step
-(`mcp_machine::commit_jog`). Left: anchoring the stage at the machine's home, jogging turns.
+(`mcp_machine::commit_jog`). Life size, a machine stands with its spindle at home an arm's
+length ahead (`xr::machine_tool_at_home`, `scenarios/vr_machine.ron`). Left: jogging turns.
+
+### ✓ Operator: the run on the wrist
+`xr::scrub::WristRun`: the CAM preview (`cadrs_app_cam::preview::wrist`) shows its progress and
+collisions there each frame and takes back Seek, Run/Pause and Next collision; a stick pushed
+sideways while pointing at the wrist scrubs (`scenarios/vr_cam.ron`). Post already asks in its
+Export dialog; the assistant's exports, deletions and imports always ask, and the wrist answers
+(`scenarios/vr_ai_confirm.ron`).
+
+### ✓ Designer: pull, move, sketch
+`xr::tools` Pull (the Extrude dialog's arrow drag, from the hand along the face's normal),
+Move (`assembly::drag::hand_begin`/`hand_move`/`hand_end`, the view's drag in 3D) and
+`xr::sketch_ray` (the hand on the sketch plane is the mouse where the desktop view shows that
+point, so every sketch tool takes it; `scenarios/vr_sketch.ron`).
+
+### ✓ Comfort
+`xr::comfort`: a vignette on the head darkens the edges while the stage slides, turns or
+scales. Seat height: recentering (Menu) puts the monitor at the eyes as they are, and the table
+is the desk's gap below the eyes (`xr::table_height`), seated or standing.
 
 ### ✓ First run, handedness, tools
 The controls on the monitor the first time (`xr::intro`, `Preferences.vr`), the pointing hand
@@ -45,8 +65,6 @@ swaps the buttons and the wrist; Measure and Section (a knife cut along the palm
 (`xr::tools`, `SectionRef::Free`); the in-app file picker in VR, links toasted.
 
 ### ○ Still open
-- Explode as a VR tool; ray sketching on a plane in the room; pulling faces to extrude;
-  mates by grabbing parts.
-- The operator's stage anchored at the machine's home; the CAM preview bar on the wrist with
-  the thumbstick scrubbing; collisions highlighted.
-- A vignette while turning and teleporting; seat height in the first run.
+- Jogging the machine's turns by hand (twisting the grip).
+- New mates made in VR (the Mate dialog's picks by ray work on the monitor; picking the two
+  connectors on the parts in the room is not yet a tool).

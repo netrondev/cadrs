@@ -8,7 +8,10 @@
 //! away puts it back together, an arm's reach for the whole way) and **Pull** (the trigger on
 //! a part's flat face starts an Extrude of it, as selecting the face and pressing Shift+E does;
 //! while the trigger is held the depth follows the hand along the face's normal, previewed as
-//! the Extrude dialog's arrow previews a drag; let go and the extrude is made, one step).
+//! the Extrude dialog's arrow previews a drag; let go and the extrude is made, one step) and
+//! **Move** (in an assembly, the trigger on a part grabs it there: the point follows the hand
+//! as far as the mates let it, the others following theirs; let go, one step, as a drag in the
+//! view).
 
 use bevy::prelude::*;
 use cadrs_ui::i18n::{tr, tr_with};
@@ -49,6 +52,9 @@ pub enum VrTool {
     /// Pulling a face: while the trigger is held, where the hand took it (m, the room) and,
     /// once the extrude's arrow is there, its direction and depth then (signed, mm).
     Pull(Option<(Vec3, Option<(Vec3, f64)>)>),
+    /// Moving a part: while the trigger is held, where the hand took it (m, the room) and the
+    /// point grabbed (world mm).
+    Move(Option<(Vec3, Vec3)>),
 }
 
 impl VrTool {
@@ -60,6 +66,7 @@ impl VrTool {
             VrTool::Section => "vr-tool-section",
             VrTool::Explode(_) => "vr-tool-explode",
             VrTool::Pull(_) => "vr-tool-pull",
+            VrTool::Move(_) => "vr-tool-move",
         }
     }
 
@@ -77,17 +84,19 @@ impl VrTool {
             VrTool::Section => Some(tr("vr-section-hint")),
             VrTool::Explode(_) => Some(tr("vr-explode-hint")),
             VrTool::Pull(_) => Some(tr("vr-pull-hint")),
+            VrTool::Move(_) => Some(tr("vr-move-hint")),
         }
     }
 }
 
 /// The wrist's tool buttons, in their order (each named as its catalog key).
-pub const BUTTONS: [&str; 5] = [
+pub const BUTTONS: [&str; 6] = [
     "vr-tool-select",
     "vr-tool-measure",
     "vr-tool-section",
     "vr-tool-explode",
     "vr-tool-pull",
+    "vr-tool-move",
 ];
 
 fn on_tool_button(
@@ -104,6 +113,7 @@ fn on_tool_button(
         "vr-tool-section" => VrTool::Section,
         "vr-tool-explode" => VrTool::Explode(None),
         "vr-tool-pull" => VrTool::Pull(None),
+        "vr-tool-move" => VrTool::Move(None),
         _ => return,
     };
     commands.queue(move |w: &mut World| {
@@ -218,6 +228,28 @@ fn use_tool(world: &mut World) {
             *world.resource_mut::<VrTool>() = VrTool::Explode(Some((from, start)));
         }
         VrTool::Pull(held) => pull(world, &h, aim, pose, held),
+        VrTool::Move(held) => {
+            let stage = world.resource::<VrStage>().stage;
+            match held {
+                None => {
+                    if h.rose(|b| b.select)
+                        && let Aim::Model { part, at, .. } = aim
+                        && crate::assembly::drag::hand_begin(world, part, at)
+                    {
+                        *world.resource_mut::<VrTool>() =
+                            VrTool::Move(Some((pose.translation, at)));
+                    }
+                }
+                Some(_) if !h.buttons.select => {
+                    crate::assembly::drag::hand_end(world);
+                    *world.resource_mut::<VrTool>() = VrTool::Move(None);
+                }
+                Some((from, grabbed)) => {
+                    let moved = stage.to_world(pose.translation) - stage.to_world(from);
+                    crate::assembly::drag::hand_move(world, grabbed + moved);
+                }
+            }
+        }
         VrTool::Select => {}
     }
 }

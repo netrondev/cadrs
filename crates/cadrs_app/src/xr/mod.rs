@@ -10,6 +10,8 @@
 //! stays where it is in millimetres, and the root's transform says where the room is in it.
 
 pub mod comfort;
+pub mod scrub;
+pub mod sketch_ray;
 pub mod input;
 pub mod intro;
 pub mod jog;
@@ -210,6 +212,7 @@ impl Plugin for VrPlugin {
         keyboard::build(app);
         jog::build(app);
         comfort::build(app);
+        scrub::build(app);
         tools::build(app);
         intro::build(app);
         presence::build(app);
@@ -393,6 +396,13 @@ fn follow_head_until_placed(
 
 /// The table a model is put on in front of the user (m above the floor): a desk's height.
 pub const TABLE_HEIGHT: f32 = 0.75;
+
+/// Where the table is for eyes at `eyes` (m above the floor): as far below them as a desk is
+/// below a seated head, so it is as near the hands seated or standing, on a low chair or a high
+/// one; never under the floor.
+pub fn table_height(eyes: f32) -> f32 {
+    (eyes - (SEATED_EYES - TABLE_HEIGHT)).max(0.0)
+}
 /// How far in front of the head the table's centre is (m): within reach.
 pub const TABLE_REACH: f32 = 0.55;
 /// The size (m) a model larger than it is shown at on the table: what two arms span.
@@ -458,7 +468,8 @@ pub fn place(world: &mut World, life: bool) -> bool {
         // The model's box sits on the table: its centre half its height above.
         let scale = (size / TABLE_SIZE).max(stage::LIFE_SIZE);
         let lift = (hi.z - lo.z) / 2.0 / scale;
-        let at = floor + forward * TABLE_REACH + Vec3::Y * (TABLE_HEIGHT + lift);
+        let table = table_height(head.translation.y);
+        let at = floor + forward * TABLE_REACH + Vec3::Y * (table + lift);
         Stage::fit(centre, size, at, TABLE_SIZE, yaw)
     };
     world.resource_mut::<VrStage>().stage = stage;
@@ -479,7 +490,8 @@ pub fn machine_tool_at_home(world: &World) -> Option<Vec3> {
     Some(Vec3::from_array(tool?.origin.map(|x| x as f32)))
 }
 
-/// Puts the monitor back in front of the head (and the model, if `model`).
+/// Puts the monitor back in front of the head (and the model, if `model`): at the eyes' height
+/// as they are, seated or standing.
 pub fn recenter(world: &mut World, model: bool) {
     let head = head(world);
     let mut q = world.query_filtered::<&mut Transform, With<VrMonitor>>();
@@ -687,6 +699,16 @@ mod tests {
         // Twisting turns it about its own middle: it stays where it is.
         let twisted = cap_moved(s, &head, [0.0, 0.0, 0.0, 0.0, 0.0, 0.5], Some(model));
         assert!((twisted.to_stage(model) - before).length() < 1e-4);
+    }
+
+    /// Seated, the table is at a desk's height; standing (or on a higher chair) it rises with
+    /// the eyes, the same gap below them.
+    #[test]
+    fn the_table_keeps_its_gap_below_the_eyes() {
+        assert!((table_height(SEATED_EYES) - TABLE_HEIGHT).abs() < 1e-6);
+        let standing = 1.7;
+        assert!(((standing - table_height(standing)) - (SEATED_EYES - TABLE_HEIGHT)).abs() < 1e-6);
+        assert_eq!(table_height(0.1), 0.0);
     }
 
     #[test]

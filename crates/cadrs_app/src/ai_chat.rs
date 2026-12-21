@@ -1431,6 +1431,23 @@ fn footer_key(world: &World) -> FooterKey {
     }
 }
 
+/// The tool call waiting for the user's yes, if one is: its name.
+pub fn awaiting(world: &World) -> Option<String> {
+    let chat = world.get_resource::<AiChat>()?;
+    chat.transcript.awaiting_confirm().map(|(_, name)| name.to_string())
+}
+
+/// Answers the tool call waiting for the user's yes (the panel's Allow and Deny, and the VR
+/// wrist's).
+pub fn answer(world: &mut World, allow: bool) {
+    let Some(chat) = world.get_resource::<AiChat>() else {
+        return;
+    };
+    if let (Some((id, _)), Some(agent)) = (chat.transcript.awaiting_confirm(), &chat.agent) {
+        agent.confirm(id, allow);
+    }
+}
+
 fn sync_panel(world: &mut World, q: &mut QueryState<Entity, With<ChatPanel>>) {
     let open = world.resource::<AiChat>().open;
     let existing: Vec<Entity> = q.iter(world).collect();
@@ -2360,13 +2377,7 @@ fn on_activate(a: On<Activate>, q: Query<&Name>, mut commands: Commands) {
             chat.scrolled_to = None;
             chat.unseen = false;
         }
-        "ai-chat-allow" | "ai-chat-deny" => {
-            let allow = name == "ai-chat-allow";
-            let chat = w.resource::<AiChat>();
-            if let (Some((id, _)), Some(agent)) = (chat.transcript.awaiting_confirm(), &chat.agent) {
-                agent.confirm(id, allow);
-            }
-        }
+        "ai-chat-allow" | "ai-chat-deny" => answer(w, name == "ai-chat-allow"),
         "ai-chat-consent" => {
             let provider = w.resource::<AiSettings>().config.provider;
             set_config(w, |c| {

@@ -59,6 +59,8 @@ impl Plugin for PreviewPlugin {
             (
                 poll_analysis,
                 hide_part,
+                #[cfg(not(target_arch = "wasm32"))]
+                wrist,
                 advance,
                 // Where the work is drawn at the time just reached, before the parts are
                 // placed and the tool and stock drawn.
@@ -1047,6 +1049,49 @@ fn advance(time: Res<Time>, state: Option<ResMut<PreviewState>>) {
     s.jump(to);
     if s.t >= s.total() - 1e-12 {
         s.playing = false;
+    }
+}
+
+/// The run on the VR wrist ([`cadrs_app::xr::scrub`]): what the wrist asked done, then the
+/// preview shown there.
+#[cfg(not(target_arch = "wasm32"))]
+fn wrist(state: Option<ResMut<PreviewState>>, run: Option<ResMut<cadrs_app::xr::scrub::WristRun>>) {
+    use cadrs_app::xr::scrub::{RunAsk, RunShown};
+    let Some(mut run) = run else { return };
+    let Some(mut s) = state else {
+        if run.shown.is_some() || !run.asked.is_empty() {
+            run.shown = None;
+            run.asked.clear();
+        }
+        return;
+    };
+    for ask in std::mem::take(&mut run.asked) {
+        match ask {
+            RunAsk::Seek(f) => {
+                s.playing = false;
+                s.seek(f);
+            }
+            RunAsk::Play => {
+                if s.t >= s.total() - 1e-12 {
+                    s.jump(0.0);
+                }
+                s.playing = !s.playing;
+            }
+            RunAsk::NextCollision => {
+                s.seek_collision();
+            }
+        }
+    }
+    let total = s.total();
+    let of = |t: f64| if total > 0.0 { t / total } else { 0.0 };
+    let shown = RunShown {
+        label: s.label.clone(),
+        fraction: of(s.t),
+        playing: s.playing,
+        collisions: s.collisions.iter().map(|(t, _)| of(*t)).collect(),
+    };
+    if run.shown.as_ref() != Some(&shown) {
+        run.shown = Some(shown);
     }
 }
 

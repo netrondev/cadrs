@@ -706,6 +706,75 @@ fn pull_to(a: &mut Active, target: Vec3, view: Option<[f64; 3]>) -> bool {
     true
 }
 
+/// A drag by a hand in VR (`crate::xr::tools`'s Move): grabbed at a point of a part, pulled in
+/// 3D (not across a view) as the hand moves, let go as one undo step, as a drag in the view.
+#[derive(Resource, Default)]
+pub struct HandDrag(Option<Active>);
+
+impl HandDrag {
+    pub fn dragging(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
+/// Grabs the part `part` of the active assembly at the world point `hit` (mm): `false` when it
+/// can't be dragged (not an assembly, a fixed instance).
+pub fn hand_begin(world: &mut World, part: cadrs_core::PartId, hit: Vec3) -> bool {
+    world.init_resource::<HandDrag>();
+    let instance = super::occurrence_of(part);
+    let begun = world.resource_scope(|world, mut parts: Mut<super::AssemblyParts>| {
+        let doc = world.get_resource::<ActiveDocument>()?;
+        let element = super::active_assembly(doc)?;
+        let inst = super::flat_instance(doc, instance).filter(|i| !i.fixed)?;
+        let local = inst
+            .pose
+            .inverse()
+            .apply([hit.x as f64, hit.y as f64, hit.z as f64]);
+        let selection = world.resource::<crate::viewport::Selection>();
+        let targets = movement_targets(doc, selection, instance);
+        begin(doc, element, instance, targets, local, hit, &mut parts)
+    });
+    let ok = begun.is_some();
+    world.resource_mut::<HandDrag>().0 = begun;
+    ok
+}
+
+/// The grabbed point pulled to `target` (world mm); what moves is previewed.
+pub fn hand_move(world: &mut World, target: Vec3) {
+    let Some(mut drag) = world.get_resource_mut::<HandDrag>() else {
+        return;
+    };
+    let Some(a) = drag.0.as_mut() else { return };
+    if !pull_to(a, target, None) {
+        return;
+    }
+    let preview: HashMap<InstanceId, Pose> = a
+        .model
+        .instances
+        .iter()
+        .zip(&a.base.instances)
+        .filter(|(i, b)| i.id == b.id && b.pose != i.pose)
+        .map(|(i, _)| (i.id, i.pose))
+        .collect();
+    world.resource_mut::<super::AssemblyParts>().preview = preview;
+}
+
+/// Let go: the moves as one undo step.
+pub fn hand_end(world: &mut World) {
+    let Some(a) = world.get_resource_mut::<HandDrag>().and_then(|mut d| d.0.take()) else {
+        return;
+    };
+    {
+        let mut parts = world.resource_mut::<super::AssemblyParts>();
+        parts.preview.clear();
+        parts.flexed.clear();
+    }
+    let cmd = release_command(world.resource::<ActiveDocument>(), &a);
+    if let Some(cmd) = cmd {
+        super::run(world, &*cmd);
+    }
+}
+
 /// What [`drag_through`] did: each step's reach, and how far letting go moved things from
 /// where the last step drew them.
 #[derive(Debug, Clone, Default)]
@@ -1246,6 +1315,37 @@ mod movement_tests {
     /// A part of a flexible subassembly dragged (a robot posed before) turns about its joints:
     /// the subassembly's base, fixed in its own tab, stays where it is (its Fix doesn't hold in
     /// the parent, so the whole of it tipped over).
+    /// A hand grabs a free part at a point and moves 30 mm: the point is where the hand took
+    /// it, the others stay, and letting go is one undo step.
+    #[test]
+    fn a_hand_moves_a_free_part_where_it_takes_it() {
+        let (doc, ids) = scene();
+        let mut world = World::new();
+        world.insert_resource(doc);
+        world.init_resource::<super::super::AssemblyParts>();
+        world.init_resource::<crate::viewport::Selection>();
+        let grabbed = Vec3::new(12.0, 1.0, 2.0);
+        assert!(hand_begin(&mut world, ids[1].part_id(), grabbed));
+        let delta = Vec3::new(10.0, 20.0, -20.0);
+        hand_move(&mut world, grabbed + delta * 0.5);
+        hand_move(&mut world, grabbed + delta);
+        assert!(!world.resource::<super::super::AssemblyParts>().preview.is_empty());
+        let undo = world.resource::<ActiveDocument>().history.undo_len();
+        hand_end(&mut world);
+        let doc = world.resource::<ActiveDocument>();
+        assert_eq!(doc.history.undo_len(), undo + 1);
+        let model = doc.active_element().unwrap().assembly_model().unwrap();
+        let pose = |id: InstanceId| model.instance(id).unwrap().pose;
+        let start = Pose::translation([10.0, 0.0, 0.0]);
+        let at = pose(ids[1]).apply(start.inverse().apply([12.0, 1.0, 2.0]));
+        let want = grabbed + delta;
+        for (got, want) in at.iter().zip([want.x, want.y, want.z]) {
+            assert!((got - want as f64).abs() < 1e-3, "{at:?} vs {want}");
+        }
+        assert_eq!(pose(ids[0]), Pose::translation([0.0, 0.0, 0.0]));
+        assert!(world.resource::<super::super::AssemblyParts>().preview.is_empty());
+    }
+
     #[test]
     fn dragging_a_part_of_a_flexible_subassembly_keeps_its_base() {
         use cadrs_core::samples::step_stool as ss;

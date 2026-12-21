@@ -298,6 +298,20 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         return Ok(q.iter(world).next().map_or(-1.0, |t| t.active as f64));
     }
     #[cfg(not(target_arch = "wasm32"))]
+    if let "vr-run-fraction" | "vr-run-playing" | "vr-run-begun" = what {
+        // The run on the VR wrist: how far it has played (0 to 1), whether it is playing,
+        // whether it has left the start.
+        let run = world
+            .get_resource::<crate::xr::scrub::WristRun>()
+            .and_then(|r| r.shown.clone())
+            .ok_or("no run on the wrist")?;
+        return Ok(match what {
+            "vr-run-fraction" => run.fraction,
+            "vr-run-playing" => f64::from(u8::from(run.playing)),
+            _ => f64::from(u8::from(run.fraction > 0.0)),
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     if what == "vr-spindle-reach" {
         // How far (m, level) the active machine's spindle at home stands from the head.
         let tool = crate::xr::machine_tool_at_home(world).ok_or("not a machine")?;

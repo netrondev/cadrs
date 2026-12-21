@@ -102,6 +102,14 @@ pub enum Aim {
         face: cadrs_sketch::FaceName,
         dist: f32,
     },
+    /// The open sketch's plane (`super::sketch_ray`), `at` in the world (mm): the sketch tools
+    /// take it as the mouse at `pixel` of the monitor `panel`, where the desktop view shows it.
+    Sketch {
+        at: Vec3,
+        panel: Entity,
+        pixel: Vec2,
+        dist: f32,
+    },
 }
 
 #[derive(Component, Clone, Copy, Default, Debug)]
@@ -189,11 +197,30 @@ fn aim(
     roots: Query<&GlobalTransform, With<VrRoot>>,
     cache: Option<Res<PartCache>>,
     stage: Res<VrStage>,
+    sketch: super::sketch_ray::SketchPlane,
 ) {
     let root = root(&roots);
+    let plane = sketch.get();
     for (hand, g, mut aiming) in &mut hands {
         aiming.0 = if hand.tracked {
-            aim_one(&root, &in_room(&root, g), &panels, cache.as_deref(), &stage.stage)
+            let local = in_room(&root, g);
+            let mut a = aim_one(&root, &local, &panels, cache.as_deref(), &stage.stage);
+            if let Some(plane) = &plane {
+                let (o, d) = ray_of(&local);
+                // Only a panel in front hides the plane: the parts don't, as the desktop
+                // sketches on a plane through them.
+                let near = match a {
+                    Aim::Panel { at, .. } => Some(o.distance(at)),
+                    _ => None,
+                };
+                if let Some(s) = plane.aim(&stage.stage, o, d)
+                    && let Aim::Sketch { dist, .. } = s
+                    && near.is_none_or(|n| dist < n)
+                {
+                    a = s;
+                }
+            }
+            a
         } else {
             Aim::Nothing
         };
@@ -277,7 +304,7 @@ pub(super) fn point(
         return;
     };
     let on = match aiming.0 {
-        Aim::Panel { panel, pixel, .. } => panels
+        Aim::Panel { panel, pixel, .. } | Aim::Sketch { panel, pixel, .. } => panels
             .get(panel)
             .ok()
             .and_then(|p| image_target(&p.image))
@@ -455,7 +482,7 @@ fn draw(
         let d = g.forward().as_vec3();
         let (end, hit) = match aiming.0 {
             Aim::Panel { at, .. } => (root.transform_point(at), true),
-            Aim::Model { at, .. } => (at, true),
+            Aim::Model { at, .. } | Aim::Sketch { at, .. } => (at, true),
             Aim::Nothing => (o + d * RAY_LENGTH * scale, false),
         };
         let colour = if hand.buttons.select {

@@ -1,0 +1,137 @@
+//! Sketching by ray: while a sketch is open, a hand's ray that meets the sketch's plane (before
+//! any panel or face) is the mouse there. The point it meets is where the desktop view shows it
+//! (`ViewportView::project`), on the monitor the interface draws into, so every sketch tool takes
+//! the hand as it takes the mouse: a line from where the trigger went down to where it came up,
+//! a circle, a dimension, snapping as the view snaps. The point lies on the plane, so the view's
+//! own ray through that pixel meets the plane at the same point.
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use bevy::ui::ComputedNode;
+
+use super::input::Aim;
+use super::{Stage, VrMonitor, VrPanel};
+use crate::sketch::SketchSession;
+use crate::viewport::{ViewportArea, ViewportRect, ViewportView};
+use crate::ActiveDocument;
+
+/// A ray nearly along the plane meets it nowhere: past this, |cos| of the angle between the
+/// ray and the plane's normal is taken as zero (a hand's ray is a unit vector).
+const GRAZING: f32 = 1e-4;
+
+/// What the sketch ray needs to find where a hand meets the open sketch's plane.
+#[derive(SystemParam)]
+pub struct SketchPlane<'w, 's> {
+    session: Option<Res<'w, SketchSession>>,
+    doc: Option<Res<'w, ActiveDocument>>,
+    view: Res<'w, ViewportView>,
+    rect: Res<'w, ViewportRect>,
+    area: Query<'w, 's, &'static ComputedNode, With<ViewportArea>>,
+    monitor: Query<'w, 's, Entity, (With<VrMonitor>, With<VrPanel>)>,
+}
+
+/// The open sketch's plane and how the desktop view shows it.
+pub struct OnPlane {
+    origin: Vec3,
+    normal: Vec3,
+    view: crate::camera::ViewState,
+    rect: Rect,
+    /// Physical pixels of the monitor's image per logical pixel of the interface.
+    px: f32,
+    monitor: Entity,
+}
+
+impl SketchPlane<'_, '_> {
+    /// The open sketch's plane, once it has one (none while it waits for its plane).
+    pub fn get(&self) -> Option<OnPlane> {
+        let s = self.session.as_deref().filter(|s| !s.waiting_for_plane)?;
+        let plane = self
+            .doc
+            .as_deref()?
+            .doc
+            .element(s.element)?
+            .feature(s.feature)?
+            .sketch()?
+            .plane?;
+        let f = plane.frame();
+        let area = self.area.iter().next()?;
+        Some(OnPlane {
+            origin: v3(f.origin),
+            normal: v3(f.normal()).normalize(),
+            view: self.view.view,
+            rect: self.rect.0,
+            px: 1.0 / area.inverse_scale_factor(),
+            monitor: self.monitor.iter().next()?,
+        })
+    }
+}
+
+impl OnPlane {
+    /// Where the room ray `o`, `d` meets the plane, as an aim: none when it misses, meets it
+    /// behind the hand, or meets it outside the desktop view.
+    pub fn aim(&self, stage: &Stage, o: Vec3, d: Vec3) -> Option<Aim> {
+        let (wo, wd) = (stage.to_world(o), stage.dir_to_world(d));
+        let t = plane_hit(wo, wd, self.origin, self.normal)?;
+        let at = wo + wd * t;
+        let screen = self.rect.center() + self.view.project(at);
+        if !self.rect.contains(screen) {
+            return None;
+        }
+        Some(Aim::Sketch {
+            at,
+            panel: self.monitor,
+            pixel: screen * self.px,
+            dist: t / stage.scale,
+        })
+    }
+}
+
+/// How far along the ray `o + t·d` (`d` a unit vector) it meets the plane through `origin`
+/// with the unit normal `n`: ahead only.
+pub fn plane_hit(o: Vec3, d: Vec3, origin: Vec3, n: Vec3) -> Option<f32> {
+    let cos = n.dot(d);
+    if cos.abs() < GRAZING {
+        return None;
+    }
+    let t = n.dot(origin - o) / cos;
+    (t > 0.0).then_some(t)
+}
+
+fn v3(v: [f64; 3]) -> Vec3 {
+    Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ray down from 10 above the plane z = 2 meets it 8 along; along the plane, or with the
+    /// plane behind, it doesn't.
+    #[test]
+    fn a_ray_meets_the_plane_ahead() {
+        let n = Vec3::Z;
+        let at = Vec3::new(0.0, 0.0, 2.0);
+        assert_eq!(plane_hit(Vec3::new(1.0, 1.0, 10.0), -Vec3::Z, at, n), Some(8.0));
+        let slant = Vec3::new(0.6, 0.0, -0.8);
+        let t = plane_hit(Vec3::new(0.0, 0.0, 10.0), slant, at, n).unwrap();
+        assert!((Vec3::new(0.0, 0.0, 10.0) + slant * t).z - 2.0 < 1e-6);
+        assert_eq!(plane_hit(Vec3::new(0.0, 0.0, 10.0), Vec3::X, at, n), None);
+        assert_eq!(plane_hit(Vec3::new(0.0, 0.0, 10.0), Vec3::Z, at, n), None);
+    }
+
+    /// The point a hand meets shows at the pixel whose view ray meets the plane there too.
+    #[test]
+    fn the_view_ray_through_the_pixel_meets_the_same_point() {
+        let mut view = crate::camera::ViewState::default();
+        view.rotate_screen(30.0, 20.0);
+        let rect = Rect::new(0.0, 0.0, 1600.0, 900.0);
+        let (origin, n) = (Vec3::new(0.0, 0.0, 5.0), Vec3::Z);
+        let at = Vec3::new(12.0, -7.0, 5.0);
+        let screen = rect.center() + view.project(at);
+        let (vo, vd) = view.ray(screen - rect.center());
+        let t = plane_hit(vo, vd, origin, n).unwrap();
+        // Exact but for f32 rounding, which grows with how far the eye is from the point.
+        let rounding = f32::EPSILON * (vo - at).length() * 4.0;
+        let miss = (vo + vd * t).distance(at);
+        assert!(miss <= rounding, "{miss} > {rounding}");
+    }
+}

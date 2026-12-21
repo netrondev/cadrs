@@ -44,7 +44,86 @@ enum Line {
 
 pub(super) fn build(app: &mut App) {
     app.add_systems(PostStartup, spawn.run_if(vr_on))
-        .add_systems(Update, (attach, fill).run_if(vr_on));
+        .add_observer(on_confirm)
+        .add_systems(Update, (attach, fill, show_confirm).run_if(vr_on));
+}
+
+/// The row asking for a yes to the assistant's tool call (an export, a delete): away from the
+/// monitor, the wrist answers it.
+#[derive(Component)]
+struct ConfirmRow;
+#[derive(Component)]
+struct ConfirmText;
+
+fn confirm_row(theme: &Theme) -> impl Bundle {
+    let button = |key: &'static str, label: &'static str| {
+        cadrs_ui::Button::new(key).label(tr(label)).small().build(theme)
+    };
+    (
+        Name::new("vr-wrist-confirm"),
+        ConfirmRow,
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(WRIST_PAD / 2.0),
+            padding: UiRect::all(Val::Px(WRIST_PAD / 2.0)),
+            flex_shrink: 0.0,
+            display: Display::None,
+            ..default()
+        },
+        BackgroundColor(theme.warning_background),
+        children![
+            (
+                ConfirmText,
+                Text::new(""),
+                TextFont::from_font_size(WRIST_FONT),
+                TextColor(theme.foreground),
+            ),
+            (
+                Node {
+                    column_gap: Val::Px(WRIST_PAD / 2.0),
+                    ..default()
+                },
+                children![
+                    button("vr-wrist-allow", "ai-chat-allow"),
+                    button("vr-wrist-deny", "ai-chat-deny"),
+                ],
+            ),
+        ],
+    )
+}
+
+fn on_confirm(a: On<bevy::ui_widgets::Activate>, names: Query<&Name>, mut commands: Commands) {
+    let allow = match names.get(a.entity).map(Name::as_str) {
+        Ok("vr-wrist-allow") => true,
+        Ok("vr-wrist-deny") => false,
+        _ => return,
+    };
+    commands.queue(move |w: &mut World| crate::ai_chat::answer(w, allow));
+}
+
+fn show_confirm(
+    world: &World,
+    rows: Query<(Entity, &Node), With<ConfirmRow>>,
+    texts: Query<(Entity, &Text), With<ConfirmText>>,
+    mut commands: Commands,
+) {
+    let awaiting = crate::ai_chat::awaiting(world);
+    let display = if awaiting.is_some() { Display::Flex } else { Display::None };
+    for (e, n) in &rows {
+        if n.display != display {
+            let mut n = n.clone();
+            n.display = display;
+            commands.entity(e).insert(n);
+        }
+    }
+    if let Some(name) = awaiting {
+        let want = cadrs_ui::i18n::tr_with("ai-chat-confirm", &[("tool", name.as_str())]);
+        for (e, t) in &texts {
+            if t.0 != want {
+                commands.entity(e).insert(Text::new(want.clone()));
+            }
+        }
+    }
 }
 
 fn spawn(
@@ -98,6 +177,8 @@ fn spawn(
                 Name::new("vr-wrist-tools"),
                 Node {
                     column_gap: Val::Px(WRIST_PAD / 2.0),
+                    row_gap: Val::Px(WRIST_PAD / 2.0),
+                    flex_wrap: FlexWrap::Wrap,
                     flex_shrink: 0.0,
                     ..default()
                 },
@@ -107,8 +188,11 @@ fn spawn(
                     tool_button(&theme, super::tools::BUTTONS[2]),
                     tool_button(&theme, super::tools::BUTTONS[3]),
                     tool_button(&theme, super::tools::BUTTONS[4]),
+                    tool_button(&theme, super::tools::BUTTONS[5]),
                 ],
             ),
+            confirm_row(&theme),
+            super::scrub::row(&theme),
             text(Line::Status, WRIST_TITLE_FONT),
             text(Line::Heard, WRIST_FONT),
             text(Line::Reply, WRIST_FONT),

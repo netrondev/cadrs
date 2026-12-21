@@ -3591,3 +3591,24 @@ fn scenario_vr_tools() {
 fn scenario_vr_machine() {
     run_scenario("vr_machine");
 }
+
+/// The designer in VR, simulated: a line drawn in a sketch by the hand's ray on its plane.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_sketch() {
+    run_scenario("vr_sketch");
+}
+
+/// The operator in VR, simulated: a toolpath's preview played and scrubbed from the wrist.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_cam() {
+    run_scenario("vr_cam");
+}
+
+/// VR, simulated: the assistant's change allowed from the wrist.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_ai_confirm() {
+    run_scenario("vr_ai_confirm");
+}

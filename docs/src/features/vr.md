@@ -46,6 +46,22 @@ The wrist panel's buttons choose what the trigger does on the model:
 - **Section**: hold the trigger and your hand is a knife. The model is cut along your palm, in
   the direction your hand points, and the side to its right goes. Turn your wrist to turn the
   cut, and let go to keep it. **Section** again ends it.
+- **Explode** (an assembly with an exploded view): hold the trigger and pull your hand towards
+  you to spread the parts out, push it back to put them together; an arm's reach is the whole
+  way.
+- **Pull**: pull the trigger on a flat face and move your hand. The face is extruded as far as
+  your hand goes along it (out, or back in to cut), in steps of a millimetre of your hand; let
+  go and the extrude is made, one step you can undo.
+- **Move** (an assembly): pull the trigger on a part and move your hand. The part goes where
+  your hand takes it as far as its mates let it (a slider slides, a hinge turns), the parts
+  mated to it following; let go to keep it there.
+
+## Sketching
+
+With a sketch open, point at its plane: where the ray meets it is your mouse there. Every sketch
+tool works as it does with the mouse (pick it on the monitor or the keyboard), so pull the
+trigger at the start and end of a line, the centre and edge of a circle. The plane takes the ray
+even through a part, as the desktop sketches through parts; only the panels are in front of it.
 
 Files open in cadrs's own file picker on the monitor, not the system's (which would open on the
 desktop). A link opens in the desktop's browser, and a toast says so.
@@ -59,13 +75,27 @@ desktop). A link opens in the desktop's browser, and a toast says so.
 - **Standing or walking**: life size (Y), walk round the model, teleport and turn with the
   thumbstick.
 
+Whether you sit or stand, **Menu** puts the monitor in front of your eyes as they are now, and
+the table the model is put on stands as far below your eyes as a desk is below a seated head:
+sit down or stand up, then press Menu (and Y twice for the model).
+
+While the room moves round you (the thumbstick turning or teleporting, a grip dragging or
+scaling it), the edges of your view darken, which keeps it comfortable; they clear when it
+stops.
+
 ## Machines
 
-On an assembly set up as a machine, grip the spindle's nose (the hand on it) to take the tool:
+At life size a machine stands on the floor with its spindle at home an arm's length ahead, in
+reach. On an assembly set up as a machine, grip the spindle's nose (the hand on it) to take the tool:
 move your hand and the machine's slides follow, so that the tool goes where your hand goes as
 the table sees it. The turns stay as they are. The Machine Builder shows the jog as you move and
 the wrist panel reads out the axes; each slide stops at the end of its travel. Let go and the
 machine moves there, in one step you can undo.
+
+While a CAM Studio previews a run, the wrist shows it: how far it has played, its collisions as
+red marks, **Run** (or **Pause**) and **Next collision**. Point at the wrist and push the
+thumbstick sideways to scrub through it, a quarter of the run a second. The machine and the
+stock move with it in the room, and what collides is drawn red as on the monitor.
 
 ## Reviewing
 
@@ -79,5 +109,6 @@ say into it.
 Hold X and say what you want ("make this hole 10 mm", while pointing at it). The wrist panel
 on your left hand shows what the assistant heard, what it is doing and its answer, and the
 toasts. The assistant can ask what you point at (`get_pointer_target`) and place the model for
-you (`place_in_vr`). See [AI chat and voice](ai-chat.md) for choosing the AI and the speech
+you (`place_in_vr`). When it asks before a change (an export, a deletion, a new tab), the
+wrist asks too: **Allow** or **Deny** there. See [AI chat and voice](ai-chat.md) for choosing the AI and the speech
 service.
