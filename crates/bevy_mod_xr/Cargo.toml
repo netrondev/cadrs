@@ -1,0 +1,33 @@
+[package]
+name = "bevy_mod_xr"
+description = "semi generic Xr Api for Community Driven XR in Bevy (cadrs fork of bevy_mod_xr 0.6.0)"
+version = "0.6.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/awtterpip/bevy_oxr"
+keywords = ["gamedev", "bevy", "Xr", "Vr"]
+publish = false
+
+[features]
+default = ["gizmos"]
+gizmos = ["dep:bevy_gizmos", "dep:bevy_color"]
+reflect = ["dep:bevy_reflect"]
+
+[dependencies]
+bevy_ecs = { version = "=0.20.0-dev" }
+bevy_math = { version = "=0.20.0-dev" }
+bevy_render = { version = "=0.20.0-dev", default-features = false }
+# cadrs port: the fork moved extraction into bevy_extract; its derive macros name this crate.
+bevy_extract = { version = "=0.20.0-dev" }
+bevy_app = { version = "=0.20.0-dev" }
+bevy_reflect = { version = "=0.20.0-dev", optional = true }
+bevy_log = { version = "=0.20.0-dev" }
+bevy_gizmos = { version = "=0.20.0-dev", optional = true, default-features = false }
+bevy_color = { version = "=0.20.0-dev", optional = true, default-features = false }
+bevy_transform = { version = "=0.20.0-dev" }
+bevy_camera = { version = "=0.20.0-dev", default-features = false }
+bevy_derive = { version = "=0.20.0-dev" }
+
+[lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"

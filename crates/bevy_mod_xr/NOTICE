@@ -1,0 +1,10 @@
+This crate is a fork of the upstream crate `bevy_mod_xr` version 0.6.0, published on crates.io from
+https://github.com/awtterpip/bevy_oxr (the "bevy_oxr" project by its contributors).
+
+The upstream crate is licensed under MIT OR Apache-2.0, at your option; this fork keeps that
+licence. See LICENSE-MIT and LICENSE-APACHE (the published crate ships no licence files; these
+are the standard texts of the two licences it declares).
+
+cadrs ported it from Bevy 0.19 / wgpu 29 to the Bevy 0.20.0-dev fork cadrs uses
+(https://github.com/rvdende/bevy, branch cadrs-main) and wgpu 30. Changes forced by the newer
+APIs are marked with `// cadrs port:` comments in the source.
