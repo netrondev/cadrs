@@ -1384,7 +1384,8 @@ fn draw_explicit_connectors(
                 u: f.x,
                 v: f.y(),
             };
-            crate::pattern::connector_glyph(&mut g, &pf, v.scale, hl);
+            let px = v.px_flat(Vec3::new(pf.origin[0] as f32, pf.origin[1] as f32, pf.origin[2] as f32));
+            crate::pattern::connector_glyph(&mut g, &pf, px, hl);
         }
     }
     // P3B.7 judge: the Part Studio connector row hovered in the Instances list (even with K).

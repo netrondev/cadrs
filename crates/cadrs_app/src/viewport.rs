@@ -3296,7 +3296,7 @@ pub fn origin_axis_name(axis: OriginAxis) -> String {
 /// The end of an origin axis as drawn: [`ORIGIN_AXIS_PX`] from the origin on screen.
 pub fn origin_axis_end(view: &ViewState, axis: OriginAxis) -> Vec3 {
     let [x, y, z] = axis.dir();
-    let len = ORIGIN_AXIS_PX * view.scale / view.magnification(Vec3::ZERO);
+    let len = ORIGIN_AXIS_PX * view.px_at(Vec3::ZERO);
     Vec3::new(x as f32, y as f32, z as f32) * len
 }
 

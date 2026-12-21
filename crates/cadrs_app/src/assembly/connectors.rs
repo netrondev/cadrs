@@ -113,7 +113,7 @@ pub fn draw_points(
     let rot = Quat::from_rotation_arc(Vec3::Z, view.back());
     for p in points {
         // (A pixel at the dot's own depth, as the vertex dots: `crate::parts`.)
-        let s = view.scale / view.magnification(*p).max(1e-3);
+        let s = view.px_at(*p);
         halo.circle(
             Isometry3d::new(*p, rot),
             3.4 * s,

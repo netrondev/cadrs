@@ -194,7 +194,8 @@ impl Plugin for VrPlugin {
             )
             .add_systems(
                 Update,
-                (place_for_model, follow_head_until_placed, tell_opened).run_if(vr_on),
+                (place_for_model, follow_head_until_placed, tell_opened, headset_pixel)
+                    .run_if(vr_on),
             )
             .add_systems(
                 Update,
@@ -490,6 +491,34 @@ pub fn machine_tool_at_home(world: &World) -> Option<Vec3> {
     Some(Vec3::from_array(tool?.origin.map(|x| x as f32)))
 }
 
+/// How large a pixel of a camera is per unit away from it (the tangent of the angle it
+/// subtends), from its projection and its height in pixels: a frustum `tan(up) − tan(down)`
+/// tall over that many pixels, and `clip_from_view`'s second diagonal entry is
+/// `2 / (tan(up) − tan(down))`, symmetric or not (an OpenXR eye's is not).
+pub fn pixel_per_distance(clip_from_view: Mat4, height: f32) -> Option<f32> {
+    let m11 = clip_from_view.y_axis.y;
+    (m11 > 0.0 && height > 0.0).then(|| 2.0 / (m11 * height))
+}
+
+/// The overlays drawn a number of pixels large (arrows, triads, connector glyphs: see
+/// `ViewState::px_at`) are sized for the eyes: the viewer's camera (the first eye in a
+/// headset, the spectator simulated) and where the head is in the model.
+fn headset_pixel(
+    mode: Res<VrMode>,
+    stage: Res<VrStage>,
+    heads: Query<&Transform, With<VrHead>>,
+    cameras: Query<&Camera>,
+) {
+    let order = if *mode == VrMode::Headset { EYE_ORDER } else { SPECTATOR_ORDER };
+    let viewer = cameras.iter().find(|c| c.order == order);
+    let per = viewer.and_then(|c| {
+        let height = c.physical_viewport_size()?.y as f32;
+        pixel_per_distance(c.clip_from_view(), height)
+    });
+    let eye = heads.iter().next().map(|h| stage.stage.to_world(h.translation));
+    crate::camera::set_headset_pixel(eye.zip(per));
+}
+
 /// Puts the monitor back in front of the head (and the model, if `model`): at the eyes' height
 /// as they are, seated or standing.
 pub fn recenter(world: &mut World, model: bool) {
@@ -709,6 +738,24 @@ mod tests {
         let standing = 1.7;
         assert!(((standing - table_height(standing)) - (SEATED_EYES - TABLE_HEIGHT)).abs() < 1e-6);
         assert_eq!(table_height(0.1), 0.0);
+    }
+
+    /// A 90° view 1000 pixels tall: a pixel is 2·tan 45° / 1000 of the distance; off-centre
+    /// (40° up, 10° down) the frustum's height over the pixels just the same.
+    #[test]
+    fn a_pixel_is_the_frustum_over_the_pixels() {
+        // A symmetric frustum's entry: 1 / tan(half the field of view).
+        let mut p = Mat4::IDENTITY;
+        p.y_axis.y = 1.0 / 45f32.to_radians().tan();
+        let k = pixel_per_distance(p, 1000.0).unwrap();
+        assert!((k - 2.0 * 45f32.to_radians().tan() / 1000.0).abs() < 1e-7);
+        let (up, down) = (40f32.to_radians().tan(), 10f32.to_radians().tan());
+        let mut skew = Mat4::IDENTITY;
+        skew.y_axis.y = 2.0 / (up + down);
+        skew.z_axis.y = (up - down) / (up + down);
+        let k = pixel_per_distance(skew, 800.0).unwrap();
+        assert!((k - (up + down) / 800.0).abs() < 1e-7);
+        assert!(pixel_per_distance(p, 0.0).is_none());
     }
 
     #[test]

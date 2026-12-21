@@ -59,7 +59,7 @@ pub fn arrow(name: impl Into<String>, a: Arrow3d) -> impl Bundle {
 
 /// The arrow's foot and tip on screen (offsets from the viewport centre) for a view.
 pub fn screen_span(a: &Arrow3d, view: &crate::camera::ViewState) -> (Vec2, Vec2) {
-    let tip = a.base + a.dir.normalize_or_zero() * a.length_px * view.scale;
+    let tip = a.base + a.dir.normalize_or_zero() * a.length_px * view.px_flat(a.base);
     (view.project(a.base), view.project(tip))
 }
 
@@ -103,7 +103,7 @@ fn place_arrows(
         let want = Transform {
             translation: a.base,
             rotation: Quat::from_rotation_arc(Vec3::Y, dir),
-            scale: Vec3::splat(a.length_px * v.scale),
+            scale: Vec3::splat(a.length_px * v.px_flat(a.base)),
         };
         if *t != want {
             *t = want;

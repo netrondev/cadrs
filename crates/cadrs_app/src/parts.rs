@@ -5919,7 +5919,7 @@ fn draw_part_edges(
             // (Sized for its own depth: in perspective `scale` is a pixel at the focus, and a
             // vertex near the eye with the focus far off, one robot of a big grid, drew a dot
             // many times this size, its rings apart.)
-            let px = v.scale / v.magnification(at).max(1e-3);
+            let px = v.px_at(at);
             for r in [0.8, 1.6, 2.4, 3.2, 4.2] {
                 vertices.push((Isometry3d::new(at, rot), r * px, color));
             }

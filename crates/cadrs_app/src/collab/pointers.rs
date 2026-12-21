@@ -1536,7 +1536,7 @@ fn draw_gizmos(
     }
     let t = time.elapsed_secs_f64();
     let mine = &view.view;
-    let px = |p: Vec3| mine.scale / mine.magnification(p);
+    let px = |p: Vec3| mine.px_at(p);
     for (id, person) in &people.by_id {
         if person.presence.tab != tab {
             continue;
