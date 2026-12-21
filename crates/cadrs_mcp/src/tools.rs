@@ -1615,6 +1615,18 @@ pub struct VersionName {
     pub name: String,
 }
 
+/// Where the model stands in VR.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PlaceInVr {
+    /// "table": on a table in front of the user, made smaller to fit if it is large; "life":
+    /// life size, standing ahead.
+    pub how: String,
+    /// Instead of fitting: shown this many times smaller than life (1 is life size; 10 shows a
+    /// 4 m car 40 cm long). Never larger than life.
+    #[serde(default)]
+    pub smaller: Option<f64>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1669,3 +1681,4 @@ mod tests {
         assert!(matches!(e, SketchEntity::Spline { closed: false, .. }));
     }
 }
+

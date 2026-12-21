@@ -1,0 +1,569 @@
+//! VR: cadrs in a headset, or in a simulated one on the desktop (`--xr-sim`) to try it without.
+//!
+//! The app's whole interface draws into an image shown in VR as a virtual monitor, so every
+//! studio works there as it does on the desktop; the model is drawn in stereo around the user.
+//! Each hand's ray points at panels (it is the mouse on them) or at the model (it picks faces);
+//! the grips move, turn and scale the stage ([`stage`]). The desktop window shows the spectator's
+//! view (what the headset shows), or, simulated, is the headset.
+//!
+//! Everything in the room (panels, hands, rays) is a child of the stage root, in metres; the model
+//! stays where it is in millimetres, and the root's transform says where the room is in it.
+
+pub mod input;
+pub mod keyboard;
+#[cfg(feature = "xr")]
+pub mod openxr;
+pub mod panel;
+pub mod sim;
+pub mod stage;
+pub mod wrist;
+
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::visibility::RenderLayers;
+use bevy::camera::RenderTarget;
+use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
+use cadrs_ui::RenderSurface;
+
+pub use stage::Stage;
+
+/// The render layer only the headset's eyes and the spectator see: panels, hands, rays.
+pub const VR_LAYER: usize = 12;
+
+/// The virtual monitor's width (m): about a 27" screen's.
+pub const MONITOR_WIDTH: f32 = 0.9;
+/// How far in front of the eyes the monitor is put (m): arm's length, as a desk's screen.
+pub const MONITOR_DISTANCE: f32 = 0.75;
+/// How far below the eyes its centre is (m): eyes rest a little below level.
+pub const MONITOR_DROP: f32 = 0.12;
+/// A seated head's height above the floor (m), until the headset says where it is.
+pub const SEATED_EYES: f32 = 1.2;
+/// The spectator's vertical field of view (degrees), about a headset's.
+pub const SPECTATOR_FOV_DEG: f32 = 75.0;
+/// The spectator's near plane (m, in the room): closer than a hand held to the face.
+pub const SPECTATOR_NEAR: f32 = 0.05;
+/// Cameras drawn after the interface's (whose image the monitor shows): eyes, then spectator.
+pub const EYE_ORDER: isize = 10;
+pub const SPECTATOR_ORDER: isize = 20;
+
+/// Whether and how the app is in VR (chosen at launch: OpenXR makes the GPU device).
+#[derive(Resource, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum VrMode {
+    #[default]
+    Off,
+    /// No headset: the window is the headset, the mouse the right hand (`--xr-sim`).
+    Simulated,
+    /// A headset through OpenXR (`--xr`).
+    Headset,
+}
+
+impl VrMode {
+    pub fn on(self) -> bool {
+        self != VrMode::Off
+    }
+}
+
+/// True while the app is in VR.
+pub fn vr_on(mode: Option<Res<VrMode>>) -> bool {
+    mode.is_some_and(|m| m.on())
+}
+
+/// The images VR draws: the interface (the monitor's), and what the spectator's camera draws to
+/// (the window, or the harness's image headless).
+#[derive(Resource, Clone)]
+pub struct VrSurfaces {
+    pub monitor: Handle<Image>,
+    pub size: UVec2,
+    pub spectator: RenderTarget,
+}
+
+/// Where the room is in the model's world, and whether it was placed for the model yet.
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct VrStage {
+    pub stage: Stage,
+    pub placed: bool,
+}
+
+/// The stage root: the room's frame (`XrTrackingRoot` with a headset).
+#[derive(Component)]
+pub struct VrRoot;
+
+/// The head (stage-local): the spectator's camera, which follows the left eye in a headset.
+#[derive(Component)]
+pub struct VrHead;
+
+/// The virtual monitor.
+#[derive(Component)]
+pub struct VrMonitor;
+
+/// A flat panel in the room showing an image the interface (or a part of it) draws into; rays
+/// point at it as the mouse.
+#[derive(Component, Clone, Debug)]
+pub struct VrPanel {
+    pub image: Handle<Image>,
+    /// The image's size (px).
+    pub pixels: UVec2,
+    /// The panel's size (m).
+    pub size: Vec2,
+}
+
+/// The rays, cursors and teleport arc: drawn only for the eyes and the spectator.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct VrGizmos;
+
+/// Sets the app up for VR after the harness made the render surface and before the app's
+/// plugins spawn cameras: the interface draws into a new image (the monitor's), and what was
+/// the surface (the window, or the harness's image) becomes the spectator's view, which
+/// screenshots take.
+pub fn prepare(app: &mut App, mode: VrMode) {
+    if !mode.on() {
+        return;
+    }
+    let surface = app.world().resource::<RenderSurface>().clone();
+    let image = target_image(surface.size);
+    let monitor = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+    app.insert_resource(RenderSurface {
+        target: RenderTarget::Image(monitor.clone().into()),
+        ..surface.clone()
+    })
+    .insert_resource(VrSurfaces {
+        monitor,
+        size: surface.size,
+        spectator: surface.target.clone(),
+    })
+    .insert_resource(cadrs_ui::ShotTarget(surface.target))
+    .insert_resource(mode)
+    // The mouse is ours: it drives the pointer on the panels ([`input::desk_mouse`]).
+    .insert_resource(bevy::picking::input::PointerInputSettings {
+        is_touch_enabled: true,
+        is_mouse_enabled: false,
+    });
+}
+
+/// An image cameras draw into and panels show.
+pub fn target_image(size: UVec2) -> Image {
+    let mut image = Image::new_fill(
+        Extent3d {
+            width: size.x.max(1),
+            height: size.y.max(1),
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[255, 255, 255, 255],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING
+        | TextureUsages::COPY_SRC
+        | TextureUsages::COPY_DST
+        | TextureUsages::RENDER_ATTACHMENT;
+    image
+}
+
+pub struct VrPlugin;
+
+/// The room's making at startup (the root, the monitor, the spectator).
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Setup;
+
+impl Plugin for VrPlugin {
+    fn build(&self, app: &mut App) {
+        let on = app.world().get_resource::<VrMode>().is_some_and(|m| m.on());
+        if on {
+            app.init_resource::<SpaceMouseStage>()
+                .add_systems(Update, space_mouse.before(input::Systems));
+        }
+        app.init_resource::<VrMode>()
+            .init_resource::<VrStage>()
+            .init_gizmo_group::<VrGizmos>()
+            .add_systems(
+                Startup,
+                (gizmo_layers, setup).chain().in_set(Setup).run_if(vr_on),
+            )
+            .add_systems(
+                Update,
+                (place_for_model, follow_head_until_placed).run_if(vr_on),
+            )
+            .add_systems(
+                Update,
+                tell_refused.run_if(resource_exists::<VrRefused>),
+            )
+            .add_systems(
+                PostUpdate,
+                apply_stage
+                    .before(bevy::transform::TransformSystems::Propagate)
+                    .run_if(vr_on),
+            );
+        input::build(app);
+        sim::build(app);
+        wrist::build(app);
+        keyboard::build(app);
+        #[cfg(feature = "xr")]
+        openxr::build(app);
+    }
+}
+
+fn gizmo_layers(mut store: ResMut<GizmoConfigStore>) {
+    let (config, _) = store.config_mut::<VrGizmos>();
+    config.render_layers = RenderLayers::layer(VR_LAYER);
+    config.depth_bias = -1.0;
+    config.line.width = 3.0;
+}
+
+/// The spectator's camera, and the camera's layers every view of the room draws.
+pub fn room_layers() -> RenderLayers {
+    RenderLayers::from_layers(&[0, VR_LAYER])
+}
+
+fn setup(
+    mut commands: Commands,
+    surfaces: Res<VrSurfaces>,
+    roots: Query<Entity, With<VrRoot>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let root = match roots.iter().next() {
+        Some(r) => r,
+        None => commands
+            .spawn((Name::new("vr-root"), VrRoot, Transform::default(), Visibility::default()))
+            .id(),
+    };
+    let eyes = Vec3::new(0.0, SEATED_EYES, 0.0);
+    commands.spawn((
+        Name::new("vr-spectator"),
+        VrHead,
+        ChildOf(root),
+        Camera3d::default(),
+        surfaces.spectator.clone(),
+        Camera {
+            order: SPECTATOR_ORDER,
+            ..default()
+        },
+        Projection::Perspective(PerspectiveProjection {
+            fov: SPECTATOR_FOV_DEG.to_radians(),
+            near: SPECTATOR_NEAR,
+            // Culling only (the projection is infinite): past anything in the room or model.
+            far: f32::MAX.sqrt(),
+            ..default()
+        }),
+        room_layers(),
+        crate::part_batches::render::DrawsPartBatches::default(),
+        Tonemapping::None,
+        DebandDither::Disabled,
+        Transform::from_translation(eyes),
+    ));
+    let size = Vec2::new(
+        MONITOR_WIDTH,
+        MONITOR_WIDTH * surfaces.size.y as f32 / surfaces.size.x.max(1) as f32,
+    );
+    commands.spawn((
+        Name::new("vr-monitor"),
+        VrMonitor,
+        VrPanel {
+            image: surfaces.monitor.clone(),
+            pixels: surfaces.size,
+            size,
+        },
+        ChildOf(root),
+        Mesh3d(meshes.add(Rectangle::from_size(size))),
+        MeshMaterial3d(materials.add(panel_material(surfaces.monitor.clone()))),
+        RenderLayers::layer(VR_LAYER),
+        in_front_of(Transform::from_translation(eyes), MONITOR_DISTANCE, MONITOR_DROP),
+    ));
+}
+
+/// A panel's look: the image as it is, unlit.
+pub fn panel_material(image: Handle<Image>) -> StandardMaterial {
+    StandardMaterial {
+        base_color_texture: Some(image),
+        unlit: true,
+        ..default()
+    }
+}
+
+/// A pose `distance` ahead of `head` on the level and `drop` below it, facing back at it.
+pub fn in_front_of(head: Transform, distance: f32, drop: f32) -> Transform {
+    let forward = level_forward(head.rotation);
+    let at = head.translation + forward * distance - Vec3::Y * drop;
+    // (A quad's front is its +Z: its −Z, where it "looks", points away from the head.)
+    Transform::from_translation(at).looking_to(forward, Vec3::Y)
+}
+
+/// Where a rotation looks, on the level (stage Y up); straight ahead (−Z) when it looks up or
+/// down.
+pub fn level_forward(rotation: Quat) -> Vec3 {
+    let f = rotation * Vec3::NEG_Z;
+    Vec3::new(f.x, 0.0, f.z).try_normalize().unwrap_or(Vec3::NEG_Z)
+}
+
+fn apply_stage(stage: Res<VrStage>, mut roots: Query<&mut Transform, With<VrRoot>>) {
+    for mut t in &mut roots {
+        let root = stage.stage.root();
+        if *t != root {
+            *t = root;
+        }
+    }
+}
+
+/// Until the stage is placed for a model, the monitor follows the head (a headset's first
+/// frames report where it is).
+fn follow_head_until_placed(
+    stage: Res<VrStage>,
+    heads: Query<&Transform, (With<VrHead>, Changed<Transform>)>,
+    mut monitors: Query<&mut Transform, (With<VrMonitor>, Without<VrHead>)>,
+) {
+    if stage.placed {
+        return;
+    }
+    let Some(head) = heads.iter().next() else {
+        return;
+    };
+    for mut m in &mut monitors {
+        *m = in_front_of(*head, MONITOR_DISTANCE, MONITOR_DROP);
+    }
+}
+
+/// The table a model is put on in front of the user (m above the floor): a desk's height.
+pub const TABLE_HEIGHT: f32 = 0.75;
+/// How far in front of the head the table's centre is (m): within reach.
+pub const TABLE_REACH: f32 = 0.55;
+/// The size (m) a model larger than it is shown at on the table: what two arms span.
+pub const TABLE_SIZE: f32 = 0.6;
+/// How far in front a model shown life size stands (m): a step or two away.
+pub const LIFE_DISTANCE: f32 = 1.5;
+
+/// Puts the model on the table in front of the user, once there is one.
+fn place_for_model(world: &mut World) {
+    if world.resource::<VrStage>().placed {
+        return;
+    }
+    if place(world, false) {
+        world.resource_mut::<VrStage>().placed = true;
+    }
+}
+
+/// The head's pose in the room.
+pub fn head(world: &mut World) -> Transform {
+    let mut q = world.query_filtered::<&Transform, With<VrHead>>();
+    q.iter(world)
+        .next()
+        .copied()
+        .unwrap_or(Transform::from_xyz(0.0, SEATED_EYES, 0.0))
+}
+
+/// Places the stage so the shown model is in front of the user: on the table (larger models
+/// made smaller to fit), or `life` size standing ahead. False when there is nothing shown.
+pub fn place(world: &mut World, life: bool) -> bool {
+    let Some((lo, hi)) = world
+        .get_resource::<crate::parts::PartCache>()
+        .and_then(|c| c.shown_bounds())
+    else {
+        return false;
+    };
+    let v = |p: [f64; 3]| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
+    let (lo, hi) = (v(lo), v(hi));
+    let head = head(world);
+    let forward = level_forward(head.rotation);
+    // The stage turned so the model's front (−Y, as the Front view shows it) faces the user.
+    let yaw = facing_yaw(forward);
+    let floor = Vec3::new(head.translation.x, 0.0, head.translation.z);
+    let stage = if life {
+        let base = Vec3::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0, lo.z);
+        Stage::life_size(base, floor + forward * LIFE_DISTANCE, yaw)
+    } else {
+        let centre = (lo + hi) / 2.0;
+        let size = (hi - lo).max_element();
+        // The model's box sits on the table: its centre half its height above.
+        let scale = (size / TABLE_SIZE).max(stage::LIFE_SIZE);
+        let lift = (hi.z - lo.z) / 2.0 / scale;
+        let at = floor + forward * TABLE_REACH + Vec3::Y * (TABLE_HEIGHT + lift);
+        Stage::fit(centre, size, at, TABLE_SIZE, yaw)
+    };
+    world.resource_mut::<VrStage>().stage = stage;
+    true
+}
+
+/// Puts the monitor back in front of the head (and the model, if `model`).
+pub fn recenter(world: &mut World, model: bool) {
+    let head = head(world);
+    let mut q = world.query_filtered::<&mut Transform, With<VrMonitor>>();
+    for mut m in q.iter_mut(world) {
+        *m = in_front_of(head, MONITOR_DISTANCE, MONITOR_DROP);
+    }
+    if model {
+        let life = world.resource::<VrStage>().stage.scale <= stage::LIFE_SIZE;
+        place(world, life);
+    }
+}
+
+/// Why `--xr` ran on the desktop (no headset, or a build without VR): told once, as a toast.
+#[derive(Resource, Clone, Debug)]
+pub struct VrRefused(pub String);
+
+fn tell_refused(world: &mut World) {
+    let Some(VrRefused(why)) = world.remove_resource::<VrRefused>() else {
+        return;
+    };
+    let theme = world.resource::<cadrs_ui::Theme>().clone();
+    let mut c = world.commands();
+    cadrs_ui::toast::show_notification(
+        &mut c,
+        &theme,
+        cadrs_ui::toast::Notification::warning(why).seconds(8.0).name("vr-refused-toast"),
+    );
+}
+
+/// Saves the document, and starts cadrs again in VR (`into`) or out of it, in the same document
+/// (the one modified last) and the same store; this one then closes. OpenXR makes the GPU
+/// device at launch, so changing over needs a new process.
+pub fn relaunch(world: &mut World, into: bool) {
+    crate::thumbnail::then(world, move |world| {
+        let mut args = vec!["--quick-start".to_string()];
+        if let Some(store) = world.get_resource::<crate::DocumentStore>() {
+            let root = store.0.root().to_path_buf();
+            if cadrs_core::Store::default_root().as_deref() != Some(root.as_path()) {
+                args.push("--data-dir".into());
+                args.push(root.display().to_string());
+            }
+        }
+        if into {
+            // A build without OpenXR tries VR in the simulator.
+            args.push(if cfg!(feature = "xr") { "--xr" } else { "--xr-sim" }.into());
+        }
+        let started = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(&args).spawn());
+        match started {
+            Ok(_) => {
+                world.write_message(AppExit::Success);
+            }
+            Err(e) => {
+                let why = cadrs_ui::i18n::tr_with("vr-relaunch-failed", &[("why", &e.to_string())]);
+                world.insert_resource(VrRefused(why));
+            }
+        }
+    });
+}
+
+/// The SpaceMouse's motion while in VR (only then is this resource there): the desk's way of
+/// moving the model. Pushing the cap moves the model with it (right, toward you, down),
+/// twisting it turns the model about its middle, tilting it toward you makes it larger.
+#[derive(Resource, Default, Debug)]
+pub struct SpaceMouseStage {
+    /// Axes (−1..1) times seconds, summed since last applied.
+    moved: [f32; 6],
+}
+
+impl SpaceMouseStage {
+    pub fn push(&mut self, axes: [f32; 6], dt: f32) {
+        for (m, a) in self.moved.iter_mut().zip(axes) {
+            *m += a * dt;
+        }
+    }
+}
+
+/// How fast the cap all the way over moves the model (m/s), turns it (rad/s) and scales it
+/// (e-fold a second): a table-top model crosses the table in a second or two.
+pub const CAP_METRES_PER_SEC: f32 = 0.5;
+pub const CAP_TURN_PER_SEC: f32 = 1.0;
+pub const CAP_ZOOM_PER_SEC: f32 = 1.0;
+
+fn space_mouse(world: &mut World) {
+    let moved = std::mem::take(&mut world.resource_mut::<SpaceMouseStage>().moved);
+    if moved.iter().all(|m| *m == 0.0) {
+        return;
+    }
+    let head = head(world);
+    let centre = model_centre(world);
+    let s = world.resource::<VrStage>().stage;
+    world.resource_mut::<VrStage>().stage = cap_moved(s, &head, moved, centre);
+}
+
+/// The stage after the cap moved by `moved` (axes × seconds) for a user at `head`, turning and
+/// scaling about the model's middle `centre` (world mm), or the head without a model.
+pub fn cap_moved(mut s: Stage, head: &Transform, moved: [f32; 6], centre: Option<Vec3>) -> Stage {
+    let [tx, ty, tz, rx, _ry, rz] = moved;
+    let forward = level_forward(head.rotation);
+    let right = forward.cross(Vec3::Y);
+    // The model moves by `d` in the room (right, toward the user, down): the stage the other way.
+    let d = (right * tx - forward * ty - Vec3::Y * tz) * CAP_METRES_PER_SEC;
+    s.anchor -= s.rotation() * (s.scale * d);
+    // Turned about the model's middle as on the desktop: the model turns by −rz, the view +rz.
+    let pivot = centre.map_or(head.translation, |c| s.to_stage(c));
+    s = s.turned(rz * CAP_TURN_PER_SEC, pivot);
+    s.zoomed((rx * CAP_ZOOM_PER_SEC).exp(), pivot)
+}
+
+/// The stage's yaw that shows the model's front (its −Y side, the Front view's) to a user
+/// looking along `forward` (level, in the room).
+pub fn facing_yaw(forward: Vec3) -> f32 {
+    forward.x.atan2(-forward.z)
+}
+
+/// The middle of the shown model's box (world mm).
+pub fn model_centre(world: &World) -> Option<Vec3> {
+    let (lo, hi) = world
+        .get_resource::<crate::parts::PartCache>()?
+        .shown_bounds()?;
+    Some(Vec3::new(
+        (lo[0] + hi[0]) as f32 / 2.0,
+        (lo[1] + hi[1]) as f32 / 2.0,
+        (lo[2] + hi[2]) as f32 / 2.0,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_monitor_faces_the_head() {
+        let head = Transform::from_xyz(0.2, 1.3, 0.1).looking_to(Vec3::new(1.0, -0.3, -1.0), Vec3::Y);
+        let m = in_front_of(head, 0.8, 0.1);
+        // Level with the head's gaze, `distance` away on the floor plane, `drop` lower.
+        let flat = Vec3::new(m.translation.x - 0.2, 0.0, m.translation.z - 0.1);
+        assert!((flat.length() - 0.8).abs() < 1e-5);
+        assert!((m.translation.y - 1.2).abs() < 1e-5);
+        // Its front (+Z of the quad) points back at the head.
+        let front = m.rotation * Vec3::Z;
+        assert!(front.dot(-flat.normalize()) > 0.999);
+    }
+
+    #[test]
+    fn the_model_faces_the_user_whichever_way_they_look() {
+        for angle in [0.0f32, 0.8, 2.0, -2.5] {
+            let forward = Quat::from_rotation_y(angle) * Vec3::NEG_Z;
+            let s = Stage {
+                yaw: facing_yaw(forward),
+                ..Stage::default()
+            };
+            // Looking ahead, the user looks along the world's +Y: at the model's front.
+            assert!((s.dir_to_world(forward) - Vec3::Y).length() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn pushing_the_cap_right_moves_the_model_right() {
+        let head = Transform::from_xyz(0.0, 1.2, 0.0);
+        let s = Stage {
+            scale: 4000.0,
+            ..Stage::default()
+        };
+        let model = Vec3::new(100.0, 200.0, 0.0);
+        let before = s.to_stage(model);
+        let after = cap_moved(s, &head, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0], Some(model)).to_stage(model);
+        // A second at full deflection: the model half a metre to the user's right (+X).
+        assert!((after - before - Vec3::X * CAP_METRES_PER_SEC).length() < 1e-4);
+        // Twisting turns it about its own middle: it stays where it is.
+        let twisted = cap_moved(s, &head, [0.0, 0.0, 0.0, 0.0, 0.0, 0.5], Some(model));
+        assert!((twisted.to_stage(model) - before).length() < 1e-4);
+    }
+
+    #[test]
+    fn level_forward_ignores_pitch() {
+        let r = Quat::from_rotation_x(-0.6);
+        assert!((level_forward(r) - Vec3::NEG_Z).length() < 1e-6);
+        // Straight down: ahead.
+        let down = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+        assert!(level_forward(down).dot(Vec3::NEG_Z) > 0.99);
+    }
+}

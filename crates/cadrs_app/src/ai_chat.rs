@@ -381,7 +381,7 @@ impl AiChat {
         false
     }
 
-    fn transcribing(&self) -> bool {
+    pub fn transcribing(&self) -> bool {
         matches!(self.voice, Voice::Transcribing(_))
     }
 
@@ -1179,6 +1179,8 @@ pub fn stop_listening(world: &mut World) {
         chat.voice = Voice::Transcribing(Mutex::new(rx));
         chat.status = Some(tr("ai-chat-transcribing"));
     }
+    #[cfg(not(feature = "voice-input"))]
+    let _ = world;
 }
 
 /// The key held to talk to the chat (and the SpaceMouse button chosen in Preferences): the
@@ -1215,7 +1217,7 @@ fn push_to_talk(
 }
 
 /// Push-to-talk let go: what was said is sent (a recording the mic button started goes on).
-fn release_to_talk(world: &mut World) {
+pub fn release_to_talk(world: &mut World) {
     #[cfg(feature = "voice-input")]
     if matches!(world.resource::<AiChat>().voice, Voice::Recording { push: true, .. }) {
         stop_listening(world);

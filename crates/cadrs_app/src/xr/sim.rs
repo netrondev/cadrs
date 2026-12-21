@@ -1,0 +1,284 @@
+//! A simulated headset (`--xr-sim`): the window is the headset's view and the mouse the right
+//! hand, so VR can be tried and tested without one. Left button: the trigger; middle: the grip
+//! (drag the stage); right button held: look around; the wheel scrolls a panel, or zooms the
+//! model about what it points at.
+//!
+//! Scenarios drive it with script commands (`xr-…`, [`script`]), the same in VR with a headset.
+
+use bevy::input::mouse::{AccumulatedMouseMotion, MouseScrollUnit, MouseWheel};
+use bevy::input::touch::TouchPhase;
+use bevy::picking::pointer::{Location, PointerAction, PointerId, PointerInput};
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+
+use super::input::{Aim, Aiming, Buttons, Side, VrHand, VrPointer};
+use super::{vr_on, VrHead, VrMode, VrRoot, VrStage};
+
+/// How far ahead of the eye the simulated hand is (m): its ray starts there, and dragging with
+/// it moves the stage as a hand that far out would.
+pub const SIM_REACH: f32 = 0.35;
+/// Radians the view turns per pixel the mouse moves while looking around.
+pub const LOOK_PER_PIXEL: f32 = 0.004;
+/// How far up or down the view can look (radians): just short of straight up or down.
+pub const LOOK_PITCH_MAX: f32 = 1.5;
+
+/// How far down the simulated head looks to begin with (radians): at the table and the
+/// monitor, as a seated person does.
+pub const START_PITCH: f32 = -0.35;
+
+/// The simulated head's bearing and the mouse's aim.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct SimHead {
+    pub yaw: f32,
+    pub pitch: f32,
+    /// Where the right hand aims, in the spectator's view (px); the window's cursor when there
+    /// is one.
+    pub aim: Option<Vec2>,
+}
+
+impl Default for SimHead {
+    fn default() -> Self {
+        SimHead {
+            yaw: 0.0,
+            pitch: START_PITCH,
+            aim: None,
+        }
+    }
+}
+
+pub(super) fn build(app: &mut App) {
+    let simulated = || resource_equals(VrMode::Simulated);
+    app.init_resource::<SimHead>()
+        .add_systems(Startup, spawn_hands.after(super::Setup).run_if(simulated()))
+        .add_systems(
+            Update,
+            (mouse, look, aim_hand)
+                .chain()
+                .before(super::input::Systems)
+                .run_if(simulated()),
+        )
+        .add_systems(Update, script.before(super::input::Systems).run_if(vr_on));
+}
+
+fn spawn_hands(mut commands: Commands, roots: Query<Entity, With<VrRoot>>) {
+    let Some(root) = roots.iter().next() else {
+        return;
+    };
+    let mut right = VrHand::new(Side::Right);
+    right.tracked = true;
+    commands.spawn((Name::new("vr-hand-right"), right, ChildOf(root)));
+    commands.spawn((Name::new("vr-hand-left"), VrHand::new(Side::Left), ChildOf(root)));
+}
+
+/// The mouse's buttons are the right hand's, the right button looks around, the wheel scrolls
+/// or zooms.
+#[allow(clippy::too_many_arguments)]
+fn mouse(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    mut wheel: MessageReader<MouseWheel>,
+    mut head: ResMut<SimHead>,
+    mut hands: Query<(&mut VrHand, &Transform, &Aiming)>,
+    pointer: Res<VrPointer>,
+    mut stage: ResMut<VrStage>,
+    mut out: MessageWriter<PointerInput>,
+) {
+    // Headless, no window has a cursor: the scenario's commands aim.
+    let Some(cursor) = windows.single().ok().and_then(|w| w.cursor_position()) else {
+        return;
+    };
+    head.aim = Some(cursor);
+    if buttons.pressed(MouseButton::Right) {
+        head.yaw -= motion.delta.x * LOOK_PER_PIXEL;
+        head.pitch =
+            (head.pitch - motion.delta.y * LOOK_PER_PIXEL).clamp(-LOOK_PITCH_MAX, LOOK_PITCH_MAX);
+    }
+    let Some((mut hand, pose, aiming)) = hands.iter_mut().find(|h| h.0.side == Side::Right) else {
+        return;
+    };
+    hand.buttons.select = buttons.pressed(MouseButton::Left);
+    hand.buttons.squeeze = buttons.pressed(MouseButton::Middle);
+    for w in wheel.read() {
+        let lines = match w.unit {
+            MouseScrollUnit::Line => w.y,
+            MouseScrollUnit::Pixel => w.y / cadrs_ui::gesture::LINE_PX,
+        };
+        match (aiming.0, &pointer.at) {
+            (Aim::Panel { .. }, Some(at)) => {
+                out.write(PointerInput::new(
+                    PointerId::Mouse,
+                    Location {
+                        target: at.0.clone(),
+                        position: at.1,
+                    },
+                    PointerAction::Scroll {
+                        unit: w.unit,
+                        x: w.x,
+                        y: w.y,
+                        phase: TouchPhase::Moved,
+                    },
+                ));
+            }
+            _ => {
+                // About the point aimed at (or the hand's own), towards it as the wheel turns up.
+                let about = match aiming.0 {
+                    Aim::Model { at, .. } => stage.stage.to_stage(at),
+                    _ => pose.translation,
+                };
+                // (As much as a line zooms the desktop's view.)
+                stage.stage = stage
+                    .stage
+                    .zoomed(crate::camera::ZOOM_PER_LINE.powf(lines), about);
+            }
+        }
+    }
+}
+
+fn look(head: Res<SimHead>, mut heads: Query<&mut Transform, With<VrHead>>) {
+    for mut t in &mut heads {
+        let r = Quat::from_euler(EulerRot::YXZ, head.yaw, head.pitch, 0.0);
+        if t.rotation != r {
+            t.rotation = r;
+        }
+    }
+}
+
+/// The right hand sits on the ray from the eye through where it aims.
+fn aim_hand(
+    head: Res<SimHead>,
+    cameras: Query<(&Camera, &GlobalTransform, &Transform), With<VrHead>>,
+    roots: Query<&GlobalTransform, With<VrRoot>>,
+    mut hands: Query<(&VrHand, &mut Transform), Without<VrHead>>,
+) {
+    let Some((camera, g, local)) = cameras.iter().next() else {
+        return;
+    };
+    let root = roots.iter().next().copied().unwrap_or_default();
+    // Through the aim, or straight ahead.
+    let dir = head
+        .aim
+        .and_then(|p| camera.viewport_to_world(g, p).ok())
+        .map(|ray| root.affine().inverse().transform_vector3(*ray.direction).normalize())
+        .unwrap_or(local.rotation * Vec3::NEG_Z);
+    for (hand, mut t) in &mut hands {
+        if hand.side == Side::Right {
+            *t = Transform::from_translation(local.translation + dir * SIM_REACH)
+                .looking_to(dir, Vec3::Y);
+        }
+    }
+}
+
+/// The scenario's (and anyone's) commands:
+/// - `xr-aim <x> <y>`: the right hand aims at that pixel of the spectator's view.
+/// - `xr-look <yaw°> <pitch°>`: the simulated head turns to that bearing.
+/// - `xr-button <left|right> <select|squeeze|primary|secondary|menu> <on|off>`.
+/// - `xr-stick <left|right> <x> <y>`.
+/// - `xr-aim-ui <name>`: aims at the middle of a UI element on the monitor (through the
+///   monitor's quad and the spectator's camera, as a hand's ray would come back).
+/// - `xr-aim-world <x> <y> <z>`: aims at a point of the model (mm).
+/// - `xr-place <table|life>`, `xr-recenter`.
+fn script(mut msgs: MessageReader<cadrs_ui::ScriptCommand>, mut commands: Commands) {
+    for m in msgs.read() {
+        let words: Vec<String> = m.0.split_whitespace().map(str::to_owned).collect();
+        if words.first().is_some_and(|w| w.starts_with("xr-")) {
+            commands.queue(move |w: &mut World| run(w, &words));
+        }
+    }
+}
+
+fn run(world: &mut World, words: &[String]) {
+    let num = |i: usize| words.get(i).and_then(|w| w.parse::<f32>().ok());
+    let side = |i: usize| match words.get(i).map(String::as_str) {
+        Some("left") => Some(Side::Left),
+        Some("right") => Some(Side::Right),
+        _ => None,
+    };
+    match words[0].as_str() {
+        "xr-aim" => {
+            if let (Some(x), Some(y)) = (num(1), num(2)) {
+                world.resource_mut::<SimHead>().aim = Some(Vec2::new(x, y));
+            }
+        }
+        "xr-look" => {
+            if let (Some(yaw), Some(pitch)) = (num(1), num(2)) {
+                let mut h = world.resource_mut::<SimHead>();
+                h.yaw = yaw.to_radians();
+                h.pitch = pitch.to_radians().clamp(-LOOK_PITCH_MAX, LOOK_PITCH_MAX);
+            }
+        }
+        "xr-button" => {
+            let Some(s) = side(1) else { return };
+            let on = words.get(3).map(String::as_str) == Some("on");
+            let set: fn(&mut Buttons, bool) = match words.get(2).map(String::as_str) {
+                Some("select") => |b, v| b.select = v,
+                Some("squeeze") => |b, v| b.squeeze = v,
+                Some("primary") => |b, v| b.primary = v,
+                Some("secondary") => |b, v| b.secondary = v,
+                Some("menu") => |b, v| b.menu = v,
+                _ => return warn!("xr-button: no such button in {words:?}"),
+            };
+            for_hand(world, s, |h| {
+                h.tracked = true;
+                set(&mut h.buttons, on);
+            });
+        }
+        "xr-stick" => {
+            if let (Some(s), Some(x), Some(y)) = (side(1), num(2), num(3)) {
+                for_hand(world, s, |h| h.stick = Vec2::new(x, y));
+            }
+        }
+        "xr-aim-ui" => {
+            let Some(name) = words.get(1) else { return };
+            match ui_point(world, name).and_then(|p| spectator_pixel(world, p)) {
+                Some(px) => world.resource_mut::<SimHead>().aim = Some(px),
+                None => warn!("xr-aim-ui: {name:?} is not on the monitor in view"),
+            }
+        }
+        "xr-aim-world" => {
+            let (Some(x), Some(y), Some(z)) = (num(1), num(2), num(3)) else { return };
+            match spectator_pixel(world, Vec3::new(x, y, z)) {
+                Some(px) => world.resource_mut::<SimHead>().aim = Some(px),
+                None => warn!("xr-aim-world: ({x}, {y}, {z}) is not in view"),
+            }
+        }
+        "xr-place" => {
+            let life = words.get(1).map(String::as_str) == Some("life");
+            if super::place(world, life) {
+                world.resource_mut::<VrStage>().placed = true;
+            }
+        }
+        "xr-recenter" => super::recenter(world, false),
+        _ => warn!("unknown VR command {words:?}"),
+    }
+}
+
+/// Where in the world (mm) the middle of the UI element `name` shows on the monitor.
+fn ui_point(world: &mut World, name: &str) -> Option<Vec3> {
+    let mut q = world.query::<(&Name, &bevy::ui::UiGlobalTransform, &InheritedVisibility)>();
+    let pixel = q
+        .iter(world)
+        .find(|(n, _, v)| n.as_str() == name && v.get())
+        .map(|(_, t, _)| t.translation)?;
+    let mut monitors = world.query_filtered::<(&super::VrPanel, &GlobalTransform), With<super::VrMonitor>>();
+    let (panel, g) = monitors.iter(world).next()?;
+    let uv = pixel / panel.pixels.as_vec2();
+    let local = Vec3::new((uv.x - 0.5) * panel.size.x, (0.5 - uv.y) * panel.size.y, 0.0);
+    Some(g.transform_point(local))
+}
+
+/// Where a world point shows in the spectator's view (px).
+fn spectator_pixel(world: &mut World, p: Vec3) -> Option<Vec2> {
+    let mut q = world.query_filtered::<(&Camera, &GlobalTransform), With<VrHead>>();
+    let (camera, g) = q.iter(world).next()?;
+    camera.world_to_viewport(g, p).ok()
+}
+
+fn for_hand(world: &mut World, side: Side, f: impl Fn(&mut VrHand)) {
+    let mut q = world.query::<&mut VrHand>();
+    for mut h in q.iter_mut(world) {
+        if h.side == side {
+            f(&mut h);
+        }
+    }
+}

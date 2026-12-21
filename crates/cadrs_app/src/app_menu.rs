@@ -76,8 +76,8 @@ pub fn spawn_app_button(bar: &mut ChildSpawnerCommands, t: &Theme) {
 }
 
 /// What the app menu ends with, everywhere.
-fn app_entries() -> Vec<MenuEntry> {
-    vec![
+fn app_entries(vr: bool) -> Vec<MenuEntry> {
+    let mut entries = vec![
         MenuItem::new("app-preferences", tr("shell-preferences-ellipsis"))
             .icon("settings")
             .into(),
@@ -89,6 +89,17 @@ fn app_entries() -> Vec<MenuEntry> {
             .icon("docs")
             .shortcut("F1")
             .into(),
+    ];
+    // VR: OpenXR makes the GPU device at launch, so this saves and starts cadrs again.
+    #[cfg(not(target_arch = "wasm32"))]
+    entries.push(if vr {
+        MenuItem::new("app-leave-vr", tr("shell-app-menu-leave-vr")).icon("vr-headset").into()
+    } else {
+        MenuItem::new("app-enter-vr", tr("shell-app-menu-enter-vr")).icon("vr-headset").into()
+    });
+    #[cfg(target_arch = "wasm32")]
+    let _ = vr;
+    entries.extend([
         MenuEntry::Separator,
         MenuItem::new("app-github", tr("shell-app-menu-github"))
             .icon("github")
@@ -110,7 +121,8 @@ fn app_entries() -> Vec<MenuEntry> {
         .icon("info")
         .disabled(true)
         .into(),
-    ]
+    ]);
+    entries
 }
 
 /// The document's part of the app menu; `workspaces` lists Main and the branches to switch to
@@ -194,6 +206,7 @@ fn on_app_menu(
     landing: Res<crate::landing::LandingState>,
     log: Option<Res<crate::history_panel::DocLog>>,
     features: crate::feature_flags::InForce,
+    #[cfg(not(target_arch = "wasm32"))] vr_mode: Option<Res<crate::xr::VrMode>>,
     mut commands: Commands,
 ) {
     let social = features.social();
@@ -229,7 +242,11 @@ fn on_app_menu(
         ],
         _ => crate::landing::app_entries(&lib.lib, landing.filter, social),
     };
-    entries.extend(app_entries());
+    #[cfg(not(target_arch = "wasm32"))]
+    let vr = vr_mode.is_some_and(|m| m.on());
+    #[cfg(target_arch = "wasm32")]
+    let vr = false;
+    entries.extend(app_entries(vr));
     let menu = cadrs_ui::Menu::new("app-menu-popup")
         .min_width(240.0)
         .entries(entries);
@@ -253,6 +270,10 @@ fn on_app_menu_action(
         "app-discord" => crate::open_url(crate::DISCORD),
         "app-report-problem" => commands.queue(crate::crash::report_problem),
         "app-about" => commands.queue(crate::about::open_about),
+        #[cfg(not(target_arch = "wasm32"))]
+        "app-enter-vr" => commands.queue(|w: &mut World| crate::xr::relaunch(w, true)),
+        #[cfg(not(target_arch = "wasm32"))]
+        "app-leave-vr" => commands.queue(|w: &mut World| crate::xr::relaunch(w, false)),
         "app-documents" => commands.queue(crate::thumbnail::close_document),
         "document-menu-export" => commands.queue(crate::native_document::open_export),
         "document-menu-units" => commands.queue(crate::units_dialog::open_units_dialog),

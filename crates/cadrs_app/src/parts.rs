@@ -7231,6 +7231,30 @@ pub fn pick_face_skipping(
 /// How far apart along the pick ray (mm) two parts' faces are taken to lie on each other.
 const SAME_DEPTH: f32 = 1.0e-2;
 
+/// The nearest shown part face along a ray in the world (`d` a unit direction), and how far
+/// along it (mm): what a VR hand points at. Hidden, unpickable and sectioned-away faces let the
+/// ray through, as they do a click.
+pub fn pick_face_on_ray(cache: &PartCache, o: Vec3, d: Vec3) -> Option<(PartId, FaceName, f32)> {
+    let mut best: Option<(PartId, FaceName, f32)> = None;
+    let candidates = cache
+        .shown_along(o, d)
+        .into_iter()
+        .filter(|(p, _)| !cache.unpickable.contains(&p.id));
+    for (part, enters) in candidates {
+        // Boxes come nearest first: one entered past the best hit holds nothing nearer.
+        if best.is_some_and(|(.., t)| t < enters) {
+            break;
+        }
+        if let Some((f, t)) = sectioned_hit(cache.section.as_ref(), part.id, o, d, |from| {
+            part.solid.pick_where_from(to64(o), to64(d), from, |_| true)
+        }) && best.is_none_or(|(.., bt)| (t as f32) < bt)
+        {
+            best = Some((part.id, part.solid.names().faces[f].name, t as f32));
+        }
+    }
+    best
+}
+
 /// [`pick_face_skipping`] where parts' faces lie on each other (two parts of one shape in one
 /// place): the face that is `selected` (itself, or its part), so a click on a selected face
 /// takes it away rather than adding the other part's face under it; else the face of a part

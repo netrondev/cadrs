@@ -1,0 +1,246 @@
+//! The wrist panel: on the left hand, what the assistant is doing and last said, and the toasts,
+//! so a user away from the monitor still hears back. Its own small interface, drawn into an
+//! image the panel shows. Simulated (no left hand), it stands beside the monitor.
+
+use bevy::camera::visibility::RenderLayers;
+use bevy::camera::RenderTarget;
+use bevy::prelude::*;
+use bevy::ui::UiTargetCamera;
+use cadrs_ui::{i18n::tr, Theme};
+
+use super::input::{Side, VrHand};
+use super::{panel_material, target_image, vr_on, VrMode, VrMonitor, VrPanel, VR_LAYER};
+
+/// The panel's image (px): about a phone's screen, held at a hand's distance.
+pub const WRIST_PIXELS: UVec2 = UVec2::new(480, 360);
+/// Its width in the room (m).
+pub const WRIST_WIDTH: f32 = 0.16;
+/// Where it sits on the hand (m, the hand's frame: up and back along the forearm).
+pub const WRIST_OFFSET: Vec3 = Vec3::new(0.0, 0.05, 0.12);
+/// How far it is tilted to face the eyes when the wrist is turned up (radians).
+pub const WRIST_TILT: f32 = -1.0;
+/// The most characters of the last reply shown (its end, where the answer is).
+pub const WRIST_REPLY_CHARS: usize = 360;
+/// A layer nothing else is on: the wrist's UI camera draws no meshes or sprites.
+pub const WRIST_LAYER: usize = 13;
+/// Simulated, how far left of the monitor's centre it stands (m).
+pub const SIM_BESIDE: f32 = 0.62;
+/// The text's size in its image (px).
+pub const WRIST_FONT: f32 = 18.0;
+pub const WRIST_TITLE_FONT: f32 = 22.0;
+/// The gap round and between its texts (px).
+pub const WRIST_PAD: f32 = 12.0;
+
+#[derive(Component)]
+pub struct WristPanel;
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum Line {
+    Status,
+    Heard,
+    Reply,
+    Toasts,
+}
+
+pub(super) fn build(app: &mut App) {
+    app.add_systems(PostStartup, spawn.run_if(vr_on))
+        .add_systems(Update, (attach, fill).run_if(vr_on));
+}
+
+fn spawn(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    theme: Res<Theme>,
+    roots: Query<Entity, With<super::VrRoot>>,
+) {
+    let Some(root) = roots.iter().next() else {
+        return;
+    };
+    let image = images.add(target_image(WRIST_PIXELS));
+    let camera = commands
+        .spawn((
+            Name::new("vr-wrist-camera"),
+            Camera2d,
+            RenderTarget::Image(image.clone().into()),
+            Camera {
+                order: super::EYE_ORDER - 1,
+                clear_color: ClearColorConfig::Custom(theme.popover),
+                ..default()
+            },
+            RenderLayers::layer(WRIST_LAYER),
+        ))
+        .id();
+    let text = |line: Line, size: f32| {
+        (
+            Name::new("vr-wrist-line"),
+            line,
+            Text::new(""),
+            TextFont::from_font_size(size),
+            TextColor(theme.foreground),
+        )
+    };
+    commands.spawn((
+        Name::new("vr-wrist"),
+        UiTargetCamera(camera),
+        Node {
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            flex_direction: FlexDirection::Column,
+            padding: UiRect::all(Val::Px(WRIST_PAD)),
+            row_gap: Val::Px(WRIST_PAD),
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        children![
+            text(Line::Status, WRIST_TITLE_FONT),
+            text(Line::Heard, WRIST_FONT),
+            text(Line::Reply, WRIST_FONT),
+            text(Line::Toasts, WRIST_FONT),
+        ],
+    ));
+    let size = Vec2::new(
+        WRIST_WIDTH,
+        WRIST_WIDTH * WRIST_PIXELS.y as f32 / WRIST_PIXELS.x as f32,
+    );
+    commands.spawn((
+        Name::new("vr-wrist-panel"),
+        WristPanel,
+        VrPanel {
+            image: image.clone(),
+            pixels: WRIST_PIXELS,
+            size,
+        },
+        ChildOf(root),
+        Mesh3d(meshes.add(Rectangle::from_size(size))),
+        MeshMaterial3d(materials.add(panel_material(image))),
+        RenderLayers::layer(VR_LAYER),
+        Transform::default(),
+    ));
+}
+
+/// On the left hand while it is tracked; simulated, beside the monitor.
+fn attach(
+    mut commands: Commands,
+    mode: Res<VrMode>,
+    panels: Query<(Entity, Option<&ChildOf>), With<WristPanel>>,
+    hands: Query<(Entity, &VrHand)>,
+    monitors: Query<&Transform, (With<VrMonitor>, Without<WristPanel>)>,
+    mut poses: Query<&mut Transform, With<WristPanel>>,
+) {
+    let Some((panel, parent)) = panels.iter().next() else {
+        return;
+    };
+    let left = hands
+        .iter()
+        .find(|(_, h)| h.side == Side::Left && h.tracked)
+        .map(|(e, _)| e);
+    match (left, *mode) {
+        (Some(hand), VrMode::Headset) => {
+            if parent.map(|p| p.parent()) != Some(hand) {
+                commands.entity(panel).insert((
+                    ChildOf(hand),
+                    Transform::from_translation(WRIST_OFFSET)
+                        .with_rotation(Quat::from_rotation_x(WRIST_TILT)),
+                ));
+            }
+        }
+        _ => {
+            let Some(m) = monitors.iter().next() else {
+                return;
+            };
+            if let Ok(mut t) = poses.get_mut(panel) {
+                let beside = m.translation - m.rotation * Vec3::X * SIM_BESIDE;
+                let want = Transform::from_translation(beside).with_rotation(m.rotation);
+                if *t != want {
+                    *t = want;
+                }
+            }
+        }
+    }
+}
+
+/// The assistant's state, what it heard, its last reply, and the toasts on screen.
+fn fill(
+    chat: Option<Res<crate::ai_chat::AiChat>>,
+    toasts: Query<Entity, With<cadrs_ui::toast::Toast>>,
+    children: Query<&Children>,
+    texts: Query<&Text, Without<Line>>,
+    mut lines: Query<(&Line, &mut Text)>,
+) {
+    let status = match chat.as_deref() {
+        Some(c) if c.recording() => tr("vr-wrist-listening"),
+        Some(c) if c.transcribing() => tr("ai-chat-transcribing"),
+        Some(c) if c.busy() => tr("ai-chat-thinking"),
+        _ => tr("vr-wrist-hint"),
+    };
+    let (heard, reply) = chat.as_deref().map_or_else(Default::default, last_exchange);
+    let mut shown = Vec::new();
+    for t in &toasts {
+        for e in children.iter_descendants(t) {
+            if let Ok(text) = texts.get(e)
+                && !text.0.trim().is_empty()
+            {
+                shown.push(text.0.clone());
+            }
+        }
+    }
+    for (line, mut text) in &mut lines {
+        let want = match line {
+            Line::Status => status.clone(),
+            Line::Heard => heard.clone(),
+            Line::Reply => reply.clone(),
+            Line::Toasts => shown.join("\n"),
+        };
+        if text.0 != want {
+            text.0 = want;
+        }
+    }
+}
+
+/// The last thing the user said or typed, and the end of the assistant's last reply.
+fn last_exchange(chat: &crate::ai_chat::AiChat) -> (String, String) {
+    use cadrs_ai::transcript::Entry;
+    let entries = &chat.transcript.entries;
+    let heard = entries
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            Entry::User { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let reply = entries
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            Entry::Assistant { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    (heard, tail(&reply, WRIST_REPLY_CHARS))
+}
+
+/// The last `n` characters of `s`, with an ellipsis when cut.
+pub fn tail(s: &str, n: usize) -> String {
+    let count = s.chars().count();
+    if count <= n {
+        return s.to_owned();
+    }
+    let cut: String = s.chars().skip(count - n).collect();
+    format!("…{}", cut.trim_start())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tail_keeps_the_end() {
+        assert_eq!(tail("short", 10), "short");
+        assert_eq!(tail("abcdefghij", 4), "…ghij");
+        // Counts characters, not bytes.
+        assert_eq!(tail("ééééé", 2), "…éé");
+    }
+}

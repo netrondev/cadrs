@@ -493,6 +493,8 @@ shell-app-menu-github = GitHub
 # The cadrs Discord server (a chat for users and developers), opened in the browser.
 shell-app-menu-discord = Discord
 shell-app-menu-docs = Documentation
+shell-app-menu-enter-vr = Enter VR
+shell-app-menu-leave-vr = Leave VR
 shell-app-menu-about = About cadrs
 
 ## The About dialog, and the licence notice at startup (cadrs_app::about)
@@ -8559,3 +8561,11 @@ ai-prefs-space-mouse-off = None
 # { $number } counts from 1.
 ai-prefs-space-mouse-button = Button { $number }
 ai-prefs-push-to-talk-note = Hold it, or F9, to talk to the AI chat; let go to send.
+
+## crates/cadrs_app/src/xr (VR)
+
+vr-wrist-hint = Hold X to talk to the assistant.
+vr-wrist-listening = Listening… let go of X to send.
+vr-relaunch-failed = Cannot start cadrs again: { $why }
+vr-no-headset = No VR headset or OpenXR runtime found: cadrs runs on the desktop.
+vr-no-build = This build of cadrs has no VR (built without the xr feature): cadrs runs on the desktop.

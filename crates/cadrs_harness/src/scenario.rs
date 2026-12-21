@@ -82,6 +82,10 @@ pub struct Scenario {
     /// icons (which the steps of most scenarios click).
     #[serde(default)]
     pub toolbar_tabs: bool,
+    /// In a simulated VR headset (`--xr-sim`): screenshots show the spectator's view, and the
+    /// steps' pointer works on the virtual monitor.
+    #[serde(default)]
+    pub vr: bool,
     pub steps: Vec<Step>,
 }
 

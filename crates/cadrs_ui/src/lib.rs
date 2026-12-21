@@ -206,7 +206,7 @@ pub use splitter::{
 pub use style::{
     ForceState, HoverLook, InheritFg, KeepHover, Selected, StateColors, VisualState, Visuals,
 };
-pub use surface::RenderSurface;
+pub use surface::{RenderSurface, ShotTarget};
 pub use switch::{Switch, SwitchChange, SwitchState};
 pub use tab_strip::{TabStrip, TabStripSelect, TabStripState, select_tab};
 pub use table::{

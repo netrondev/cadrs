@@ -173,6 +173,7 @@ fn emit_buttons(input: Res<ButtonReceiver>, mut out: MessageWriter<SpaceMouseBut
 /// Moves the view by what the device sent since the last frame. As with 3Dconnexion's own
 /// driver, that is wherever the pointer is and whatever field has focus (the device neither
 /// clicks nor types), as long as the window has focus.
+#[allow(clippy::too_many_arguments)]
 fn apply_motion(
     input: Res<MotionReceiver>,
     prefs: Res<crate::preferences_ui::LocalPreferences>,
@@ -181,6 +182,7 @@ fn apply_motion(
     kind: Res<ActiveKind>,
     eda2d: Res<Eda2d>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    #[cfg(not(target_arch = "wasm32"))] vr: Option<ResMut<crate::xr::SpaceMouseStage>>,
 ) {
     // Drained on every screen, so motion from outside a document doesn't queue up for it.
     let sample = input
@@ -192,6 +194,14 @@ fn apply_motion(
         return;
     };
 
+    // In VR it moves the stage (`xr::space_mouse`), whatever window has the focus: the
+    // user wears the headset.
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(mut vr) = vr {
+        let dt = sample.dt.clamp(0.0, MAX_INPUT_WINDOW) * Settings::of(&prefs.0).speed;
+        vr.push(sample.axes, dt);
+        return;
+    }
     let focused = windows.iter().any(|window| window.focused);
     if moves_view(*state.get(), *kind, eda2d.flat(), focused) {
         apply_sample(&mut view, sample, Settings::of(&prefs.0));

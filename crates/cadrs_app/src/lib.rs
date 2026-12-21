@@ -203,6 +203,8 @@ pub mod walk;
 mod wayland;
 pub mod window_title;
 pub mod workspaces;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod xr;
 
 use bevy::prelude::*;
 use cadrs_core::{Document, DocumentMeta, Element, ElementId, History, Store, Timestamp};
@@ -1245,7 +1247,12 @@ impl Plugin for CadrsAppPlugin {
                 ),
             );
         #[cfg(not(target_arch = "wasm32"))]
-        app.add_plugins((mcp::McpPlugin, mcp_button::McpButtonPlugin, ai_chat::AiChatPlugin));
+        app.add_plugins((
+            mcp::McpPlugin,
+            mcp_button::McpButtonPlugin,
+            ai_chat::AiChatPlugin,
+            xr::VrPlugin,
+        ));
     }
 
     fn finish(&self, app: &mut App) {

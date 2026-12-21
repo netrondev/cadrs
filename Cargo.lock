@@ -2832,6 +2832,7 @@ name = "cadrs"
 version = "0.2.13-beta"
 dependencies = [
  "bevy",
+ "bevy_mod_openxr",
  "cadrs_app",
  "cadrs_app_cam",
  "cadrs_app_drawing",
@@ -2879,6 +2880,8 @@ version = "0.2.13-beta"
 dependencies = [
  "base64 0.22.1",
  "bevy",
+ "bevy_mod_openxr",
+ "bevy_mod_xr",
  "blake3",
  "bytemuck",
  "cadrs_ai",
@@ -2888,6 +2891,7 @@ dependencies = [
  "cadrs_freecad",
  "cadrs_fs",
  "cadrs_fusion",
+ "cadrs_harness",
  "cadrs_icons",
  "cadrs_kernel",
  "cadrs_mcp",
@@ -2911,6 +2915,7 @@ dependencies = [
  "libc",
  "naga",
  "nalgebra",
+ "openxr",
  "postcard",
  "raw-window-handle",
  "reqwest",

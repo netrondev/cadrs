@@ -3562,3 +3562,11 @@ fn scenario_ai_preferences() {
         assert!(ron.contains(want), "ai.ron lacks {want}:\n{ron}");
     }
 }
+
+/// VR in the simulated headset: the right hand's ray clicks a toolbar button on the virtual
+/// monitor (the sketch dialog opens) and picks a face of the model on the table.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_sim() {
+    run_scenario("vr_sim");
+}

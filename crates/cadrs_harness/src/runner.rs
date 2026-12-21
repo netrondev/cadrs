@@ -1323,7 +1323,10 @@ fn execute(world: &mut World, op: Op) {
                 (path, runner.pending.clone())
             };
             pending.fetch_add(1, Ordering::SeqCst);
-            let target = world.resource::<RenderSurface>().target.clone();
+            let target = match world.get_resource::<cadrs_ui::ShotTarget>() {
+                Some(shot) => shot.0.clone(),
+                None => world.resource::<RenderSurface>().target.clone(),
+            };
             world
                 .spawn(Screenshot(target))
                 .observe(move |shot: On<ScreenshotCaptured>| {

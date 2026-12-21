@@ -225,7 +225,14 @@ fn main() -> AppExit {
     }
     // `--quick-start`: into the document modified last (or a new one), not the documents page.
     let quick_start = args.iter().any(|a| a == "--quick-start");
-    let mut args: Vec<String> = args.into_iter().filter(|a| a != "--quick-start").collect();
+    // `--xr`: in a VR headset (OpenXR; the `xr` feature). `--xr-sim`: in a simulated one, the
+    // window as the headset and the mouse as a hand (`cadrs_app::xr::sim`).
+    let xr = args.iter().any(|a| a == "--xr");
+    let xr_sim = args.iter().any(|a| a == "--xr-sim");
+    let mut args: Vec<String> = args
+        .into_iter()
+        .filter(|a| a != "--quick-start" && a != "--xr" && a != "--xr-sim")
+        .collect();
     // A public document's link: the page's address, given to the app.
     let link = match args.iter().position(|a| a.contains("://")) {
         Some(i) => match args.remove(i).parse::<cadrs_net::link::PublicLink>() {
@@ -292,13 +299,27 @@ fn main() -> AppExit {
     if let Some(session) = &crash_session {
         opts.backends = session.backends();
     }
-    app.add_plugins(
-        cadrs_harness::default_plugins(&opts).set(bevy::log::LogPlugin {
-            filter: cadrs_app::log_filter(),
-            custom_layer: cadrs_app::log_layers,
+    let plugins = cadrs_harness::default_plugins(&opts).set(bevy::log::LogPlugin {
+        filter: cadrs_app::log_filter(),
+        custom_layer: cadrs_app::log_layers,
+        ..default()
+    });
+    // With a headset, OpenXR makes the GPU device; without a runtime it falls back to the
+    // desktop's, and the app runs there.
+    #[cfg(feature = "xr")]
+    let plugins = if xr && !opts.headless {
+        bevy_mod_openxr::add_xr_plugins(plugins).set(bevy_mod_openxr::init::OxrInitPlugin {
+            app_info: bevy_mod_openxr::types::AppInfo {
+                name: "cadrs".into(),
+                ..default()
+            },
             ..default()
-        }),
-    );
+        })
+    } else {
+        plugins
+    };
+    app.add_plugins(plugins);
+    let vr = vr_mode(&mut app, xr, xr_sim || scenario.as_ref().is_some_and(|s| s.vr));
     if let Some(path) = &opts.open {
         if !path.is_file() {
             eprintln!("cannot open {}: no such file", path.display());
@@ -403,6 +424,9 @@ fn main() -> AppExit {
     // The harness plugin clears the scenario's output directory (and with it the scenario's
     // data dir), so seed documents after adding it.
     app.add_plugins(HarnessPlugin { opts, scenario });
+    // (After the harness made the render surface, before the app's plugins spawn cameras.)
+    #[cfg(not(target_arch = "wasm32"))]
+    cadrs_app::xr::prepare(&mut app, vr);
     app.insert_resource(cadrs_harness::BeforeComplete(
         cadrs_core::history_log::flush_saves,
     ));
@@ -606,4 +630,22 @@ fn run_live_scenario(
         .join(format!("cadrs-mcp-{}", std::process::id()))
         .join(format!("run-{n}"));
     cadrs_harness::runner::start_live(world, scenario, out, done)
+}
+
+/// Whether the app runs in VR: with a headset when OpenXR found one, simulated when asked;
+/// `--xr` without one (or without the `xr` feature) says why and runs on the desktop.
+#[cfg(not(target_arch = "wasm32"))]
+fn vr_mode(app: &mut App, xr: bool, sim: bool) -> cadrs_app::xr::VrMode {
+    use cadrs_app::xr::VrMode;
+    #[cfg(feature = "xr")]
+    if xr && cadrs_app::xr::openxr::available(app) {
+        return VrMode::Headset;
+    }
+    let _ = app;
+    if xr {
+        let key = if cfg!(feature = "xr") { "vr-no-headset" } else { "vr-no-build" };
+        eprintln!("cadrs --xr: {}", cadrs_ui::i18n::tr(key));
+        app.insert_resource(cadrs_app::xr::VrRefused(cadrs_ui::i18n::tr(key)));
+    }
+    if sim { VrMode::Simulated } else { VrMode::Off }
 }
