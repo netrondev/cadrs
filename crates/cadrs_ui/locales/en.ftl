@@ -716,6 +716,7 @@ shell-comments-filter-completed = Completed tasks
 shell-comments-no-document = No document is open
 # { $owner } is the name of the person who shared the document.
 shell-comments-may-not-comment = { $owner } hasn't let you comment on this document
+shell-comments-may-not-approve = { $owner } hasn't let you approve this document
 # { $owner } is the name of the person who shared the document, who is offline now.
 shell-comments-owner-away = Comments reach { $owner } once they're back
 # { $name } is who wrote the comment, { $text } the comment.
@@ -827,6 +828,7 @@ shell-sharing-made-you-owner = { $name } made you the owner of â€œ{ $document }â
 shell-share-right-comment = Comment
 # A right the share dialog gives someone: to link the document into their own (as a linked part).
 shell-share-right-link = Link document
+shell-share-right-approve = Approve
 # Permissions someone has on a shared document.
 shell-share-can-edit = Can edit
 shell-share-can-view = Can view

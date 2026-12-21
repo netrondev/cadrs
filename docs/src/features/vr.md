@@ -110,7 +110,8 @@ stock move with it in the room, and what collides is drawn red as on the monitor
 
 In the Comments panel, **Pin to this spot** is on in VR: a comment is pinned to the face you
 point at, seen from where you stand, and **Show where** takes anyone back there. **Approve**
-and **Request changes** post your decision. Holding X with a text field in focus types what you
+and **Request changes** post your decision (in a document shared with you, when its owner gave
+you **Approve**). Holding X with a text field in focus types what you
 say into it.
 
 ## The assistant in VR

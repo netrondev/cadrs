@@ -427,6 +427,7 @@ shell-comments-filter-mine = 自分に割り当てられた未完了のタスク
 shell-comments-filter-completed = 完了したタスク
 shell-comments-no-document = ドキュメントが開かれていません
 shell-comments-may-not-comment = { $owner }はこのドキュメントへのコメントを許可していません
+shell-comments-may-not-approve = { $owner } はこのドキュメントの承認を許可していません
 shell-comments-owner-away = コメントは{ $owner }が戻ったときに届きます
 shell-comments-task-for-you = { $name }からタスクが割り当てられました：{ $text }
 shell-comments-mentioned-you = { $name }があなたをメンションしました：{ $text }
@@ -504,6 +505,7 @@ shell-sharing-made-you-owner = { $name }があなたを「{ $document }」のオ
 ## crates/cadrs_app/src/collab/share_dialog.rs
 shell-share-right-comment = コメント
 shell-share-right-link = ドキュメントをリンク
+shell-share-right-approve = 承認
 shell-share-can-edit = 編集可能
 shell-share-can-view = 閲覧可能
 shell-share-title = 「{ $name }」を共有

@@ -427,6 +427,7 @@ shell-comments-filter-mine = Open taken voor mij
 shell-comments-filter-completed = Voltooide taken
 shell-comments-no-document = Er is geen document geopend
 shell-comments-may-not-comment = { $owner } heeft u niet toegestaan opmerkingen bij dit document te plaatsen
+shell-comments-may-not-approve = { $owner } heeft je niet toegestaan dit document goed te keuren
 shell-comments-owner-away = Opmerkingen bereiken { $owner } zodra deze terug is
 shell-comments-task-for-you = { $name } heeft u een taak gegeven: { $text }
 shell-comments-mentioned-you = { $name } heeft u vermeld: { $text }
@@ -504,6 +505,7 @@ shell-sharing-made-you-owner = { $name } heeft u eigenaar gemaakt van “{ $docu
 ## crates/cadrs_app/src/collab/share_dialog.rs
 shell-share-right-comment = Opmerkingen plaatsen
 shell-share-right-link = Document linken
+shell-share-right-approve = Goedkeuren
 shell-share-can-edit = Kan bewerken
 shell-share-can-view = Kan bekijken
 shell-share-title = “{ $name }” delen

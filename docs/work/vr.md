@@ -29,6 +29,13 @@ eye's view, projection and late pose.
 - **Left:** overlays sized in pixels by `ViewState.scale` (sketch dots, arrows) want the angle a
   pixel subtends in the headset (`xr::stage::pixel_size_at`).
 
+### ✓ Reviewer: the approve right
+`Rights::approve` (`#[serde(default)]`, by name in MessagePack: older owners' rights read
+false, older peers ignore it): editors have it, viewers when ticked (**Approve** in the share
+dialog). The composer shows Approve / Request changes only with it; the owner refuses a
+decision without it. Tests: `the_approve_right_is_absent_from_older_rights`, and
+`an_older_owner_passes_a_comment_on_without_its_anchor` for anchors and decisions.
+
 ### ✓ Co-presence
 `HeadAndHands` (its own room message, so older peers ignore it) sent from VR as `Pointer` is
 (`xr::presence`); `collab::bodies` draws each one's head and hands in their colour, at the size

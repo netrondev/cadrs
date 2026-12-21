@@ -427,6 +427,7 @@ shell-comments-filter-mine = 나에게 할당된 열린 작업
 shell-comments-filter-completed = 완료된 작업
 shell-comments-no-document = 열린 문서가 없습니다
 shell-comments-may-not-comment = { $owner }님이 이 문서에 댓글 다는 것을 허용하지 않았습니다
+shell-comments-may-not-approve = { $owner }님이 이 문서의 승인을 허용하지 않았습니다
 shell-comments-owner-away = 댓글은 { $owner }님이 돌아오면 전달됩니다
 shell-comments-task-for-you = { $name }님이 작업을 할당했습니다: { $text }
 shell-comments-mentioned-you = { $name }님이 나를 언급했습니다: { $text }
@@ -504,6 +505,7 @@ shell-sharing-made-you-owner = { $name }님이 나를 “{ $document }” 문서
 ## crates/cadrs_app/src/collab/share_dialog.rs
 shell-share-right-comment = 댓글
 shell-share-right-link = 문서 링크
+shell-share-right-approve = 승인
 shell-share-can-edit = 편집 가능
 shell-share-can-view = 보기 가능
 shell-share-title = “{ $name }” 공유

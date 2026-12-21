@@ -46,12 +46,13 @@ pub struct ShareDialog {
 }
 
 /// The rights' checkboxes: name, label's catalog key.
-const RIGHTS: [(&str, &str); 5] = [
+const RIGHTS: [(&str, &str); 6] = [
     ("share-right-copy", "common-copy"),
     ("share-right-export", "common-export"),
     ("share-right-share", "share"),
     ("share-right-comment", "shell-share-right-comment"),
     ("share-right-link", "shell-share-right-link"),
+    ("share-right-approve", "shell-share-right-approve"),
 ];
 
 /// A permission's name, as the selects list it.
@@ -62,8 +63,8 @@ fn permission_label(p: Permission) -> String {
     })
 }
 
-fn rights_list(r: Rights) -> [bool; 5] {
-    [r.copy, r.export, r.share, r.comment, r.link]
+fn rights_list(r: Rights) -> [bool; 6] {
+    [r.copy, r.export, r.share, r.comment, r.link, r.approve]
 }
 
 fn dialog(world: &mut World) -> Option<ShareDialog> {
@@ -797,13 +798,14 @@ fn confirm(world: &mut World) {
         return;
     }
     let permission = Permission::ALL[selected(world, "share-permission").min(1)];
-    let [copy, export, share, comment, link] = RIGHTS.map(|(n, _)| checked(world, n));
+    let [copy, export, share, comment, link, approve] = RIGHTS.map(|(n, _)| checked(world, n));
     let rights = Rights {
         copy,
         export,
         share,
         comment,
         link,
+        approve,
     };
     let name = world
         .get_resource::<ContactBook>()

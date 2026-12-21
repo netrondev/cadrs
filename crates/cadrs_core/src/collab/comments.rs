@@ -141,6 +141,13 @@ pub enum CommentOp {
     },
 }
 
+impl CommentOp {
+    /// Whether it posts a review's decision (which takes the approve right).
+    pub fn decides(&self) -> bool {
+        matches!(self, CommentOp::Add(c) if c.decision.is_some())
+    }
+}
+
 /// Why an op was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommentError {

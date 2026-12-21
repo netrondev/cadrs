@@ -63,6 +63,11 @@ pub struct Rights {
     pub comment: bool,
     /// Link to it from another document.
     pub link: bool,
+    /// Approve it or request changes (a review's decision on a comment): editors by default,
+    /// viewers when the owner ticks it. Absent from an older owner's or an older record's
+    /// rights, where it reads false (an older owner drops decisions anyway).
+    #[serde(default)]
+    pub approve: bool,
 }
 
 impl Rights {
@@ -76,6 +81,7 @@ impl Rights {
             share: permission == Permission::Edit,
             comment: true,
             link: true,
+            approve: permission == Permission::Edit,
         }
     }
 
@@ -87,6 +93,7 @@ impl Rights {
             share: false,
             comment: false,
             link: false,
+            approve: false,
         }
     }
 }
@@ -405,6 +412,32 @@ mod serde_bytes_vec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The approve right travels by name: an older owner's rights (without it) read as no
+    /// approving, and an older peer reads a newer owner's and ignores it.
+    #[test]
+    fn the_approve_right_is_absent_from_older_rights() {
+        #[derive(Serialize, Deserialize, PartialEq, Debug)]
+        struct OldRights {
+            copy: bool,
+            export: bool,
+            share: bool,
+            comment: bool,
+            link: bool,
+        }
+        let old = OldRights {
+            copy: true,
+            export: true,
+            share: true,
+            comment: true,
+            link: true,
+        };
+        let new: Rights = unpack(&pack(&old).unwrap()).unwrap();
+        assert!(!new.approve && new.comment && new.share);
+        let back: OldRights = unpack(&pack(&Rights::of(Permission::Edit)).unwrap()).unwrap();
+        assert_eq!(back, old);
+        assert!(Rights::of(Permission::Edit).approve && !Rights::of(Permission::View).approve);
+    }
 
     #[test]
     fn a_snapshot_round_trips_through_its_wire_form() {

@@ -427,6 +427,7 @@ shell-comments-filter-mine = Tarefas abertas atribuídas a mim
 shell-comments-filter-completed = Tarefas concluídas
 shell-comments-no-document = Nenhum documento aberto
 shell-comments-may-not-comment = { $owner } não permitiu que você comente neste documento
+shell-comments-may-not-approve = { $owner } não permitiu que você aprove este documento
 shell-comments-owner-away = Os comentários chegam a { $owner } quando a pessoa voltar
 shell-comments-task-for-you = { $name } atribuiu uma tarefa a você: { $text }
 shell-comments-mentioned-you = { $name } mencionou você: { $text }
@@ -504,6 +505,7 @@ shell-sharing-made-you-owner = { $name } tornou você o proprietário de “{ $d
 ## crates/cadrs_app/src/collab/share_dialog.rs
 shell-share-right-comment = Comentar
 shell-share-right-link = Vincular documento
+shell-share-right-approve = Aprovar
 shell-share-can-edit = Pode editar
 shell-share-can-view = Pode visualizar
 shell-share-title = Compartilhar “{ $name }”

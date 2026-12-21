@@ -198,6 +198,12 @@ pub fn post(world: &mut World, op: CommentOp) -> Result<(), String> {
             &[("owner", shared.owner_name.as_str())],
         ));
     }
+    if op.decides() && !shared.access().rights.approve {
+        return Err(tr_with(
+            "shell-comments-may-not-approve",
+            &[("owner", shared.owner_name.as_str())],
+        ));
+    }
     let following = world.get_resource::<Live>().is_some_and(
         |l| matches!(&l.role, Role::Guest(g) if matches!(g.state, GuestState::Following { .. })),
     );
@@ -236,16 +242,20 @@ pub(super) fn answer(world: &mut World, r: Request) {
     let Ask::Comment(op) = &r.ask else { return };
     let op = op.clone();
     let from = r.from.to_string();
-    let allowed = sharing::read(world, r.document)
+    let access = sharing::read(world, r.document)
         .and_then(|(_, m)| m.sharing)
         .filter(|s| s.topic == r.topic)
-        .and_then(|s| s.access(&from))
-        .is_some_and(|a| a.rights.comment);
-    if !allowed {
+        .and_then(|s| s.access(&from));
+    let refused = match access {
+        Some(a) if !a.rights.comment => Some("You may not comment on this document"),
+        // A review's decision takes the approve right.
+        Some(a) if op.decides() && !a.rights.approve => Some("You may not approve this document"),
+        Some(_) => None,
+        None => Some("You may not comment on this document"),
+    };
+    if let Some(why) = refused {
         info!("refused a comment from {}", r.from.fmt_short());
-        return r.verdict(Verdict::Refused(
-            "You may not comment on this document".into(),
-        ));
+        return r.verdict(Verdict::Refused(why.into()));
     }
     let open = world.resource::<DocComments>().document == Some(r.document);
     let result = if open {
@@ -451,6 +461,11 @@ fn sync_panel(world: &mut World, q_root: &mut QueryState<(Entity, &'static Panel
         .is_some_and(|m| m.on());
     #[cfg(target_arch = "wasm32")]
     let pin_default = false;
+    // A decision takes the approve right (in a document of one's own, always).
+    let may_decide = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| d.meta.as_ref()?.shared.clone())
+        .is_none_or(|s| s.access().rights.approve);
     let mut q_named = world.query::<(&Name, &ChildOf)>();
     let Some(parent) = q_named
         .iter(world)
@@ -643,19 +658,21 @@ fn sync_panel(world: &mut World, q_root: &mut QueryState<(Entity, &'static Panel
                     )
                     .entry::<Node>()
                     .and_modify(|mut n| n.flex_grow = 1.0);
-                    r.spawn(
-                        Button::new("comment-approve")
-                            .label(tr("shell-comments-approve"))
-                            .icon("check")
-                            .small()
-                            .build(t),
-                    );
-                    r.spawn(
-                        Button::new("comment-request-changes")
-                            .label(tr("shell-comments-request-changes"))
-                            .small()
-                            .build(t),
-                    );
+                    if may_decide {
+                        r.spawn(
+                            Button::new("comment-approve")
+                                .label(tr("shell-comments-approve"))
+                                .icon("check")
+                                .small()
+                                .build(t),
+                        );
+                        r.spawn(
+                            Button::new("comment-request-changes")
+                                .label(tr("shell-comments-request-changes"))
+                                .small()
+                                .build(t),
+                        );
+                    }
                 });
             });
         })

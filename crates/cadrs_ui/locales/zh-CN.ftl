@@ -427,6 +427,7 @@ shell-comments-filter-mine = 分配给我的未完成任务
 shell-comments-filter-completed = 已完成任务
 shell-comments-no-document = 没有打开的文档
 shell-comments-may-not-comment = { $owner } 未允许你评论此文档
+shell-comments-may-not-approve = { $owner } 未允许您批准此文档
 shell-comments-owner-away = { $owner } 回来后会收到评论
 shell-comments-task-for-you = { $name } 给你分配了任务：{ $text }
 shell-comments-mentioned-you = { $name } 提到了你：{ $text }
@@ -504,6 +505,7 @@ shell-sharing-made-you-owner = { $name } 已将你设为“{ $document }”的�
 ## crates/cadrs_app/src/collab/share_dialog.rs
 shell-share-right-comment = 评论
 shell-share-right-link = 链接文档
+shell-share-right-approve = 批准
 shell-share-can-edit = 可编辑
 shell-share-can-view = 可查看
 shell-share-title = 共享“{ $name }”
