@@ -47,6 +47,8 @@ keeps your voice local.
 
 - Click the microphone to start, and again to send what you said.
 - Or hold **F9** (or the SpaceMouse button chosen in Preferences), talk, and let go.
+- With a text field in focus (other than the chat's), holding F9 types what you say into that
+  field instead of asking the assistant: dictation, for a comment or a feature's name.
 - While you talk, voice in a shared document is muted for the others.
 - Saying "stop" while the assistant works stops it.
 

@@ -34,6 +34,9 @@ pub struct SimHead {
     /// Where the right hand aims, in the spectator's view (px); the window's cursor when there
     /// is one.
     pub aim: Option<Vec2>,
+    /// The right hand held at this point of the model (mm) and not out along the aim: for
+    /// taking hold of things there (`xr-hand-at`).
+    pub hold: Option<Vec3>,
 }
 
 impl Default for SimHead {
@@ -42,6 +45,7 @@ impl Default for SimHead {
             yaw: 0.0,
             pitch: START_PITCH,
             aim: None,
+            hold: None,
         }
     }
 }
@@ -150,6 +154,7 @@ fn aim_hand(
     cameras: Query<(&Camera, &GlobalTransform, &Transform), With<VrHead>>,
     roots: Query<&GlobalTransform, With<VrRoot>>,
     mut hands: Query<(&VrHand, &mut Transform), Without<VrHead>>,
+    stage: Res<VrStage>,
 ) {
     let Some((camera, g, local)) = cameras.iter().next() else {
         return;
@@ -161,10 +166,12 @@ fn aim_hand(
         .and_then(|p| camera.viewport_to_world(g, p).ok())
         .map(|ray| root.affine().inverse().transform_vector3(*ray.direction).normalize())
         .unwrap_or(local.rotation * Vec3::NEG_Z);
+    let at = head
+        .hold
+        .map_or(local.translation + dir * SIM_REACH, |p| stage.stage.to_stage(p));
     for (hand, mut t) in &mut hands {
         if hand.side == Side::Right {
-            *t = Transform::from_translation(local.translation + dir * SIM_REACH)
-                .looking_to(dir, Vec3::Y);
+            *t = Transform::from_translation(at).looking_to(dir, Vec3::Y);
         }
     }
 }
@@ -177,6 +184,8 @@ fn aim_hand(
 /// - `xr-aim-ui <name>`: aims at the middle of a UI element on the monitor (through the
 ///   monitor's quad and the spectator's camera, as a hand's ray would come back).
 /// - `xr-aim-world <x> <y> <z>`: aims at a point of the model (mm).
+/// - `xr-hand-at <x> <y> <z>`: holds the right hand at a point of the model (mm);
+///   `xr-hand-at` alone puts it back out along the aim.
 /// - `xr-place <table|life>`, `xr-recenter`.
 fn script(mut msgs: MessageReader<cadrs_ui::ScriptCommand>, mut commands: Commands) {
     for m in msgs.read() {
@@ -241,6 +250,12 @@ fn run(world: &mut World, words: &[String]) {
                 Some(px) => world.resource_mut::<SimHead>().aim = Some(px),
                 None => warn!("xr-aim-world: ({x}, {y}, {z}) is not in view"),
             }
+        }
+        "xr-hand-at" => {
+            world.resource_mut::<SimHead>().hold = match (num(1), num(2), num(3)) {
+                (Some(x), Some(y), Some(z)) => Some(Vec3::new(x, y, z)),
+                _ => None,
+            };
         }
         "xr-place" => {
             let life = words.get(1).map(String::as_str) == Some("life");

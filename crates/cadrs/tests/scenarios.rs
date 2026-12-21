@@ -3570,3 +3570,10 @@ fn scenario_ai_preferences() {
 fn scenario_vr_sim() {
     run_scenario("vr_sim");
 }
+
+/// A reviewer's comments: pinned to the spot looked at, with Approve and Request changes.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_comments_review() {
+    run_scenario("comments_review");
+}

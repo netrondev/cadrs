@@ -38,11 +38,11 @@ use crate::viewport::{
 };
 
 /// How often a moving pointer is sent at most (20 a second).
-const SEND_EVERY: f64 = 0.05;
+pub(crate) const SEND_EVERY: f64 = 0.05;
 /// How often a resting pointer is sent again, for whoever joined since.
-const RESEND_EVERY: f64 = 2.0;
+pub(crate) const RESEND_EVERY: f64 = 2.0;
 /// Someone not heard from this long is gone.
-const FORGET_AFTER: f64 = 15.0;
+pub(crate) const FORGET_AFTER: f64 = 15.0;
 /// How quickly a shown pointer catches up with the last one heard (per second).
 const FOLLOW_RATE: f32 = 18.0;
 /// The arrow's size (px) and where its tip is on it (cadrs_icons's `cursor`: 5, 2.5 of 24).

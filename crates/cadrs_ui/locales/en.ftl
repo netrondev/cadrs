@@ -495,6 +495,7 @@ shell-app-menu-discord = Discord
 shell-app-menu-docs = Documentation
 shell-app-menu-enter-vr = Enter VR
 shell-app-menu-leave-vr = Leave VR
+shell-app-menu-vr-controls = VR controls
 shell-app-menu-about = About cadrs
 
 ## The About dialog, and the licence notice at startup (cadrs_app::about)
@@ -735,6 +736,12 @@ shell-comments-tagged = Tagged: { $name }
 shell-comments-replying-to = Replying to { $name }
 shell-comments-placeholder = Add a comment (@name to mention)
 shell-comments-assign = Assign to the first @mention
+shell-comments-pin = Pin to this spot
+shell-comments-approve = Approve
+shell-comments-request-changes = Request changes
+shell-comments-approved = Approved
+shell-comments-changes-requested = Changes requested
+shell-comments-show-spot = Show where
 shell-comments-reply = Reply
 shell-comments-delete-reply = Delete reply
 shell-comments-delete-thread = Delete thread
@@ -8564,8 +8571,17 @@ ai-prefs-push-to-talk-note = Hold it, or F9, to talk to the AI chat; let go to s
 
 ## crates/cadrs_app/src/xr (VR)
 
-vr-wrist-hint = Hold X to talk to the assistant.
+vr-wrist-hint = Hold the lower button on your other hand to talk to the assistant.
 vr-wrist-listening = Listening… let go of X to send.
 vr-relaunch-failed = Cannot start cadrs again: { $why }
 vr-no-headset = No VR headset or OpenXR runtime found: cadrs runs on the desktop.
 vr-no-build = This build of cadrs has no VR (built without the xr feature): cadrs runs on the desktop.
+vr-intro-title = VR controls
+vr-intro-point = Point at the monitor and pull the trigger to click. The thumbstick scrolls what you point at.
+vr-intro-model = Point at the model and pull the trigger to select a face.
+vr-intro-grip = Grip to move the model; grip with both hands to turn it and make it larger or smaller. Grip a machine's spindle to jog the machine.
+vr-intro-stick = Push the thumbstick left or right to turn; push it forward to aim a teleport, and let go to go there.
+vr-intro-other = Other hand: hold the lower button and talk to the assistant. The upper button switches between the table and life size, and Menu brings the monitor back in front of you.
+vr-intro-pointing = Pointing hand: the lower button shows the keyboard, and the upper button undoes.
+vr-intro-left-handed = I point with my left hand
+vr-intro-done = Got it

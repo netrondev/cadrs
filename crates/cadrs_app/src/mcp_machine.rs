@@ -486,15 +486,15 @@ pub fn set_machine(world: &mut World, p: &tools::SetMachine) -> Result<Value, St
 /// `jog_machine`: the machine's axes (and actuators) to the values given, by name. A preview
 /// by default: the Machine Builder opens on the assembly with the jog, and the document is
 /// not changed. `commit`: the instances are moved there, one undo step.
-pub fn jog_machine(world: &mut World, p: &tools::JogMachine) -> Result<Value, String> {
+/// The machine of the assembly `element` as a draft to jog: an open builder's (its jog goes on
+/// from where it is), else a fresh one; an error saying why when it is not a working machine.
+pub(crate) fn machine_draft(world: &World, element: ElementId) -> Result<Draft, String> {
     let d = doc(world)?;
-    let element = assembly(d, p.assembly.as_deref())?;
-    // On an open builder's draft (its jog goes on from where it is), else a fresh one.
     let open = world
         .get_resource::<MachineBuilder>()
         .filter(|b| b.draft.element == element)
         .map(|b| b.draft.clone());
-    let mut draft = match open {
+    let draft = match open {
         Some(mut draft) => {
             refresh(d, &mut draft)?;
             draft
@@ -512,6 +512,35 @@ pub fn jog_machine(world: &mut World, p: &tools::JogMachine) -> Result<Value, St
             });
         return Err(format!("the assembly is not a working machine: {why}"));
     }
+    Ok(draft)
+}
+
+/// The document's instances moved to the draft's jog, as one undo step ("Jog machine"), and
+/// an open builder back on where the document now has the machine. How many moved.
+pub(crate) fn commit_jog(world: &mut World, draft: &Draft) -> Result<usize, String> {
+    let poses = draft.poses();
+    let moved = poses.len();
+    if !poses.is_empty() {
+        world
+            .resource_mut::<ActiveDocument>()
+            .execute(&MoveInstances {
+                element: draft.element,
+                poses,
+                label: "Jog machine".into(),
+            })
+            .map_err(|e| e.to_string())?;
+    }
+    if let Some(mut b) = world.get_resource_mut::<MachineBuilder>()
+        && b.draft.element == draft.element
+    {
+        b.script_reset();
+    }
+    Ok(moved)
+}
+
+pub fn jog_machine(world: &mut World, p: &tools::JogMachine) -> Result<Value, String> {
+    let element = assembly(doc(world)?, p.assembly.as_deref())?;
+    let mut draft = machine_draft(world, element)?;
     if p.home {
         draft.go_home();
     }
@@ -561,24 +590,7 @@ pub fn jog_machine(world: &mut World, p: &tools::JogMachine) -> Result<Value, St
         "limit_hits": limit_hits(&draft),
     });
     if p.commit {
-        let poses = draft.poses();
-        out["moved"] = json!(poses.len());
-        if !poses.is_empty() {
-            world
-                .resource_mut::<ActiveDocument>()
-                .execute(&MoveInstances {
-                    element,
-                    poses,
-                    label: "Jog machine".into(),
-                })
-                .map_err(|e| e.to_string())?;
-        }
-        // The builder, if open, is where the document now has the machine.
-        if let Some(mut b) = world.get_resource_mut::<MachineBuilder>()
-            && b.draft.element == element
-        {
-            b.script_reset();
-        }
+        out["moved"] = json!(commit_jog(world, &draft)?);
         out["committed"] = json!(true);
         return Ok(out);
     }

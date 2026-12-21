@@ -55,6 +55,11 @@ new.
 - **Assign to the first @mention** makes the comment a task for that person, who ticks its
   checkbox when it is done.
 - Right-click a feature and choose **Add comment** to tag the comment to that feature.
+- **Pin to this spot** pins the comment to the middle of the view (in VR, to the face you
+  point at) and the view it was seen from. **Show where** on a pinned comment turns your view to
+  look from there.
+- **Approve** and **Request changes** post the comment with your decision on the work (with no
+  words, the decision alone). Older versions of cadrs show the decision as the comment's text.
 - **Reply** answers a comment, and the filter at the top shows **All comments**, **All open
   tasks**, **Open tasks assigned to me** or **Completed tasks**.
 

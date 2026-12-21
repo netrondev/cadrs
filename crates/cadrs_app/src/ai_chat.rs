@@ -338,6 +338,9 @@ pub struct AiChat {
     status: Option<String>,
     /// The collaboration voice was muted for recording (and is unmuted after).
     muted_collab: bool,
+    /// The text field that had the focus when the user started talking (not the chat's): what
+    /// they say is typed into it (dictating a comment, a name) instead of sent to the assistant.
+    dictate: Option<Entity>,
     /// The agent answers from a script (`Custom("ai-chat-scripted")` in a scenario): no
     /// provider, key or consent is asked for.
     scripted: bool,
@@ -364,6 +367,7 @@ impl AiChat {
             voice: Voice::Idle,
             status: None,
             muted_collab: false,
+            dictate: None,
             scripted: false,
         }
     }
@@ -440,6 +444,15 @@ pub fn open(world: &mut World) {
 }
 
 /// The input field's text.
+/// The focused text field other than the chat's own: where speech is dictated into.
+fn dictation_field(world: &mut World) -> Option<Entity> {
+    let focused = world.get_resource::<bevy::input_focus::InputFocus>()?.get()?;
+    let e = world.get_entity(focused).ok()?;
+    (e.contains::<cadrs_ui::input::TextInputField>()
+        && e.get::<Name>().is_none_or(|n| n.as_str() != "ai-chat-input-field"))
+    .then_some(focused)
+}
+
 fn input_text(world: &mut World) -> String {
     let mut q = world.query::<(&Name, &bevy::text::EditableText)>();
     q.iter(world)
@@ -1127,6 +1140,11 @@ pub fn start_listening(world: &mut World, push: bool) {
     if chat.recording() || chat.transcribing() {
         return;
     }
+    let dictate = dictation_field(world);
+    world.resource_mut::<AiChat>().dictate = dictate;
+    if dictate.is_none() {
+        open(world);
+    }
     #[cfg(feature = "voice-input")]
     {
         match cadrs_ai::mic::Recorder::start() {
@@ -1207,10 +1225,7 @@ fn push_to_talk(
         }
     }
     match held {
-        Some(true) => commands.queue(|w: &mut World| {
-            open(w);
-            start_listening(w, true);
-        }),
+        Some(true) => commands.queue(|w: &mut World| start_listening(w, true)),
         Some(false) => commands.queue(release_to_talk),
         None => {}
     }
@@ -1289,6 +1304,11 @@ fn poll_transcription(world: &mut World) {
         Ok(text) => {
             world.resource_mut::<AiChat>().status = None;
             if spoken_command(world, &text) {
+                return;
+            }
+            if let Some(field) = world.resource_mut::<AiChat>().dictate.take()
+                && cadrs_ui::input::insert_into_field(world, field, &text)
+            {
                 return;
             }
             if world.resource::<AiSettings>().config.stt.send_at_once {

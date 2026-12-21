@@ -16,7 +16,9 @@ use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use bevy::text::{EditableText, FontWeight};
 use bevy::ui_widgets::Activate;
-use cadrs_core::collab::comments::{Comment, CommentOp, Comments, Tag};
+use cadrs_core::collab::comments::{
+    Anchor, CameraPose, Comment, CommentOp, Comments, Decision, Tag, Verdict as Review,
+};
 use cadrs_core::{DocumentId, FeatureId};
 use cadrs_net::bevy_iroh::Iroh;
 use cadrs_net::bevy_iroh::prelude::{NetSender, Received};
@@ -442,6 +444,13 @@ fn sync_panel(world: &mut World, q_root: &mut QueryState<(Entity, &'static Panel
     if !open {
         return;
     }
+    // In VR a comment is pinned to what the hand points at, unless unticked.
+    #[cfg(not(target_arch = "wasm32"))]
+    let pin_default = world
+        .get_resource::<crate::xr::VrMode>()
+        .is_some_and(|m| m.on());
+    #[cfg(target_arch = "wasm32")]
+    let pin_default = false;
     let mut q_named = world.query::<(&Name, &ChildOf)>();
     let Some(parent) = q_named
         .iter(world)
@@ -542,16 +551,16 @@ fn sync_panel(world: &mut World, q_root: &mut QueryState<(Entity, &'static Panel
                         Translated(empty),
                     ));
                 }
-                for (c, replies) in &threads {
+                for (k, (c, replies)) in threads.iter().enumerate() {
                     l.spawn(Node {
                         flex_direction: FlexDirection::Column,
                         row_gap: Val::Px(4.0),
                         ..default()
                     })
                     .with_children(|th| {
-                        message(th, t, c, &clock, &my_id, &owner, false);
+                        message(th, t, c, &clock, &my_id, &owner, Some(k));
                         for r in replies {
-                            message(th, t, r, &clock, &my_id, &owner, true);
+                            message(th, t, r, &clock, &my_id, &owner, None);
                         }
                     });
                 }
@@ -616,6 +625,38 @@ fn sync_panel(world: &mut World, q_root: &mut QueryState<(Entity, &'static Panel
                             .build(t),
                     );
                 });
+                // Reviewing: the comment pinned to the spot looked at (or pointed at, in VR),
+                // and a decision on the work.
+                c.spawn(Node {
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(8.0),
+                    flex_wrap: FlexWrap::Wrap,
+                    row_gap: Val::Px(6.0),
+                    ..default()
+                })
+                .with_children(|r| {
+                    r.spawn(
+                        Checkbox::new("comment-pin")
+                            .label(tr("shell-comments-pin"))
+                            .checked(pin_default)
+                            .build(t),
+                    )
+                    .entry::<Node>()
+                    .and_modify(|mut n| n.flex_grow = 1.0);
+                    r.spawn(
+                        Button::new("comment-approve")
+                            .label(tr("shell-comments-approve"))
+                            .icon("check")
+                            .small()
+                            .build(t),
+                    );
+                    r.spawn(
+                        Button::new("comment-request-changes")
+                            .label(tr("shell-comments-request-changes"))
+                            .small()
+                            .build(t),
+                    );
+                });
             });
         })
         .id();
@@ -630,8 +671,10 @@ fn message(
     clock: &AppClock,
     me: &str,
     owner: &str,
-    reply: bool,
+    // The thread's place in the list; none for a reply.
+    place: Option<usize>,
 ) {
+    let reply = place.is_none();
     let id = c.id;
     p.spawn(Node {
         flex_direction: FlexDirection::Column,
@@ -693,14 +736,46 @@ fn message(
                 );
             }
         });
-        m.spawn((
-            t.text(&c.text, t.font_base, FontWeight::NORMAL, t.foreground),
-            Node {
-                max_width: Val::Px(260.0),
-                ..default()
-            },
-        ))
-        .insert(TextLayout::default());
+        // A decision without words carries its name as its text (what an older cadrs shows):
+        // the badge says it once.
+        let mut words = Some(c.text.as_str());
+        if let Some(d) = &c.decision {
+            let (key, colour) = match d.verdict {
+                Review::Approve => ("shell-comments-approved", t.success),
+                Review::RequestChanges => ("shell-comments-changes-requested", t.danger),
+            };
+            let badge = tr(key);
+            if c.text == badge {
+                words = None;
+            }
+            m.spawn(t.text(badge, t.font_sm, FontWeight::BOLD, colour));
+        }
+        if c.anchor.is_some() {
+            let mut b = m.spawn(
+                Button::new(format!("comment-show-{id}"))
+                    .label(tr("shell-comments-show-spot"))
+                    .icon("location")
+                    .link()
+                    .small()
+                    .build(t),
+            );
+            // (Scenario steps name it by its thread's place: the id is new every run.)
+            if let Some(k) = place {
+                b.insert(cadrs_ui::NameAlias(format!("comment-show-at-{k}")));
+            }
+            b.entry::<Node>()
+                .and_modify(|mut n| n.align_self = AlignSelf::FlexStart);
+        }
+        if let Some(words) = words {
+            m.spawn((
+                t.text(words, t.font_base, FontWeight::NORMAL, t.foreground),
+                Node {
+                    max_width: Val::Px(260.0),
+                    ..default()
+                },
+            ))
+            .insert(TextLayout::default());
+        }
         if let Some((_, name)) = &c.assignee {
             let task = if c.resolved {
                 "shell-comments-task-done"
@@ -750,10 +825,25 @@ fn field(world: &mut World, name: &str) -> String {
 
 /// **Add**: the comment as typed.
 fn add(world: &mut World) {
+    add_with(world, None);
+}
+
+/// The comment as typed, with a reviewer's decision (which may come without words), pinned to
+/// the spot looked at when **Pin to this spot** is on.
+fn add_with(world: &mut World, verdict: Option<Review>) {
     let text = field(world, "comment-text-field").trim().to_string();
-    if text.is_empty() {
-        return;
-    }
+    let text = match (text.is_empty(), verdict) {
+        (false, _) => text,
+        (true, None) => return,
+        (true, Some(Review::Approve)) => tr("shell-comments-approved"),
+        (true, Some(Review::RequestChanges)) => tr("shell-comments-changes-requested"),
+    };
+    let pinned = {
+        let mut q = world.query::<(&Name, &CheckboxState)>();
+        q.iter(world)
+            .any(|(n, s)| n.as_str() == "comment-pin" && s.checked)
+    };
+    let anchor = if pinned { anchor_here(world) } else { None };
     let panel = world.resource::<CommentsPanel>().clone();
     let (my_id, my_name) = me(world);
     let assign = {
@@ -791,8 +881,11 @@ fn add(world: &mut World) {
         assignee,
         resolved: false,
         edited: None,
-        anchor: None,
-        decision: None,
+        anchor: anchor.map(Box::new),
+        decision: verdict.map(|verdict| Decision {
+            verdict,
+            version: None,
+        }),
     };
     match post(world, CommentOp::Add(comment)) {
         Ok(()) => {
@@ -803,6 +896,66 @@ fn add(world: &mut World) {
         }
         Err(why) => crate::linked::toast(world, why),
     }
+}
+
+/// Where the user is looking now, as a comment's pin: in VR the face the hand points at (or
+/// last did) seen from the head; on the desktop the middle of the view, from the view's eye.
+fn anchor_here(world: &mut World) -> Option<Anchor> {
+    let tab = world.get_resource::<ActiveDocument>()?.active?;
+    let view = world.get_resource::<crate::viewport::ViewportView>()?.view;
+    let eye = view.camera_position();
+    let (point, part, eye) = vr_spot(world).unwrap_or((view.focus, None, eye));
+    let normal = (eye - point).try_normalize().unwrap_or(view.back());
+    Some(Anchor {
+        tab,
+        point: point.to_array(),
+        normal: normal.to_array(),
+        part,
+        camera: Some(CameraPose {
+            eye: eye.to_array(),
+            target: point.to_array(),
+            up: view.up().to_array(),
+        }),
+    })
+}
+
+/// In VR, the spot the hand points at (or did, a moment ago) and the head's place (model mm).
+#[cfg(not(target_arch = "wasm32"))]
+fn vr_spot(world: &mut World) -> Option<(Vec3, Option<cadrs_core::PartId>, Vec3)> {
+    if !world.get_resource::<crate::xr::VrMode>()?.on() {
+        return None;
+    }
+    let (part, _, at) = world.get_resource::<crate::xr::input::PointedAt>()?.hit?;
+    let head = crate::xr::head(world);
+    let eye = world.resource::<crate::xr::VrStage>().stage.to_world(head.translation);
+    Some((at, Some(part), eye))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn vr_spot(_: &mut World) -> Option<(Vec3, Option<cadrs_core::PartId>, Vec3)> {
+    None
+}
+
+/// **Show**: the comment's tab, seen from where its writer looked.
+fn show_spot(world: &mut World, id: uuid::Uuid) {
+    let Some(anchor) = world
+        .get_resource::<DocComments>()
+        .and_then(|c| c.comments.get(id))
+        .and_then(|c| c.anchor.as_deref().copied())
+    else {
+        return;
+    };
+    if let Some(mut d) = world.get_resource_mut::<ActiveDocument>() {
+        d.set_active(anchor.tab);
+    }
+    let point = Vec3::from_array(anchor.point);
+    let eye = anchor.camera.map_or(point + Vec3::from_array(anchor.normal), |c| Vec3::from_array(c.eye));
+    let mut view = world.resource_mut::<crate::viewport::ViewportView>();
+    let to = crate::camera::ViewState {
+        focus: point,
+        ..view.view.seen_from(eye - point)
+    };
+    view.animate_to(to);
 }
 
 /// Opens or closes the panel (the top bar's Comments button, or the account menu's on a
@@ -833,12 +986,18 @@ fn on_activate(a: On<Activate>, q: Query<&Name>, mut commands: Commands) {
             w.resource_mut::<CommentsPanel>().reply_to = None;
         }),
         "comment-add" => commands.queue(add),
+        "comment-approve" => commands.queue(|w: &mut World| add_with(w, Some(Review::Approve))),
+        "comment-request-changes" => {
+            commands.queue(|w: &mut World| add_with(w, Some(Review::RequestChanges)))
+        }
         n => {
             let id = |p: &str| n.strip_prefix(p).and_then(|i| i.parse::<uuid::Uuid>().ok());
             if let Some(id) = id("comment-reply-") {
                 commands.queue(move |w: &mut World| {
                     w.resource_mut::<CommentsPanel>().reply_to = Some(id);
                 });
+            } else if let Some(id) = id("comment-show-") {
+                commands.queue(move |w: &mut World| show_spot(w, id));
             } else if let Some(id) = id("comment-delete-") {
                 commands.queue(move |w: &mut World| {
                     if let Err(why) = post(w, CommentOp::Delete { id }) {

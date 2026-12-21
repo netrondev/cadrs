@@ -241,7 +241,7 @@ pub fn image_target(image: &Handle<Image>) -> Option<NormalizedRenderTarget> {
 /// Where a pointer goes when it is on no panel (nothing is there: hovering ends).
 const NOWHERE: Vec2 = Vec2::splat(-1.0);
 
-fn point(
+pub(super) fn point(
     hands: Query<(Entity, &VrHand, &Aiming)>,
     panels: Query<&VrPanel>,
     mut pointer: ResMut<VrPointer>,
@@ -341,8 +341,8 @@ fn point(
 
 /// The grips: on a panel, it follows the hand; elsewhere one hand drags the stage, two turn and
 /// scale it.
-fn grab(
-    hands: Query<(Entity, &VrHand, &Transform, &Aiming)>,
+pub(super) fn grab(
+    hands: Query<(Entity, &VrHand, &Transform, &Aiming), Without<super::jog::Jogging>>,
     mut panels: Query<&mut Transform, (With<VrPanel>, Without<VrHand>)>,
     mut held: ResMut<VrGrab>,
     mut stage: ResMut<VrStage>,
@@ -488,10 +488,11 @@ fn buttons(world: &mut World) {
         Undo,
     }
     let mut todo = Vec::new();
+    let other = super::intro::other_hand(world);
     let mut q = world.query::<&VrHand>();
     for h in q.iter(world) {
-        match h.side {
-            Side::Left => {
+        match h.side == other {
+            true => {
                 if h.rose(|b| b.primary) {
                     todo.push(Do::Talk(true));
                 }
@@ -505,7 +506,7 @@ fn buttons(world: &mut World) {
                     todo.push(Do::Recenter);
                 }
             }
-            Side::Right => {
+            false => {
                 if h.rose(|b| b.primary) {
                     todo.push(Do::Keyboard);
                 }
@@ -517,10 +518,7 @@ fn buttons(world: &mut World) {
     }
     for d in todo {
         match d {
-            Do::Talk(true) => {
-                crate::ai_chat::open(world);
-                crate::ai_chat::start_listening(world, true);
-            }
+            Do::Talk(true) => crate::ai_chat::start_listening(world, true),
             Do::Talk(false) => crate::ai_chat::release_to_talk(world),
             Do::TableOrLife => {
                 let life = world.resource::<VrStage>().stage.scale > super::stage::LIFE_SIZE;

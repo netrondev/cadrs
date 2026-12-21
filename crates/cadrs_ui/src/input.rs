@@ -946,6 +946,23 @@ fn apply_caret_blink(
 }
 
 /// Replaces the text of the text field whose editable text is named `name`.
+/// Types `text` into the field `field` at its caret (dictation), a space before it when it would
+/// run on from a word. False when `field` is not a text field (any more).
+pub fn insert_into_field(world: &mut World, field: Entity, text: &str) -> bool {
+    let Some(mut t) = world
+        .get_entity_mut(field)
+        .ok()
+        .filter(|e| e.contains::<TextInputField>())
+        .and_then(|e| e.into_mut::<EditableText>())
+    else {
+        return false;
+    };
+    let joins = t.value().chars().last().is_some_and(|c| !c.is_whitespace());
+    let text = if joins { format!(" {}", text.trim()) } else { text.trim().to_string() };
+    t.queue_edit(TextEdit::Insert(text.into()));
+    true
+}
+
 pub fn set_field_text(world: &mut World, name: &str, value: &str) {
     let mut q = world.query_filtered::<(&Name, &mut EditableText), With<TextInputField>>();
     if let Some((_, mut t)) = q.iter_mut(world).find(|(n, _)| n.as_str() == name) {

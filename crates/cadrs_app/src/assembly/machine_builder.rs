@@ -160,6 +160,16 @@ impl MachineBuilder {
         self.touch();
     }
 
+    /// Axes moved to these values from outside the panel (a hand in VR); `live` while it is
+    /// still moving them (the preview then follows without rebuilding the parts).
+    pub fn jog_axes(&mut self, values: &[(usize, f64)], live: bool) {
+        for &(i, v) in values {
+            self.draft.jog(i, v);
+        }
+        self.dragging = live;
+        self.moved = true;
+    }
+
     /// The definition changed: the rows and the preview follow.
     fn touch(&mut self) {
         self.stale = true;

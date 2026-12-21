@@ -92,6 +92,14 @@ fn app_entries(vr: bool) -> Vec<MenuEntry> {
     ];
     // VR: OpenXR makes the GPU device at launch, so this saves and starts cadrs again.
     #[cfg(not(target_arch = "wasm32"))]
+    if vr {
+        entries.push(
+            MenuItem::new("app-vr-controls", tr("shell-app-menu-vr-controls"))
+                .icon("vr-headset")
+                .into(),
+        );
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     entries.push(if vr {
         MenuItem::new("app-leave-vr", tr("shell-app-menu-leave-vr")).icon("vr-headset").into()
     } else {
@@ -272,6 +280,8 @@ fn on_app_menu_action(
         "app-about" => commands.queue(crate::about::open_about),
         #[cfg(not(target_arch = "wasm32"))]
         "app-enter-vr" => commands.queue(|w: &mut World| crate::xr::relaunch(w, true)),
+        #[cfg(not(target_arch = "wasm32"))]
+        "app-vr-controls" => commands.queue(crate::xr::intro::open),
         #[cfg(not(target_arch = "wasm32"))]
         "app-leave-vr" => commands.queue(|w: &mut World| crate::xr::relaunch(w, false)),
         "app-documents" => commands.queue(crate::thumbnail::close_document),

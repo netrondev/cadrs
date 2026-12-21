@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use cadrs_ui::{i18n::tr, Theme};
 
-use super::input::{Side, VrHand};
+use super::input::VrHand;
 use super::{panel_material, target_image, vr_on, VrMode, VrMonitor, VrPanel, VR_LAYER};
 
 /// The panel's image (px): about a phone's screen, held at a hand's distance.
@@ -120,10 +120,12 @@ fn spawn(
     ));
 }
 
-/// On the left hand while it is tracked; simulated, beside the monitor.
+/// On the other hand (the one that does not point) while it is tracked; simulated, beside the
+/// monitor.
 fn attach(
     mut commands: Commands,
     mode: Res<VrMode>,
+    prefs: Option<Res<crate::preferences_ui::LocalPreferences>>,
     panels: Query<(Entity, Option<&ChildOf>), With<WristPanel>>,
     hands: Query<(Entity, &VrHand)>,
     monitors: Query<&Transform, (With<VrMonitor>, Without<WristPanel>)>,
@@ -132,9 +134,10 @@ fn attach(
     let Some((panel, parent)) = panels.iter().next() else {
         return;
     };
+    let other = super::intro::other_of(prefs.as_deref());
     let left = hands
         .iter()
-        .find(|(_, h)| h.side == Side::Left && h.tracked)
+        .find(|(_, h)| h.side == other && h.tracked)
         .map(|(e, _)| e);
     match (left, *mode) {
         (Some(hand), VrMode::Headset) => {
@@ -164,12 +167,15 @@ fn attach(
 /// The assistant's state, what it heard, its last reply, and the toasts on screen.
 fn fill(
     chat: Option<Res<crate::ai_chat::AiChat>>,
+    jog: Option<Res<super::jog::VrJog>>,
     toasts: Query<Entity, With<cadrs_ui::toast::Toast>>,
     children: Query<&Children>,
     texts: Query<&Text, Without<Line>>,
     mut lines: Query<(&Line, &mut Text)>,
 ) {
     let status = match chat.as_deref() {
+        // A jog in hand: the axes as they read.
+        _ if jog.is_some() => jog.as_deref().map(|j| j.readout.clone()).unwrap_or_default(),
         Some(c) if c.recording() => tr("vr-wrist-listening"),
         Some(c) if c.transcribing() => tr("ai-chat-transcribing"),
         Some(c) if c.busy() => tr("ai-chat-thinking"),

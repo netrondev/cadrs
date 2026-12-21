@@ -112,6 +112,24 @@ pub struct Pointer {
     pub at: Option<PointerAt>,
 }
 
+/// Where someone in VR is in the tab they are in: their head and hands in the model (mm), sent
+/// as [`Pointer`] is (many times a second while they move, every few seconds at rest), so the
+/// others see them stand in the model. Peers from before it ignore it. (Its name is its tag on
+/// the wire: keep it.)
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct HeadAndHands {
+    pub document: DocumentId,
+    pub tab: ElementId,
+    /// The head: where it is and the way it looks (a unit vector).
+    pub head: [f32; 3],
+    pub look: [f32; 3],
+    /// Each hand while it is tracked (left, right): where it is and the way it points.
+    pub hands: [Option<([f32; 3], [f32; 3])>; 2],
+    /// Model millimetres to one of their metres (1000 at life size, more on a table): how big
+    /// they are, drawn in the model.
+    pub scale: f32,
+}
+
 /// A pointer position, in the units of what the tab shows.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum PointerAt {
@@ -263,6 +281,7 @@ pub(crate) fn register(app: &mut App) {
         .add_net_message::<VersionCreated>()
         .add_net_message::<LocksChanged>()
         .add_net_message::<Pointer>()
+        .add_net_message::<HeadAndHands>()
         .add_net_message::<Doing>()
         .add_net_message::<Ping>();
 }
@@ -346,6 +365,17 @@ mod tests {
         };
         let back: Doing = postcard::from_bytes(&postcard::to_stdvec(&d).unwrap()).unwrap();
         assert_eq!(back, d);
+
+        let h = HeadAndHands {
+            document,
+            tab: ElementId::new(),
+            head: [1.0, 2.0, 1600.0],
+            look: [0.0, 1.0, 0.0],
+            hands: [None, Some(([3.0, 4.0, 1200.0], [0.0, 0.0, -1.0]))],
+            scale: 1000.0,
+        };
+        let back: HeadAndHands = postcard::from_bytes(&postcard::to_stdvec(&h).unwrap()).unwrap();
+        assert_eq!(back, h);
 
         let a = AccessChanged {
             document,

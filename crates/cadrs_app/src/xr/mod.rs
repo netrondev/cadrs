@@ -10,10 +10,13 @@
 //! stays where it is in millimetres, and the root's transform says where the room is in it.
 
 pub mod input;
+pub mod intro;
+pub mod jog;
 pub mod keyboard;
 #[cfg(feature = "xr")]
 pub mod openxr;
 pub mod panel;
+pub mod presence;
 pub mod sim;
 pub mod stage;
 pub mod wrist;
@@ -199,6 +202,9 @@ impl Plugin for VrPlugin {
         sim::build(app);
         wrist::build(app);
         keyboard::build(app);
+        jog::build(app);
+        intro::build(app);
+        presence::build(app);
         #[cfg(feature = "xr")]
         openxr::build(app);
     }

@@ -29,6 +29,10 @@ The desktop window shows what the headset shows, for anyone watching.
   size, **Menu** puts the monitor back in front of you.
 - Right hand: **A** shows or hides the keyboard, **B** undoes.
 
+The first time in VR the controls show on the monitor (again from the app menu's **VR
+controls**). Tick **I point with my left hand** to swap the hands: the right hand then talks
+and carries the wrist panel, and the left hand's buttons show the keyboard and undo.
+
 The keyboard also comes up by itself when a text field takes the focus. A keyboard and mouse on
 your desk still work: the mouse moves the pointer on the monitor.
 
@@ -40,6 +44,21 @@ your desk still work: the mouse moves the pointer on the monitor.
 - **Seated with controllers**: the model on the table, grabbed, turned and scaled by hand.
 - **Standing or walking**: life size (Y), walk round the model, teleport and turn with the
   thumbstick.
+
+## Machines
+
+On an assembly set up as a machine, grip the spindle's nose (the hand on it) to take the tool:
+move your hand and the machine's slides follow, so that the tool goes where your hand goes as
+the table sees it. The turns stay as they are. The Machine Builder shows the jog as you move and
+the wrist panel reads out the axes; each slide stops at the end of its travel. Let go and the
+machine moves there, in one step you can undo.
+
+## Reviewing
+
+In the Comments panel, **Pin to this spot** is on in VR: a comment is pinned to the face you
+point at, seen from where you stand, and **Show where** takes anyone back there. **Approve**
+and **Request changes** post your decision. Holding X with a text field in focus types what you
+say into it.
 
 ## The assistant in VR
 

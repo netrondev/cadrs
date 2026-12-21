@@ -32,6 +32,8 @@ overlay cameras of `viewport.rs`) are not drawn per eye; the monitor still shows
 Others in a shared document see a VR user's pointer on the monitor only. Head and hand poses
 need a new room message (postcard cannot grow `Person`).
 
-### ○ Operator: jog by grabbing the tool
-The machine's stage anchored at its home, grabbing the tool point to jog (`Chain::slide_to`),
-previewed, one undo step on letting go.
+### ✓ Operator: jog by grabbing the tool
+`xr::jog`: the grip on the spindle's nose takes the tool; the slides follow the hand (one linear
+solve: with the turns held the tool's place over the table is affine in the slides), the
+Machine Builder previews, the wrist reads out the axes, letting go is one "Jog machine" step
+(`mcp_machine::commit_jog`). Left: anchoring the stage at the machine's home, jogging turns.

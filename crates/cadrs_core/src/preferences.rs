@@ -748,6 +748,20 @@ pub struct Preferences {
     /// Kernel work on another peer, and for others (the P2P compute flags, issue #146).
     #[serde(default)]
     pub compute: ComputePreferences,
+    /// VR's ([`VrPreferences`]).
+    #[serde(default)]
+    pub vr: VrPreferences,
+}
+
+/// VR (`cadrs_app::xr`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct VrPreferences {
+    /// Points with the left hand: the hands' buttons and the wrist panel change sides.
+    #[serde(default)]
+    pub left_handed: bool,
+    /// The controls were shown, the first time in VR.
+    #[serde(default)]
+    pub intro_seen: bool,
 }
 
 /// Feature flags: experimental work, off for everyone unless they opt in, so it can ship before
@@ -1083,6 +1097,7 @@ impl Default for Preferences {
             icons: IconStyle::default(),
             feature_flags: FeatureFlags::default(),
             compute: ComputePreferences::default(),
+            vr: VrPreferences::default(),
         }
     }
 }
@@ -1456,6 +1471,10 @@ mod tests {
                 peers: PeerList::parse(&"ab".repeat(32)).unwrap(),
                 allowed: PeerList::parse(&format!("{}, {}", "01".repeat(32), "FE".repeat(32)))
                     .unwrap(),
+            },
+            vr: VrPreferences {
+                left_handed: true,
+                intro_seen: true,
             },
         };
         p.save(&dir).unwrap();
