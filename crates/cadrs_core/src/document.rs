@@ -667,6 +667,17 @@ impl Element {
         }
     }
 
+    /// Every eye's setting ([`Self::sketch_visibility`]): the list's sketches and planes, and
+    /// the sketches a Derived feature brings in.
+    pub fn sketch_visibilities(&self) -> &[(FeatureId, bool)] {
+        match &self.kind {
+            ElementKind::PartStudio {
+                sketch_visibility, ..
+            } => sketch_visibility,
+            _ => &[],
+        }
+    }
+
     /// Which default planes are hidden (Top, Front, Right); none outside a Part Studio.
     pub fn hidden_planes(&self) -> [bool; 3] {
         match &self.kind {

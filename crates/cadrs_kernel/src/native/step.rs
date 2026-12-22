@@ -4230,41 +4230,44 @@ pub fn write_colored(
     let mm = w.add("(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))");
     let rad = w.add("(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.))");
     let sr = w.add("(NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT())");
-    // The parts' largest entity tolerance (1e-7 for exact geometry).
-    let tol = parts
-        .iter()
-        .flat_map(|(b, _)| {
-            b.verts
-                .iter()
-                .map(|v| v.tol)
-                .chain(b.edges.iter().map(|e| e.tol))
-        })
-        .fold(super::topo::TOL_MIN, f64::max);
-    let unc = w.add(format_args!("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE({}),#{mm},'distance_accuracy_value','confusion accuracy')", real(tol)));
-    let ctx = w.add(format_args!(
-        "(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{unc})) GLOBAL_UNIT_ASSIGNED_CONTEXT((#{mm},#{rad},#{sr})) REPRESENTATION_CONTEXT('Context #1','3D Context with UNIT and UNCERTAINTY'))"
-    ));
+    // A context per representation, each with its own uncertainty: a reader takes it as its
+    // working precision, so a loose part's must not be the exact parts' too.
+    let context = |w: &mut Writer, tol: f64| -> u64 {
+        let unc = w.add(format_args!("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE({}),#{mm},'distance_accuracy_value','confusion accuracy')", real(tol)));
+        w.add(format_args!(
+            "(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{unc})) GLOBAL_UNIT_ASSIGNED_CONTEXT((#{mm},#{rad},#{sr})) REPRESENTATION_CONTEXT('Context #1','3D Context with UNIT and UNCERTAINTY'))"
+        ))
+    };
+    // A part's largest entity tolerance (the floor for exact geometry).
+    let part_tol = |b: &Body| {
+        b.verts
+            .iter()
+            .map(|v| v.tol)
+            .chain(b.edges.iter().map(|e| e.tol))
+            .fold(super::topo::TOL_MIN, f64::max)
+    };
     let origin = |w: &mut Writer| w.axis2(&P3::origin(), &V3::z(), &V3::x());
     // Product records: (product definition, representation, origin placement).
-    let product = |w: &mut Writer, pname: &str, items: &[u64], kind: &str, ax: u64| -> (u64, u64) {
-        let n = encode_string(pname);
-        let p = w.add(format_args!("PRODUCT({n},{n},'',(#{pctx}))"));
-        w.add(format_args!(
-            "PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(#{p}))"
-        ));
-        let pf = w.add(format_args!("PRODUCT_DEFINITION_FORMATION('','',#{p})"));
-        let pd = w.add(format_args!(
-            "PRODUCT_DEFINITION('design','',#{pf},#{pdctx})"
-        ));
-        let pds = w.add(format_args!("PRODUCT_DEFINITION_SHAPE('','',#{pd})"));
-        let mut all = vec![ax];
-        all.extend_from_slice(items);
-        let rep = w.add(format_args!("{kind}({n},({}),#{ctx})", Writer::refs(&all)));
-        w.add(format_args!(
-            "SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})"
-        ));
-        (pd, rep)
-    };
+    let product =
+        |w: &mut Writer, pname: &str, items: &[u64], kind: &str, ax: u64, ctx: u64| -> (u64, u64) {
+            let n = encode_string(pname);
+            let p = w.add(format_args!("PRODUCT({n},{n},'',(#{pctx}))"));
+            w.add(format_args!(
+                "PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(#{p}))"
+            ));
+            let pf = w.add(format_args!("PRODUCT_DEFINITION_FORMATION('','',#{p})"));
+            let pd = w.add(format_args!(
+                "PRODUCT_DEFINITION('design','',#{pf},#{pdctx})"
+            ));
+            let pds = w.add(format_args!("PRODUCT_DEFINITION_SHAPE('','',#{pd})"));
+            let mut all = vec![ax];
+            all.extend_from_slice(items);
+            let rep = w.add(format_args!("{kind}({n},({}),#{ctx})", Writer::refs(&all)));
+            w.add(format_args!(
+                "SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})"
+            ));
+            (pd, rep)
+        };
     // Mirrored instances get a mirrored copy of their part.
     let mut bodies: Vec<(Body, String)> = Vec::new();
     let mut insts: Vec<(usize, Affine, String)> = Vec::new();
@@ -4314,6 +4317,7 @@ pub fn write_colored(
         );
         let wires = w.wireframe(b);
         let ax = origin(&mut w);
+        let ctx = context(&mut w, part_tol(b));
         // The first kind present is the part's representation; the others are related to it.
         let kinds: Vec<(&str, &Vec<u64>)> = [
             ("ADVANCED_BREP_SHAPE_REPRESENTATION", &solids),
@@ -4327,9 +4331,9 @@ pub fn write_colored(
         .filter(|(_, items)| !items.is_empty())
         .collect();
         let (pd, rep) = match kinds.split_first() {
-            None => product(&mut w, pname, &[], "SHAPE_REPRESENTATION", ax),
+            None => product(&mut w, pname, &[], "SHAPE_REPRESENTATION", ax, ctx),
             Some(((kind, items), rest)) => {
-                let (pd, rep) = product(&mut w, pname, items, kind, ax);
+                let (pd, rep) = product(&mut w, pname, items, kind, ax, ctx);
                 for (kind, items) in rest {
                     let ax2 = origin(&mut w);
                     let n = encode_string(pname);
@@ -4368,6 +4372,8 @@ pub fn write_colored(
             "PRODUCT_DEFINITION('design','',#{pf},#{pdctx})"
         ));
         let pds = w.add(format_args!("PRODUCT_DEFINITION_SHAPE('','',#{apd})"));
+        // Placements only: nothing in it is looser than exact.
+        let ctx = context(&mut w, super::topo::TOL_MIN);
         let arep = w.add(format_args!(
             "SHAPE_REPRESENTATION({n},({}),#{ctx})",
             Writer::refs(&items)
@@ -4424,6 +4430,8 @@ pub fn write_colored(
             });
             items.push(w.add(format_args!("STYLED_ITEM('color',(#{psa}),#{face})")));
         }
+        // Styles only: no geometry of its own to be uncertain about.
+        let ctx = context(&mut w, super::topo::TOL_MIN);
         w.add(format_args!(
             "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',({}),#{ctx})",
             Writer::refs(&items)

@@ -3300,11 +3300,14 @@ impl Ctx<'_> {
                         }
                     }
                     (Ent::Curve(a), Ent::Curve(b)) if is_round(a) && is_round(b) => {
+                        // Onshape's side of each circle: LEFT measures to its far side (two
+                        // concentric circles, one side each, give the ring's width).
+                        let far = |id| Self::param_str(c, id).as_deref() == Some("LEFT");
                         DimensionKind::CircleCircle {
                             a,
                             b,
-                            far_a: false,
-                            far_b: false,
+                            far_a: far("halfSpace0"),
+                            far_b: far("halfSpace1"),
                             axis: None,
                         }
                     }

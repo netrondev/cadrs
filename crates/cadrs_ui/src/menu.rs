@@ -427,6 +427,11 @@ impl MenuItem {
         &self.label
     }
 
+    /// The item's icon, by name.
+    pub fn icon_name(&self) -> Option<&str> {
+        self.icon.as_deref()
+    }
+
     /// Makes this item open a submenu (shown with an arrow).
     pub fn submenu(mut self, entries: Vec<MenuEntry>) -> Self {
         self.submenu = Some(entries);

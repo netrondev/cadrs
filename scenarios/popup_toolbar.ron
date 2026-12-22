@@ -1,6 +1,7 @@
 // The pop-up toolbar (Tab), in a Part Studio.
 // 01 Tab with the pointer over the view: the Part Studio's tools beside the pointer.
 // 02 A click on Extrude closes it and opens the Extrude dialog, as the toolbar's button does.
+//    Move face, whose toolbar button only opens a menu, starts Move face (#976).
 // 03 Customizing: Extrude dragged into the "not in the pop-up" area under the tools leaves the
 //    pop-up (the toolbar keeps it), and dragged back before Sketch it shows first.
 // 04 Reset brings back every tool in toolbar order; Esc closes the pop-up.
@@ -19,6 +20,14 @@ Scenario(
         WaitFor("extrude-dialog"),
         ExpectValue("ui-named popup-toolbar", 0.0),
         Screenshot("02-extrude-launched"),
+        Key("Escape"),
+        Wait(2),
+        Hover(world(20.0, 20.0)),
+        Key("Tab"),
+        WaitFor("popup-toolbar"),
+        Click(ui("popup-tool-move-face")),
+        WaitFor("move-face-dialog"),
+        ExpectValue("ui-named popup-toolbar", 0.0),
         Key("Escape"),
         Wait(2),
         Hover(world(20.0, 20.0)),
