@@ -119,3 +119,11 @@ faces' outlines, as wide as they need to be in headset pixels and drawn nearer t
 lie between. The room's cameras are children of the scaled `VrRoot`: a shader that takes axes from
 `world_from_view` must normalize them. The default planes leave the room while there is a part and
 nothing asks for a plane (`Picker::planes_rest`).
+
+### ✓ The way to a button
+A hand crosses the board on its way to the number pad, and a shape being drawn followed it there.
+`steady::Rest` keeps what the ray pointed at since the last click; when the hand reaches a side
+panel, `input::point` puts the mouse back where the hand last stood still (slow for that hand, and
+slower than the way it then went). `SketchDraw::hand` turns off what a mouse says by where it goes:
+a polygon's sides, a tangent arc. The simulated hand sweeps between its aims (`SWEEP_FRAMES`)
+instead of jumping, so every `vr_*` scenario crosses what lies between.

@@ -81,7 +81,8 @@ number. In a feature's dialog the part shows a number as soon as you stop typing
 
 What you typed counts, with or without **OK**: the shape shows it as you type, and it is kept when
 you pull the trigger where the shape ends, choose another tool, or go on to **Extrude** or
-**Finish sketch**. A size that can't be is told instead, and the next digit after a refused **OK**
+**Finish sketch**. On its way to the number pad your hand crosses the board; the shape goes back to
+how it was when your hand last stood still, so a line you drew upright stays upright. A size that can't be is told instead, and the next digit after a refused **OK**
 starts a new number. A number is one **Undo**, however slowly it was typed.
 
 1. **Sketch**, then point at a plane or a flat face and pull the trigger (or choose Top, Front or
@@ -92,7 +93,7 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
 2. Choose a shape and pull the trigger where it starts. Move, and pull it again where it ends, or
    type its size. A line drawn level or upright stays so when its length is typed. **Line** goes on
    from each end to the next until the outline is closed, or **Stop tool**. A slot goes from one end to the other, then takes its width, typed or
-   pulled to.
+   pulled to. A polygon has six sides unless you type another number.
 3. **Dimension**: the trigger on a line, a circle or two things, then where the dimension goes;
    type its value. **Horizontal**, **Parallel**, **Tangent** and the other constraints: the
    trigger on each line or point; one that doesn't fit is refused with what the constraint takes,
@@ -104,7 +105,9 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
    shows beside it), or type the depth, then **OK**. Of a sketch with several shapes, the trigger on
    one leaves it out, and again takes it back. A depth below 0 goes the other way, as **Other way** does.
 5. **Fillet**, **Chamfer** and the rest: choose the tool, pull the trigger on the edges on the
-   table, or on a face for all of its edges, type the size, **OK**.
+   table, or on a face for all of its edges, type the size, **OK**. A pull that
+   hits nothing says so. **Hole** goes on the points of a sketch: make one on the face first, with
+   **Point**.
 6. To change something, pull the trigger on it: the shelf has a button to edit the feature that
    made it, one for its sketch, and one to delete it, each with its name.
 

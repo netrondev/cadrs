@@ -427,11 +427,13 @@ fn mirror_prompt(
     selection: Res<SketchSelection>,
     theme: Res<cadrs_ui::Theme>,
     q_prompt: Query<Entity, With<MirrorPrompt>>,
+    draw: Res<crate::sketch_tools::SketchDraw>,
     mut shown: Local<Option<&'static str>>,
     mut commands: Commands,
 ) {
     let want = match session_sketch(session.as_deref(), doc.as_deref()) {
-        Some(sketch) if tool.tool == SketchTool::Mirror => {
+        // (In VR the shelf says it, with no Enter or Esc to press.)
+        Some(sketch) if tool.tool == SketchTool::Mirror && !draw.hand => {
             Some(match mirror_axis(sketch, &selection) {
                 None => "sketch-mirror-select-line",
                 Some(_) => "sketch-mirror-select-entities",

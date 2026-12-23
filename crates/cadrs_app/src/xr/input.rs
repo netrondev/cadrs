@@ -185,6 +185,9 @@ pub struct VrPointer {
     /// The last click: when, where and the ray then, for a second one to be on the same spot.
     clicked: Option<(f32, PointerId, Spot, Vec3)>,
     scroll: f32,
+    /// Where the hand last stood still, or clicked, on the desk's panels: where the mouse goes
+    /// back to when the hand reaches a side panel.
+    rest: super::steady::Rest<Spot>,
     /// The desk's mouse moved since the hands did: it has the pointer, and the hands' rays were
     /// these then ([`takes_back`]).
     desk: Option<Vec<(Entity, Vec3)>>,
@@ -281,6 +284,7 @@ pub(super) fn build(app: &mut App) {
         .add_observer(keep_focus)
         .add_observer(never_focused)
         .add_systems(Update, buttons.after(Systems).run_if(vr_on))
+        .init_resource::<Missed>()
         .add_systems(Update, desk_mouse.run_if(resource_equals(VrMode::Headset)))
         .add_systems(Last, remember_buttons.run_if(vr_on));
 }
@@ -459,6 +463,17 @@ pub fn image_target(image: &Handle<Image>) -> Option<NormalizedRenderTarget> {
     RenderTarget::Image(image.clone().into()).normalize(None)
 }
 
+/// The trigger was pulled beside everything while something is asked for.
+#[derive(Resource, Default)]
+pub(super) struct Missed(bool);
+
+/// Says so: nothing lit up, but the hand can't tell that from a pull that was not seen.
+pub(super) fn tell_missed(world: &mut World) {
+    if std::mem::take(&mut world.resource_mut::<Missed>().0) {
+        crate::refusal::refuse(world, cadrs_ui::i18n::tr("vr-shelf-missed"));
+    }
+}
+
 /// Where a pointer goes when it is on no panel (nothing is there: hovering ends).
 const NOWHERE: Vec2 = Vec2::splat(-1.0);
 
@@ -475,6 +490,8 @@ pub(super) fn point(
     time: Res<Time>,
     tool: Res<super::tools::VrTool>,
     sketch: Option<Res<crate::sketch::SketchSession>>,
+    picker: super::picker::Picker,
+    mut missed: ResMut<Missed>,
 ) {
     let now = time.elapsed_secs();
     // The hand that clicks takes the pointer; the right one has it to begin with.
@@ -593,16 +610,43 @@ pub(super) fn point(
         if !dragging && !on_mouse && !on_side && sketch.is_none() {
             leave(PointerId::Mouse, &mut pointer.at);
         }
+        // The way to a button leads over the board. A shape being drawn followed the hand there,
+        // and a line drawn upright and typed 40 long came out 40 towards the number pad.
+        match &on {
+            _ if sketch.is_none() => pointer.rest.forget(),
+            Some((PointerId::Mouse, at)) => pointer.rest.point(now, ray, at.clone()),
+            _ => {}
+        }
+        if !dragging
+            && on_side
+            && let Some(rest) = pointer.rest.at().cloned()
+            && let Some(at) = &mut pointer.at
+        {
+            if *at != rest {
+                let delta = rest.1 - at.1;
+                *at = rest.clone();
+                send(PointerId::Mouse, &rest, PointerAction::Move { delta });
+            }
+            // (Till it is back on the board: this is where it points now.)
+            pointer.rest.clicked(rest);
+        }
     }
     if clicked {
         if let Some((id, at)) = &on {
             send(*id, at, PointerAction::Press(PointerButton::Primary));
             pointer.pressed = Some((*id, Some(ray)));
             pointer.clicked = Some((now, *id, at.clone(), ray));
+            if *id == PointerId::Mouse {
+                pointer.rest.clicked(at.clone());
+            }
         } else if picks_model && !matches!(aim, Aim::Arrow { .. }) {
             // What the desktop's view shows elsewhere, or not at all, is picked as a click on
             // it would pick it; a click on nothing clears the selection, as there.
-            picks.write(crate::viewport::PickRequest(aim.picks().map(|(p, _)| p)));
+            let pick = aim.picks().map(|(p, _)| p);
+            if aim == Aim::Nothing && picker.asked() {
+                missed.0 = true;
+            }
+            picks.write(crate::viewport::PickRequest(pick));
         }
     }
     if hand.fell(|b| b.select)

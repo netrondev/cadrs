@@ -24,6 +24,39 @@ pub const LOOK_PER_PIXEL: f32 = 0.004;
 /// How far up or down the view can look (radians): just short of straight up or down.
 pub const LOOK_PITCH_MAX: f32 = 1.5;
 
+/// How many frames a command's hand takes from what it aimed at to what it aims at next: it
+/// sweeps over all that lies between, as a real one does. (While it jumped, no scenario saw that
+/// a line being drawn went along with the hand to the number pad.)
+const SWEEP_FRAMES: u32 = 4;
+
+/// A command's hand on its way: from where, to where and how many frames of the way it has gone.
+#[derive(Clone, Copy)]
+struct Sweep {
+    from: Vec3,
+    to: Vec3,
+    gone: u32,
+}
+
+impl Sweep {
+    fn dir(&self) -> Vec3 {
+        let way = self.gone as f32 / SWEEP_FRAMES as f32;
+        // (Straight across the view, not over the back of the head.)
+        self.from.lerp(self.to, way).normalize_or(self.to)
+    }
+
+    /// The next frame's, aiming at `to`.
+    fn on(self, to: Vec3) -> Self {
+        // (The head turned to see it is a frame behind: the same aim still.)
+        const SAME: f32 = 1e-4;
+        let from = if self.to.angle_between(to) > SAME {
+            Sweep { from: self.dir(), to, gone: 0 }
+        } else {
+            Sweep { to, ..self }
+        };
+        Sweep { gone: (from.gone + 1).min(SWEEP_FRAMES), ..from }
+    }
+}
+
 /// How far down the simulated head looks to begin with (radians): at the table and the
 /// monitor, as a seated person does.
 pub const START_PITCH: f32 = -0.35;
@@ -167,6 +200,7 @@ fn look(head: Res<SimHead>, mut heads: Query<&mut Transform, With<VrHead>>) {
 }
 
 /// The hand that points sits on the ray from the eye through where it aims.
+#[allow(clippy::too_many_arguments)]
 fn aim_hand(
     head: Res<SimHead>,
     cameras: Query<(&Camera, &GlobalTransform, &Transform), With<VrHead>>,
@@ -174,6 +208,8 @@ fn aim_hand(
     mut hands: Query<(&VrHand, &mut Transform), Without<VrHead>>,
     stage: Res<VrStage>,
     prefs: Option<Res<LocalPreferences>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut sweep: Local<Option<Sweep>>,
 ) {
     let Some((camera, g, local)) = cameras.iter().next() else {
         return;
@@ -185,6 +221,14 @@ fn aim_hand(
         .and_then(|p| camera.viewport_to_world(g, p).ok())
         .map(|ray| root.affine().inverse().transform_vector3(*ray.direction).normalize())
         .unwrap_or(local.rotation * Vec3::NEG_Z);
+    // (A mouse is itself a hand moving.)
+    let mouse = windows.single().is_ok_and(|w| w.cursor_position().is_some());
+    let next = match *sweep {
+        Some(s) if !mouse => s.on(dir),
+        _ => Sweep { from: dir, to: dir, gone: SWEEP_FRAMES },
+    };
+    *sweep = Some(next);
+    let dir = next.dir();
     let at = head
         .hold
         .map_or(local.translation + dir * SIM_REACH, |p| stage.stage.to_stage(p));
@@ -196,7 +240,8 @@ fn aim_hand(
 }
 
 /// The scenario's (and anyone's) commands:
-/// - `xr-aim <x> <y>`: the pointing hand aims at that pixel of the spectator's view.
+/// - `xr-aim <x> <y>`: the pointing hand aims at that pixel of the spectator's view. Whatever it
+///   is told to aim at, it sweeps there in a few frames ([`SWEEP_FRAMES`]).
 /// - `xr-look <yaw°> <pitch°>`: the simulated head turns to that bearing.
 /// - `xr-button <left|right> <select|squeeze|primary|secondary|menu> <on|off>`.
 /// - `xr-stick <left|right> <x> <y>`.

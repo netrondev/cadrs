@@ -3908,6 +3908,27 @@ fn scenario_vr_one_undo() {
     run_scenario("vr_one_undo");
 }
 
+/// VR: what is drawn stays as it was while the hand goes to the number pad.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_on_the_way() {
+    run_scenario("vr_on_the_way");
+}
+
+/// VR: a polygon keeps the sides shown, with no OK.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_polygon_kept() {
+    run_scenario("vr_polygon_kept");
+}
+
+/// VR: a pull beside everything says so, and Hole where its points come from.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_nothing_there() {
+    run_scenario("vr_nothing_there");
+}
+
 /// VR by hand alone, simulated: the extrude's arrow pulled, a hole cut through a face, the depth
 /// changed afterwards.
 #[test]

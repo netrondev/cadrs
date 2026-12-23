@@ -160,6 +160,13 @@ pub(super) fn build(app: &mut App) {
                 })
                 .run_if(resource_exists::<Shelf>)
                 .after(super::input::Systems)
+                .before(super::input::tell_missed),
+        )
+        .add_systems(
+            Update,
+            super::input::tell_missed
+                .run_if(resource_exists::<Shelf>)
+                .after(super::input::Systems)
                 .before(show),
         )
         .add_observer(on_button);
@@ -289,7 +296,18 @@ fn asked_for(world: &World, doing: Doing) -> Option<String> {
         return None;
     }
     let what = failed(world, feature).filter(|why| asks(why))?;
+    // (Where the points come from is not said, and a pull on the face to drill does nothing.)
+    if is_hole(world, feature) {
+        return Some(tr("vr-shelf-hint-hole"));
+    }
     Some(tr_with("vr-shelf-asks", &[("what", what.trim_end_matches('.'))]))
+}
+
+fn is_hole(world: &World, feature: FeatureId) -> bool {
+    world
+        .get_resource::<crate::ActiveDocument>()
+        .and_then(|d| Some(&d.active_element()?.feature(feature)?.kind))
+        .is_some_and(|k| matches!(k, cadrs_core::FeatureKind::Hole(_)))
 }
 
 /// Whether `feature` is not finished yet: something is still to be picked for it.

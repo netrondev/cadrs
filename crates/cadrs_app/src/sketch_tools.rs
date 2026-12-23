@@ -669,6 +669,9 @@ pub struct SketchDraw {
     /// The hand that draws points elsewhere than at the sketch (VR): what is being drawn waits
     /// where it was.
     pub away: bool,
+    /// A hand in the air draws (VR). It crosses the board on its way to a button, so what a mouse
+    /// says by where it goes (a polygon's sides, a tangent arc) is not taken from it.
+    pub hand: bool,
     pub state: DrawState,
     /// The grid step (mm) points snap to where nothing else snaps, while Snap to grid is on
     /// ([`sync_grid_snap`]).
@@ -1879,6 +1882,7 @@ pub(crate) fn sketch_pointer(
 
     // S4.6: back over the chain's end point and out again switches line <-> tangent arc.
     if over
+        && !draw.hand
         && let Some(c) = draw.cursor_screen
         && let DrawState::Line {
             start,
@@ -2948,6 +2952,7 @@ pub fn polygon_sides(at: Vec2, cursor: Vec2) -> u32 {
 }
 
 fn track_sides(draw: &mut SketchDraw) {
+    let hand = draw.hand;
     if let (
         DrawState::Polygon {
             size: Some((_, at)),
@@ -2957,7 +2962,11 @@ fn track_sides(draw: &mut SketchDraw) {
         Some(c),
     ) = (&mut draw.state, draw.cursor_screen)
     {
-        *sides = polygon_sides(*at, c);
+        *sides = if hand {
+            cadrs_sketch::entity::DEFAULT_SIDES
+        } else {
+            polygon_sides(*at, c)
+        };
     }
 }
 

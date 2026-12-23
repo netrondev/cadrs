@@ -687,15 +687,17 @@ pub(crate) fn end_shape(world: &mut World) -> Ended {
         return Ended::Nothing;
     }
     read_draft(world);
-    let (state, typed) = {
+    let (state, typed, hand) = {
         let d = world.resource::<SketchDraw>();
-        (d.state, d.typed.clone())
+        (d.state, d.typed.clone(), d.hand)
     };
+    // (A hand's polygon is all there once its size is: the sides shown stay what they are.)
+    let whole = hand && matches!(state, DrawState::Polygon { size: Some(_), .. });
     if matches!(state, DrawState::Spline { .. } | DrawState::Bezier { .. }) {
         crate::sketch_tools::finish_spline_world(world);
         return Ended::Placed;
     }
-    if !state.is_drawing() || !typed.any() {
+    if !state.is_drawing() || !(typed.any() || whole) {
         return Ended::Nothing;
     }
     match (world.resource::<TypedBox>().open, typed.draft) {

@@ -193,6 +193,9 @@ fn away(
     if draw.away != away {
         draw.away = away;
     }
+    if draw.hand != hand.is_some() {
+        draw.hand = hand.is_some();
+    }
 }
 
 /// Fits the sketch in the board, with the parts it is drawn on, or (a new one with none) the
@@ -255,7 +258,7 @@ fn fitted(world: &World) -> Option<(crate::camera::ViewState, f32)> {
 }
 
 /// How many times larger the board is about to show the sketch: 1, unless all there is on it is
-/// too small to work on ([`TOO_SMALL`]) and will be fitted ([`refit`]). A dimension stands so
+/// too small to work on ([`TOO_SMALL`]), or longer than the board, and will be fitted ([`refit`]). A dimension stands so
 /// many pixels off its shape, and is placed for the view it will be seen in.
 pub(crate) fn closer(world: &World) -> f64 {
     let up = world.get_resource::<Board>().is_some_and(Board::shown);
@@ -265,7 +268,7 @@ pub(crate) fn closer(world: &World) -> f64 {
     let now = world.resource::<ViewportView>().target().scale;
     let board = world.resource::<crate::viewport::ViewportRect>().0.size();
     let is = longest / now / (FILL * board.min_element());
-    if is < TOO_SMALL {
+    if is < TOO_SMALL || is * FILL > 1.0 {
         f64::from(now / to.scale)
     } else {
         1.0

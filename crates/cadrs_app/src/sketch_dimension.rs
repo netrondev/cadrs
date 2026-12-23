@@ -583,7 +583,8 @@ fn place(world: &mut World, mut d: Dimension) {
     // The first dimension of a sketch scales it (S13.3), when its value is typed.
     let mut first = false;
     if let Some(sk) = world_sketch(world) {
-        first = sk.dimensions.is_empty();
+        // (By a hand, only a size does: a hole put 12 from an edge shrank the plate.)
+        first = sk.dimensions.is_empty() && !(cadrs_sketch::hit::coarse_pointer() && between(sk, &d.kind));
         d.driven = cadrs_sketch::dimension::over_defines(sk, &d);
         // Placed where it was shown while following the cursor.
         if let Some(map) = map {
@@ -632,6 +633,21 @@ fn place(world: &mut World, mut d: Dimension) {
         if first && d.kind.quantity() == units::Quantity::Length {
             world.resource_mut::<DimensionEditor>().first = Some(id);
         }
+    }
+}
+
+/// Whether a dimension says how far two things are apart, not how large one of them is.
+fn between(s: &cadrs_sketch::Sketch, kind: &DimensionKind) -> bool {
+    match *kind {
+        DimensionKind::Diameter { .. }
+        | DimensionKind::Radius { .. }
+        | DimensionKind::ArcLength { .. } => false,
+        DimensionKind::Aligned { a, b }
+        | DimensionKind::Horizontal { a, b }
+        | DimensionKind::Vertical { a, b } => !s
+            .curves_at(a)
+            .any(|c| s.curve_ends(c).is_some_and(|(p, q)| (p, q) == (a, b) || (p, q) == (b, a))),
+        _ => true,
     }
 }
 
