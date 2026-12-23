@@ -28,6 +28,7 @@ pub mod external;
 pub mod face_offset;
 pub mod geom;
 pub mod hit;
+pub mod hold;
 pub mod infer;
 pub mod modify;
 pub mod ops;
@@ -2084,26 +2085,35 @@ impl Sketch {
             self.constraints.remove(k);
         }
         let curves: Vec<CurveId> = self.curves_at(p).collect();
-        let pos = self.points[p].pos;
         for c in curves.into_iter().skip(1) {
-            let own = self.points.insert(Point { pos });
-            let swap = |q: PointId| if q == p { own } else { q };
-            if let Some(curve) = self.curves.get_mut(c) {
-                curve.kind = curve.kind.map_points(swap);
-            }
-            if let Some(d) = self.splines.get_mut(c) {
-                for q in &mut d.points {
-                    *q = swap(*q);
-                }
-            }
-            if let Some(d) = self.beziers.get_mut(c) {
-                for q in d {
-                    *q = swap(*q);
-                }
-            }
-            changed = true;
+            changed |= self.detach(c, p).is_some();
         }
         changed
+    }
+
+    /// Gives curve `c` a point of its own in the place of its point `p`, which others keep: the
+    /// new point. `None` if the curve has no such point.
+    pub fn detach(&mut self, c: CurveId, p: PointId) -> Option<PointId> {
+        if !self.curves_at(p).any(|k| k == c) {
+            return None;
+        }
+        let pos = self.points.get(p)?.pos;
+        let own = self.points.insert(Point { pos });
+        let swap = |q: PointId| if q == p { own } else { q };
+        if let Some(curve) = self.curves.get_mut(c) {
+            curve.kind = curve.kind.map_points(swap);
+        }
+        if let Some(d) = self.splines.get_mut(c) {
+            for q in &mut d.points {
+                *q = swap(*q);
+            }
+        }
+        if let Some(d) = self.beziers.get_mut(c) {
+            for q in d {
+                *q = swap(*q);
+            }
+        }
+        Some(own)
     }
 
     /// Replaces the point `gone` with `keep` everywhere (curves, constraints, dimensions) and

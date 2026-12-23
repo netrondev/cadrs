@@ -669,6 +669,9 @@ pub struct SketchDraw {
     /// The hand that draws points elsewhere than at the sketch (VR): what is being drawn waits
     /// where it was.
     pub away: bool,
+    /// The sketch is on the drafting board (VR), where there is no right-click menu: what holds
+    /// a point is a mark like any other constraint's.
+    pub joins: bool,
     /// A hand in the air draws (VR). It crosses the board on its way to a button, so what a mouse
     /// says by where it goes (a polygon's sides, a tangent arc) is not taken from it.
     pub hand: bool,

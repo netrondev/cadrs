@@ -521,6 +521,10 @@ fn dimension_pointer(
                         && accepts(sketch, &[e])
                     {
                         dim.picks.push(e);
+                        // (What kept the last size from being set was marked.)
+                        if cadrs_sketch::hit::coarse_pointer() {
+                            selection.0.clear();
+                        }
                         dim.clicks.push(click);
                     }
                 }
@@ -644,7 +648,7 @@ fn place(world: &mut World, mut d: Dimension) {
             .map(|(k, _)| k)
     });
     if d.driven {
-        crate::refusal::note(world, tr("sketch-dim-only-measures"));
+        crate::sketch_release::blocked(world, id, &d);
     }
     if let Some(id) = id
         && !d.driven

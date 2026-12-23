@@ -136,3 +136,12 @@ hand's own panels win over a part that reaches through them (`vr_large_model`). 
 and the line that tells of it follow one rule, `SketchDraw::on_size`. Each `SideInterface` has a
 render layer of its own, tested. Others of this round: `vr_face_beside_round` (the kernel passes
 over a picked edge that is smooth already), `vr_guides`, `vr_line_under_size`.
+
+### ✓ A snap can be let go
+`cadrs_sketch::hold` says what holds a point (what it lies on or is in line with, a circle's centre
+shared with another shape) and which of those alone keeps a dimension from being set (`blocking`).
+`sketch_release` offers it on the shelf in Extrude's place, for a blocked dimension and for a
+selected point. On the board coincidences have a mark (`SketchDraw::joins`), as there is no
+right-click menu to delete them from. A new extrude, fillet or chamfer starts at a size the shape
+has room for and that can be seen (`extrude::first_depth`, `applied::small_part_size`), in VR only.
+Scenarios: `vr_held_axis`, `vr_held_middle`, `vr_free_point`, `vr_tiny_first`, `vr_delete_broken`.

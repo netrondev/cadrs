@@ -466,12 +466,22 @@ pub fn image_target(image: &Handle<Image>) -> Option<NormalizedRenderTarget> {
 
 /// The trigger was pulled beside everything while something is asked for.
 #[derive(Resource, Default)]
-pub(super) struct Missed(bool);
+pub(super) struct Missed {
+    model: bool,
+    /// ... or while a sketch may be on the drafting board, beside that.
+    board: bool,
+}
 
 /// Says so: nothing lit up, but the hand can't tell that from a pull that was not seen.
 pub(super) fn tell_missed(world: &mut World) {
-    if std::mem::take(&mut world.resource_mut::<Missed>().0) {
+    let missed = std::mem::take(&mut *world.resource_mut::<Missed>());
+    let tool = world
+        .get_resource::<crate::sketch::ActiveSketchTool>()
+        .is_some_and(|t| t.tool != crate::sketch::SketchTool::Select);
+    if missed.model {
         crate::refusal::refuse(world, cadrs_ui::i18n::tr("vr-shelf-missed"));
+    } else if missed.board && tool && world.resource::<super::board::Board>().shown() {
+        crate::refusal::refuse(world, cadrs_ui::i18n::tr("vr-shelf-off-board"));
     }
 }
 
@@ -645,8 +655,9 @@ pub(super) fn point(
             // What the desktop's view shows elsewhere, or not at all, is picked as a click on
             // it would pick it; a click on nothing clears the selection, as there.
             let pick = aim.picks().map(|(p, _)| p);
-            if aim == Aim::Nothing && picker.asked() {
-                missed.0 = true;
+            if aim == Aim::Nothing {
+                missed.model = picker.asked();
+                missed.board = true;
             }
             picks.write(crate::viewport::PickRequest(pick));
         }

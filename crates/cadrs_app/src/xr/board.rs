@@ -199,6 +199,9 @@ fn away(
     if draw.away != away {
         draw.away = away;
     }
+    if draw.joins != board.shown() {
+        draw.joins = board.shown();
+    }
     if draw.hand != hand.is_some() {
         draw.hand = hand.is_some();
     }

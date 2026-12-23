@@ -102,7 +102,9 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
    and those already picked stay. **Fillet**: the trigger on a corner, then the radius; the next
    corners get the same. To change a size, pull the trigger on it, also with a shape's or a
    constraint's tool still on (with none, on its line too); **Delete dimension** then takes
-   it away. The line above the tools says what each tool asks for next, and
+   it away. What a point was snapped to (an axis, a line, another point) shows as a mark, a small square beside
+   it. If that keeps a size from being typed the shelf says so, and **Free the point** lets go, to
+   type the size; it does the same for a point you select. The line above the tools says what each tool asks for next, and
    how many things are selected. With **Construction** on, what you draw is a guide, and a pull on
    a line makes it one, or solid again.
 4. **Extrude** finishes the sketch and makes it solid. Pull the blue arrow standing on it (the depth

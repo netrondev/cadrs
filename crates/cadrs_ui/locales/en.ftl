@@ -8731,6 +8731,21 @@ vr-shelf-hint-extrude-regions = Pull the trigger on the shapes to extrude.
 vr-shelf-hint-no-part = There is no part yet for this. Cancel, then choose Sketch to draw a shape and Extrude to make it a part.
 vr-shelf-hint-edges = Pull the trigger on the edges, or on a face for all of its edges. Type the size, then OK.
 vr-shelf-hint-hole = Pull the trigger on the points of a sketch, where the holes go. To add some, Cancel, choose Sketch and use Point.
+# With a drawing tool in hand, a pull beside the drafting board
+vr-shelf-off-board = That is beside the board. Point at the board, or pull the thumbstick back to fit more on it.
+# A button: lets go of what holds a sketch point (an axis or a line it was snapped to)
+vr-shelf-let-go = Free the point
+# One sketch point is selected, and something holds it
+vr-shelf-hint-held = This point is held by what it lies on. Free the point to let it move; Delete takes its shape away.
+# What keeps a size from being typed: a point it measures was snapped to something. "Free the point" is vr-shelf-let-go
+vr-held-origin = The point lies on the sketch's middle, which settles this size. Free the point, then type the size.
+vr-held-axis = The point lies on an axis of the sketch, which settles this size. Free the point, then type the size.
+vr-held-curve = The point lies on a line, which settles this size. Free the point, then type the size.
+vr-held-point = The point is joined to another point, which settles this size. Free the point, then type the size.
+vr-held-in-line = The point is held in line with another point, which settles this size. Free the point, then type the size.
+vr-held-freed = The point is free: pull it where it should be, or give it a size.
+# A whole face is among what a fillet or chamfer rounds
+vr-shelf-hint-edges-face = A whole face is taken, with all its edges. For single edges, pull the trigger on the face again to let it go. Type the size, then OK.
 vr-shelf-missed = Nothing there. Point until it lights up, then pull the trigger.
 vr-shelf-asks = { $what }, with the trigger.
 vr-shelf-hint-revolve = Pull the trigger on a closed shape to turn.
@@ -8740,7 +8755,7 @@ vr-shelf-hint-dialog = Point at what the dialog asks for, then OK.
 vr-why-value = That number can't be used here. Type another.
 vr-why-zero = The size can't be 0. Type another.
 vr-why-construction = This sketch has only construction lines, which are guides. Edit the sketch and draw a closed shape.
-vr-why-empty = Nothing is drawn in this sketch yet. Cancel, then edit the sketch and draw a closed shape.
+vr-why-empty = Nothing is drawn in this sketch yet. Edit the sketch and draw a closed shape.
 vr-why-open = This outline isn't closed, so there is nothing to extrude. Edit the sketch and join its ends.
 # $reason: the kernel's, in English ("the fillet radius is too large")
 vr-why-failed = This can't be made: { $reason }

@@ -188,6 +188,9 @@ pub enum SketchOp {
     /// and the curves that share it each get a point of their own there, free to come apart
     /// (see [`Sketch::split_point`]).
     SplitPoint { point: PointId },
+    /// Gives one curve a point of its own where it shares `point` with others
+    /// ([`Sketch::detach`]): what else is there stays joined.
+    Detach { curve: CurveId, point: PointId },
     /// An ellipse (S8): its center, the end of its major axis and its minor radius. With
     /// `axes` (#791), its major and minor axes too, as construction lines held to it (see
     /// [`crate::entity::ellipse_axes`]); off when not given, so edits recorded before it load.
@@ -413,7 +416,9 @@ impl SketchOp {
             SketchOp::Offset { .. } => "Offset".into(),
             SketchOp::Scale { .. } => "Scale sketch".into(),
             SketchOp::AddPoint { .. } => "Add point".into(),
-            SketchOp::SplitPoint { .. } => "Delete coincident constraint".into(),
+            SketchOp::SplitPoint { .. } | SketchOp::Detach { .. } => {
+                "Delete coincident constraint".into()
+            }
             SketchOp::AddEllipse { .. } => "Add ellipse".into(),
             SketchOp::AddEllipseArc { .. } => "Add elliptical arc".into(),
             SketchOp::AddBezier { .. } => "Add Bézier curve".into(),
@@ -1147,6 +1152,10 @@ impl SketchOp {
                     Err("the point is not coincident with anything".into())
                 }
             }
+            SketchOp::Detach { curve, point } => s
+                .detach(*curve, *point)
+                .map(|_| ())
+                .ok_or_else(|| "the curve has no point there".into()),
             SketchOp::AddEllipseArc {
                 center,
                 major,
@@ -1488,6 +1497,7 @@ impl SketchOp {
         match self {
             SketchOp::Delete { .. }
             | SketchOp::SplitPoint { .. }
+            | SketchOp::Detach { .. }
             | SketchOp::Trim { .. }
             | SketchOp::FilletLines { .. }
             | SketchOp::ChamferLines { .. }

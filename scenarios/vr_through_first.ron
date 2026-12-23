@@ -270,7 +270,7 @@ Scenario(
         Custom("xr-button right select off"),
         Wait(8),
         Wait(40),
-        ExpectText("vr-shelf-hint", "Nothing is drawn in this sketch yet. Cancel, then edit the sketch and draw a closed shape."),
+        ExpectText("vr-shelf-hint", "Nothing is drawn in this sketch yet. Edit the sketch and draw a closed shape."),
         Screenshot("empty"),
     ],
 )

@@ -806,6 +806,23 @@ fn instance_pattern_wanted(world: &World) -> bool {
         })
 }
 
+/// In VR, a new fillet's or chamfer's size where the usual 5 mm can't be: twice that is thicker
+/// than the part is somewhere, and the first edge picked would turn it all red. `None`: the usual.
+fn small_part_size(world: &World) -> Option<(f64, String)> {
+    let usual = FilletFeature::default().size;
+    let (lo, hi) = world
+        .get_resource::<PartCache>()
+        .filter(|_| crate::in_vr(world))?
+        .shown_bounds()?;
+    let thin = (0..3).map(|i| hi[i] - lo[i]).fold(f64::INFINITY, f64::min);
+    // (Two rounds that meet take half each.)
+    (thin > 0.0 && 2.0 * usual > thin).then(|| {
+        let size = crate::sketch_entity_tools::nice(thin / 4.0).min(thin / 4.0);
+        let units = world.resource::<crate::WorkspaceUnits>().0;
+        (size, units.with_unit(size, cadrs_sketch::units::Quantity::Length))
+    })
+}
+
 /// Starts a new applied feature in the active Part Studio (the toolbar's buttons).
 pub fn begin(world: &mut World, kind: AppliedKind) {
     // A studio of instances alone has the instances' Mate connector tool
@@ -906,6 +923,7 @@ pub fn begin(world: &mut World, kind: AppliedKind) {
         .or_else(|| crate::dome_ui::initial(world, kind, &picked))
         .or_else(|| crate::sketch3d_ui::initial(world, kind, &picked))
         .or_else(|| crate::wrap_ui::initial(world, kind, &picked));
+    let edge_size = small_part_size(world);
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
@@ -922,14 +940,16 @@ pub fn begin(world: &mut World, kind: AppliedKind) {
         .collect();
     let feature = FeatureId::new();
     let mark = doc.history.undo_len();
+    let edge = |default: f64, expr: String| edge_size.clone().unwrap_or((default, expr));
     let (add, field) = match kind {
         AppliedKind::Fillet => (
             AddFeature::fillet(
                 element,
                 feature,
-                FilletFeature {
-                    entities,
-                    ..FilletFeature::default()
+                {
+                    let new = FilletFeature { entities, ..default() };
+                    let (size, size_expr) = edge(new.size, new.size_expr.clone());
+                    FilletFeature { size, size_expr, ..new }
                 },
             ),
             AppliedField::Entities,
@@ -938,9 +958,10 @@ pub fn begin(world: &mut World, kind: AppliedKind) {
             AddFeature::chamfer(
                 element,
                 feature,
-                ChamferFeature {
-                    entities,
-                    ..ChamferFeature::default()
+                {
+                    let new = ChamferFeature { entities, ..default() };
+                    let (distance, distance_expr) = edge(new.distance, new.distance_expr.clone());
+                    ChamferFeature { distance, distance_expr, ..new }
                 },
             ),
             AppliedField::Entities,

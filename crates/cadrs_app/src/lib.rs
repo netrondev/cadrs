@@ -172,6 +172,7 @@ pub mod sketch_links;
 pub mod sketch_modify_tools;
 pub mod sketch_pattern;
 pub mod sketch_pattern_labels;
+pub(crate) mod sketch_release;
 pub mod sketch_text;
 pub mod sketch_tools;
 pub mod sketch_typed;

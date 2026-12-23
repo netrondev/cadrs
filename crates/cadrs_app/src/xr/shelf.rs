@@ -232,6 +232,9 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
                 return Some(tr(if zero { "vr-why-zero" } else { "vr-why-value" }));
             }
             if let Some((sketch, _)) = open_outline(world) {
+                if no_shapes(world) {
+                    return Some(tr("vr-why-empty"));
+                }
                 let guides = world
                     .get_resource::<crate::ActiveDocument>()
                     .and_then(|d| d.active_element()?.feature(sketch)?.sketch())
@@ -247,10 +250,6 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
                 return None;
             }
             let why = failed(world, feature).filter(|why| !asks(why))?;
-            // (Its sketch holds nothing: there never was a shape that is gone.)
-            if crate::extrude::params(world).is_some() && no_shapes(world) {
-                return Some(tr("vr-why-empty"));
-            }
             Some(tr_with("vr-why-failed", &[("reason", &why)]))
         }
         Doing::Sketching => {
@@ -398,8 +397,8 @@ fn number_refused(world: &World, dialog: Entity) -> bool {
     false
 }
 
-/// The sketch being extruded whose lines close no shape, with its name: there is nothing of it
-/// to extrude into a solid.
+/// The sketch being extruded whose lines close no shape, or that has none, with its name: there
+/// is nothing of it to extrude into a solid.
 fn open_outline(world: &World) -> Option<(FeatureId, String)> {
     let e = crate::extrude::params(world).filter(|e| e.body == BodyType::Solid)?;
     if !e.regions.is_empty() || !e.faces.is_empty() {
@@ -421,6 +420,7 @@ fn open_outline(world: &World) -> Option<(FeatureId, String)> {
     }
     sketches()
         .rfind(|(_, s)| !s.curves.is_empty())
+        .or_else(|| sketches().next_back())
         .map(|(f, _)| (f.id, f.name.clone()))
 }
 
@@ -459,6 +459,9 @@ pub(super) fn scales_all(world: &World) -> bool {
 /// How many things are selected (in the sketch, or of the model) with nothing yet done with
 /// them, and the words for it.
 fn picked(world: &World, doing: Doing) -> Option<String> {
+    if doing == Doing::Sketching && crate::sketch_release::held_point(world).is_some() {
+        return Some(tr("vr-shelf-hint-held"));
+    }
     let (count, words) = match doing {
         Doing::Sketching if world.resource::<ActiveSketchTool>().tool == SketchTool::Select => {
             let n = world.resource::<SketchSelection>().0.len();
@@ -587,6 +590,23 @@ fn sketch_to_use(world: &World) -> bool {
         })
 }
 
+/// The fillet or chamfer being made has a whole face among what it rounds.
+fn takes_a_face(world: &World) -> bool {
+    use cadrs_core::FeatureKind;
+    let entities = crate::variables_ui::edited_feature(world)
+        .and_then(|(_, f)| {
+            world.get_resource::<crate::ActiveDocument>()?.active_element()?.feature(f)
+        })
+        .and_then(|f| match &f.kind {
+            FeatureKind::Fillet(f) => Some(&f.entities),
+            FeatureKind::Chamfer(c) => Some(&c.entities),
+            _ => None,
+        });
+    entities.is_some_and(|e| {
+        e.iter().any(|e| matches!(e, cadrs_core::applied::EdgeOrFace::Face(_)))
+    })
+}
+
 /// What to do next.
 fn hint(world: &World, doing: Doing) -> &'static str {
     match doing {
@@ -616,6 +636,9 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                 }
             }
             Some(d) if changes_a_part(world, d) && !has_part(world) => "vr-shelf-hint-no-part",
+            Some("fillet-dialog" | "chamfer-dialog") if takes_a_face(world) => {
+                "vr-shelf-hint-edges-face"
+            }
             Some("fillet-dialog" | "chamfer-dialog") => "vr-shelf-hint-edges",
             Some("revolve-dialog") => {
                 let shape = crate::variables_ui::edited_feature(world)
@@ -942,6 +965,7 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
         out.push(item);
     }
     // What doesn't build comes first: it is what the line above is about.
+    let gone = failing.clone();
     if let Some((_, name, _)) = failing {
         out.push(Item {
             id: "edit-failing".into(),
@@ -950,6 +974,12 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
             enabled: true,
             chosen: false,
             main: true,
+        });
+    }
+    if let Some((_, name, _)) = gone {
+        out.push(Item {
+            label: tr_with("vr-shelf-delete-named", &[("name", &name.replace(' ', "\u{a0}"))]),
+            ..plain("delete-failing", "common-delete", "delete", true, false)
         });
     }
     // What is selected can be changed: the feature that made it, and the sketch that is of.
@@ -964,7 +994,11 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
         });
     }
     // A sketch goes on to an extrude more often than not: one button does both.
-    if doing == Doing::Sketching {
+    if doing == Doing::Sketching && crate::sketch_release::offered(world) {
+        // (A point that looks free is held by what it lies on. In Extrude's place: there is no
+        // room for a row more.)
+        out.push(plain("let-go", "vr-shelf-let-go", "constraint-coincident", true, true));
+    } else if doing == Doing::Sketching {
         // (Not for one that is something already: opened to be changed, it is finished.)
         out.push(plain("extrude", "common-extrude", "extrude", true, !in_use(world)));
     }
@@ -1222,6 +1256,13 @@ fn press(world: &mut World, id: &str) {
                 crate::document::edit_feature(world, f);
             }
         }
+        ("delete-failing", Some(Doing::Modelling)) => {
+            if let Some((f, ..)) = failing(world) {
+                world.resource_mut::<Selection>().0.clear();
+                crate::sketch::delete_features(world, &[f]);
+            }
+        }
+        ("let-go", Some(Doing::Sketching)) => crate::sketch_release::let_go(world),
         (_, Some(Doing::Modelling)) if id.starts_with("edit-") => {
             let nth = id["edit-".len()..].parse::<usize>().ok();
             if let Some((f, _)) = nth.and_then(|i| made_by(world).into_iter().nth(i)) {

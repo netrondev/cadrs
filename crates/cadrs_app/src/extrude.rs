@@ -252,11 +252,11 @@ pub(crate) fn begin_extrude_of(world: &mut World, element: ElementId, pre: Optio
         extrude.faces = pre.faces;
         extrude.regions = pre.regions;
         extrude.sketches = pre.sketches;
-        extrude.depth = PRESELECTED_DEPTH;
+        extrude.depth = first_depth(world, element, &extrude);
         extrude.depth_expr = world
             .resource::<crate::WorkspaceUnits>()
             .0
-            .with_unit(PRESELECTED_DEPTH, Quantity::Length);
+            .with_unit(extrude.depth, Quantity::Length);
         // Material right beyond them: going that way would add nothing to see, so it goes the
         // other way; with material there too (a part's own face), it cuts into it.
         if pre.blocked_out {
@@ -290,6 +290,43 @@ pub(crate) fn begin_extrude_of(world: &mut World, element: ElementId, pre: Optio
 /// The depth of an extrude of what was selected before it: a short step out of the part (or
 /// into it), so it shows without hiding what is around it.
 const PRESELECTED_DEPTH: f64 = 5.0;
+
+/// The depth a new extrude starts with. In VR, where the first look is at the preview in the
+/// room, it is in proportion to the shape: 5 mm on a plate of 1200 couldn't be seen.
+fn first_depth(world: &World, element: ElementId, e: &ExtrudeFeature) -> f64 {
+    /// Of the shape's extent: thinner than this doesn't show, ...
+    const THINNEST: f64 = 1.0 / 50.0;
+    /// ... and this does.
+    const SHOWS: f64 = 1.0 / 20.0;
+    if !crate::in_vr(world) {
+        return PRESELECTED_DEPTH;
+    }
+    let sketches = e.sketches.iter().copied().chain(e.regions.iter().map(|r| r.sketch));
+    let extent = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| d.doc.element(element))
+        .and_then(|el| {
+            sketches
+                .filter_map(|id| {
+                    let s = el.feature(id)?.sketch()?;
+                    let pts = crate::viewport::sketch_points(&s.geometry, &s.plane?.frame());
+                    let lo = pts.iter().copied().reduce(Vec3::min)?;
+                    let hi = pts.iter().copied().reduce(Vec3::max)?;
+                    Some((hi - lo).max_element() as f64)
+                })
+                .reduce(f64::max)
+        });
+    match extent {
+        Some(x) if x * THINNEST > PRESELECTED_DEPTH => {
+            crate::sketch_entity_tools::nice(x * SHOWS)
+        }
+        // (Nor a tower on a speck.)
+        Some(x) if x > 0.0 && x < PRESELECTED_DEPTH => {
+            crate::sketch_entity_tools::nice(x / 2.0)
+        }
+        _ => PRESELECTED_DEPTH,
+    }
+}
 
 /// What a new extrude takes from the selection.
 pub(crate) struct Preselected {

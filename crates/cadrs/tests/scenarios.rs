@@ -4000,6 +4000,46 @@ fn scenario_vr_line_under_size() {
     run_scenario("vr_line_under_size");
 }
 
+/// VR by hand alone: a hole drawn beside a plate's axis snapped onto it, so its height can't be typed:
+/// the shelf says what holds it, and Free the point lets go. 15 from the edge, the plate stays.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_held_axis() {
+    run_scenario("vr_held_axis");
+}
+
+/// VR by hand alone: a hole drawn on a plate's middle has that point for its centre. Freed for a
+/// height of 15, the hole goes down and the plate stays about the origin.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_held_middle() {
+    run_scenario("vr_held_middle");
+}
+
+/// VR by hand alone: a hole's centre that a snap put on the axis is selected, freed and pulled to
+/// where it should be.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_free_point() {
+    run_scenario("vr_free_point");
+}
+
+/// VR by hand alone: an extrude of an empty sketch leads back to it. On a part of 5 by 3 by 2 the first
+/// edge picked for a fillet is rounded by a size it has room for, ½, not turned red by 5.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_tiny_first() {
+    run_scenario("vr_tiny_first");
+}
+
+/// VR by hand alone: with the block deleted its fillet can't be made: the shelf has a button to change
+/// it and one to delete it. The sketch is left.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_delete_broken() {
+    run_scenario("vr_delete_broken");
+}
+
 /// VR by hand alone, simulated: the extrude's arrow pulled, a hole cut through a face, the depth
 /// changed afterwards.
 #[test]

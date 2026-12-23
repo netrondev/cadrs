@@ -9,7 +9,8 @@
 //!   `#def1fb` box.
 //! - **Coincidences** have no glyph: a point coincident with anything (shared by curves, on a
 //!   curve, at the origin) is drawn as a solid square instead of a round dot (`sketch_draw`),
-//!   and its context menu deletes the coincidence ([`coincident_points`]).
+//!   and its context menu deletes the coincidence ([`coincident_points`]). In VR, where a hand
+//!   has no such menu, it has a glyph as well.
 //! - **Perpendicular corners**: ⊥ between two lines that meet end to end is a small right-angle
 //!   mark in the corner instead of a glyph box ([`corner_marks`]); it is picked, selected and
 //!   deleted like a glyph.
@@ -664,11 +665,11 @@ impl SegmentIndex {
 /// True when the constraint glyphs would bury the geometry: zoomed far out (under 1 px/mm),
 /// or their boxes would cover more than half of the sketch's on-screen area (plus a 40 px
 /// margin all round). Then only the hovered entity's glyphs are shown, until the user zooms in.
-pub fn too_dense(s: &Sketch, map: &ScreenMap, visible: Rect) -> bool {
+pub fn too_dense(s: &Sketch, map: &ScreenMap, visible: Rect, joins: bool) -> bool {
     if map.px_per_mm() < 1.0 {
         return true;
     }
-    let glyphs: usize = glyph_groups(s).iter().map(|(_, v)| v.len()).sum();
+    let glyphs: usize = glyph_groups(s, joins).iter().map(|(_, v)| v.len()).sum();
     if glyphs == 0 {
         return false;
     }
@@ -696,8 +697,10 @@ fn is_external(c: CurveRef) -> bool {
 /// its constraint.
 pub type GroupGlyph = (GlyphIcon, bool, Option<ConstraintId>);
 
-/// The glyph groups of a sketch's constraints, in order: one group per host.
-pub fn glyph_groups(s: &Sketch) -> Vec<(Host, Vec<GroupGlyph>)> {
+/// The glyph groups of a sketch's constraints, in order: one group per host. With `joins`, what
+/// a point lies on is one too (in VR, where the point's right-click menu can't be had), not only
+/// the point's square.
+pub fn glyph_groups(s: &Sketch, joins: bool) -> Vec<(Host, Vec<GroupGlyph>)> {
     let mut groups: Vec<(Host, Vec<GroupGlyph>)> = Vec::new();
     // Where each host's group is in `groups` (a linear search is quadratic in big sketches).
     let mut index: HashMap<Host, usize> = HashMap::new();
@@ -727,6 +730,8 @@ pub fn glyph_groups(s: &Sketch) -> Vec<(Host, Vec<GroupGlyph>)> {
         Some(CurveKind::Circle { center, .. } | CurveKind::Arc { center, .. }) => Some(center),
         _ => None,
     };
+    // (A part's own point the sketch refers to: it isn't held, it is there.)
+    let linked = |p: PointRef| matches!(p, PointRef::Point(p) if s.references.points.contains(&p));
     for (k, c) in &s.constraints {
         // What a polygon, slot, fillet or chamfer generates between its own pieces shows no
         // glyph (`entity_tools/polygon-inscribed-circumscribed.png`).
@@ -735,6 +740,17 @@ pub fn glyph_groups(s: &Sketch) -> Vec<(Host, Vec<GroupGlyph>)> {
         }
         let id = Some(k);
         match *c {
+            ConstraintOf::Coincident(a, b) if joins => {
+                let (at, on) = if a == PointRef::Origin { (b, a) } else { (a, b) };
+                if !linked(at) && !linked(on) {
+                    add(Host::Point(at), GlyphIcon::Coincident, on == PointRef::Origin, id);
+                }
+            }
+            ConstraintOf::PointOnCurve(p, c) if joins => {
+                if !linked(p) {
+                    add(Host::Point(p), GlyphIcon::Coincident, is_external(c), id);
+                }
+            }
             // Coincident points are drawn as squares instead ([`coincident_points`]).
             ConstraintOf::Coincident(..) | ConstraintOf::PointOnCurve(..) => {}
             ConstraintOf::Midpoint(p, _) => add(Host::Point(p), GlyphIcon::Midpoint, false, id),
@@ -956,12 +972,13 @@ pub fn layout_glyphs(
     map: &ScreenMap,
     obstacles: GlyphObstacles,
     offsets: &GlyphOffsets,
+    joins: bool,
     show: impl Fn(Host) -> bool,
 ) -> GlyphLayout {
     let mut out = GlyphLayout::default();
     // The groups to place (shown, and on screen). None: nothing to lay out (a zoomed-out
     // 500-entity sketch shows none, and building the segment grid is not free).
-    let groups: Vec<(Host, Vec<GroupGlyph>)> = glyph_groups(s)
+    let groups: Vec<(Host, Vec<GroupGlyph>)> = glyph_groups(s, joins)
         .into_iter()
         .filter(|(host, _)| show(*host))
         .filter(|(host, _)| {
@@ -1601,7 +1618,7 @@ mod tests {
         ])
         .apply(&mut s)
         .unwrap();
-        let groups = glyph_groups(&s);
+        let groups = glyph_groups(&s, false);
         let icons: Vec<Vec<GlyphIcon>> = groups
             .iter()
             .map(|(_, v)| v.iter().map(|(i, ..)| *i).collect())
@@ -1633,6 +1650,7 @@ mod tests {
             &map,
             GlyphObstacles::default(),
             &GlyphOffsets::default(),
+            false,
             |_| true,
         );
         // Outside the rectangle: the top edge's glyph above its midpoint (500, 280), the left
@@ -1688,7 +1706,7 @@ mod tests {
         }
         .apply(&mut s)
         .unwrap();
-        let groups = glyph_groups(&s);
+        let groups = glyph_groups(&s, false);
         assert!(matches!(groups[..], [(Host::Touch(_), _)]));
         let map = ScreenMap {
             plane: cadrs_sketch::PlaneRef::Top,
@@ -1702,6 +1720,7 @@ mod tests {
             &map,
             GlyphObstacles::default(),
             &GlyphOffsets::default(),
+            false,
             |_| true,
         );
         // Within a box or two of the touch point (30, 0) → (220, 400), not up on the circle.

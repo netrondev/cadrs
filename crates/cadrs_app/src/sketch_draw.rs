@@ -1542,7 +1542,7 @@ fn draw_sketches(
             // (it would otherwise push them from side to side as it moves).
             frozen: draw.drag.is_some() || dim_tool.preview.is_some(),
         };
-        let dense = crate::sketch_glyphs::too_dense(sketch, &map, rect.0);
+        let dense = crate::sketch_glyphs::too_dense(sketch, &map, rect.0, draw.joins);
         // S11.6: holding Shift keeps the glyphs shown for the entity hovered when it went down,
         // so the pointer can travel to them and click them.
         let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
@@ -1577,7 +1577,7 @@ fn draw_sketches(
                     .iter()
                     .any(|e| glyphs_shown_for(sketch, h, Some(*e)))
         };
-        let layout = layout_glyphs(sketch, &map, obstacles, &glyph_offsets, show);
+        let layout = layout_glyphs(sketch, &map, obstacles, &glyph_offsets, draw.joins, show);
         glyph_memory.0 = layout.placed;
         // Where the solver holds a line or arc on past its end (a tangent touching its
         // extension, a point on it): dashed on to there, green like the corner marks (not
