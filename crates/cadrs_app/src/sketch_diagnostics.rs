@@ -571,7 +571,7 @@ fn entity_icon(sketch: &Sketch, e: EntityRef) -> &'static str {
 
 /// A constraint or dimension type's name in the current language (the filter grid's tooltips;
 /// [`ItemType::label`] is the English one, for names).
-fn item_type_label(ty: ItemType) -> String {
+pub(crate) fn item_type_label(ty: ItemType) -> String {
     tr(match ty {
         ItemType::Coincident => "sketch-constraint-coincident",
         ItemType::Concentric => "sketch-constraint-concentric",

@@ -8,6 +8,8 @@
 use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::system::SystemParam;
 use bevy::math::Affine2;
+use std::collections::HashSet;
+
 use bevy::prelude::*;
 
 use super::sketch_ray::{plane_hit, Desk};
@@ -44,11 +46,19 @@ const TOO_SMALL: f32 = 0.1;
 #[derive(Resource, Default, Debug)]
 pub struct Board {
     before: Option<Stage>,
+    /// The view it was last fitted to. Any other is the user's own.
+    fitted: Option<crate::camera::ViewState>,
 }
 
 impl Board {
     pub fn shown(&self) -> bool {
         self.before.is_some()
+    }
+
+    /// Whether what is on it is looked at the way the user chose: zoomed, or moved.
+    fn looked_at(&self, now: &crate::camera::ViewState) -> bool {
+        self.fitted
+            .is_some_and(|f| (f.focus, f.scale) != (now.focus, now.scale))
     }
 
     /// The room is put elsewhere while the board is up: there it goes back to.
@@ -276,6 +286,13 @@ fn frame(world: &mut World, fill: f32) {
     let mut view = world.resource_mut::<ViewportView>();
     view.drop_framed_pivot();
     view.animate_to(to);
+    settled(world);
+}
+
+/// The view the board is on its way to is the one it is fitted to.
+fn settled(world: &mut World) {
+    let view = world.resource::<ViewportView>().target();
+    world.resource_mut::<Board>().fitted = Some(view);
 }
 
 /// The shelf's Fit: the sketch with the part it is on, as the board opened; from there, the sketch
@@ -292,7 +309,10 @@ pub(super) fn fit(world: &mut World) {
         .get_resource::<crate::sketch::SketchSession>()
         .map(|s| s.feature);
     match feature.filter(|_| there) {
-        Some(f) => crate::viewport::frame_sketch(world, f),
+        Some(f) => {
+            crate::viewport::frame_sketch(world, f);
+            settled(world);
+        }
         None => frame(world, FILL),
     }
 }
@@ -317,6 +337,12 @@ fn fitted(world: &World, fill: f32) -> Option<(crate::camera::ViewState, f32)> {
             (0..8).map(move |i| Vec3::select(BVec3::new(i & 1 > 0, i & 2 > 0, i & 4 > 0), hi, lo))
         })
         .collect();
+    // (A point alone has no size to fill the board with.)
+    let half = Vec2::splat(crate::viewport::PLANE_HALF);
+    let drawn = drawn.map(|r| match corners.is_empty() && r.size() == Vec2::ZERO {
+        true => Rect::from_center_half_size(r.center(), half),
+        false => r,
+    });
     corners.extend(drawn.into_iter().flat_map(corners_of).map(|p| {
         let q = plane.to_world(cadrs_sketch::Vec2::new(f64::from(p.x), f64::from(p.y)));
         Vec3::from_array(q.map(|x| x as f32))
@@ -345,13 +371,14 @@ pub(crate) fn closer(world: &World) -> f64 {
     let Some((to, longest)) = up.then(|| fitted(world, FILL)).flatten() else {
         return 1.0;
     };
-    let now = world.resource::<ViewportView>().target().scale;
+    let view = world.resource::<ViewportView>().target();
+    let now = view.scale;
     let board = world.resource::<crate::viewport::ViewportRect>().0.size();
     let is = longest / now / (FILL * board.min_element());
     if is < TOO_SMALL {
         // (Shown smaller by as much as it fills less.)
         f64::from(now / to.scale * FILL_SMALL / FILL)
-    } else if is * FILL > 1.0 {
+    } else if is * FILL > 1.0 && !world.resource::<Board>().looked_at(&view) {
         f64::from(now / to.scale)
     } else {
         1.0
@@ -363,7 +390,7 @@ pub(crate) fn closer(world: &World) -> f64 {
 /// of it from afar, stays so while it is worked on.
 fn refit(
     world: &mut World,
-    mut had: Local<Option<(cadrs_core::FeatureId, Rect)>>,
+    mut had: Local<Option<(cadrs_core::FeatureId, Option<Rect>)>>,
     mut before: Local<Option<(Rect, crate::camera::ViewState)>>,
 ) {
     use crate::viewport;
@@ -383,21 +410,21 @@ fn refit(
     if drawing {
         return;
     }
-    let Some((plane, g)) = world
-        .get_resource::<crate::ActiveDocument>()
-        .and_then(|d| d.active_element()?.feature(feature)?.sketch())
-        .and_then(|s| Some((s.plane?.frame(), &s.geometry)))
-    else {
+    let Some((plane, now)) = geometry(world, feature).map(|(p, g)| (p, drawn_extent(g))) else {
         return;
     };
-    let Some(now) = extent(g) else { return };
-    let was = had.replace((feature, now)).filter(|(f, _)| *f == feature).map(|(_, r)| r);
-    let (grew, changed) = was.map_or((false, true), |was| (was.union(now) != was, was != now));
+    let seen_before = had.replace((feature, now)).filter(|(f, _)| *f == feature);
+    let Some(now) = now else { return };
+    let was = seen_before.and_then(|(_, r)| r);
+    // (The first shape in an empty sketch grew from nothing.)
+    let grew = seen_before.is_some() && was.is_none_or(|was| was.union(now) != was);
+    let changed = was != Some(now);
     // (The size that made it so is undone: it is seen as it was before.)
     if changed && let Some((_, view)) = before.take_if(|(r, _)| *r == now) {
         let mut v = world.resource_mut::<ViewportView>();
         v.drop_framed_pivot();
         v.animate_to(view);
+        settled(world);
         return;
     }
     let seen = world.resource::<ViewportView>().target();
@@ -406,32 +433,99 @@ fn refit(
         frame(world, FILL_SMALL);
         return;
     }
-    if !grew {
-        return;
-    }
-    let view = world.resource::<ViewportView>().target();
-    let half = world.resource::<viewport::ViewportRect>().0.size() / 2.0;
-    let outside = corners_of(now)
-        .into_iter()
-        .map(|p| {
-            let q = plane.to_world(cadrs_sketch::Vec2::new(f64::from(p.x), f64::from(p.y)));
-            view.project(Vec3::from_array(q.map(|x| x as f32))).abs()
-        })
-        .any(|p| p.x > half.x || p.y > half.y);
-    if outside {
+    let (view, half) = (seen, world.resource::<viewport::ViewportRect>().0.size() / 2.0);
+    let off = |r: Rect| {
+        corners_of(r)
+            .into_iter()
+            .map(|p| {
+                let q = plane.to_world(cadrs_sketch::Vec2::new(f64::from(p.x), f64::from(p.y)));
+                view.project(Vec3::from_array(q.map(|x| x as f32))).abs()
+            })
+            .any(|p| p.x > half.x || p.y > half.y)
+    };
+    let refit = if world.resource::<Board>().looked_at(&view) {
+        // (Zoomed in on a corner of a plate, it stays there: only what was all in view and grew out
+        // of it is followed.)
+        grew && off(now) && !was.is_some_and(off)
+    } else {
+        // What the board was fitted to, or a size written beside it, is off it.
+        let labels = || {
+            let ppm = f64::from(view.scale).recip();
+            geometry(world, feature)
+                .into_iter()
+                .flat_map(|(plane, g)| crate::viewport::dimension_points(g, &plane, ppm))
+                .map(|p| view.project(p).abs())
+                .any(|p| p.x > half.x || p.y > half.y)
+        };
+        grew && off(now) || changed && was.is_some() && labels()
+    };
+    if refit {
         *before = was.map(|r| (r, seen));
-        viewport::frame_sketch(world, feature);
+        frame(world, FILL);
     }
+}
+
+fn geometry(
+    world: &World,
+    sketch: cadrs_core::FeatureId,
+) -> Option<(cadrs_sketch::PlaneFrame, &cadrs_sketch::Sketch)> {
+    let doc = world.get_resource::<crate::ActiveDocument>()?;
+    let s = doc.active_element()?.feature(sketch)?.sketch()?;
+    Some((s.plane?.frame(), &s.geometry))
 }
 
 fn corners_of(r: Rect) -> [Vec2; 4] {
     [r.min, Vec2::new(r.max.x, r.min.y), r.max, Vec2::new(r.min.x, r.max.y)]
 }
 
+/// The box round what is drawn in a sketch, without what it only refers to: an edge of the part
+/// picked for a dimension joins the sketch at its whole length, and the sketch has not grown by it.
+fn drawn_extent(g: &cadrs_sketch::Sketch) -> Option<Rect> {
+    use cadrs_sketch::{ConstraintOf as K, CurveRef, PointRef};
+    let (mut curves, mut points) = (HashSet::new(), HashSet::new());
+    for c in g.constraints.values() {
+        match c {
+            K::Use(CurveRef::Curve(c), _) => {
+                curves.insert(*c);
+            }
+            K::Pierce(PointRef::Point(p), l) if l.is_point() => {
+                points.insert(*p);
+            }
+            _ => {}
+        }
+    }
+    for k in &curves {
+        if let Some(c) = g.curves.get(*k) {
+            points.extend(g.kind_points(*k, &c.kind));
+        }
+    }
+    // (A corner of the part that something is drawn from is drawn too.)
+    for (k, c) in g.curves.iter().filter(|(k, _)| !curves.contains(k)) {
+        for p in g.kind_points(k, &c.kind) {
+            points.remove(&p);
+        }
+    }
+    extent_but(g, &curves, &points)
+}
+
 /// The box round a sketch's points and round curves (mm, in its plane).
 fn extent(g: &cadrs_sketch::Sketch) -> Option<Rect> {
-    let points = g.points.values().map(|p| Rect::from_center_size(flat(p.pos), Vec2::ZERO));
-    let circles = g.curves.values().filter_map(|c| match c.kind {
+    extent_but(g, &HashSet::new(), &HashSet::new())
+}
+
+/// The same, leaving some of them out.
+fn extent_but(
+    g: &cadrs_sketch::Sketch,
+    curves: &HashSet<cadrs_sketch::CurveId>,
+    points: &HashSet<cadrs_sketch::PointId>,
+) -> Option<Rect> {
+    let points = g
+        .points
+        .iter()
+        .filter(|(k, _)| !points.contains(k))
+        .map(|(_, p)| Rect::from_center_size(flat(p.pos), Vec2::ZERO));
+    let round = g.curves.iter().filter(|(k, _)| !curves.contains(k));
+    let circles = round.filter_map(|(_, c)| match c.kind {
         cadrs_sketch::CurveKind::Circle { center, radius } => Some(Rect::from_center_half_size(
             flat(g.pos(center)),
             Vec2::splat(radius as f32),
@@ -574,6 +668,33 @@ mod tests {
         .unwrap();
         let want = Rect::from_center_half_size(Vec2::new(10.0, -5.0), Vec2::splat(30.0));
         assert_eq!(extent(&s), Some(want));
+    }
+
+    /// An edge of the part picked for a dimension doesn't make the sketch larger; a circle drawn
+    /// from a corner of the part does.
+    #[test]
+    fn a_picked_edge_is_not_drawn() {
+        use cadrs_sketch::{projection::Projected, Vec2 as V};
+        let mut s = cadrs_sketch::Sketch::new();
+        let circle = |s: &mut cadrs_sketch::Sketch, at, radius| {
+            cadrs_sketch::SketchOp::AddCircle { center: at, radius, construction: false }
+                .apply(s)
+                .unwrap();
+        };
+        circle(&mut s, V::new(10.0, 10.0), 2.0);
+        let was = drawn_extent(&s);
+        assert_eq!(was, extent(&s));
+        let feature = uuid::Uuid::nil();
+        let link = cadrs_sketch::Link::SketchCurve {
+            feature,
+            curve: cadrs_sketch::CurveId::default(),
+        };
+        s.add_projected(Projected::Line(V::new(0.0, 0.0), V::new(400.0, 0.0)), link)
+        .unwrap();
+        assert_ne!(extent(&s), was);
+        assert_eq!(drawn_extent(&s), was);
+        circle(&mut s, V::new(0.0, 0.0), 5.0);
+        assert_eq!(drawn_extent(&s).unwrap().min, Vec2::splat(-5.0));
     }
 
     /// Every face of a box stands on the board as it does before the user, whichever way round

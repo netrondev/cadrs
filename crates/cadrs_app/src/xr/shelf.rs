@@ -118,6 +118,8 @@ struct Shelf {
     items: Vec<Item>,
     /// The last button pressed: when (s), where the hand pointed, and which.
     pressed: Option<(f32, Option<Vec2>, String)>,
+    /// Finish was pressed with a conflict in the sketch, and it was said: again, and it goes on.
+    warned: bool,
 }
 
 /// A second pull on the same spot, too soon after the first to have read what took its button's
@@ -191,6 +193,7 @@ fn spawn(world: &mut World) {
             wrong: false,
             items: Vec::new(),
             pressed: None,
+            warned: false,
         });
     }
 }
@@ -250,7 +253,10 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
                 return None;
             }
             let why = failed(world, feature).filter(|why| !asks(why))?;
-            Some(tr_with("vr-why-failed", &[("reason", &why)]))
+            // (A pull beside an edge takes the face; the size is not what is wrong then.)
+            let face = matches!(world.get::<Name>(d).map(Name::as_str), Some("fillet-dialog" | "chamfer-dialog"))
+                && takes_a_face(world);
+            Some(if face { tr("vr-why-face") } else { tr_with("vr-why-failed", &[("reason", &why)]) })
         }
         Doing::Sketching => {
             let editor = world.get_resource::<crate::sketch_dimension::DimensionEditor>()?;
@@ -261,10 +267,8 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
             {
                 return Some(why);
             }
-            world
-                .get_resource::<crate::sketch_constrain::SketchAnalysis>()
-                .is_some_and(|a| !a.conflicting_sources().is_empty())
-                .then(|| tr("vr-why-conflict"))
+            let (_, name) = crate::sketch_release::conflict(world)?;
+            Some(tr_with("vr-why-conflict", &[("name", &name)]))
         }
         Doing::Modelling => {
             let (_, name, why) = failing(world)?;
@@ -590,6 +594,16 @@ fn sketch_to_use(world: &World) -> bool {
         })
 }
 
+/// The sketch selected last has sizes and constraints that can't all hold.
+fn in_conflict(world: &World) -> bool {
+    let Some(&crate::viewport::Pick::Feature(id)) = world.resource::<Selection>().0.last() else {
+        return false;
+    };
+    world
+        .get_resource::<crate::sketch_constrain::SketchErrors>()
+        .is_some_and(|e| e.0.contains(&id))
+}
+
 /// The fillet or chamfer being made has a whole face among what it rounds.
 fn takes_a_face(world: &World) -> bool {
     use cadrs_core::FeatureKind;
@@ -610,6 +624,7 @@ fn takes_a_face(world: &World) -> bool {
 /// What to do next.
 fn hint(world: &World, doing: Doing) -> &'static str {
     match doing {
+        Doing::Modelling if sketch_to_use(world) && in_conflict(world) => "vr-shelf-hint-sketch-conflict",
         Doing::Modelling if sketch_to_use(world) => "vr-shelf-hint-sketch-done",
         Doing::Modelling if !made_by(world).is_empty() => "vr-shelf-hint-selected",
         Doing::Modelling => "vr-shelf-hint-model",
@@ -628,7 +643,11 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                 let shapes = world
                     .get_resource::<crate::parts::PartCache>()
                     .map_or(0, |c| c.regions.iter().map(|r| r.regions.len()).sum());
+                let end_on = world
+                    .get_resource::<super::arrow::Held>()
+                    .is_some_and(|a| a.end_on);
                 match (shown, shapes) {
+                    (true, _) if end_on => "vr-shelf-hint-extrude-end-on",
                     (true, 0 | 1) => "vr-shelf-hint-extrude",
                     (true, _) => "vr-shelf-hint-extrude-more",
                     (false, 0) if !has_part(world) => "vr-shelf-hint-extrude-none",
@@ -775,6 +794,7 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                 | SketchTool::EllipseAxes
                 | SketchTool::Polygon
                 | SketchTool::CircumscribedPolygon => "vr-shelf-hint-draw-centre",
+                SketchTool::Point => "vr-shelf-hint-draw-point",
                 _ => "vr-shelf-hint-draw",
             }
         }
@@ -999,7 +1019,14 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
         });
     }
     // A sketch goes on to an extrude more often than not: one button does both.
-    if doing == Doing::Sketching && crate::sketch_release::offered(world) {
+    if doing == Doing::Sketching
+        && let Some((_, name)) = crate::sketch_release::conflict(world)
+    {
+        out.push(Item {
+            label: tr_with("vr-shelf-settle", &[("name", &name)]),
+            ..plain("settle", "common-delete", "delete", true, true)
+        });
+    } else if doing == Doing::Sketching && crate::sketch_release::offered(world) {
         // (A point that looks free is held by what it lies on. In Extrude's place: there is no
         // room for a row more.)
         out.push(plain("let-go", "vr-shelf-let-go", "constraint-coincident", true, true));
@@ -1106,10 +1133,13 @@ fn show(world: &mut World) {
     let said = world
         .get_resource::<crate::refusal::Refusal>()
         .and_then(|r| Some((r.why.clone()?, !r.note)));
-    let (hint, wrong) = if let Some(said) = said {
+    // (What is wrong comes before a note of what was done.)
+    let (hint, wrong) = if let Some(said) = said.clone().filter(|(_, wrong)| *wrong) {
         said
     } else if let Some(why) = trouble(world, doing) {
         (why, true)
+    } else if let Some(said) = said {
+        said
     } else if let (Doing::ChoosingPlane, Some(k)) = (doing, plane_pointed_at(world)) {
         let name = tr(plane_button(k).1);
         (tr_with("vr-shelf-hint-plane-named", &[("name", &name)]), false)
@@ -1211,6 +1241,7 @@ fn press(world: &mut World, id: &str) {
     }
     crate::refusal::clear(world);
     super::intro::close(world);
+    let warned = std::mem::take(&mut world.resource_mut::<Shelf>().warned);
     let key = |code: KeyCode, logical: Key| KeySpec {
         code,
         logical,
@@ -1267,6 +1298,7 @@ fn press(world: &mut World, id: &str) {
                 crate::sketch::delete_features(world, &[f]);
             }
         }
+        ("settle", Some(Doing::Sketching)) => crate::sketch_release::settle(world),
         ("let-go", Some(Doing::Sketching)) => crate::sketch_release::let_go(world),
         (_, Some(Doing::Modelling)) if id.starts_with("edit-") => {
             let nth = id["edit-".len()..].parse::<usize>().ok();
@@ -1301,6 +1333,12 @@ fn press(world: &mut World, id: &str) {
             } else {
                 super::fit_on_table(world);
             }
+        }
+        // (A shape that isn't what its sizes say went on to a part without a word.)
+        ("finish", _) if !warned && crate::sketch_release::conflict(world).is_some() => {
+            let name = crate::sketch_release::conflict(world).map(|c| c.1).unwrap_or_default();
+            world.resource_mut::<Shelf>().warned = true;
+            crate::refusal::refuse(world, tr_with("vr-why-conflict-finish", &[("name", &name)]));
         }
         ("finish", _) => crate::sketch::accept_sketch(world),
         ("leave-sketch", _) => crate::sketch::cancel_sketch(world),

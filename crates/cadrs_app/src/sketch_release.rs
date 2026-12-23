@@ -1,13 +1,15 @@
 //! Letting go of what a snap holds, by hand (VR): a point that lies on an axis, or a hole that
 //! has the plate's middle for its centre, looks free and isn't. A size that can't be typed
 //! because of it says so, and one button lets go of it; the desktop has the point's right-click
-//! menu for that (`cadrs_sketch::hold` says what holds what).
+//! menu for that (`cadrs_sketch::hold` says what holds what). And taking away what a sketch's
+//! conflict came from ([`settle`]), whenever that was.
 
 // (The shelf that offers it is not in the web app.)
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 use bevy::prelude::*;
 use cadrs_sketch::hold::{self, HeldTo, Hold};
+use cadrs_sketch::solve::Source;
 use cadrs_sketch::{Dimension, DimensionId, PointId, SketchEntity, SketchOp};
 use cadrs_ui::i18n::tr;
 
@@ -102,6 +104,38 @@ pub(crate) fn let_go(world: &mut World) {
             crate::refusal::note(world, tr("vr-held-freed"));
         }
     }
+}
+
+/// What to take away to settle the open sketch's conflict, and its name.
+pub(crate) fn conflict(world: &World) -> Option<(Source, String)> {
+    use cadrs_sketch::diagnostics::{ItemType, constraint_type};
+    let s = world_sketch(world)?;
+    let source = world
+        .get_resource::<crate::sketch_constrain::SketchAnalysis>()?
+        .culprit()?;
+    let name = match source {
+        Source::Constraint(k) => crate::sketch_diagnostics::item_type_label(
+            constraint_type(s.constraints.get(k)?).unwrap_or(ItemType::Fix),
+        ),
+        Source::Dimension(k) => {
+            let units = world.resource::<crate::WorkspaceUnits>().0;
+            crate::sketch_dimension::dimension_text(s.dimensions.get(k)?, &units)
+        }
+        _ => return None,
+    };
+    Some((source, name))
+}
+
+/// Takes it away.
+pub(crate) fn settle(world: &mut World) {
+    let (constraints, dimensions) = match conflict(world) {
+        Some((Source::Constraint(k), _)) => (vec![k], vec![]),
+        Some((Source::Dimension(k), _)) => (vec![], vec![k]),
+        _ => return,
+    };
+    world.resource_mut::<SketchSelection>().0.clear();
+    let (curves, points) = (vec![], vec![]);
+    edit(world, SketchOp::Delete { curves, points, dimensions, constraints });
 }
 
 fn edit(world: &mut World, op: SketchOp) -> bool {

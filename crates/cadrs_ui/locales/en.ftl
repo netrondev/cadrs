@@ -8685,6 +8685,7 @@ vr-shelf-hint-sketch-done = The sketch is done. Choose Extrude to make it solid.
 vr-shelf-hint-selected = Edit or delete what is selected with its buttons below, or choose a tool to use on it.
 vr-shelf-hint-plane-undone = The plane was undone, and the sketch with it. Redo brings them back, or choose a plane.
 vr-shelf-hint-corner-line = Now the other line of the corner.
+vr-shelf-hint-draw-point = Pull the trigger on the board where the point goes.
 vr-shelf-hint-draw = Pull the trigger on the board where the shape starts.
 vr-shelf-hint-draw-centre = Pull the trigger on the board where the middle of the shape goes.
 vr-shelf-hint-sides = Type how many sides it has, then OK. Or pull the trigger to keep the number shown.
@@ -8727,6 +8728,8 @@ vr-shelf-hint-offset = Pull the trigger on the line or shape to offset.
 vr-shelf-hint-offset-side = Pull the trigger where the copy goes, then type how far.
 vr-shelf-hint-mirror = Pull the trigger on the line to mirror across.
 vr-shelf-hint-mirror-shapes = Pull the trigger on each line or shape to mirror. Stop when you are done.
+# The arrow points straight at the user
+vr-shelf-hint-extrude-end-on = Hold the trigger on the blue arrow and move your hand towards you or away, or type the depth. Then OK.
 vr-shelf-hint-extrude = Pull the blue arrow, or type the depth, then OK.
 # Several shapes are drawn.
 vr-shelf-hint-extrude-more = Pull the blue arrow or type the depth, then OK. Pull the trigger on a shape to add it or leave it out.
@@ -8737,6 +8740,13 @@ vr-shelf-hint-edges = Pull the trigger on the edges, or on a face for all of its
 vr-shelf-hint-hole = Pull the trigger on the points of a sketch, where the holes go. To add some, Cancel, choose Sketch and use Point.
 # The controller's own button undid a step
 vr-shelf-undone = Undone. Redo brings it back.
+# $constraint: "Perpendicular"
+vr-shelf-set = { $constraint } is set. Pull the trigger on the next ones, or choose another tool.
+vr-shelf-set-already = { $constraint } holds there already. Pull the trigger on the next ones, or choose another tool.
+# A button: removes the constraint or size that conflicts. $name: "Equal", "40"
+vr-shelf-settle = Remove { $name }
+# The sketch just finished has sizes that can't all hold
+vr-shelf-hint-sketch-conflict = Not everything in this sketch can hold at once, so its shape isn't what its sizes say. Edit it to put that right.
 # With a drawing tool in hand, a pull beside the drafting board
 vr-shelf-off-board = That is beside the board. Point at the board, or pull the thumbstick back to fit more on it.
 # A button: lets go of what holds a sketch point (an axis or a line it was snapped to)
@@ -8764,7 +8774,12 @@ vr-why-construction = This sketch has only construction lines, which are guides.
 vr-why-empty = Nothing is drawn in this sketch yet. Edit the sketch and draw a closed shape.
 vr-why-open = This outline isn't closed, so there is nothing to extrude. Edit the sketch and join its ends.
 # $reason: the kernel's, in English ("the fillet radius is too large")
+# A fillet or chamfer of a whole face
+vr-why-face = This can't be made with the whole face taken. Pull the trigger on the face again to let it go, or type a smaller size.
 vr-why-failed = This can't be made: { $reason }
 # $name: the feature's, "Fillet 1"
 vr-why-feature = { $name } can't be made: { $reason }
-vr-why-conflict = The last constraint or size conflicts with the others. Undo takes it back.
+# $name: a constraint ("Equal") or a size ("40")
+vr-why-conflict = { $name } can't hold together with the rest of the sketch. Remove it, or delete another red mark or size.
+# Finish or Extrude was pressed all the same
+vr-why-conflict-finish = { $name } can't hold with the rest, so the shape isn't what its sizes say. Remove it, or press Finish sketch again to leave it so.

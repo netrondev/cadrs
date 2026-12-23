@@ -154,3 +154,13 @@ has no direction until the hand points at the board (`SketchDraw::unaimed`, `vr_
 Perpendicular, Parallel or Tangent first turns or moves what is loose, at the size it has
 (`ops::pre_place`): the solver's own first step made two free lines twice as long. That one is for
 the desktop too.
+
+### ✓ Said where it matters
+A sketch whose sizes and constraints can't all hold names the one that brought the conflict
+(`SketchAnalysis::culprit`) and takes it away with one button, whenever that was
+(`sketch_release::settle`); Finish says so first and takes a second press (`vr_settle_conflict`). A
+fillet that fails on a whole face says how to let the face go (`vr_face_let_go`). The board tells the
+user's own view from the one it was fitted to (`Board::looked_at`) and leaves it; the desktop's
+`follow_sketch` stands aside while the board is up, and an edge of the part that a dimension refers to
+isn't growth (`drawn_extent`, `vr_zoom_kept`). An arrow seen end on follows the hand, not the ray
+(`arrow::END_ON`, `vr_arrow_end_on`). Others of this round: `vr_already_so`, `vr_labels_apart`.

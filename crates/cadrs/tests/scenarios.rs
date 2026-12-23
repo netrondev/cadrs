@@ -4064,6 +4064,56 @@ fn scenario_vr_ok_twice() {
     run_scenario("vr_ok_twice");
 }
 
+/// VR by hand alone: Equal on two sides sized 60 and 40 can't hold. The shelf says so, again when the
+/// sketch is finished all the same, and once more when it is; opened again, with nothing to undo in
+/// it, one button takes Equal away, and the plate is 60 by 40 by 10.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_settle_conflict() {
+    run_scenario("vr_settle_conflict");
+}
+
+/// VR by hand alone: a corner of a 400 by 250 plate looked at closely stays so while a hole there is
+/// drawn, dimensioned to the plate's edge and moved by its size.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_zoom_kept() {
+    run_scenario("vr_zoom_kept");
+}
+
+/// VR by hand alone: a whole face taken for a fillet too large for it. The shelf says that the face is
+/// taken and how to let it go; one edge of 60 at R5 then takes (1 − π/4)·5²·60 off.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_face_let_go() {
+    run_scenario("vr_face_let_go");
+}
+
+/// VR by hand alone: a first point alone leaves the board as it was. An axis has no middle, so Midpoint doesn't take it; a line made horizontal
+/// says that it is, and picked again, that it was already.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_already_so() {
+    run_scenario("vr_already_so");
+}
+
+/// VR by hand alone: a rectangle made wider keeps both its sizes on the board, and the diameters of two
+/// circles round one middle are written apart.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_labels_apart() {
+    run_scenario("vr_labels_apart");
+}
+
+/// VR by hand alone: on a slope that faces the eyes the depth's arrow points at them, and no ray can say
+/// how far it is pulled. It follows the hand itself: 5 mm nearer from a depth of 5 makes a boss of
+/// π·2.5²·10.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_arrow_end_on() {
+    run_scenario("vr_arrow_end_on");
+}
+
 /// VR by hand alone, simulated: the extrude's arrow pulled, a hole cut through a face, the depth
 /// changed afterwards.
 #[test]

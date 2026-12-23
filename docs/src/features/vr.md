@@ -89,7 +89,8 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
 1. **Sketch**, then point at a plane or a flat face and pull the trigger (or choose Top, Front or
    Right on the shelf). A curved face can't be sketched on, and the line says so. The sketch comes up on a **drafting board** in front of you, square on,
    standing as it stands on the part before you (turn the part round and its back face comes up
-   upright too), with the part it is on, and fitted again when it outgrows the board or is too small on it. The thumbstick zooms;
+   upright too), with the part it is on, and fitted again when it outgrows the board or is too small on it. The thumbstick zooms, and
+   where you zoomed to stays while you work there;
    **Fit** shows the sketch with its part, and from there the sketch alone up close. A hand snaps to corners, lines and guides from about twice
    as far off as a mouse.
 2. Choose a shape and pull the trigger where it starts. Move, and pull it again where it ends, or
@@ -106,14 +107,17 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
    it. If that keeps a size from being typed the shelf says so, and **Free the point** lets go, to
    type the size; it does the same for a point you select. The line above the tools says what each tool asks for next, and
    how many things are selected. With **Construction** on, what you draw is a guide, and a pull on
-   a line makes it one, or solid again.
+   a line makes it one, or solid again. When a size or a constraint can't hold together with the others,
+   the shelf names it and has a button to **remove** it, also when you come back to the sketch later;
+   **Finish sketch** tells you first, and pressed again leaves it so.
 4. **Extrude** finishes the sketch and makes it solid. Pull the blue arrow standing on it (the depth
-   shows beside it, on a part a hand long in whole millimetres), or type the depth, then **OK**. Of a sketch with several shapes, the trigger on
+   shows beside it, on a part a hand long in whole millimetres), or type the depth, then **OK**. When the arrow points at you, hold the trigger on
+   it and move your hand nearer or further off. Of a sketch with several shapes, the trigger on
    one leaves it out, and again takes it back. A depth below 0 goes the other way, as **Other way** does. Turned into
    the part it is drawn on, it cuts (**Remove**), and **Through all** makes a hole, until you choose
    an operation yourself.
 5. **Fillet**, **Chamfer** and the rest: choose the tool, pull the trigger on the edges on the
-   table, or on a face for all of its edges, type the size, **OK**. A pull that
+   table, or on a face for all of its edges (on the face again to let it go), type the size, **OK**. A pull that
    hits nothing says so. **Hole** goes on the points of a sketch: make one on the face first, with
    **Point**.
 6. To change something, pull the trigger on it: the shelf has a button to edit the feature that

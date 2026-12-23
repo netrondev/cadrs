@@ -958,7 +958,9 @@ pub fn fit(kind: ConstraintKind, s: &Sketch, sel: &[crate::SketchEntity]) -> Fit
             _ => None,
         }),
         ConstraintKind::Midpoint if picks.len() <= 2 => pairwise(&|a, b| match (a, b) {
-            (Pick::Point(p), Pick::Line(l)) | (Pick::Line(l), Pick::Point(p)) => {
+            // (An axis goes on for ever: it has no middle.)
+            (Pick::Point(p), Pick::Line(l @ CurveRef::Curve(_)))
+            | (Pick::Line(l @ CurveRef::Curve(_)), Pick::Point(p)) => {
                 Some(vec![C::Midpoint(p, l)])
             }
             // Halfway along an arc (a full circle has no middle).
@@ -1041,7 +1043,8 @@ fn can_begin(kind: ConstraintKind, s: &Sketch, p: Pick) -> bool {
         K::Curvature => !matches!(p, Pick::Point(_) | Pick::Ellipse(_)),
         K::Equal => !matches!(p, Pick::Point(_) | Pick::Bezier(_)),
         K::Midpoint => match p {
-            Pick::Point(_) | Pick::Line(_) => true,
+            // (Not an axis, as [`fit`] has it.)
+            Pick::Point(_) | Pick::Line(CurveRef::Curve(_)) => true,
             Pick::Round(c) => is_arc(s, c),
             _ => false,
         },
@@ -1227,7 +1230,7 @@ impl Sketch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SketchOp;
+    use crate::{SketchEntity, SketchOp};
 
     fn rect(s: &mut Sketch, corners: [Vec2; 4]) {
         SketchOp::Batch(vec![
@@ -1241,6 +1244,20 @@ mod tests {
         ])
         .apply(s)
         .unwrap();
+    }
+
+    /// An axis has no middle for a point to be at, whichever of the two is picked first; a line
+    /// drawn has.
+    #[test]
+    fn an_axis_has_no_midpoint() {
+        let mut s = Sketch::new();
+        let line = s.add_line(Vec2::ZERO, Vec2::new(10.0, 4.0));
+        let p = SketchEntity::Point(s.add_point(Vec2::new(3.0, 8.0)));
+        let fits = |picks: &[SketchEntity]| fit(ConstraintKind::Midpoint, &s, picks);
+        assert_eq!(fits(&[p, SketchEntity::XAxis]), Fit::Invalid);
+        assert_eq!(fits(&[SketchEntity::YAxis, p]), Fit::Invalid);
+        assert_eq!(fits(&[SketchEntity::XAxis]), Fit::Invalid);
+        assert!(matches!(fits(&[p, SketchEntity::Curve(line)]), Fit::Complete(_)));
     }
 
     /// A pick a constraint can't be made of is refused at once, not taken to wait for another

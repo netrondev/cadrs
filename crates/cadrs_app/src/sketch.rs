@@ -1004,7 +1004,14 @@ fn follow_sketch(
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     mut view: ResMut<ViewportView>,
     mut seen: Local<Followed>,
+    #[cfg(not(target_arch = "wasm32"))] board: Option<Res<crate::xr::board::Board>>,
 ) {
+    // (VR's drafting board fits what is on it itself.)
+    #[cfg(not(target_arch = "wasm32"))]
+    if board.is_some_and(|b| b.shown()) {
+        *seen = Followed::default();
+        return;
+    }
     // A drag is judged when it ends, so the view never moves under a held pointer.
     if mouse.is_some_and(|m| m.get_pressed().len() > 0) {
         return;

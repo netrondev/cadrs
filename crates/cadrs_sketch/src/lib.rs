@@ -41,6 +41,7 @@ pub mod text;
 pub mod units;
 
 use serde::{Deserialize, Serialize};
+pub use slotmap;
 use slotmap::{SlotMap, new_key_type};
 
 pub use constraint::{

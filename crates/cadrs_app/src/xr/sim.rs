@@ -249,7 +249,7 @@ fn aim_hand(
 ///   monitor's quad and the spectator's camera, as a hand's ray would come back).
 /// - `xr-aim-world <x> <y> <z>`: aims at a point of the model (mm).
 /// - `xr-hand-at <x> <y> <z>`: holds the pointing hand at a point of the model (mm);
-///   `xr-hand-at spindle` at the active machine's spindle nose where it is now;
+///   `xr-hand-at here` where it is; `xr-hand-at spindle` at the active machine's spindle nose where it is now;
 ///   `xr-hand-at` alone puts it back out along the aim.
 /// - `xr-hand-move <dx> <dy> <dz>`: moves the held hand (mm).
 /// - `xr-place <table|life>`, `xr-recenter`.
@@ -321,6 +321,13 @@ fn run(world: &mut World, words: &[String]) {
         "xr-hand-at" => {
             let at = match (words.get(1).map(String::as_str), num(1), num(2), num(3)) {
                 (Some("spindle"), ..) => machine_spindle(world),
+                (Some("here"), ..) => {
+                    let stage = world.resource::<VrStage>().stage;
+                    let side = pointing_of(world.get_resource::<LocalPreferences>());
+                    let mut q = world.query::<(&VrHand, &Transform)>();
+                    let mut hands = q.iter(world).filter(|(h, _)| h.side == side);
+                    hands.next().map(|(_, t)| stage.to_world(t.translation))
+                }
                 (_, Some(x), Some(y), Some(z)) => Some(Vec3::new(x, y, z)),
                 _ => None,
             };

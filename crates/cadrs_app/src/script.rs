@@ -549,6 +549,10 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         }
         return Ok(without.len() as f64);
     }
+    // (Millimetres to a pixel, where the view is going.)
+    if what == "view-scale" {
+        return Ok(f64::from(world.resource::<crate::viewport::ViewportView>().target().scale));
+    }
     if let "sketch-min-x" | "sketch-max-x" | "sketch-min-y" | "sketch-max-y" = what {
         let s = crate::sketch_tools::session_sketch(
             world.get_resource::<SketchSession>(),

@@ -67,9 +67,42 @@ pub struct SketchAnalysis {
     /// What it was computed from.
     key: Option<(FeatureId, Sketch)>,
     pub analysis: Analysis,
+    /// The sketch as it last was with nothing in conflict, since it was opened.
+    sound: Option<Sketch>,
 }
 
 impl SketchAnalysis {
+    /// What to take away to settle a conflict: the constraint or size that brought it, or, in a
+    /// sketch opened with one, the constraint added last of those that would settle it. `None`
+    /// without a conflict.
+    pub fn culprit(&self) -> Option<Source> {
+        use cadrs_sketch::slotmap::Key;
+        let (_, now) = self.key.as_ref().filter(|_| self.analysis.has_conflicts())?;
+        let set = &self.analysis.conflict_set;
+        let brought = self.sound.as_ref().and_then(|was| {
+            set.iter().rfind(|s| match **s {
+                Source::Constraint(k) => !was.constraints.contains_key(k),
+                Source::Dimension(k) => {
+                    was.dimensions.get(k).map(|d| d.value) != now.dimensions.get(k).map(|d| d.value)
+                }
+                _ => false,
+            })
+        });
+        let last = || {
+            set.iter()
+                .filter(|s| {
+                    matches!(s, Source::Constraint(k) if !now.quiet.constraints.contains(k)
+                        && now.constraints.get(*k)
+                            .is_some_and(|c| cadrs_sketch::diagnostics::constraint_type(c).is_some()))
+                })
+                .max_by_key(|s| match s {
+                    Source::Constraint(k) => k.data().as_ffi(),
+                    _ => 0,
+                })
+        };
+        brought.or_else(last).or(set.first()).copied()
+    }
+
     /// The conflicting constraints and dimensions (left out while dragging).
     pub fn conflicting_sources(&self) -> HashSet<Source> {
         self.analysis
@@ -341,6 +374,10 @@ pub(crate) fn update_analysis(
                 .as_ref()
                 .is_some_and(|(k, g)| *k == f && g == sketch);
             if !same {
+                let was = analysis.key.take().filter(|(k, _)| *k == f);
+                if was.is_none() || !analysis.analysis.has_conflicts() {
+                    analysis.sound = was.map(|(_, g)| g);
+                }
                 analysis.analysis = solve::analyze(sketch);
                 analysis.key = Some((f, sketch.clone()));
             }
@@ -387,6 +424,16 @@ fn edit_sketch(commands: &mut Commands, session: &SketchSession, op: SketchOp) {
             warn!("cannot add the constraint: {e}");
         }
     });
+}
+
+/// Tells a hand what came of its picks, and that the tool goes on.
+fn told(commands: &mut Commands, kind: ConstraintKind, what: &'static str) {
+    if cadrs_sketch::hit::coarse_pointer() {
+        commands.queue(move |world: &mut World| {
+            let name = crate::sketch::constraint_label(kind);
+            crate::refusal::note(world, tr_with(what, &[("constraint", &name)]));
+        });
+    }
 }
 
 /// Choosing a constraint tool (key or menu) with entities selected applies it to them and
@@ -595,6 +642,8 @@ pub fn pick_for_constraint(
     match fit_op(kind, sketch, &selection.0, &at) {
         FitOp::Complete(op) => {
             edit_sketch(commands, session, *op);
+            // (Two lines that were so already look no different.)
+            told(commands, kind, "vr-shelf-set");
             // Symmetric keeps its axis for the next pair (Onshape "pre-selects the axis line",
             // `constraints.md`).
             let axis = kept_axis(selection);
@@ -605,6 +654,7 @@ pub fn pick_for_constraint(
         // There already (a line drawn tangent infers its Tangent): the picks are done with, as
         // if it had been added, so the next pick starts the next set.
         FitOp::Satisfied => {
+            told(commands, kind, "vr-shelf-set-already");
             let axis = kept_axis(selection);
             selection.0.clear();
             selection.0.extend(axis);

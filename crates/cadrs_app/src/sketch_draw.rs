@@ -1688,10 +1688,21 @@ fn draw_sketches(
                     continue;
                 }
                 let color = glyph_color(g.style);
-                for stroke in g.icon.strokes() {
+                // (Larger marks are drawn heavier too: of lines a pixel apart.)
+                let weight: &[f64] = match cadrs_sketch::hit::coarse_pointer() {
+                    true => &[-0.5, 0.5],
+                    false => &[0.0],
+                };
+                for (stroke, off) in g
+                    .icon
+                    .strokes()
+                    .iter()
+                    .flat_map(|s| weight.iter().map(move |o| (s, SVec2::new(*o, *o) / ppm)))
+                {
                     lines.linestrip(
                         stroke.iter().map(|q| {
-                            world(&frame, at + SVec2::new(q[0] as f64 * h, q[1] as f64 * h))
+                            let q = SVec2::new(q[0] as f64 * h, q[1] as f64 * h);
+                            world(&frame, at + off + q)
                         }),
                         color,
                     );
@@ -2888,7 +2899,7 @@ fn dim_text_size() -> f32 {
 const DIM_TEXT_WEIGHT: FontWeight = FontWeight::EXTRA_BOLD;
 
 /// The approximate width (px) of a dimension value in 15 px Inter, as large as it is written.
-fn dim_text_width(text: &str) -> f64 {
+pub(crate) fn dim_text_width(text: &str) -> f64 {
     text.chars()
         .map(|c| match c {
             '.' | ',' => 4.0,

@@ -361,9 +361,14 @@ fn title(world: &mut World, on: Option<Entity>) -> String {
         return tr(match kind {
             DimensionKind::Radius { .. } => "model-radius",
             DimensionKind::Diameter { .. } | DimensionKind::Diametral { .. } => "model-diameter",
-            DimensionKind::Aligned { .. }
-            | DimensionKind::Horizontal { .. }
-            | DimensionKind::Vertical { .. } => "model-length",
+            DimensionKind::Aligned { .. } => "model-length",
+            DimensionKind::Horizontal { .. } => "sheet-measure-width",
+            DimensionKind::Vertical { .. } => "model-height",
+            DimensionKind::PointLine { .. }
+            | DimensionKind::LineCircle { .. }
+            | DimensionKind::PointCircle { .. }
+            | DimensionKind::CircleCircle { .. }
+            | DimensionKind::OriginAligned { .. } => "common-distance",
             DimensionKind::Angle { .. } | DimensionKind::ArcAngle { .. } => "common-angle",
             DimensionKind::Offset { .. } => "common-distance",
             _ => "common-dimension",

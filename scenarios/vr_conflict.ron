@@ -1,5 +1,5 @@
 // VR by hand alone: two lines made perpendicular, then parallel, which can't be both: the shelf
-// says so and that Undo takes it back, and it does. A point is then put on a line's middle.
+// says so, and Undo takes it back. A point is then put on a line's middle.
 Scenario(
     start: Some("document"),
     vr: true,
@@ -131,7 +131,7 @@ Scenario(
         Custom("xr-button right select off"),
         Wait(8),
         Wait(8),
-        ExpectText("vr-shelf-hint", "The last constraint or size conflicts with the others. Undo takes it back."),
+        ExpectText("vr-shelf-hint", "Parallel can't hold together with the rest of the sketch. Remove it, or delete another red mark or size."),
         Screenshot("conflict"),
         WaitFor("vr-shelf-undo"),
         Custom("xr-aim-ui vr-shelf-undo"),

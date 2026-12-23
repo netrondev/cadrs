@@ -4025,6 +4025,30 @@ fn open_next(world: &mut World) {
     world.resource_mut::<QuickDimFlow>().open = Some(OpenQuickDim { entity, target, at });
 }
 
+/// How far (px) outside its circle a diameter is written.
+const DIAMETER_OFF: f64 = 24.0;
+
+/// Whether another circle's diameter is written about where `c`'s would be: two circles round one
+/// middle read "Ø20Ø40".
+fn beside_diameter(s: &Sketch, c: CurveId, at: SVec2, px_per_mm: f64) -> bool {
+    // (As wide as one of three figures.)
+    let wide = crate::sketch_draw::dim_text_width("Ø000") / px_per_mm;
+    let off = DIAMETER_OFF / px_per_mm;
+    s.dimensions.values().any(|d| {
+        let DimensionKind::Diameter { curve } = d.kind else {
+            return false;
+        };
+        curve != c
+            && s.curves.get(curve).is_some_and(|k| match k.kind {
+                CurveKind::Circle { center, radius } => {
+                    let there = s.pos(center) + SVec2::from_angle(d.offset) * (radius + off);
+                    at.distance(there) < wide
+                }
+                _ => false,
+            })
+    })
+}
+
 /// The value a box starts with.
 /// True if a label centred at `at` (sketch mm) would sit on other geometry: a curve (other than
 /// `own`) within about 14 px, or inside a closed region.
@@ -4508,17 +4532,15 @@ pub fn quick_dim_op(
                         match s.curves.get(c).map(|k| k.kind) {
                             Some(CurveKind::Circle { center, .. }) => {
                                 let o = pos(center)?;
-                                let reach = v / 2.0 + 24.0 / px_per_mm;
-                                [Q, 3.0 * Q, -Q, -3.0 * Q]
+                                let reach = v / 2.0 + DIAMETER_OFF / px_per_mm;
+                                let at = |a: &f64| o + SVec2::from_angle(*a) * reach;
+                                let apart = |a: &f64| !beside_diameter(s, c, at(a), px_per_mm);
+                                let round = [Q, 3.0 * Q, -Q, -3.0 * Q];
+                                // (On another circle's line it can still be read; on its number not.)
+                                round
                                     .into_iter()
-                                    .find(|a| {
-                                        !label_crowded(
-                                            s,
-                                            o + SVec2::from_angle(*a) * reach,
-                                            &[c],
-                                            px_per_mm,
-                                        )
-                                    })
+                                    .find(|a| apart(a) && !label_crowded(s, at(a), &[c], px_per_mm))
+                                    .or_else(|| round.into_iter().find(apart))
                                     .unwrap_or(Q)
                             }
                             _ => Q,

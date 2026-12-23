@@ -2451,7 +2451,8 @@ pub(crate) fn dimension_points(
 }
 
 /// What a view of a sketch frames: its curves along their lengths and its points, in the
-/// model; a square the size of a default plane about its origin if it is empty.
+/// model; a square the size of a default plane about its origin if it is empty, or about its one
+/// point: that has no size to fill a view with.
 pub fn sketch_points(g: &cadrs_sketch::Sketch, frame: &cadrs_sketch::PlaneFrame) -> Vec<Vec3> {
     let world = |p: cadrs_sketch::Vec2| {
         let q = frame.to_world(p);
@@ -2464,11 +2465,12 @@ pub fn sketch_points(g: &cadrs_sketch::Sketch, frame: &cadrs_sketch::PlaneFrame)
         .chain(g.points.keys().map(|p| g.pos(p)))
         .map(world)
         .collect();
-    if pts.is_empty() {
+    if pts.iter().all(|p| *p == pts[0]) {
         let h = PLANE_HALF as f64;
+        let o = g.points.keys().next().map_or(cadrs_sketch::Vec2::ZERO, |p| g.pos(p));
         pts = [(-h, -h), (h, -h), (h, h), (-h, h)]
             .into_iter()
-            .map(|(x, y)| world(cadrs_sketch::Vec2::new(x, y)))
+            .map(|(x, y)| world(o + cadrs_sketch::Vec2::new(x, y)))
             .collect();
     }
     pts

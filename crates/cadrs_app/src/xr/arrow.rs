@@ -23,6 +23,11 @@ pub const LENGTH: f32 = 90.0;
 /// along it is pulled: the arrow stays as it is.
 pub const ALONG: f32 = 0.175;
 
+/// Nearer than this (radians, 20°) to the line of sight an arrow is seen end on, a third of its
+/// length or less: its end can't be pointed along it, and follows the hand itself instead,
+/// nearer and further off.
+pub const END_ON: f32 = 0.35;
+
 /// The depth beside the arrow while it is pulled, where the eyes are.
 pub(super) const READOUT: SideInterface = SideInterface {
     name: "vr-depth",
@@ -128,7 +133,11 @@ fn read_out(world: &mut World) {
 /// The arrow held: by which hand, its direction, the point of it the ray met first and the
 /// signed depth then (mm).
 #[derive(Resource, Default, Debug)]
-pub struct Held(Option<Hold>);
+pub struct Held {
+    hold: Option<Hold>,
+    /// The arrow shown points at the eyes, or straight away from them.
+    pub end_on: bool,
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Hold {
@@ -136,6 +145,8 @@ struct Hold {
     axis: Vec3,
     from: Vec3,
     start: f64,
+    /// Where the hand was, for an arrow taken end on ([`END_ON`]).
+    hand_at: Option<Vec3>,
 }
 
 pub(super) fn build(app: &mut App) {
@@ -156,8 +167,10 @@ struct RoomArrow;
 
 fn show(
     handle: Handle,
-    held: Res<Held>,
+    mut held: ResMut<Held>,
     hands: Query<&Aiming>,
+    heads: Query<&Transform, With<VrHead>>,
+    stage: Res<VrStage>,
     mut shown: Query<(Entity, &mut Arrow3d), With<RoomArrow>>,
     mut commands: Commands,
 ) {
@@ -165,8 +178,15 @@ fn show(
         base: foot,
         dir,
         length_px: LENGTH,
-        hot: held.0.is_some() || hands.iter().any(|a| matches!(a.0, Aim::Arrow { .. })),
+        hot: held.hold.is_some() || hands.iter().any(|a| matches!(a.0, Aim::Arrow { .. })),
     });
+    let end_on = want.zip(heads.iter().next()).is_some_and(|(a, head)| {
+        let sight = a.base - stage.stage.to_world(head.translation);
+        ends_on(a.dir, sight)
+    });
+    if held.end_on != end_on {
+        held.end_on = end_on;
+    }
     match (want, shown.iter_mut().next()) {
         (Some(a), Some((_, mut was))) => {
             was.set_if_neq(a);
@@ -213,6 +233,11 @@ impl Handle<'_> {
     }
 }
 
+/// Whether an arrow in the direction `way` is seen end on along `sight`.
+fn ends_on(way: Vec3, sight: Vec3) -> bool {
+    sight.normalize_or_zero().dot(way.normalize_or_zero()).abs() > END_ON.cos()
+}
+
 /// How far along the line from `p` in the unit direction `u` the line from `o` along the unit
 /// `d` passes nearest it: none when the two are within [`ALONG`] of parallel.
 pub fn nearest_along(p: Vec3, u: Vec3, o: Vec3, d: Vec3) -> Option<f32> {
@@ -227,7 +252,7 @@ pub fn nearest_along(p: Vec3, u: Vec3, o: Vec3, d: Vec3) -> Option<f32> {
 
 /// The depth the held arrow is pulled to, as typed ("25 mm", behind the sketch negative).
 pub fn pulled_to(world: &World) -> Option<String> {
-    world.resource::<Held>().0?;
+    world.resource::<Held>().hold?;
     let over = world.resource::<crate::parts::PartOverride>();
     let (_, e) = over.extrude.as_ref()?;
     Some(if e.flip {
@@ -238,19 +263,19 @@ pub fn pulled_to(world: &World) -> Option<String> {
 }
 
 fn pull(world: &mut World) {
-    let Some(hold) = world.resource::<Held>().0 else {
+    let Some(hold) = world.resource::<Held>().hold else {
         take(world);
         return;
     };
     let hand = world.get::<VrHand>(hold.hand).cloned();
     let pulling = hand.is_some_and(|h| h.buttons.select && h.tracked);
     if !world.contains_resource::<ExtrudeSession>() {
-        world.resource_mut::<Held>().0 = None;
+        world.resource_mut::<Held>().hold = None;
         return;
     }
     if !pulling {
         super::tools::keep_depth(world);
-        world.resource_mut::<Held>().0 = None;
+        world.resource_mut::<Held>().hold = None;
         return;
     }
     let stage = world.resource::<VrStage>().stage;
@@ -258,7 +283,11 @@ fn pull(world: &mut World) {
         return;
     };
     let (o, d) = (stage.to_world(o), stage.dir_to_world(d));
-    if let Some(moved) = nearest_along(hold.from, hold.axis, o, d) {
+    let moved = match hold.hand_at {
+        Some(was) => Some((o - was).dot(hold.axis)),
+        None => nearest_along(hold.from, hold.axis, o, d),
+    };
+    if let Some(moved) = moved {
         let finest = super::tools::RAY_RESOLUTION;
         let (depth, flip) = super::tools::pulled_depth(hold.start, moved, stage.scale, finest);
         super::tools::preview_depth(world, depth, flip);
@@ -287,17 +316,32 @@ fn take(world: &mut World) {
         return;
     };
     let from = foot + axis * nearest_along(foot, axis, o, d).unwrap_or(0.0);
-    world.resource_mut::<Held>().0 = Some(Hold {
+    world.resource_mut::<Held>().hold = Some(Hold {
         hand,
         axis,
         from,
         start,
+        hand_at: ends_on(axis, d).then_some(o),
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An arrow at the eyes or straight away from them is end on; one a ray can still be pointed
+    /// along is not.
+    #[test]
+    fn an_arrow_is_end_on_along_the_line_of_sight() {
+        let sight = Vec3::new(0.0, 0.6, -0.8);
+        let square = sight.any_orthonormal_vector();
+        let at = |a: f32| Quat::from_axis_angle(square, a) * sight;
+        assert!(ends_on(sight, sight * 500.0) && ends_on(-sight, sight * 500.0));
+        assert!(ends_on(at(0.9 * END_ON), sight) && !ends_on(at(1.1 * END_ON), sight));
+        assert!(!ends_on(square, sight));
+        // (Wherever a ray tells nothing, the hand does.)
+        const { assert!(ALONG < END_ON) };
+    }
 
     /// A ray through a point of the line passes it there; one a little beside, as far along; one
     /// along the line tells nothing.
