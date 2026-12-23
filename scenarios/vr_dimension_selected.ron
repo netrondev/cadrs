@@ -116,7 +116,7 @@ Scenario(
         Wait(2),
         Custom("xr-button right select off"),
         Wait(8),
-        ExpectText("vr-shelf-hint", "Pull the trigger where the dimension goes, or on a second line or point to measure between the two."),
+        ExpectText("vr-shelf-hint", "Pull the trigger where the dimension goes, or on a second line, circle or point to measure between the two."),
         Custom("xr-aim-world -27 -38 0"),
         Wait(10),
         Custom("xr-button right select on"),

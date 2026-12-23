@@ -545,6 +545,11 @@ fn dimension_pointer(
             .enumerate()
             .map(|(i, e)| (*e, dim.clicks.get(i).copied().filter(|c| c.x.is_finite())))
             .collect();
+        let with = if cadrs_sketch::hit::coarse_pointer() {
+            cadrs_sketch::dimension::from_centres(sketch, &with)
+        } else {
+            with
+        };
         state
             .cursor
             .and_then(|c| map.to_sketch(c - Vec2::new(0.0, 5.0)))

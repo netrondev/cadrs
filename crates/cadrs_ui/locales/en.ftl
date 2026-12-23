@@ -2405,6 +2405,8 @@ sketch-typed-not-a-size = A size must be more than 0
 sketch-typed-not-a-number = That isn't a size. Type a number, or a sum like 10+5
 sketch-typed-sides = A polygon has 3 to 50 sides
 sketch-typed-follows = That size already follows from what the shape is joined to, so the dimension only shows it.
+# A line's length was taken with OK before the hand pointed the way the line goes
+sketch-typed-aim = Point the way the next line goes first: it has no direction yet
 sketch-typed-unfinished = Its other size is missing: type it, or pull the trigger where the shape ends
 sketch-typed-no-reach = That radius is too small to reach both ends
 
@@ -8687,12 +8689,14 @@ vr-shelf-hint-draw = Pull the trigger on the board where the shape starts.
 vr-shelf-hint-draw-centre = Pull the trigger on the board where the middle of the shape goes.
 vr-shelf-hint-sides = Type how many sides it has, then OK. Or pull the trigger to keep the number shown.
 vr-shelf-hint-size = Type its size on the number pad, or pull the trigger where it ends.
+# After a typed line, before the hand has pointed at where the next one goes
+vr-shelf-hint-aim = Point where the next line goes, then type its length or pull the trigger. Stop tool ends the lines.
 vr-shelf-hint-end = Pull the trigger where it ends.
 vr-shelf-hint-arc-end = Pull the trigger where the arc ends.
 vr-shelf-hint-arc-through = Pull the trigger on a point the arc passes through, or type its radius.
-vr-shelf-hint-dimension = Pull the trigger on what to measure, then where its dimension goes.
+vr-shelf-hint-dimension = Pull the trigger on what to measure, then where its dimension goes. Between two things, circles count from their middle.
 vr-shelf-hint-dimension-between = Now pull the trigger where the dimension goes.
-vr-shelf-hint-dimension-place = Pull the trigger where the dimension goes, or on a second line or point to measure between the two.
+vr-shelf-hint-dimension-place = Pull the trigger where the dimension goes, or on a second line, circle or point to measure between the two.
 vr-shelf-hint-value = Type the value on the number pad, then OK.
 # The first size typed in a sketch scales all of it.
 vr-shelf-hint-value-first = Type the value, then OK. The first size scales the whole sketch to match.
@@ -8731,6 +8735,8 @@ vr-shelf-hint-extrude-regions = Pull the trigger on the shapes to extrude.
 vr-shelf-hint-no-part = There is no part yet for this. Cancel, then choose Sketch to draw a shape and Extrude to make it a part.
 vr-shelf-hint-edges = Pull the trigger on the edges, or on a face for all of its edges. Type the size, then OK.
 vr-shelf-hint-hole = Pull the trigger on the points of a sketch, where the holes go. To add some, Cancel, choose Sketch and use Point.
+# The controller's own button undid a step
+vr-shelf-undone = Undone. Redo brings it back.
 # With a drawing tool in hand, a pull beside the drafting board
 vr-shelf-off-board = That is beside the board. Point at the board, or pull the thumbstick back to fit more on it.
 # A button: lets go of what holds a sketch point (an axis or a line it was snapped to)

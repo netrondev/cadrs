@@ -4040,6 +4040,30 @@ fn scenario_vr_delete_broken() {
     run_scenario("vr_delete_broken");
 }
 
+/// VR by hand alone: the distance between two holes picked on their rims is that of their middles:
+/// typed as 50, the first hole goes from −25 to −30 and the second stays at 20.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_hole_spacing() {
+    run_scenario("vr_hole_spacing");
+}
+
+/// VR by hand alone: four lines drawn a little off square. The last corner lines up with where the
+/// outline began, so its last side is upright too: 60 by 40 by 10.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_outline_by_hand() {
+    run_scenario("vr_outline_by_hand");
+}
+
+/// VR by hand alone: OK pressed twice after a line's length adds no second line: it has no direction
+/// yet, and the shelf says so. Three typed sides and one closing pull make 60 by 40 by 10.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_ok_twice() {
+    run_scenario("vr_ok_twice");
+}
+
 /// VR by hand alone, simulated: the extrude's arrow pulled, a hole cut through a face, the depth
 /// changed afterwards.
 #[test]

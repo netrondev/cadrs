@@ -817,7 +817,10 @@ fn small_part_size(world: &World) -> Option<(f64, String)> {
     let thin = (0..3).map(|i| hi[i] - lo[i]).fold(f64::INFINITY, f64::min);
     // (Two rounds that meet take half each.)
     (thin > 0.0 && 2.0 * usual > thin).then(|| {
-        let size = crate::sketch_entity_tools::nice(thin / 4.0).min(thin / 4.0);
+        // (One figure, rounded down: 0.2 on a plate of 1, not 0.25005.)
+        let quarter = thin / 4.0;
+        let step = 10f64.powf(quarter.log10().floor());
+        let size = (quarter / step).floor() * step;
         let units = world.resource::<crate::WorkspaceUnits>().0;
         (size, units.with_unit(size, cadrs_sketch::units::Quantity::Length))
     })

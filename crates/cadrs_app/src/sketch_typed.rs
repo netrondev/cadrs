@@ -654,6 +654,11 @@ pub(crate) fn on_typed_commit(ev: On<QuickDimCommit>, mut commands: Commands) {
         let Some(open) = typed_box_of(world, field) else {
             return;
         };
+        // (What was typed stays in the box, and holds the line once it goes somewhere.)
+        if unaimed(world) {
+            crate::refusal::note(world, tr("sketch-typed-aim"));
+            return;
+        }
         match read(world, &open, &text) {
             Ok(value) => {
                 consume_keys(world);
@@ -665,6 +670,12 @@ pub(crate) fn on_typed_commit(ev: On<QuickDimCommit>, mut commands: Commands) {
             Err(why) => crate::refusal::refuse(world, tr(why)),
         }
     });
+}
+
+/// The next line of a chain has no direction yet ([`SketchDraw::unaimed`]).
+fn unaimed(world: &World) -> bool {
+    let d = world.resource::<SketchDraw>();
+    d.unaimed && matches!(d.state, DrawState::Line { .. })
 }
 
 /// What became of the shape being drawn when the user went on to something else.
@@ -699,6 +710,10 @@ pub(crate) fn end_shape(world: &mut World) -> Ended {
     }
     if !state.is_drawing() || !(typed.any() || whole) {
         return Ended::Nothing;
+    }
+    if unaimed(world) {
+        crate::refusal::refuse(world, tr("sketch-typed-aim"));
+        return Ended::Refused;
     }
     match (world.resource::<TypedBox>().open, typed.draft) {
         (_, Some(Err(why))) => {

@@ -199,6 +199,9 @@ fn away(
     if draw.away != away {
         draw.away = away;
     }
+    if draw.unaimed && hand.is_some() && !away {
+        draw.unaimed = false;
+    }
     if draw.joins != board.shown() {
         draw.joins = board.shown();
     }
@@ -258,8 +261,8 @@ fn standing(view: ViewState, (u, v): (Vec3, Vec3), face: bool, away: Vec3) -> Vi
 
 /// Fits the sketch in the board, with the parts it is drawn on, or (a new one with none) the
 /// default planes: at the desk's zoom, which may be any, it could be a speck or run off the
-/// board, and a hole alone doesn't show where on its plate it is. (The shelf's Fit brings the
-/// sketch alone up close.)
+/// board, and a hole alone doesn't show where on its plate it is. ([`fit`] brings the sketch alone
+/// up close.)
 fn frame(world: &mut World, fill: f32) {
     use crate::viewport;
     let Some(feature) = world
@@ -273,6 +276,25 @@ fn frame(world: &mut World, fill: f32) {
     let mut view = world.resource_mut::<ViewportView>();
     view.drop_framed_pivot();
     view.animate_to(to);
+}
+
+/// The shelf's Fit: the sketch with the part it is on, as the board opened; from there, the sketch
+/// alone up close, and back.
+pub(super) fn fit(world: &mut World) {
+    /// As near to it as makes no difference to the eye (of the board's height).
+    const THERE: f32 = 0.01;
+    let Some((to, _)) = fitted(world, FILL) else { return };
+    let now = world.resource::<ViewportView>().target();
+    let high = to.scale * world.resource::<crate::viewport::ViewportRect>().0.height();
+    let there = (now.scale / to.scale - 1.0).abs() < THERE
+        && now.focus.distance(to.focus) < THERE * high;
+    let feature = world
+        .get_resource::<crate::sketch::SketchSession>()
+        .map(|s| s.feature);
+    match feature.filter(|_| there) {
+        Some(f) => crate::viewport::frame_sketch(world, f),
+        None => frame(world, FILL),
+    }
 }
 
 /// The board's view with the sketch and the parts in it, `fill` of it theirs, and how long the longest side

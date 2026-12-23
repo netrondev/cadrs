@@ -998,7 +998,16 @@ fn buttons(world: &mut World) {
                 let shown = q.iter(world).any(|v| v.get());
                 world.resource_mut::<super::keyboard::KeyboardShown>().by_hand = Some(!shown);
             }
-            Do::Undo => world.resource_mut::<super::keyboard::VrKeys>().chord("Ctrl+Z"),
+            Do::Undo => {
+                // (A thumb on it by accident took a feature away, and nothing said so.)
+                // (On the board it is there to see, and the line says how to go on.)
+                let any = crate::document::can_undo_redo(world).0
+                    && !world.contains_resource::<crate::sketch::SketchSession>();
+                world.resource_mut::<super::keyboard::VrKeys>().chord("Ctrl+Z");
+                if any {
+                    crate::refusal::note(world, cadrs_ui::i18n::tr("vr-shelf-undone"));
+                }
+            }
         }
     }
 }

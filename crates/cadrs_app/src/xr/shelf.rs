@@ -765,6 +765,7 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                 _ if matches!(state, Some(DrawState::Polygon { size: Some(_), .. })) => {
                     "vr-shelf-hint-sides"
                 }
+                _ if drawing && world.resource::<SketchDraw>().unaimed => "vr-shelf-hint-aim",
                 _ if drawing && typing => "vr-shelf-hint-size",
                 _ if drawing => "vr-shelf-hint-end",
                 SketchTool::CenterRectangle
@@ -889,7 +890,11 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
     let to_use = doing == Doing::Modelling && sketch_to_use(world);
     let deletes = (doing == Doing::Modelling).then(|| deleted(world)).flatten();
     let selected = match doing {
-        Doing::Sketching => !world.resource::<SketchSelection>().0.is_empty(),
+        // (The origin and the axes are there for good.)
+        Doing::Sketching => world.resource::<SketchSelection>().0.iter().any(|e| {
+            use cadrs_sketch::SketchEntity as E;
+            !matches!(e, E::Origin | E::XAxis | E::YAxis)
+        }),
         Doing::Modelling => deletes.is_some(),
         _ => !world.resource::<Selection>().0.is_empty(),
     };
@@ -1291,12 +1296,10 @@ fn press(world: &mut World, id: &str) {
             crate::sketch_tools::stop_tool(world)
         }
         ("fit", _) => {
-            let feature = world.get_resource::<SketchSession>().map(|s| s.feature);
-            match feature.filter(|_| doing == Some(Doing::Sketching)) {
-                Some(f) => crate::viewport::frame_sketch(world, f),
-                None => {
-                    super::fit_on_table(world);
-                }
+            if doing == Some(Doing::Sketching) {
+                super::board::fit(world);
+            } else {
+                super::fit_on_table(world);
             }
         }
         ("finish", _) => crate::sketch::accept_sketch(world),

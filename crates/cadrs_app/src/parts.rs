@@ -4884,8 +4884,10 @@ pub struct GhostMesh;
 const GHOST_PART_ALPHA: f32 = 0.18;
 
 /// How far the ghost's faces are drawn over what they share a depth with (depth-buffer units):
-/// past the rounding of two ways to triangulate one plane.
-const GHOST_OVER: i32 = 8;
+/// past the rounding of two ways to triangulate one plane, seen from anywhere in a room, and well
+/// under what lifts an edge's line (in 32-bit depth a unit is about 10⁻⁷ of the distance: this is a
+/// thirtieth of a millimetre at a metre).
+const GHOST_OVER: i32 = 256;
 
 /// What the ghost's meshes were built from: the ghost's and the parts' generations (a part
 /// hidden or shown), the selected faces, the hovered one, and whether only those are drawn.

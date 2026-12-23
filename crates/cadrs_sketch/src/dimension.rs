@@ -519,6 +519,47 @@ pub fn propose(s: &Sketch, picks: &[SketchEntity], cursor: Vec2) -> Option<Dimen
     propose_at(s, &with, cursor)
 }
 
+/// What a hand means by two things to measure between: a circle or arc stands for its centre, as
+/// a hole's place is where its middle is. (A mouse can say near side, far side or centre by where
+/// it clicks; a hand on a rim got the distance between the outer sides for the holes' spacing.)
+/// Two round each other keep their rims: their centres are no distance apart.
+pub fn from_centres(
+    s: &Sketch,
+    picks: &[(SketchEntity, Option<Vec2>)],
+) -> Vec<(SketchEntity, Option<Vec2>)> {
+    let centre = |e: SketchEntity| match classify(s, e)? {
+        Pick::Circle(c) | Pick::Arc(c) => match s.curves.get(c)?.kind {
+            CurveKind::Circle { center, .. } | CurveKind::Arc { center, .. } => Some(center),
+            _ => None,
+        },
+        _ => None,
+    };
+    let [(a, _), (b, _)] = picks[..] else {
+        return picks.to_vec();
+    };
+    let point = |e: SketchEntity| match e {
+        SketchEntity::Point(p) => Some(p),
+        _ => centre(e),
+    };
+    let same = match (point(a), point(b)) {
+        (Some(p), Some(q)) => p == q || s.pos(p).distance(s.pos(q)) < crate::MERGE_EPS,
+        _ => false,
+    };
+    // (An arc and its own end are its radius.)
+    let own = match (a, b) {
+        (SketchEntity::Curve(c), SketchEntity::Point(p))
+        | (SketchEntity::Point(p), SketchEntity::Curve(c)) => s.curve_points(c).contains(&p),
+        _ => false,
+    };
+    if same || own {
+        return picks.to_vec();
+    }
+    picks
+        .iter()
+        .map(|&(e, at)| centre(e).map_or((e, at), |p| (SketchEntity::Point(p), None)))
+        .collect()
+}
+
 /// [`propose`], knowing where each entity was clicked (sketch mm): a circle or arc clicked on
 /// the other entity's side of it is measured to its near side, otherwise to its far side.
 pub fn propose_at(

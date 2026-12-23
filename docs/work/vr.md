@@ -145,3 +145,12 @@ selected point. On the board coincidences have a mark (`SketchDraw::joins`), as 
 right-click menu to delete them from. A new extrude, fillet or chamfer starts at a size the shape
 has room for and that can be seen (`extrude::first_depth`, `applied::small_part_size`), in VR only.
 Scenarios: `vr_held_axis`, `vr_held_middle`, `vr_free_point`, `vr_tiny_first`, `vr_delete_broken`.
+
+### ✓ What a hand means
+A hand picks a circle's rim for its place: between two things `dimension::from_centres` measures
+from the middles (`vr_hole_spacing`). A chain of lines lines up with where it began
+(`Sketch::run_start`, `vr_outline_by_hand`). After a line's length is taken on the pad the next one
+has no direction until the hand points at the board (`SketchDraw::unaimed`, `vr_ok_twice`). A new
+Perpendicular, Parallel or Tangent first turns or moves what is loose, at the size it has
+(`ops::pre_place`): the solver's own first step made two free lines twice as long. That one is for
+the desktop too.

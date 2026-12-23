@@ -672,6 +672,9 @@ pub struct SketchDraw {
     /// The sketch is on the drafting board (VR), where there is no right-click menu: what holds
     /// a point is a mark like any other constraint's.
     pub joins: bool,
+    /// The number pad placed a line, and the hand has not pointed at the board since (VR): which
+    /// way the chain's next one goes is not said yet.
+    pub unaimed: bool,
     /// A hand in the air draws (VR). It crosses the board on its way to a button, so what a mouse
     /// says by where it goes (a polygon's sides, a tangent arc) is not taken from it.
     pub hand: bool,
@@ -1048,7 +1051,12 @@ pub fn places_points(tool: SketchTool) -> bool {
 
 /// What inference needs to know about the shape in progress: its anchor (the point the piece
 /// being placed starts from) and whether that piece is a line (horizontal/vertical guides).
-pub fn tool_context(state: DrawState, draw: &SketchDraw, suppress: bool) -> ToolContext {
+pub fn tool_context(
+    state: DrawState,
+    draw: &SketchDraw,
+    suppress: bool,
+    sketch: &Sketch,
+) -> ToolContext {
     let (anchor, hv) = match state {
         DrawState::Line { start, tangent, .. } => (Some(start), !tangent),
         DrawState::Spline { last, .. } => (Some(last), false),
@@ -1085,10 +1093,23 @@ pub fn tool_context(state: DrawState, draw: &SketchDraw, suppress: bool) -> Tool
         state,
         DrawState::Ellipse { major: Some(_), .. } | DrawState::Polygon { size: Some(_), .. }
     );
+    let mut woken = draw.woken.clone();
+    // An outline goes back to where it began: a hand's corners line up with that, which it has not
+    // passed over (a mouse's user does so to say it). Left out, the last side leaned by a degree.
+    if draw.hand
+        && let DrawState::Line { start, .. } = state
+        && let Some(first) = sketch
+            .point_at(start, cadrs_sketch::MERGE_EPS)
+            .and_then(|p| sketch.run_start(p))
+            .map(PointRef::Point)
+        && !woken.contains(&first)
+    {
+        woken.push(first);
+    }
     ToolContext {
         anchor,
         hv_from_anchor: hv,
-        woken: draw.woken.clone(),
+        woken,
         woken_curves: draw.woken_curves.clone(),
         woken_mids: draw.woken_mids.clone(),
         suppress: suppress || sizing,
@@ -1515,7 +1536,7 @@ pub(crate) fn sketch_pointer(
                 }
                 let hit = pick_at(pos);
                 let mut began = false;
-                let ctx = tool_context(draw.state, &draw, suppress);
+                let ctx = tool_context(draw.state, &draw, suppress, snap_sketch);
                 // (The slot just made: this press shows its width.)
                 let widens = entity_tools
                     .as_ref()
@@ -1735,7 +1756,7 @@ pub(crate) fn sketch_pointer(
                 }
                 // S10.1: the Point tool places a point per click.
                 if tool.tool == SketchTool::Point && !moved {
-                    let ctx = tool_context(draw.state, &draw, suppress);
+                    let ctx = tool_context(draw.state, &draw, suppress, snap_sketch);
                     if let Some((p, snap)) = snap_at(snap_sketch, &map, pos, &ctx) {
                         let placed = snap.map(|c| c.constraints).unwrap_or_default();
                         place_point(&mut commands, target, snap_sketch, p, &placed);
@@ -1746,7 +1767,7 @@ pub(crate) fn sketch_pointer(
                     // Click–click: the first click only started the shape.
                     continue;
                 }
-                let ctx = tool_context(draw.state, &draw, suppress);
+                let ctx = tool_context(draw.state, &draw, suppress, snap_sketch);
                 let Some((p, snap)) = snap_at(snap_sketch, &map, pos, &ctx) else {
                     continue;
                 };
@@ -1976,9 +1997,11 @@ pub(crate) fn sketch_pointer(
     }
     // Cursor, inference and hover for the final pointer position.
     let cursor = draw.cursor_screen;
-    let ctx = tool_context(draw.state, &draw, suppress);
+    let ctx = tool_context(draw.state, &draw, suppress, snap_sketch);
     // Off the viewport (over a panel or the toolbar) the rubber band stays where it was.
-    if over && let Some(c) = cursor {
+    if draw.unaimed && matches!(draw.state, DrawState::Line { .. }) {
+        draw.inference = None;
+    } else if over && let Some(c) = cursor {
         if infers {
             if let Some((p, snap)) = snap_at(snap_sketch, &map, c, &ctx) {
                 draw.cursor = Some(p);
@@ -3186,6 +3209,13 @@ pub(crate) fn place_typed(world: &mut World) {
     ) = (&mut draw.state, draw.cursor_screen)
     {
         *at = c;
+    }
+    // (Its next line is a point until the hand says where to: it went back over the last one.)
+    if draw.away
+        && let DrawState::Line { start, .. } = draw.state
+    {
+        draw.unaimed = true;
+        draw.cursor = Some(start);
     }
     *world.resource_mut::<SketchDraw>() = draw;
     queue.apply(world);

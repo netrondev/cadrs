@@ -90,14 +90,14 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
    Right on the shelf). A curved face can't be sketched on, and the line says so. The sketch comes up on a **drafting board** in front of you, square on,
    standing as it stands on the part before you (turn the part round and its back face comes up
    upright too), with the part it is on, and fitted again when it outgrows the board or is too small on it. The thumbstick zooms;
-   **Fit** brings the sketch alone up close. A hand snaps to corners, lines and guides from about twice
+   **Fit** shows the sketch with its part, and from there the sketch alone up close. A hand snaps to corners, lines and guides from about twice
    as far off as a mouse.
 2. Choose a shape and pull the trigger where it starts. Move, and pull it again where it ends, or
    type its size. A line drawn level or upright stays so when its length is typed. **Line** goes on
-   from each end to the next until the outline is closed, or **Stop tool**. A slot goes from one end to the other, then takes its width, typed or
+   from each end to the next until the outline is closed, or **Stop tool**; its corners line up with where it began. A slot goes from one end to the other, then takes its width, typed or
    pulled to. A polygon has six sides unless you type another number.
 3. **Dimension**: the trigger on a line, a circle or two things, then where the dimension goes;
-   type its value. **Horizontal**, **Parallel**, **Tangent** and the other constraints: the
+   type its value. Between two things a circle counts from its middle. **Horizontal**, **Parallel**, **Tangent** and the other constraints: the
    trigger on each line or point; one that doesn't fit is refused with what the constraint takes,
    and those already picked stay. **Fillet**: the trigger on a corner, then the radius; the next
    corners get the same. To change a size, pull the trigger on it, also with a shape's or a

@@ -1748,6 +1748,32 @@ impl Sketch {
             .map(|(k, _)| k)
     }
 
+    /// Where the run of curves that ends at `p` began: the other end of them, joined end to end
+    /// with no branch. `None` if none ends there, or it is closed.
+    pub fn run_start(&self, p: PointId) -> Option<PointId> {
+        let on = |p: PointId, but: Option<CurveId>| {
+            let mut it = self
+                .curves
+                .iter()
+                .filter(|(k, c)| !c.construction && Some(*k) != but)
+                .filter_map(|(k, _)| self.curve_ends(k).map(|(a, b)| (k, a, b)))
+                .filter(move |(_, a, b)| *a == p || *b == p);
+            let one = it.next();
+            one.filter(|_| it.next().is_none())
+        };
+        let (mut at, mut came) = (p, None);
+        // (At most every curve once.)
+        for _ in 0..self.curves.len() {
+            let Some((k, a, b)) = on(at, came) else { break };
+            at = if a == at { b } else { a };
+            came = Some(k);
+            if at == p {
+                return None;
+            }
+        }
+        (at != p).then_some(at)
+    }
+
     /// Whether curves joined end to end lead from `a` to `b`: one more between them closes an
     /// outline. (Construction curves bound nothing.)
     pub fn joined(&self, a: PointId, b: PointId) -> bool {
