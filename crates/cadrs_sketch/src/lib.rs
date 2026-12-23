@@ -1747,6 +1747,29 @@ impl Sketch {
             .map(|(k, _)| k)
     }
 
+    /// Whether curves joined end to end lead from `a` to `b`: one more between them closes an
+    /// outline. (Construction curves bound nothing.)
+    pub fn joined(&self, a: PointId, b: PointId) -> bool {
+        let ends: Vec<(PointId, PointId)> = self
+            .curves
+            .iter()
+            .filter(|(_, c)| !c.construction)
+            .filter_map(|(k, _)| self.curve_ends(k))
+            .collect();
+        let mut reached = vec![a];
+        let mut at = 0;
+        while let Some(&p) = reached.get(at) {
+            at += 1;
+            for &(x, y) in &ends {
+                let next = if x == p { y } else { x };
+                if (x == p || y == p) && !reached.contains(&next) {
+                    reached.push(next);
+                }
+            }
+        }
+        a != b && reached.contains(&b)
+    }
+
     /// The point at `pos` (within `eps` mm), if there is one.
     pub fn point_at(&self, pos: Vec2, eps: f64) -> Option<PointId> {
         self.points
@@ -2220,6 +2243,32 @@ mod tests {
 
     /// #804: `map_refs` sends the origin an `OriginAligned` dimension measures from through the
     /// point mapper, and `map_ids` keeps it as before.
+    /// Lines end to end lead from one end of the chain to the other, whichever way each was
+    /// drawn; a construction line leads nowhere, and a point isn't an outline by itself.
+    #[test]
+    fn a_chain_of_lines_joins_its_ends() {
+        let mut s = Sketch::new();
+        let at = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(x, y)| Vec2::new(x, y));
+        let line = |s: &mut Sketch, a: usize, b: usize, construction| {
+            SketchOp::AddPolyline {
+                points: vec![at[a], at[b]],
+                closed: false,
+                construction,
+                label: "Add line",
+            }
+            .apply(s)
+            .unwrap();
+        };
+        line(&mut s, 0, 1, false);
+        line(&mut s, 2, 1, false);
+        line(&mut s, 2, 3, true);
+        let p = at.map(|q| s.point_at(q, MERGE_EPS).unwrap());
+        assert!(s.joined(p[0], p[2]) && s.joined(p[2], p[0]));
+        assert!(!s.joined(p[0], p[3]) && !s.joined(p[0], p[0]));
+        line(&mut s, 2, 3, false);
+        assert!(s.joined(p[0], p[3]));
+    }
+
     #[test]
     fn origin_and_axes_go_through_the_mappers() {
         let mut s = Sketch::new();

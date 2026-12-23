@@ -74,6 +74,14 @@ impl Picker<'_> {
         }
     }
 
+    /// The default planes step aside in the room: there is a part to point at and nothing asks
+    /// for a plane. (They stand through the part and larger than a small one, and lit up as the
+    /// ray went past it.)
+    pub fn planes_rest(&self, cache: &PartCache) -> bool {
+        cache.shown_bounds().is_some()
+            && (!self.asked() || self.filter().is_some_and(|f| !f.planes.contains(&true)))
+    }
+
     /// Something is waiting for a pick: a sketch for its plane, a feature's dialog.
     pub fn asked(&self) -> bool {
         self.sketch.as_ref().is_some_and(|s| s.waiting_for_plane)
@@ -108,7 +116,11 @@ impl Picker<'_> {
     /// What `view` picks at `offset` from its middle.
     pub fn pick(&self, cache: &PartCache, view: &ViewState, offset: Vec2) -> Option<Pick> {
         let selected = self.selection.as_deref().map_or(&[][..], |s| &s.0);
-        crate::parts::pick_scene_selected(cache, view, offset, self.filter()?, selected)
+        let mut filter = self.filter()?;
+        if self.planes_rest(cache) {
+            filter.planes = [false; 3];
+        }
+        crate::parts::pick_scene_selected(cache, view, offset, filter, selected)
     }
 }
 

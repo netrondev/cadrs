@@ -206,11 +206,11 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
                 return Some(tr("vr-why-open"));
             }
             let (_, feature) = crate::variables_ui::edited_feature(world)?;
-            // (Nothing is wrong while it waits for what it is to be made of.)
-            if awaits_pick(world, feature) {
+            // (Nothing is wrong while it waits for what it is to be made of, or for its size.)
+            if awaits_pick(world, feature) || super::keypad::waits(world) {
                 return None;
             }
-            let why = failed(world, feature)?;
+            let why = failed(world, feature).filter(|why| !asks(why))?;
             Some(tr_with("vr-why-failed", &[("reason", &why)]))
         }
         Doing::Sketching => {
@@ -241,6 +241,28 @@ fn failed(world: &World, feature: FeatureId) -> Option<String> {
     cache.errors.get(&feature).map(|why| in_short(why).to_string())
 }
 
+/// Whether what a feature says is no fault but what is still to be picked for it ("Select the
+/// faces to remove"): every feature that waits for a pick says it so.
+fn asks(why: &str) -> bool {
+    why.starts_with("Select ")
+}
+
+/// What the open dialog's feature says it still wants picked.
+fn asked_for(world: &World, doing: Doing) -> Option<String> {
+    let Doing::Dialog(d) = doing else { return None };
+    let name = world.get::<Name>(d)?;
+    if changes_a_part(world, name) && !has_part(world) || super::keypad::waits(world) {
+        return None;
+    }
+    let (_, feature) = crate::variables_ui::edited_feature(world)?;
+    // (Those have words of their own.)
+    if awaits_pick(world, feature) {
+        return None;
+    }
+    let what = failed(world, feature).filter(|why| asks(why))?;
+    Some(tr_with("vr-shelf-asks", &[("what", what.trim_end_matches('.'))]))
+}
+
 /// Whether `feature` is not finished yet: something is still to be picked for it.
 fn awaits_pick(world: &World, feature: FeatureId) -> bool {
     use cadrs_core::FeatureKind;
@@ -264,6 +286,8 @@ pub(super) fn acceptable(world: &World, dialog: Entity) -> bool {
         .get::<FeatureDialogState>(dialog)
         .is_some_and(|s| s.valid)
         && !edited_fails(world)
+        && !number_refused(world, dialog)
+        && !super::keypad::waits(world)
 }
 
 /// Whether the feature being edited doesn't build as it is.
@@ -276,6 +300,12 @@ pub(super) fn edited_fails(world: &World) -> bool {
 /// known, and the working after it, which the dialog on the monitor has.
 fn in_short(why: &str) -> &str {
     let why = why.rsplit_once("failed: ").map_or(why, |(_, w)| w);
+    // (An extrude's end by its name, then what is wrong with it.)
+    let ends = EndType::ALL.map(|e| e.label());
+    let why = why
+        .split_once(": ")
+        .filter(|(end, _)| ends.contains(end))
+        .map_or(why, |(_, w)| w);
     let end = [": ", " (", "; "]
         .iter()
         .filter_map(|m| why.find(m))
@@ -367,13 +397,80 @@ fn plane_button(k: crate::viewport::PlaneKind) -> (&'static str, &'static str) {
     }
 }
 
+/// The open dialog's feature is made on a part there already is.
+fn changes_a_part(world: &World, dialog: &str) -> bool {
+    use crate::applied::{AppliedKind as K, AppliedSession};
+    dialog == "boolean-dialog"
+        || world.get_resource::<AppliedSession>().is_some_and(|s| {
+            matches!(
+                s.kind,
+                K::Fillet
+                    | K::Chamfer
+                    | K::Shell
+                    | K::Hole
+                    | K::Split
+                    | K::Pattern(_)
+                    | K::Mirror
+                    | K::Draft
+                    | K::Transform
+                    | K::Rib
+                    | K::Thread
+                    | K::Dome
+                    | K::DirectEdit(_)
+            )
+        })
+}
+
+/// A hand points at a face that is not flat.
+fn on_curved(world: &World) -> bool {
+    /// It is noted each frame while a hand points at it.
+    const NOW: f64 = 0.1;
+    let (Some(at), Some(cache)) = (
+        world.get_resource::<super::input::PointedAt>(),
+        world.get_resource::<crate::parts::PartCache>(),
+    ) else {
+        return false;
+    };
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    at.hit
+        .as_ref()
+        .filter(|_| now - at.secs < NOW)
+        .is_some_and(|(part, face, _)| !crate::parts::is_flat(cache, *part, face))
+}
+
+/// What to pick for a constraint: the first thing, or the other once that is `picked`.
+fn constraint_hint(kind: cadrs_sketch::ConstraintKind, picked: bool) -> &'static str {
+    use cadrs_sketch::ConstraintKind as K;
+    match (kind, picked) {
+        (K::Horizontal, false) => "vr-shelf-hint-horizontal",
+        (K::Vertical, false) => "vr-shelf-hint-vertical",
+        (K::Horizontal | K::Vertical, true) => "vr-shelf-hint-in-line-2",
+        (K::Coincident, false) => "vr-shelf-hint-coincident",
+        (K::Coincident, true) => "vr-shelf-hint-coincident-2",
+        (K::Parallel, false) => "vr-shelf-hint-parallel",
+        (K::Perpendicular, false) => "vr-shelf-hint-perpendicular",
+        (K::Parallel | K::Perpendicular, true) => "vr-shelf-hint-line-2",
+        (K::Equal, false) => "vr-shelf-hint-equal",
+        (K::Equal, true) => "vr-shelf-hint-equal-2",
+        (K::Tangent, false) => "vr-shelf-hint-tangent",
+        (K::Tangent, true) => "vr-shelf-hint-tangent-2",
+        (K::Concentric, false) => "vr-shelf-hint-concentric",
+        (K::Concentric, true) => "vr-shelf-hint-concentric-2",
+        (K::Midpoint, false) => "vr-shelf-hint-midpoint",
+        (K::Midpoint, true) => "vr-shelf-hint-midpoint-2",
+        _ => "vr-shelf-hint-constrain",
+    }
+}
+
 /// What to do next.
 fn hint(world: &World, doing: Doing) -> &'static str {
     match doing {
         Doing::Modelling => "vr-shelf-hint-model",
         Doing::Assembling => "vr-shelf-hint-assembly",
+        Doing::ChoosingPlane if on_curved(world) => "vr-shelf-hint-plane-curved",
         Doing::ChoosingPlane => "vr-shelf-hint-plane",
         Doing::Dialog(d) => match world.get::<Name>(d).map(Name::as_str) {
+            _ if super::keypad::waits(world) => "vr-shelf-hint-value",
             Some("extrude-dialog") => {
                 let shown = world
                     .get_resource::<crate::extrude::ArrowState>()
@@ -388,7 +485,19 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                     (false, _) => "vr-shelf-hint-extrude-regions",
                 }
             }
+            Some(d) if changes_a_part(world, d) && !has_part(world) => "vr-shelf-hint-no-part",
             Some("fillet-dialog" | "chamfer-dialog") => "vr-shelf-hint-edges",
+            Some("revolve-dialog") => {
+                let shape = crate::variables_ui::edited_feature(world)
+                    .and_then(|(_, f)| {
+                        world.get_resource::<crate::ActiveDocument>()?.active_element()?.feature(f)
+                    })
+                    .is_some_and(|f| match &f.kind {
+                        cadrs_core::FeatureKind::Revolve(r) => !r.is_empty(),
+                        _ => false,
+                    });
+                if shape { "vr-shelf-hint-revolve-axis" } else { "vr-shelf-hint-revolve" }
+            }
             _ => "vr-shelf-hint-dialog",
         },
         Doing::Sketching => {
@@ -425,10 +534,10 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                     "vr-shelf-hint-dimension-place"
                 }
                 SketchTool::Dimension => "vr-shelf-hint-dimension",
-                SketchTool::Constrain(cadrs_sketch::ConstraintKind::Midpoint) => {
-                    "vr-shelf-hint-midpoint"
+                SketchTool::Constrain(kind) => {
+                    let picked = world.resource::<SketchSelection>().0.len();
+                    constraint_hint(kind, picked > 0)
                 }
-                SketchTool::Constrain(_) => "vr-shelf-hint-constrain",
                 SketchTool::Fillet | SketchTool::Chamfer
                     if world
                         .get_resource::<crate::sketch_entity_tools::EntityTools>()
@@ -438,7 +547,8 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                 }
                 SketchTool::Fillet | SketchTool::Chamfer => "vr-shelf-hint-corner",
                 SketchTool::Slot if !drawing => "vr-shelf-hint-slot",
-                SketchTool::Trim | SketchTool::Extend | SketchTool::Split => "vr-shelf-hint-trim",
+                SketchTool::Trim => "vr-shelf-hint-trim",
+                SketchTool::Extend | SketchTool::Split => "vr-shelf-hint-change",
                 SketchTool::Offset => {
                     let picked = world
                         .get_resource::<crate::sketch_edit_tools::OffsetTool>()
@@ -586,6 +696,13 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
                     ),
                     ..plain(id, "common-delete", "delete", true, false)
                 },
+                None if doing == Doing::Sketching && edits_dimension(world) => Item {
+                    label: tr_with(
+                        "vr-shelf-delete-named",
+                        &[("name", &tr("common-dimension").to_lowercase())],
+                    ),
+                    ..plain(id, "common-delete", "delete", true, false)
+                },
                 None => plain(id, "common-delete", "delete", selected, false),
             },
             "fit" => plain(id, "vr-shelf-fit", "zoom-fit", true, false),
@@ -669,6 +786,13 @@ fn deleted(world: &World) -> Option<(FeatureId, String)> {
     Some((f.id, f.name.clone()))
 }
 
+/// A dimension's value is open to be typed: Delete is for the dimension, not for the digits.
+fn edits_dimension(world: &World) -> bool {
+    world
+        .get_resource::<crate::sketch_dimension::DimensionEditor>()
+        .is_some_and(|e| e.open.is_some())
+}
+
 /// The feature that made the thing selected last, and the sketches it was made from, by name.
 fn made_by(world: &World) -> Vec<(FeatureId, String)> {
     let Some(&pick) = world.resource::<Selection>().0.last() else {
@@ -728,7 +852,7 @@ fn show(world: &mut World) {
         let name = tr(plane_button(k).1);
         (tr_with("vr-shelf-hint-plane-named", &[("name", &name)]), false)
     } else {
-        (tr(hint(world, doing)), false)
+        (asked_for(world, doing).unwrap_or_else(|| tr(hint(world, doing))), false)
     };
     let items = items(world, doing);
     let mut shelf = world.resource_mut::<Shelf>();
@@ -862,6 +986,7 @@ fn press(world: &mut World, id: &str) {
             }
         }),
         ("flip", Some(Doing::Dialog(_))) => {
+            crate::extrude_dialog::turned_by_hand(world);
             change_extrude(world, "Flip direction", |e| e.flip = !e.flip)
         }
         ("edit-outline", Some(Doing::Dialog(_))) => {
@@ -891,6 +1016,9 @@ fn press(world: &mut World, id: &str) {
                 world.resource_mut::<Selection>().0.clear();
                 crate::sketch::delete_features(world, &[f]);
             }
+        }
+        ("delete", Some(Doing::Sketching)) if edits_dimension(world) => {
+            crate::sketch_dimension::delete_edited(world)
         }
         ("delete", _) => world
             .resource_mut::<VrKeys>()
@@ -936,6 +1064,12 @@ mod tests {
                     beside edge 2: at the edge's middle the round reaches past its far side (a wall)";
         assert_eq!(in_short(long), "the R60 fillet is too large for the face");
         assert_eq!(in_short("nothing to cut"), "nothing to cut");
+        assert!(asks(in_short("Shell 1 failed: Select the faces to remove")));
+        assert!(!asks(in_short(long)));
+        assert_eq!(
+            in_short("Through all: no part lies in the extrude direction"),
+            "no part lies in the extrude direction"
+        );
         // (Only a number of an edge is left out.)
         assert_eq!(in_short("no room beside edge loop"), "no room beside edge loop");
     }

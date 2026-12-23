@@ -736,6 +736,32 @@ fn editor_formula(
 }
 
 /// Closes the value editor; with `commit`, a valid typed value is set first.
+/// Deletes the dimension whose value is being edited.
+pub(crate) fn delete_edited(world: &mut World) {
+    let Some(open) = world.resource::<DimensionEditor>().open else {
+        return;
+    };
+    let Some(target) = world
+        .get_resource::<crate::sketch::SketchSession>()
+        .map(|s| (s.element, s.feature))
+    else {
+        return;
+    };
+    world.resource_mut::<DimensionEditor>().next.clear();
+    close_editor(world, false);
+    world
+        .resource_mut::<crate::sketch_tools::SketchSelection>()
+        .0
+        .retain(|e| *e != cadrs_sketch::SketchEntity::Dimension(open.id));
+    let op = SketchOp::Delete {
+        curves: vec![],
+        points: vec![],
+        dimensions: vec![open.id],
+        constraints: vec![],
+    };
+    crate::sketch_tools::execute_now(world, target, op);
+}
+
 fn close_editor(world: &mut World, commit: bool) {
     let Some(open) = world.resource_mut::<DimensionEditor>().open.take() else {
         return;

@@ -2395,6 +2395,7 @@ sketch-dim-only-measures = The sketch already fixes this size, so the dimension 
 sketch-typed-not-a-size = A size must be more than 0
 sketch-typed-not-a-number = That isn't a size. Type a number, or a sum like 10+5
 sketch-typed-sides = A polygon has 3 to 50 sides
+sketch-typed-follows = That size already follows from what the shape is joined to, so the dimension only shows it.
 sketch-typed-no-reach = That radius is too small to reach both ends
 
 ## crates/cadrs_app/src/sketch_dxf.rs
@@ -8595,7 +8596,7 @@ vr-intro-title = VR controls
 vr-intro-first-title = Make your first part
 vr-intro-begin = Point at Sketch on the panel beside you and pull the trigger. The line at the top of that panel always says what to do next.
 vr-intro-size = When there is a size to type, a number pad comes up at your pointing hand.
-vr-intro-turn = Grip to move the model. Grip with both hands to turn it and make it larger or smaller.
+vr-intro-turn = The thumbstick turns the model, and makes it larger or smaller. Grip to move it.
 # "VR controls" is the menu item's name (app-vr-controls).
 vr-intro-more = The other buttons are under VR controls in the menu at the top left of the monitor.
 vr-intro-point = Point at the monitor and pull the trigger to click. The thumbstick scrolls what you point at.
@@ -8652,6 +8653,7 @@ vr-shelf-flip = Other way
 # One line over the tools: what to do next.
 vr-shelf-hint-model = Choose Sketch to draw a shape, or point at the model and pull the trigger to select.
 vr-shelf-hint-assembly = Point at a part and pull the trigger to select it, or choose a tool.
+vr-shelf-hint-plane-curved = That face is curved. Point at a flat face, or choose a plane here.
 vr-shelf-hint-plane = Point at a plane or a flat face and pull the trigger to draw on it.
 # $name: Top, Front or Right
 vr-shelf-hint-plane-named = { $name } plane: pull the trigger to draw on it.
@@ -8671,8 +8673,24 @@ vr-shelf-hint-corner = Pull the trigger on a corner, then type the size.
 vr-shelf-hint-corner-more = The next corners get the same size. Stop when you are done.
 vr-shelf-hint-slot = Pull the trigger where the slot starts and where it ends, or on a line to put one round it.
 vr-shelf-hint-slot-width = Type how wide the slot is, or pull the trigger where its side goes.
-vr-shelf-hint-trim = Pull the trigger on each piece to change.
-vr-shelf-hint-midpoint = Pull the trigger on a point, then on the line to centre it on.
+vr-shelf-hint-trim = Pull the trigger on each piece to cut away.
+vr-shelf-hint-change = Pull the trigger on each line or curve to change.
+vr-shelf-hint-midpoint = Midpoint: pull the trigger on the point to put in the middle of a line.
+vr-shelf-hint-midpoint-2 = Now the line to put it in the middle of.
+vr-shelf-hint-horizontal = Horizontal: pull the trigger on a line to lay it level, or on the first of two points.
+vr-shelf-hint-vertical = Vertical: pull the trigger on a line to stand it upright, or on the first of two points.
+vr-shelf-hint-in-line-2 = Now the point to line it up with.
+vr-shelf-hint-coincident = Coincident: pull the trigger on a point to join to something.
+vr-shelf-hint-coincident-2 = Now the point, line or circle to join it to.
+vr-shelf-hint-parallel = Parallel: pull the trigger on the first of two lines.
+vr-shelf-hint-perpendicular = Perpendicular: pull the trigger on the first of two lines.
+vr-shelf-hint-line-2 = Now the second line.
+vr-shelf-hint-equal = Equal: pull the trigger on the first of two lines, or of two circles or arcs.
+vr-shelf-hint-equal-2 = Now the one to make as large.
+vr-shelf-hint-tangent = Tangent: pull the trigger on a circle or arc, or on a line that is to touch one.
+vr-shelf-hint-tangent-2 = Now what it should touch.
+vr-shelf-hint-concentric = Concentric: pull the trigger on the first of two circles or arcs.
+vr-shelf-hint-concentric-2 = Now the one to share its centre with.
 vr-shelf-hint-offset = Pull the trigger on the line or shape to offset.
 vr-shelf-hint-offset-side = Pull the trigger where the copy goes, then type how far.
 vr-shelf-hint-mirror = Pull the trigger on the line to mirror across.
@@ -8682,10 +8700,14 @@ vr-shelf-hint-extrude = Pull the blue arrow, or type the depth, then OK.
 vr-shelf-hint-extrude-more = Pull the blue arrow or type the depth, then OK. Pull the trigger on a shape to add it or leave it out.
 vr-shelf-hint-extrude-none = There is no shape to extrude yet. Cancel, then choose Sketch to draw one.
 vr-shelf-hint-extrude-regions = Pull the trigger on the shapes to extrude.
+vr-shelf-hint-no-part = There is no part yet for this. Cancel, then choose Sketch to draw a shape and Extrude to make it a part.
 vr-shelf-hint-edges = Pull the trigger on the edges, type the size, then OK.
+vr-shelf-asks = { $what }, with the trigger.
+vr-shelf-hint-revolve = Pull the trigger on a closed shape to turn.
+vr-shelf-hint-revolve-axis = Pull the trigger on the line to turn it about, then OK.
 vr-shelf-hint-dialog = Point at what the dialog asks for, then OK.
 # Why something wasn't done, or can't be: in place of the line above the tools in VR, in red.
-vr-why-value = That number can't be used here. Type another, or press Clear.
+vr-why-value = That number can't be used here. Type another.
 vr-why-open = This outline isn't closed, so there is nothing to extrude. Edit the sketch and join its ends.
 # $reason: the kernel's, in English ("the fillet radius is too large")
 vr-why-failed = This can't be made: { $reason }

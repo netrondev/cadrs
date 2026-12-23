@@ -1378,6 +1378,28 @@ fn on_checkbox(ev: On<CheckboxChange>, q: Query<&Name>, mut commands: Commands) 
     }
 }
 
+/// Whether the depth being typed has turned the extrude over by its minus sign, while what is
+/// typed is taken as it goes (VR's number pad): it turns back when the minus goes. `None`: a
+/// value is taken once, when it is done.
+#[derive(Resource, Default)]
+struct TurnedByMinus(Option<bool>);
+
+/// A number begins to be typed that is taken as it goes ([`TurnedByMinus`]).
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn typing_begins(world: &mut World) {
+    world.insert_resource(TurnedByMinus(Some(false)));
+}
+
+/// It was turned over by hand: that stays, whatever is typed.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn turned_by_hand(world: &mut World) {
+    world.insert_resource(TurnedByMinus::default());
+}
+
+fn by_minus(world: &World) -> Option<bool> {
+    world.get_resource::<TurnedByMinus>()?.0
+}
+
 fn on_number(
     ev: On<NumberFieldCommit>,
     q: Query<&Role>,
@@ -1409,7 +1431,15 @@ fn on_number(
         end_preview(world);
         if let Some(mut e) = params(world) {
             let before = e.clone();
+            // The minus that turned it over is not in the text any more.
+            if role == Role::Depth && by_minus(world) == Some(true) {
+                e.flip = false;
+            }
+            let unturned = e.flip;
             f(&mut e);
+            if role == Role::Depth && by_minus(world).is_some() {
+                world.insert_resource(TurnedByMinus(Some(e.flip && !unturned)));
+            }
             if e != before {
                 set_params(world, e, label);
             }
@@ -1620,6 +1650,7 @@ type Change = Box<dyn FnOnce(&mut ExtrudeFeature) + Send>;
 fn on_button(a: On<Activate>, q: Query<&Role>, mut commands: Commands) {
     match q.get(a.entity) {
         Ok(Role::Flip) | Ok(Role::SecondFlip) => {
+            commands.insert_resource(TurnedByMinus::default());
             change(&mut commands, "Flip direction", |e| e.flip = !e.flip)
         }
         Ok(Role::OffsetFlip) => change(&mut commands, "Flip offset", |e| {

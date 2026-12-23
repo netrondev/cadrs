@@ -31,6 +31,11 @@ pub const TABLE_AWAY: f32 = 0.5;
 /// How much of the board what is there already fills when a new sketch comes up: the rest is
 /// room to draw round it and for the dimensions.
 const FILL: f32 = 0.6;
+/// What is on the board is too small to work on when its longest side is this little of what it
+/// would be fitted: about 2 cm on the board, where a hand no longer tells a side from the
+/// corners at its ends. A 3 mm plate drawn on a board set out for 100 mm is brought closer; a
+/// first line of 20 mm, of a shape that may well be 100 across, is not.
+const TOO_SMALL: f32 = 0.1;
 
 /// Whether the board is up, and where the room was in the model before.
 #[derive(Resource, Default, Debug)]
@@ -182,33 +187,66 @@ fn frame(world: &mut World) {
         return;
     };
     viewport::frame_sketch(world, feature);
+    let Some((to, _)) = fitted(world) else { return };
+    let mut view = world.resource_mut::<ViewportView>();
+    view.drop_framed_pivot();
+    view.animate_to(to);
+}
+
+/// The board's view with the sketch and the parts in it ([`FILL`]), and how long the longest side
+/// of the box round them is (mm).
+fn fitted(world: &World) -> Option<(crate::camera::ViewState, f32)> {
+    let feature = world.get_resource::<crate::sketch::SketchSession>()?.feature;
     let sketch = world
-        .get_resource::<crate::ActiveDocument>()
-        .and_then(|d| d.active_element()?.feature(feature)?.sketch())
-        .and_then(|s| Some((s.plane?.frame(), extent(&s.geometry))));
-    let Some((plane, drawn)) = sketch else { return };
+        .get_resource::<crate::ActiveDocument>()?
+        .active_element()?
+        .feature(feature)?
+        .sketch()?;
+    let (plane, drawn) = (sketch.plane?.frame(), extent(&sketch.geometry));
     let parts = world
         .get_resource::<crate::parts::PartCache>()
         .is_some_and(|c| c.shown_bounds().is_some());
-    let Some((lo, hi)) = super::shown_box(world).filter(|_| parts || drawn.is_none()) else {
-        return;
-    };
-    let mut corners: Vec<Vec3> = (0..8)
-        .map(|i| Vec3::select(BVec3::new(i & 1 > 0, i & 2 > 0, i & 4 > 0), hi, lo))
+    let shown = super::shown_box(world).filter(|_| parts || drawn.is_none());
+    let mut corners: Vec<Vec3> = shown
+        .into_iter()
+        .flat_map(|(lo, hi)| {
+            (0..8).map(move |i| Vec3::select(BVec3::new(i & 1 > 0, i & 2 > 0, i & 4 > 0), hi, lo))
+        })
         .collect();
     corners.extend(drawn.into_iter().flat_map(corners_of).map(|p| {
         let q = plane.to_world(cadrs_sketch::Vec2::new(f64::from(p.x), f64::from(p.y)));
         Vec3::from_array(q.map(|x| x as f32))
     }));
-    let size = world.resource::<viewport::ViewportRect>().0.size();
-    let mut view = world.resource_mut::<ViewportView>();
-    let to = view.target().fitted_beside(&corners, size, FILL, 0.0);
-    view.drop_framed_pivot();
-    view.animate_to(to);
+    let size = world.resource::<crate::viewport::ViewportRect>().0.size();
+    let view = world.resource::<ViewportView>().target();
+    let (lo, hi) = corners
+        .iter()
+        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+    let longest = (hi - lo).max_element();
+    Some((view.fitted_beside(&corners, size, FILL, 0.0), longest))
 }
 
-/// The sketch outgrew the board (a large size typed): it is fitted again. Only what it grew by
-/// counts, so a part of it looked at closely stays so while it is worked on.
+/// How many times larger the board is about to show the sketch: 1, unless all there is on it is
+/// too small to work on ([`TOO_SMALL`]) and will be fitted ([`refit`]). A dimension stands so
+/// many pixels off its shape, and is placed for the view it will be seen in.
+pub(crate) fn closer(world: &World) -> f64 {
+    let up = world.get_resource::<Board>().is_some_and(Board::shown);
+    let Some((to, longest)) = up.then(|| fitted(world)).flatten() else {
+        return 1.0;
+    };
+    let now = world.resource::<ViewportView>().target().scale;
+    let board = world.resource::<crate::viewport::ViewportRect>().0.size();
+    let is = longest / now / (FILL * board.min_element());
+    if is < TOO_SMALL {
+        f64::from(now / to.scale)
+    } else {
+        1.0
+    }
+}
+
+/// The sketch outgrew the board (a large size typed), or came out a dot on it (a small one): it
+/// is fitted again. Only a change of its size counts, so a part of it looked at closely, or all
+/// of it from afar, stays so while it is worked on.
 fn refit(world: &mut World, mut had: Local<Option<(cadrs_core::FeatureId, Rect)>>) {
     use crate::viewport;
     let sketch = world
@@ -226,7 +264,7 @@ fn refit(world: &mut World, mut had: Local<Option<(cadrs_core::FeatureId, Rect)>
     if drawing {
         return;
     }
-    let Some((frame, g)) = world
+    let Some((plane, g)) = world
         .get_resource::<crate::ActiveDocument>()
         .and_then(|d| d.active_element()?.feature(feature)?.sketch())
         .and_then(|s| Some((s.plane?.frame(), &s.geometry)))
@@ -234,10 +272,14 @@ fn refit(world: &mut World, mut had: Local<Option<(cadrs_core::FeatureId, Rect)>
         return;
     };
     let Some(now) = extent(g) else { return };
-    let grew = match had.replace((feature, now)) {
-        Some((f, was)) if f == feature => was.union(now) != was,
-        _ => false,
+    let (grew, changed) = match had.replace((feature, now)) {
+        Some((f, was)) if f == feature => (was.union(now) != was, was != now),
+        _ => (false, true),
     };
+    if changed && closer(world) > 1.0 {
+        frame(world);
+        return;
+    }
     if !grew {
         return;
     }
@@ -246,7 +288,7 @@ fn refit(world: &mut World, mut had: Local<Option<(cadrs_core::FeatureId, Rect)>
     let outside = corners_of(now)
         .into_iter()
         .map(|p| {
-            let q = frame.to_world(cadrs_sketch::Vec2::new(f64::from(p.x), f64::from(p.y)));
+            let q = plane.to_world(cadrs_sketch::Vec2::new(f64::from(p.x), f64::from(p.y)));
             view.project(Vec3::from_array(q.map(|x| x as f32))).abs()
         })
         .any(|p| p.x > half.x || p.y > half.y);

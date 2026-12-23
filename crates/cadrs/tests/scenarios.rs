@@ -3705,6 +3705,76 @@ fn scenario_vr_polygon_side() {
     run_scenario("vr_polygon_side");
 }
 
+/// VR: a rectangle typed as large as the face it is on.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_face_size() {
+    run_scenario("vr_face_size");
+}
+
+/// VR: an L-bracket and its inside edge's round.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_bracket() {
+    run_scenario("vr_bracket");
+}
+
+/// VR: a dimension picked and deleted.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_delete_dimension() {
+    run_scenario("vr_delete_dimension");
+}
+
+/// VR: a depth's minus typed and erased.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_erased_minus() {
+    run_scenario("vr_erased_minus");
+}
+
+/// VR: a refused constraint leaves nothing picked.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_refused_pick() {
+    run_scenario("vr_refused_pick");
+}
+
+/// VR: a curved face takes no sketch, nor the plane behind it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_curved_face() {
+    run_scenario("vr_curved_face");
+}
+
+/// VR: a plate of 3 by 2 fills the board.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_tiny() {
+    run_scenario("vr_tiny");
+}
+
+/// VR: an angle typed, two lines made equal, one mirrored.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_angle() {
+    run_scenario("vr_angle");
+}
+
+/// VR: a rectangle turned about a line.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_revolve() {
+    run_scenario("vr_revolve");
+}
+
+/// VR: a block shelled and chamfered.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_shell() {
+    run_scenario("vr_shell");
+}
+
 /// VR by hand alone, simulated: the extrude's arrow pulled, a hole cut through a face, the depth
 /// changed afterwards.
 #[test]

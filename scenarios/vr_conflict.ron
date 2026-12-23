@@ -142,7 +142,7 @@ Scenario(
         Wait(8),
         Wait(8),
         ExpectValue("sketch-constraints", 2.0),
-        ExpectText("vr-shelf-hint", "Pull the trigger on each line or point to constrain."),
+        ExpectText("vr-shelf-hint", "Parallel: pull the trigger on the first of two lines."),
         WaitFor("vr-shelf-stop"),
         Custom("xr-aim-ui vr-shelf-stop"),
         Wait(8),

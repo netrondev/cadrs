@@ -470,13 +470,25 @@ pub struct BatchView {
     pub px_per_mm: f32,
 }
 
+/// `clip_from_world` of a perspective view, its w the distance in front of the eye in mm
+/// whatever the camera's scale (w would be in the camera's own unit; the four coordinates times
+/// one number are the same place on screen, at the same depth). An orthographic view's w is 1.
+pub(crate) fn in_mm(clip_from_world: Mat4, world_from_view: Mat4) -> Mat4 {
+    let w = clip_from_world.row(3).truncate();
+    if w == Vec3::ZERO {
+        return clip_from_world;
+    }
+    clip_from_world * world_from_view.z_axis.truncate().length()
+}
+
 impl BatchView {
-    /// A view from its camera's matrices and its width in pixels.
+    /// A view from its camera's matrices and its width in pixels. The camera may be scaled: in
+    /// VR the eyes are in a room of metres, scaled to the model's millimetres.
     pub fn new(world_from_view: Mat4, clip_from_view: Mat4, width_px: f32) -> Self {
         Self {
-            clip_from_world: clip_from_view * world_from_view.inverse(),
+            clip_from_world: in_mm(clip_from_view * world_from_view.inverse(), world_from_view),
             eye: world_from_view.w_axis.truncate(),
-            forward: -world_from_view.z_axis.truncate(),
+            forward: -world_from_view.z_axis.truncate().normalize(),
             orthographic: clip_from_view.w_axis.w > 0.5,
             px_per_mm: clip_from_view.x_axis.x.abs() * width_px / 2.0,
         }
@@ -3229,6 +3241,39 @@ mod tests {
                     .contains("fwidth("),
                 "{name}: a derivative outside the fragment shader's own body"
             );
+        }
+    }
+
+    /// A camera scaled by 3000 (a room's metre three of the model's) sees what an unscaled one
+    /// at its place does: as large, as far, in the same place on screen.
+    #[test]
+    fn a_scaled_camera_sees_the_same() {
+        let at = Vec3::new(400.0, -900.0, 700.0);
+        let turn = Transform::from_translation(at)
+            .looking_at(Vec3::new(10.0, 20.0, 5.0), Vec3::Z)
+            .rotation;
+        let clip = |near| {
+            use bevy::camera::CameraProjection;
+            PerspectiveProjection {
+                fov: 1.2,
+                aspect_ratio: 1.6,
+                near,
+                ..default()
+            }
+            .get_clip_from_view()
+        };
+        let view = |k: f32| {
+            let world = Mat4::from_scale_rotation_translation(Vec3::splat(k), turn, at);
+            BatchView::new(world, clip(150.0 / k), 1600.0)
+        };
+        let (one, scaled) = (view(1.0), view(3000.0));
+        let (lo, hi) = (Vec3::splat(-20.0), Vec3::splat(20.0));
+        assert!((one.px(40.0, lo, hi) / scaled.px(40.0, lo, hi) - 1.0).abs() < 1e-3);
+        for p in [lo, hi, Vec3::new(3.0, 40.0, -7.0)] {
+            let (a, b) = [one, scaled]
+                .map(|v| v.clip_from_world * p.extend(1.0))
+                .into();
+            assert!((a - b).abs().max_element() < 1e-3 * a.w, "{a} {b}");
         }
     }
 

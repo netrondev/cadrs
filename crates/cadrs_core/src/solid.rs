@@ -646,9 +646,20 @@ impl SurfaceGrid {
     /// The silhouette seen along `back` (the unit direction to the viewer) as short segments,
     /// with the normal at each end; only where the face is ([`Self::cover`]).
     pub fn silhouette(&self, back: Vec3) -> Vec<[(Vec3, Vec3); 2]> {
+        self.turns(|(_, n)| dot(*n, back))
+    }
+
+    /// The silhouette seen from the point `eye`, near enough that each point of the face is
+    /// seen along a line of its own ([`Self::silhouette`]: from afar).
+    pub fn silhouette_from(&self, eye: Vec3) -> Vec<[(Vec3, Vec3); 2]> {
+        self.turns(|(p, n)| dot(*n, sub(eye, *p)))
+    }
+
+    /// Where `f` of a point and its normal changes sign: short segments, with the normal at
+    /// each end; only where the face is.
+    fn turns(&self, f: impl Fn(&(Vec3, Vec3)) -> f64) -> Vec<[(Vec3, Vec3); 2]> {
         /// A point of the silhouette: where it is, the normal there, and where in its cell.
         type Hit = ((Vec3, Vec3), [f64; 2]);
-        let f = |p: &(Vec3, Vec3)| dot(p.1, back);
         let mix = |x: Vec3, y: Vec3, t: f64| add(x, scale(sub(y, x), t));
         let between = |a: &(Vec3, Vec3), b: &(Vec3, Vec3), t: f64| -> (Vec3, Vec3) {
             (mix(a.0, b.0, t), normalize(mix(a.1, b.1, t)))

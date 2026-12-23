@@ -595,11 +595,9 @@ pub fn pick_for_constraint(
             selection.0.extend(axis);
         }
         FitOp::Invalid => {
-            // Start again from this pick if it can begin a set.
+            // The next pick starts again. (The last one was kept if it could begin a set: whoever
+            // then picked two others had the first of them constrained to it.)
             selection.0.clear();
-            if fit_op(kind, sketch, &[e], &at) != FitOp::Invalid {
-                selection.0.push(e);
-            }
             commands.queue(move |world: &mut World| {
                 let why = tr_with(
                     "sketch-constraint-not-applicable",

@@ -373,7 +373,7 @@ fn eyes(
         camera.order = order;
         commands.entity(e).insert((
             room_layers(),
-            crate::part_batches::render::DrawsPartBatches::default(),
+            super::lines::draws_batches(),
             Tonemapping::None,
             DebandDither::Disabled,
         ));

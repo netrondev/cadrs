@@ -2205,6 +2205,18 @@ fn rim_spec(sketch: &Sketch, placed: &[Placed], curve: CurveSpec) -> Vec<Constra
         .collect()
 }
 
+/// Whether a piece from `start` to `p` closes an outline drawn by a finger or a hand: the chain
+/// of lines ends there. With a mouse it goes on until Esc or a double click; a hand has
+/// neither, and its next pull of the trigger, meant for something else, drew a stray line from
+/// the closed corner.
+fn closes_by_hand(sketch: &Sketch, start: SVec2, p: SVec2) -> bool {
+    let at = |q| sketch.point_at(q, cadrs_sketch::MERGE_EPS);
+    cadrs_sketch::hit::coarse_pointer()
+        && at(start)
+            .zip(at(p))
+            .is_some_and(|(a, b)| sketch.joined(a, b))
+}
+
 /// Finishes the current piece at `p` (a click, or the release of a drag), adding the
 /// constraints inferred for its points (`placed` for `p`).
 #[allow(clippy::too_many_arguments)]
@@ -2264,15 +2276,20 @@ fn complete(
                 execute_with(commands, target, arc_op(arc, construction), specs);
                 let typed = draw.typed.take(stage_fields);
                 typed_arc_radius(commands, a, start, typed);
-                draw.state = DrawState::Line {
-                    start: p,
-                    prev: Some(arc.end_tangent()),
-                    from: Some(start),
-                    tangent: false,
+                draw.state = if closes_by_hand(sketch, start, p) {
+                    DrawState::Idle
+                } else {
+                    DrawState::Line {
+                        start: p,
+                        prev: Some(arc.end_tangent()),
+                        from: Some(start),
+                        tangent: false,
+                    }
                 };
                 draw.arc_gesture = ArcGesture::Placed;
                 return;
             }
+            let closes = closes_by_hand(sketch, start, p);
             let mut specs = take_pending(draw, sketch);
             specs.extend(placed_specs(sketch, p, &placed, Some(start), true));
             execute_with(
@@ -2289,7 +2306,7 @@ fn complete(
             let typed = draw.typed.take(stage_fields);
             typed_line_length(commands, start, p, typed);
             draw.arc_gesture = ArcGesture::Placed;
-            draw.state = if drag {
+            draw.state = if drag || closes {
                 DrawState::Idle
             } else {
                 DrawState::Line {
@@ -3994,9 +4011,14 @@ pub(crate) fn apply_quick_dim(world: &mut World, target: QuickDimTarget, v: f64)
     let Some(sketch) = world_sketch(world) else {
         return false;
     };
-    let Some(op) = quick_dim_op(sketch, target, v, map.px_per_mm() as f64) else {
+    #[cfg(not(target_arch = "wasm32"))]
+    let closer = crate::xr::board::closer(world);
+    #[cfg(target_arch = "wasm32")]
+    let closer = 1.0;
+    let Some(mut op) = quick_dim_op(sketch, target, v, map.px_per_mm() as f64 * closer) else {
         return false;
     };
+    let follows = already_so(sketch, &mut op);
     // P3D.1 (IR5.3): an offset distance that can't be made is refused with a warning.
     if let QuickDimTarget::Dim(id) = target
         && crate::sketch_edit_tools::offset_value_fails(sketch, id, &op)
@@ -4033,7 +4055,28 @@ pub(crate) fn apply_quick_dim(world: &mut World, target: QuickDimTarget, v: f64)
             *start = new;
         }
     }
+    if follows {
+        crate::refusal::note(world, cadrs_ui::i18n::tr("sketch-typed-follows"));
+    }
     true
+}
+
+/// Whether a new dimension says what already follows from the sketch: a rectangle drawn from a
+/// corner of the part to its opposite one, and its width typed, is as wide as the part whatever
+/// is typed. It is made a driven one then (as the Dimension tool makes it): one more driving
+/// dimension would have nothing left to drive, and the sketch would be over-defined. One that
+/// asks for another size than the shape has is left to drive, and to conflict.
+fn already_so(s: &Sketch, op: &mut SketchOp) -> bool {
+    let SketchOp::SetDimension { dimension: d, .. } = op else {
+        return false;
+    };
+    let is_so = cadrs_sketch::dimension::measured_value(s, d)
+        .is_some_and(|now| (now - d.value).abs() <= cadrs_sketch::MERGE_EPS);
+    if is_so && !d.driven && cadrs_sketch::dimension::over_defines(s, d) {
+        d.driven = true;
+        return true;
+    }
+    false
 }
 
 /// The edit that gives `target` the value `v` (mm). `px_per_mm` places the dimension line a
@@ -4355,6 +4398,51 @@ mod tests {
     /// #346: Delete with a sketch pattern selected (by its marker or one of its numbers)
     /// deletes the pattern, not a hidden constraint: its copies go, its seed stays, in one
     /// undo step with whatever else was selected.
+    /// The width of a rectangle whose corners are held where they are is a fact, not a demand:
+    /// typed as it is, it is a driven dimension and nothing conflicts. On a free rectangle it
+    /// drives, and a width the held one doesn't have is left to conflict.
+    #[test]
+    fn a_size_that_follows_already_is_not_driven_twice() {
+        use cadrs_sketch::constraint::{FitOp, fit_op};
+        let v = SVec2::new;
+        let corners = [v(0.0, 0.0), v(80.0, 0.0), v(80.0, 50.0), v(0.0, 50.0)];
+        let mut free = Sketch::new();
+        SketchOp::AddPolyline {
+            points: corners.to_vec(),
+            closed: true,
+            construction: false,
+            label: "Add rectangle",
+        }
+        .apply(&mut free)
+        .unwrap();
+        let ids = corners.map(|c| free.point_at(c, cadrs_sketch::MERGE_EPS).unwrap());
+        let mut held = free.clone();
+        for (p, at) in ids.iter().zip(corners) {
+            let kind = cadrs_sketch::ConstraintKind::Fix;
+            let sel = [cadrs_sketch::SketchEntity::Point(*p)];
+            let FitOp::Complete(op) = fit_op(kind, &held, &sel, |_| None) else {
+                panic!("{at:?} can't be fixed");
+            };
+            op.apply(&mut held).unwrap();
+        }
+        let rect = RectRef {
+            corners: ids,
+            anchor: corners[0],
+            centered: false,
+        };
+        let typed = |s: &Sketch, w: f64| {
+            let mut op = quick_dim_op(s, QuickDimTarget::RectWidth(rect), w, 5.0).unwrap();
+            let follows = already_so(s, &mut op);
+            let mut s = s.clone();
+            op.apply(&mut s).unwrap();
+            let conflicts = !cadrs_sketch::solve::analyze(&s).conflicting_dimensions.is_empty();
+            (follows, s.dimensions.values().next().unwrap().driven, conflicts)
+        };
+        assert_eq!(typed(&held, 80.0), (true, true, false));
+        assert_eq!(typed(&free, 80.0), (false, false, false));
+        assert_eq!(typed(&held, 70.0), (false, false, true));
+    }
+
     #[test]
     fn delete_takes_a_selected_pattern_as_a_whole() {
         use cadrs_sketch::pattern::{Direction, PatternKind};

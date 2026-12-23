@@ -23,6 +23,7 @@ pub mod input;
 pub mod intro;
 pub mod jog;
 pub mod keyboard;
+pub mod lines;
 #[cfg(feature = "xr")]
 pub mod openxr;
 pub mod panel;
@@ -436,6 +437,7 @@ impl Plugin for VrPlugin {
         feel::build(app);
         keypad::build(app);
         shelf::build(app);
+        lines::build(app);
         sim::build(app);
         wrist::build(app);
         keyboard::build(app);
@@ -459,7 +461,7 @@ fn gizmo_layers(mut store: ResMut<GizmoConfigStore>) {
 
 /// The spectator's camera, and the camera's layers every view of the room draws.
 pub fn room_layers() -> RenderLayers {
-    RenderLayers::from_layers(&[0, VR_LAYER])
+    RenderLayers::from_layers(&[0, VR_LAYER, lines::ROOM_LAYER])
 }
 
 /// One of a view's later passes (as `viewport.rs` draws its trio): over an eye or the
@@ -483,10 +485,34 @@ impl EyePass {
     }
 }
 
+/// How much nearer an eye's occluded pass draws than its main one: a sketch's filled regions
+/// and a preview lie in the very planes of the parts' faces, and which of the two a pixel got
+/// was down to rounding (wedges of one through the other). A ten thousandth of the distance is
+/// far more than the rounding of 32-bit depths and far less than a pixel (about a thousandth),
+/// so nothing shows through anything an eye can see the thickness of.
+const OCCLUDED_NEARER: f32 = 1.0001;
+
+/// `projection` for a later pass that draws `k` times as near: its depth is the near plane's
+/// distance over the point's, so the near plane is that much farther.
+fn nearer(projection: &Projection, k: f32) -> Projection {
+    let mut p = projection.clone();
+    match &mut p {
+        Projection::Perspective(p) => p.near *= k,
+        #[cfg(feature = "xr")]
+        Projection::Custom(p) => {
+            if let Some(p) = p.get_mut::<bevy_mod_xr::camera::XrProjection>() {
+                p.near *= k;
+            }
+        }
+        _ => {}
+    }
+    p
+}
+
 /// The two later passes of a view whose main pass is drawn at `order` into `target`.
 pub fn eye_passes(target: RenderTarget, projection: Projection, order: isize) -> [impl Bundle; 2] {
     use crate::viewport::{OCCLUDED_LAYER, OVERLAY_LAYER};
-    let pass = move |name: &'static str, layer: usize, k: isize, depth| {
+    let pass = move |name: &'static str, layer: usize, k: isize, depth, projection| {
         (
             Name::new(name),
             EyePass(layer),
@@ -500,7 +526,7 @@ pub fn eye_passes(target: RenderTarget, projection: Projection, order: isize) ->
                 clear_color: ClearColorConfig::None,
                 ..default()
             },
-            projection.clone(),
+            projection,
             EyePass(layer).layers(),
             Tonemapping::None,
             DebandDither::Disabled,
@@ -513,12 +539,14 @@ pub fn eye_passes(target: RenderTarget, projection: Projection, order: isize) ->
             OCCLUDED_LAYER,
             1,
             bevy::camera::Camera3dDepthLoadOp::Load,
+            nearer(&projection, OCCLUDED_NEARER),
         ),
         pass(
             "vr-overlay-pass",
             OVERLAY_LAYER,
             2,
             bevy::camera::Camera3dDepthLoadOp::Clear(0.0),
+            projection.clone(),
         ),
     ]
 }
@@ -559,7 +587,7 @@ fn setup(
         },
         projection.clone(),
         room_layers(),
-        crate::part_batches::render::DrawsPartBatches::default(),
+        lines::draws_batches(),
         Tonemapping::None,
         DebandDither::Disabled,
         Transform::from_translation(eyes),

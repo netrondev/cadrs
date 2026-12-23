@@ -1,6 +1,6 @@
 // VR by hand alone: an edge seen against the table is picked from just outside it. A typed radius
 // of 60 on a block 20 high can't be made: the shelf says why before OK, and OK leaves the dialog
-// open. Clear goes back to the radius before it, and 5 takes (1 − π/4)·5²·80 off.
+// open. Clear empties the radius, with no OK until there is one, and 5 takes (1 − π/4)·5²·80 off.
 Scenario(
     start: Some("document"),
     vr: true,
@@ -171,7 +171,8 @@ Scenario(
         Custom("xr-button right select off"),
         Wait(8),
         Wait(40),
-        ExpectText("vr-shelf-hint", "Pull the trigger on the edges, type the size, then OK."),
+        ExpectText("vr-shelf-hint", "Type the value on the number pad, then OK."),
+        AssertDisabled("vr-pad-ok"),
         WaitFor("vr-pad-5"),
         Custom("xr-aim-ui vr-pad-5"),
         Wait(8),

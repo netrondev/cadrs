@@ -41,6 +41,8 @@ const KEY_FONT: f32 = 32.0;
 const WORD_FONT: f32 = 22.0;
 const TITLE_FONT: f32 = 20.0;
 const VALUE_FONT: f32 = 34.0;
+/// A line's height, of its font's size (Bevy's).
+const LINE: f32 = 1.2;
 
 /// The keys, row by row, by what follows `vr-pad-` in their names.
 const ROWS: [[&str; 4]; 6] = [
@@ -123,6 +125,13 @@ fn spawn(world: &mut World) {
     };
     let title = line("vr-pad-title", TITLE_FONT, theme.muted_foreground);
     let value = line("vr-pad-value", VALUE_FONT, theme.foreground);
+    // (As tall empty as with a number in it: the keys under it stay where they are.)
+    for (e, font) in [(title, TITLE_FONT), (value, VALUE_FONT)] {
+        if let Some(mut n) = world.get_mut::<Node>(e) {
+            n.height = Val::Px(font * LINE);
+            n.flex_shrink = 0.0;
+        }
+    }
     let mut ok = ui;
     for row in ROWS {
         let r = world
@@ -289,6 +298,7 @@ fn title(world: &mut World, on: Option<Entity>) -> String {
             | DimensionKind::Horizontal { .. }
             | DimensionKind::Vertical { .. } => "model-length",
             DimensionKind::Angle { .. } | DimensionKind::ArcAngle { .. } => "common-angle",
+            DimensionKind::Offset { .. } => "common-distance",
             _ => "common-dimension",
         });
     }
@@ -297,7 +307,10 @@ fn title(world: &mut World, on: Option<Entity>) -> String {
     {
         return s.title.clone();
     }
-    tr("common-dimension")
+    // (How far off a copy goes.)
+    let offset = world.resource::<crate::sketch::ActiveSketchTool>().tool
+        == crate::sketch::SketchTool::Offset;
+    tr(if offset { "common-distance" } else { "common-dimension" })
 }
 
 /// A measured number to the micrometre: "4.99999" is 5 to a hand.
@@ -355,8 +368,17 @@ fn show(world: &mut World) {
         _ => text,
     };
     // OK takes a dialog as it is when nothing is being typed: it is lit when that can be done.
+    // While a number is typed it is lit too, until the dialog has seen it and can't take it.
+    let seen = |t: &str| {
+        let typed = &world.resource::<Pad>().typed;
+        typed.as_ref().is_some_and(|(s, at)| s == t && at.is_infinite())
+    };
     let ok = match value {
         Value::Dialog(d, _) => super::shelf::acceptable(world, d),
+        _ if text.trim().is_empty() => false,
+        Value::Focused(_) if seen(&text) => {
+            super::shelf::dialog(world).is_none_or(|d| super::shelf::acceptable(world, d))
+        }
         _ => true,
     };
     let button = world.resource::<Pad>().ok;
@@ -392,6 +414,14 @@ fn remember(world: &mut World, value: Value, on: Entity, text: &str) {
     }
     if !typing || !known {
         pad.was = Some((on, text.to_string()));
+        pad.typed = None;
+        if typing {
+            crate::extrude_dialog::typing_begins(world);
+        }
+        return;
+    }
+    // (All of it erased, to type another: not a number that can't be.)
+    if text.trim().is_empty() {
         pad.typed = None;
         return;
     }
@@ -457,7 +487,7 @@ fn press(world: &mut World, id: &str) {
             return;
         }
         "clear" => {
-            put_back(world, value);
+            clear(world, value);
             return;
         }
         _ if UNITS.contains(&id) => {
@@ -522,9 +552,9 @@ fn in_unit(text: &str, unit: &str) -> String {
     format!("{number} {unit}")
 }
 
-/// Clear: the value is what it was before it was typed in, and nothing else changes. A shape
-/// being drawn follows the hand again.
-fn put_back(world: &mut World, value: Value) {
+/// Empties the value, to type another. What was typed for a shape being drawn, or for a size
+/// just drawn, goes: it is what the hand gives again.
+fn clear(world: &mut World, value: Value) {
     // (A dialog's number has let the focus go once OK was refused.)
     let (Value::Focused(f) | Value::Dialog(_, f)) = value else {
         return;
@@ -538,17 +568,25 @@ fn put_back(world: &mut World, value: Value) {
         world.resource_mut::<VrKeys>().tap(esc);
         return;
     }
-    let Some((_, text)) = world.resource::<Pad>().was.clone().filter(|(on, _)| *on == f) else {
-        return;
-    };
-    retype(world, f, &text, true);
-    if let Some(&NumberFieldEdit(entity)) = world.get::<NumberFieldEdit>(f) {
-        world.trigger(cadrs_ui::NumberFieldCommit {
-            entity,
-            text,
-            enter: false,
-        });
+    take_up(world, value);
+    retype(world, f, "", false);
+    // (Shown red when it was refused: nothing is wrong with nothing.)
+    if let Some(&NumberFieldEdit(row)) = world.get::<NumberFieldEdit>(f)
+        && let Some(mut s) = world.get_mut::<cadrs_ui::NumberFieldState>(row)
+        && s.error
+    {
+        s.error = false;
     }
+}
+
+/// The number pad's field stands empty: a number is to be typed before OK.
+pub(super) fn waits(world: &World) -> bool {
+    let on = world
+        .get_resource::<InputFocus>()
+        .and_then(InputFocus::get)
+        .filter(|f| world.get::<NumberFieldEdit>(*f).is_some());
+    on.and_then(|f| world.get::<EditableText>(f))
+        .is_some_and(|t| t.value().to_string().trim().is_empty())
 }
 
 /// Speech goes into the value the pad is for (its field ready for it), if there is one.

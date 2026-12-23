@@ -103,6 +103,10 @@ struct BatchDrawer;
 #[extract_app(RenderApp)]
 pub struct DrawsPartBatches {
     pub full: bool,
+    /// How far a face beside an edge may lean towards the eye and the edge's line still lie
+    /// over it (the lean's tangent; `edge.wgsl`), in a view of its own depth: the room's in VR.
+    /// 0: brought nearer as the desktop view's lines are.
+    pub lean: f32,
 }
 
 fn spawn_drawer(mut commands: Commands) {
@@ -149,7 +153,8 @@ struct BatchViewUniform {
     style: Vec4,
     /// The edges' colour and, in w, their width (px).
     edge: Vec4,
-    /// The view's size (px); z the pixels a millimetre takes ([`BatchView::px_per_mm`]).
+    /// The view's size (px); z the pixels a millimetre takes ([`BatchView::px_per_mm`]); w
+    /// [`DrawsPartBatches::lean`].
     size: Vec4,
     /// Which parts have their edges ([`super::EdgeRule`]): `begin`, `full`, `from`, `all`.
     fade: Vec4,
@@ -269,7 +274,7 @@ fn prepare_batches(
         let mut batch_view =
             BatchView::new(world_from_view, view.clip_from_view, view.viewport.z as f32);
         if let Some(m) = view.clip_from_world {
-            batch_view.clip_from_world = m;
+            batch_view.clip_from_world = super::in_mm(m, world_from_view);
         }
         let (setting, coarser) = if draws_for.full {
             (DisplaySetting::Fixed(DisplayQuality::Full), 1.0)
@@ -373,9 +378,9 @@ fn prepare_batches(
             .flatten();
         let offset = gpu.uniforms.push(&BatchViewUniform {
             clip_from_world: batch_view.clip_from_world,
-            right: world_from_view.x_axis,
-            up: world_from_view.y_axis,
-            back: world_from_view.z_axis,
+            right: world_from_view.x_axis.normalize(),
+            up: world_from_view.y_axis.normalize(),
+            back: world_from_view.z_axis.normalize(),
             eye: world_from_view
                 .w_axis
                 .truncate()
@@ -387,7 +392,7 @@ fn prepare_batches(
                 view.viewport.z as f32,
                 view.viewport.w as f32,
                 batch_view.px_per_mm,
-                0.0,
+                draws_for.lean,
             ),
             fade: Vec4::new(rule.begin, rule.full, rule.from, rule.all),
             mark: Vec4::new(rule.least, marks.x, marks.y, 0.0),

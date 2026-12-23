@@ -87,6 +87,7 @@ impl Plugin for ViewportPlugin {
             .gizmo_group::<OriginGizmos>()
             .gizmo_group::<GridAxisGizmos>()
             .gizmo_group::<EdgeOnGizmos>()
+            .gizmo_group::<PlaneEdgeGizmos>()
             .add_systems(
                 PostUpdate,
                 flag_pending_work.run_if(in_state(AppState::Document)),
@@ -819,6 +820,10 @@ pub struct HoverGizmos;
 /// Planes seen edge-on (the sketch axes in a normal-to view): 1.5 px lines.
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct EdgeOnGizmos;
+
+/// The default planes' outlines, neither hovered nor selected.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct PlaneEdgeGizmos;
 
 /// Pointer drag state for the viewport.
 #[derive(Resource, Debug, Default)]
@@ -3006,7 +3011,7 @@ fn style_planes(
 
 #[allow(clippy::too_many_arguments)]
 fn draw_plane_edges(
-    mut gizmos: Gizmos,
+    mut gizmos: Gizmos<PlaneEdgeGizmos>,
     mut hl_gizmos: Gizmos<HighlightGizmos>,
     mut hover_gizmos: Gizmos<HoverGizmos>,
     mut edge_on_gizmos: Gizmos<EdgeOnGizmos>,

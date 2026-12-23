@@ -20,7 +20,7 @@ struct View {
     // The edges' colour (sRGB) and, in w, their width (px).
     edge: vec4<f32>,
     // The view's size (px); z the pixels a millimetre takes (in a perspective view at 1 mm
-    // from the eye).
+    // from the eye); w `DrawsPartBatches::lean`.
     size: vec4<f32>,
     // Which parts have their edges, by their size on screen (px;
     // `crate::part_batches::EdgeRule`): they begin at x and are all there at y; and, where

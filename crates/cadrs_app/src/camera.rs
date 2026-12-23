@@ -189,6 +189,11 @@ pub fn set_headset_pixel(eye: Option<(Vec3, f32)>) {
     }
 }
 
+/// How large a headset pixel is a unit away from the eye, in VR.
+pub fn headset_pixel_angle() -> Option<f32> {
+    Some((*HEADSET_PIXEL.read().ok()?)?.1)
+}
+
 /// How large (mm) a headset pixel is at `p`, in VR.
 fn headset_px(p: Vec3) -> Option<f32> {
     let (eye, per_mm) = (*HEADSET_PIXEL.read().ok()?)?;
