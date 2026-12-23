@@ -25,6 +25,7 @@
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use cadrs_sketch::geom::{arc_through, tangent_arc};
+use cadrs_ui::i18n::tr;
 use cadrs_ui::{QuickDim, QuickDimBox, QuickDimCancel, QuickDimCommit, Theme};
 
 use crate::sketch_tools::{
@@ -106,7 +107,7 @@ pub fn fields(state: DrawState, square: bool) -> &'static [Measure] {
         DrawState::Arc { end: Some(_), .. } => &[Radius],
         DrawState::TangentArc { .. } => &[Radius],
         DrawState::CenterArc { start: None, .. } => &[Radius],
-        DrawState::MidLine { .. } => &[Length],
+        DrawState::MidLine { .. } | DrawState::Slot { .. } => &[Length],
         DrawState::AlignedRect { p1: None, .. } => &[Length],
         DrawState::AlignedRect { p1: Some(_), .. } => &[Width],
         DrawState::Ellipse { major: None, .. } => &[MajorAxis],
@@ -136,6 +137,7 @@ fn stage(state: DrawState) -> u8 {
         DrawState::Polygon { size: None, .. } => 13,
         DrawState::Polygon { .. } => 14,
         DrawState::Circle3 { .. } => 15,
+        DrawState::Slot { .. } => 16,
         _ => 0,
     }
 }
@@ -222,6 +224,7 @@ pub fn typed_point(state: DrawState, cursor: SVec2, vals: &[f64], square: bool) 
             ..
         } => v(0).map(|r| along(center, r)),
         DrawState::MidLine { mid } => v(0).map(|l| along(mid, l / 2.0)),
+        DrawState::Slot { start } => v(0).map(|l| along(start, l)),
         DrawState::AlignedRect { p0, p1: None } => v(0).map(|l| along(p0, l)),
         DrawState::AlignedRect { p0, p1: Some(p1) } => v(0).map(|w| {
             let n = toward(p0, p1).perp();
@@ -299,6 +302,7 @@ pub fn live_value(state: DrawState, cursor: SVec2, measure: Measure) -> Option<f
         ) => arc_through(start, end, cursor)?.radius,
         (DrawState::CenterArc { center, .. }, _) => center.distance(cursor),
         (DrawState::MidLine { mid }, _) => 2.0 * mid.distance(cursor),
+        (DrawState::Slot { start }, _) => start.distance(cursor),
         (DrawState::AlignedRect { p0, p1: None }, _) => p0.distance(cursor),
         (DrawState::AlignedRect { p0, p1: Some(p1) }, _) => {
             (cursor - p0).dot(toward(p0, p1).perp()).abs()
@@ -345,7 +349,7 @@ fn anchor(state: DrawState, cursor: SVec2, measure: Measure) -> SVec2 {
                 (c[0] + c[1]) * 0.5
             }
         }
-        DrawState::Line { start, .. } => mid(start),
+        DrawState::Line { start, .. } | DrawState::Slot { start } => mid(start),
         DrawState::Circle { center }
         | DrawState::CenterArc { center, .. }
         | DrawState::Ellipse { center, .. }
@@ -588,6 +592,11 @@ pub(crate) fn on_typed_commit(ev: On<QuickDimCommit>, mut commands: Commands) {
         };
         // Not a value the shape can take: the box stays open.
         let Some(value) = value else {
+            let why = match open.measure {
+                Measure::Sides => "sketch-typed-sides",
+                _ => "sketch-typed-not-a-size",
+            };
+            crate::refusal::refuse(world, tr(why));
             return;
         };
         let (state, square, cursor, mut vals) = {
@@ -599,6 +608,7 @@ pub(crate) fn on_typed_commit(ev: On<QuickDimCommit>, mut commands: Commands) {
         if open.measure != Measure::Sides
             && cursor.is_some_and(|c| typed_point(state, c, &vals, square).is_none())
         {
+            crate::refusal::refuse(world, tr("sketch-typed-no-reach"));
             return;
         }
         consume_keys(world);

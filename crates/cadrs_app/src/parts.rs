@@ -6908,9 +6908,10 @@ fn edge_under(
                 let seg = sb - sa;
                 let t = ((offset - sa).dot(seg) / seg.length_squared().max(1e-9)).clamp(0.0, 1.0);
                 let d = offset.distance(sa + seg * t);
-                // The view is orthographic: screen and world interpolate alike.
                 if d <= EDGE_PICK_PX && best.is_none_or(|(bd, _)| d < bd) {
-                    best = Some((d, a.lerp(b, t)));
+                    // (In perspective the nearer half of the segment takes more of the screen.)
+                    let (ma, mb) = (view.magnification(a), view.magnification(b));
+                    best = Some((d, a.lerp(b, t * mb / (ma - t * (ma - mb)))));
                 }
             }
             if let Some((d, p)) = best {
@@ -6933,65 +6934,6 @@ fn edge_under(
                 || c.is_some_and(|c| hidden_by_its_shaft(cache, view, *f, *p, &c))
         })
         .map(|(d, f, n, p, _)| (f, n, d, p))
-}
-
-/// The edge of `face` (of part `part`) nearest `at`, a point on that face, if it is within
-/// `reach` (mm) of it: what a ray meeting the face at `at` picks as an edge. The ray is on the
-/// face, so an edge it is near bounds that face, and is seen wherever the face is: a hand in VR
-/// picks it whether or not the desktop view sees it.
-pub fn edge_of_face_near(
-    cache: &PartCache,
-    part: PartId,
-    face: &FaceName,
-    at: Vec3,
-    reach: f32,
-) -> Option<EdgeName> {
-    let part = cache.part(part)?;
-    let (solid, pose) = placed_or_made(part);
-    let place = |q: [f64; 3]| v3(pose.map_or(q, |p| p.apply(q)));
-    solid
-        .edges
-        .iter()
-        .filter(|e| e.name.touches(face))
-        .filter_map(|e| {
-            let d = e
-                .points
-                .windows(2)
-                .map(|w| distance_to_segment(at, place(w[0]), place(w[1])))
-                .reduce(f32::min)?;
-            (d <= reach).then_some((d, e.name))
-        })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, n)| n)
-}
-
-/// The corner of `face` (of part `part`) nearest `at`, a point on that face, if it is within
-/// `reach` (mm): as [`edge_of_face_near`], a ray beside a vertex meets a face it is a corner of.
-pub fn vertex_of_face_near(
-    cache: &PartCache,
-    part: PartId,
-    face: &FaceName,
-    at: Vec3,
-    reach: f32,
-) -> Option<cadrs_sketch::VertexName> {
-    let part = cache.part(part)?;
-    let (solid, pose) = placed_or_made(part);
-    let place = |q: [f64; 3]| v3(pose.map_or(q, |p| p.apply(q)));
-    solid
-        .vertices
-        .iter()
-        .filter(|v| v.name.faces.contains(face))
-        .map(|v| (place(v.point).distance(at), v.name))
-        .filter(|(d, _)| *d <= reach)
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, n)| n)
-}
-
-/// How far `p` is from the segment `a`–`b`.
-fn distance_to_segment(p: Vec3, a: Vec3, b: Vec3) -> f32 {
-    let ab = b - a;
-    let t = ((p - a).dot(ab) / ab.length_squared().max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
-    p.distance(a + ab * t)
 }
 
 /// A circular edge of a hole that another part fills (a rod through it, P3B.6 / A21.14): the
@@ -8341,44 +8283,11 @@ mod tests {
         );
     }
 
-    /// A point on a cylinder's top a little in from its rim picks the rim, the one edge it
-    /// bounds there; the middle of the top, as far from the rim as the radius, picks none. On
-    /// the side, near the top, the same rim: the edge shared by the two faces.
+    /// A ray that passes a box just outside its outline, or just inside, picks the edge there,
+    /// and the point it is said to pick is by the ray even where the edge runs away from the
+    /// eye (in perspective the middle of an edge on screen is not its middle).
     #[test]
-    fn a_point_on_a_face_near_its_edge_picks_that_edge() {
-        let circle = cadrs_sketch::SketchOp::AddCircle {
-            center: cadrs_sketch::Vec2::new(0.0, 0.0),
-            radius: 10.0,
-            construction: false,
-        };
-        let part = extruded(circle, &[10.0]).remove(0);
-        let (top, side) = {
-            let faces = &part.solid.faces;
-            let top = faces
-                .iter()
-                .find(|f| f.plane.is_some_and(|p| p.origin[2] > 5.0))
-                .unwrap()
-                .name;
-            let side = faces.iter().find(|f| f.plane.is_none()).unwrap().name;
-            (top, side)
-        };
-        let id = part.id;
-        let mut cache = PartCache::default();
-        cache.parts.set(vec![part]);
-        let reach = 0.5;
-        let rim = edge_of_face_near(&cache, id, &top, Vec3::new(9.8, 0.0, 10.0), reach).unwrap();
-        assert!(rim.touches(&top) && rim.touches(&side));
-        assert_eq!(edge_of_face_near(&cache, id, &top, Vec3::new(0.0, 0.0, 10.0), reach), None);
-        assert_eq!(
-            edge_of_face_near(&cache, id, &side, Vec3::new(10.0, 0.0, 9.8), reach),
-            Some(rim)
-        );
-    }
-
-    /// A point on a box's top beside one of its corners picks that corner, one of the top's
-    /// own; beside the middle of an edge, none (the edge's ends are half its length away).
-    #[test]
-    fn a_point_on_a_face_near_its_corner_picks_that_corner() {
+    fn a_ray_by_an_edge_in_perspective_picks_the_point_it_passes() {
         let v = cadrs_sketch::Vec2::new;
         let rect = cadrs_sketch::SketchOp::AddCenterRectangle {
             center: v(0.0, 0.0),
@@ -8386,28 +8295,23 @@ mod tests {
             construction: false,
         };
         let part = extruded(rect, &[5.0]).remove(0);
-        let top = part
-            .solid
-            .faces
-            .iter()
-            .find(|f| f.plane.is_some_and(|p| p.origin[2] > 2.5))
-            .unwrap()
-            .name;
-        let id = part.id;
-        let corner = part
-            .solid
-            .vertices
-            .iter()
-            .find(|v| v3(v.point).distance(Vec3::new(40.0, 25.0, 5.0)) < 1e-3)
-            .map(|v| v.name)
-            .unwrap();
         let mut cache = PartCache::default();
         cache.parts.set(vec![part]);
-        let at = Vec3::new(39.7, 24.8, 5.0);
-        assert_eq!(vertex_of_face_near(&cache, id, &top, at, 0.5), Some(corner));
-        assert!(corner.faces.contains(&top));
-        let mid = Vec3::new(0.0, 24.8, 5.0);
-        assert_eq!(vertex_of_face_near(&cache, id, &top, mid, 0.5), None);
+        // From beyond one end, along the near top edge (y = −25, z = 5).
+        let o = Vec3::new(-140.0, -60.0, 60.0);
+        for x in [-30.0, -5.0, 10.0, 30.0] {
+            let on = Vec3::new(x, -25.0, 5.0);
+            for off in [-0.3, 0.3] {
+                // Beside it by about a fifth of a degree, across the edge as seen.
+                let across = Vec3::X.cross(on - o).normalize();
+                let d = (on + across * off - o).normalize();
+                let view = crate::xr::picker::hand_view(o, d, o.distance(on));
+                let got = pick_edge_point(&cache, &view, Vec2::ZERO).unwrap();
+                let beside = (got - o).cross(d).length();
+                assert!(beside < 2.0 * 0.3, "x {x}, {off} beside: {got} is {beside} off the ray");
+                assert!(got.distance(on) < 2.0, "x {x}, {off} beside: {got}");
+            }
+        }
     }
 
     /// Issue 400: a part and its settings are found by id through an index, which follows

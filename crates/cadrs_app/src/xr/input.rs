@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use bevy::window::{CursorMoved, PrimaryWindow};
 
 use super::panel::{ray_quad, Quad};
-use super::picker::{flat_distance, hand_view, Picker};
+use super::picker::{flat_distance, hand_view, snapped, Picker};
 use super::stage::{snap_turn, Stage};
 use super::steady::{Steady, DRAG_ANGLE, NUDGE_ANGLE};
 use super::{vr_on, VrGizmos, VrHead, VrMode, VrPanel, VrRoot, VrStage, VrSurfaces};
@@ -32,6 +32,14 @@ pub const SCROLL_LINES_PER_SEC: f32 = 12.0;
 pub const RAY_LENGTH: f32 = 3.0;
 /// The cursor dot's radius (m in the room).
 pub const CURSOR_RADIUS: f32 = 0.004;
+/// The cursor on the model: a ring this wide as seen from the eyes (radians, a third of a
+/// degree), round what is aimed at rather than over it, with a white one outside it so that it
+/// shows on any colour.
+const RING: f32 = 0.0058;
+const RING_OUTER: f32 = 1.3;
+/// The ray's and the cursor's blue, and theirs while the trigger is pulled.
+const RAY_BLUE: Color = Color::srgb(0.05, 0.35, 0.95);
+const RAY_PULLED: Color = Color::srgb(1.0, 0.55, 0.1);
 /// The teleport target ring's radius (m in the room).
 pub const TELEPORT_RADIUS: f32 = 0.25;
 
@@ -101,17 +109,20 @@ pub enum Aim {
     },
     /// A face of the model, `at` in the world (mm), `dist` along the ray in the room (m).
     /// `pick`: what a click there picks (the face, an edge or corner beside the ray, or
-    /// nothing when the open dialog takes none of them; `super::picker`). `desk`: where the
-    /// desktop view shows it (the monitor and its pixel), when a click there picks the same.
+    /// nothing when the open dialog takes none of them; `super::picker`). `mark`: where the
+    /// cursor is drawn, on the edge or corner picked. `desk`: where the desktop view shows it
+    /// (the monitor and its pixel), when a click there picks the same.
     Model {
         at: Vec3,
+        mark: Vec3,
         part: cadrs_core::PartId,
         face: cadrs_sketch::FaceName,
         dist: f32,
         pick: Option<Pick>,
         desk: Option<(Entity, Vec2)>,
     },
-    /// A default plane, or a sketch's region, curve or point, as [`Aim::Model`].
+    /// A default plane, a sketch's region, curve or point, or an edge or corner the ray passes
+    /// just outside, as [`Aim::Model`].
     Flat {
         at: Vec3,
         dist: f32,
@@ -399,7 +410,8 @@ impl Room<'_, '_> {
             || super::board::TABLE_AWAY * scale,
             |(.., t)| t,
         );
-        let pick = self.picker.pick(cache, &hand_view(o, d, reach), Vec2::ZERO);
+        let view = hand_view(o, d, reach);
+        let pick = self.picker.pick(cache, &view, Vec2::ZERO);
         if let Some(pick) = pick
             && let Some(t) = flat_distance(cache, pick, o, d)
         {
@@ -408,11 +420,19 @@ impl Room<'_, '_> {
             let dist = t / scale;
             return Some((dist, Aim::Flat { at, dist, pick, desk }));
         }
-        let (part, face, t) = face?;
+        let on = pick.and_then(|p| snapped(cache, p, &view));
+        let Some((part, face, t)) = face else {
+            // Past the outline of the part, near enough to its edge or corner to take it.
+            let (pick, at) = pick.zip(on)?;
+            let desk = self.desk.shows(cache, &self.picker, at, pick);
+            let dist = (at - o).dot(d) / scale;
+            return Some((dist, Aim::Flat { at, dist, pick, desk }));
+        };
         let at = o + d * t;
-        let desk = pick.and_then(|p| self.desk.shows(cache, &self.picker, at, p));
+        let mark = on.unwrap_or(at);
+        let desk = pick.and_then(|p| self.desk.shows(cache, &self.picker, mark, p));
         let dist = t / scale;
-        Some((dist, Aim::Model { at, part, face, dist, pick, desk }))
+        Some((dist, Aim::Model { at, mark, part, face, dist, pick, desk }))
     }
 }
 
@@ -527,16 +547,13 @@ pub(super) fn point(
         (_, on) => on,
     };
     if !held {
-        match &on {
-            Some((id, to)) => {
-                let was = if *id == SIDE_POINTER { &mut pointer.side } else { &mut pointer.at };
-                if was.as_ref() != Some(to) {
-                    let delta = was.as_ref().map_or(Vec2::ZERO, |b| to.1 - b.1);
-                    send(*id, to, PointerAction::Move { delta });
-                    *was = Some(to.clone());
-                }
+        if let Some((id, to)) = &on {
+            let was = if *id == SIDE_POINTER { &mut pointer.side } else { &mut pointer.at };
+            if was.as_ref() != Some(to) {
+                let delta = was.as_ref().map_or(Vec2::ZERO, |b| to.1 - b.1);
+                send(*id, to, PointerAction::Move { delta });
+                *was = Some(to.clone());
             }
-            None => {}
         }
         // Off the panels the pointers leave them (unless a drag holds one, and but for the mouse
         // while a sketch is open: what is being drawn waits where it was).
@@ -754,12 +771,14 @@ pub fn teleport_target(stage: &Stage, hand: &Transform, aim: Aim) -> Option<Vec3
 fn draw(
     hands: Query<(&VrHand, &Aiming, &Stick, &Steady)>,
     roots: Query<&GlobalTransform, With<VrRoot>>,
+    heads: Query<&GlobalTransform, With<VrHead>>,
     stage: Res<VrStage>,
     mode: Res<VrMode>,
     mut gizmos: Gizmos<VrGizmos>,
 ) {
     let root = root(&roots);
     let scale = stage.stage.scale;
+    let eye = heads.iter().next().map_or(root.translation(), |h| h.translation());
     for (hand, aiming, s, steady) in &hands {
         let Some((o, d)) = steady.ray().filter(|_| hand.tracked) else {
             continue;
@@ -767,23 +786,24 @@ fn draw(
         let (o, d) = (root.transform_point(o), stage.stage.dir_to_world(d));
         let (end, hit) = match aiming.0 {
             Aim::Panel { at, .. } => (root.transform_point(at), true),
-            Aim::Model { at, .. }
+            Aim::Model { mark: at, .. }
             | Aim::Sketch { at, .. }
             | Aim::Flat { at, .. }
             | Aim::Arrow { at, .. } => (at, true),
             Aim::Nothing => (o + d * RAY_LENGTH * scale, false),
         };
-        let colour = if hand.buttons.select {
-            Color::srgb(0.3, 0.7, 1.0)
-        } else {
-            Color::srgba(1.0, 1.0, 1.0, 0.8)
-        };
+        let colour = if hand.buttons.select { RAY_PULLED } else { RAY_BLUE };
         // Simulated, the ray starts at the eye: only its dot shows.
         if *mode == VrMode::Headset {
             gizmos.line(o, end, colour);
         }
         if hit {
-            gizmos.sphere(Isometry3d::from_translation(end), CURSOR_RADIUS * scale, colour);
+            let to = end - eye;
+            let facing = Quat::from_rotation_arc(Vec3::Z, to.normalize_or(Vec3::Z));
+            let at = Isometry3d::new(end, facing);
+            let r = RING * to.length();
+            gizmos.circle(at, r, colour);
+            gizmos.circle(at, r * RING_OUTER, Color::WHITE);
         }
         if let Some(to) = s.teleport {
             gizmos.circle(

@@ -617,7 +617,7 @@ fn draft_now(world: &World) -> Option<Draft> {
         let d = world.get_resource::<SketchDraw>()?;
         return match d.state {
             S::Idle | S::BoxSelect { .. } => None,
-            S::Line { start, .. } | S::TangentArc { start, .. } => chain(&[Some(start)]),
+            S::Line { start, .. } | S::TangentArc { start, .. } | S::Slot { start } => chain(&[Some(start)]),
             S::MidLine { mid } => chain(&[Some(mid)]),
             S::Rect { first, centered } => Some(Draft::Rect {
                 first: to(first),

@@ -122,8 +122,10 @@ pub struct DimLabel {
 
 impl DimLabel {
     pub fn contains(&self, p: Vec2) -> bool {
-        let d = (p - self.center).abs();
-        d.x <= self.half.x && d.y <= self.half.y
+        // A finger or a hand takes it from a little outside, as far as it does a curve.
+        use cadrs_sketch::hit::{CURVE_TOLERANCE_PX, curve_tolerance_px};
+        let beside = Vec2::splat((curve_tolerance_px() - CURVE_TOLERANCE_PX) as f32);
+        (p - self.center).abs().cmple(self.half + beside).all()
     }
 }
 
@@ -336,10 +338,19 @@ fn dimension_pointer(
                     }
                 }
                 // Double-clicking a value edits it.
-                if let Some(id) = dim_at(&overlay, pos) {
+                let placing = active
+                    && dim.preview.is_some()
+                    && cadrs_sketch::hit::coarse_pointer();
+                if let Some(id) = dim_at(&overlay, pos).filter(|_| !placing) {
                     let now = time.elapsed_secs();
+                    // (A hand's click is on the value or not at all: one is enough.)
+                    let hand = cadrs_sketch::hit::coarse_pointer();
                     match state.last_label_click {
-                        Some((last, t)) if last == id && now - t <= DOUBLE_CLICK_TIME => {
+                        last if hand
+                            || last.is_some_and(|(last, t)| {
+                                last == id && now - t <= DOUBLE_CLICK_TIME
+                            }) =>
+                        {
                             state.last_label_click = None;
                             dim.picks.clear();
                             dim.preview = None;
@@ -498,6 +509,9 @@ fn place(world: &mut World, mut d: Dimension) {
             .find(|(_, x)| x.kind.same(&d.kind))
             .map(|(k, _)| k)
     });
+    if d.driven {
+        crate::refusal::refuse(world, tr("sketch-dim-only-measures"));
+    }
     if let Some(id) = id
         && !d.driven
     {
@@ -802,7 +816,50 @@ fn value_for(world: &World, id: DimensionId, text: &str) -> Result<f64, String> 
             None => e,
         }
     })?;
+    if let Some(sk) = world_sketch(world) {
+        let first = world.resource::<DimensionEditor>().first == Some(id);
+        if let Some(limit) = fillet_without_room(sk, id, v, first) {
+            return Err(match limit {
+                Some(max) => tr_with(
+                    "sketch-dim-fillet-too-large",
+                    &[("size", &u.with_unit(max, units::Quantity::Length))],
+                ),
+                None => tr("sketch-dim-fillet-no-room"),
+            });
+        }
+    }
     Ok(v)
+}
+
+/// Whether the value `v` for dimension `id` leaves a fillet of the sketch no room, which would
+/// turn its outline over: the most its radius can be when it is the radius being typed, else
+/// none (a side made too short for its corners).
+fn fillet_without_room(
+    sk: &cadrs_sketch::Sketch,
+    id: DimensionId,
+    v: f64,
+    first: bool,
+) -> Option<Option<f64>> {
+    use cadrs_sketch::entity::{fillet_fits, fillet_limit};
+    let fitting: Vec<cadrs_sketch::CurveId> = sk
+        .curves
+        .keys()
+        .filter(|c| sk.fillet_sharp(*c).is_some() && fillet_fits(sk, *c))
+        .collect();
+    if fitting.is_empty() {
+        return None;
+    }
+    let mut then = sk.clone();
+    set_value_op(sk, id, v, first).apply(&mut then).ok()?;
+    if fitting.iter().all(|c| fillet_fits(&then, *c)) {
+        return None;
+    }
+    Some(match sk.dimensions.get(id)?.kind {
+        DimensionKind::Radius { curve } if fitting.contains(&curve) => {
+            fillet_limit(sk, curve).filter(|max| *max <= v)
+        }
+        _ => None,
+    })
 }
 
 /// The variables the sketch being edited can use: the Variable Studios' and those above it.

@@ -6,7 +6,7 @@
 
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
-use cadrs_core::document::{BodyType, BooleanOp};
+use cadrs_core::document::{BodyType, BooleanOp, EndType};
 use cadrs_core::FeatureId;
 use cadrs_harness::keys::KeySpec;
 use cadrs_ui::i18n::{tr, tr_with};
@@ -88,6 +88,7 @@ const SKETCHING: &[&str] = &[
     "sketch-constraint-midpoint",
     "sketch-construction",
     "stop",
+    "fit",
     "undo",
     "redo",
     "delete",
@@ -111,8 +112,9 @@ struct Item {
 struct Shelf {
     ui: Entity,
     panel: Entity,
-    /// What it shows.
+    /// What it shows: the line, whether that says something is wrong, and the buttons.
     hint: String,
+    wrong: bool,
     items: Vec<Item>,
 }
 
@@ -122,6 +124,17 @@ pub(super) fn build(app: &mut App) {
             Update,
             show.run_if(resource_exists::<Shelf>)
                 .after(super::input::Systems),
+        )
+        // (A new pull of the trigger asks for something else.)
+        .add_systems(
+            Update,
+            crate::refusal::clear
+                .run_if(|hands: Query<&super::input::VrHand>| {
+                    hands.iter().any(|h| h.rose(|b| b.select))
+                })
+                .run_if(resource_exists::<Shelf>)
+                .after(super::input::Systems)
+                .before(show),
         )
         .add_observer(on_button);
 }
@@ -142,6 +155,7 @@ fn spawn(world: &mut World) {
             ui,
             panel,
             hint: String::new(),
+            wrong: false,
             items: Vec::new(),
         });
     }
@@ -174,6 +188,127 @@ fn doing(world: &mut World) -> Option<Doing> {
     }
 }
 
+/// What is wrong, if anything: why the last thing asked for wasn't done, or what stops what is
+/// open from being finished.
+fn trouble(world: &World, doing: Doing) -> Option<String> {
+    if let Some(why) = world
+        .get_resource::<crate::refusal::Refusal>()
+        .and_then(|r| r.0.clone())
+    {
+        return Some(why);
+    }
+    match doing {
+        Doing::Dialog(d) => {
+            if number_refused(world, d) {
+                return Some(tr("vr-why-value"));
+            }
+            if open_outline(world).is_some() {
+                return Some(tr("vr-why-open"));
+            }
+            let (_, feature) = crate::variables_ui::edited_feature(world)?;
+            let why = failed(world, feature)?;
+            Some(tr_with("vr-why-failed", &[("reason", &why)]))
+        }
+        Doing::Sketching => {
+            let editor = world.get_resource::<crate::sketch_dimension::DimensionEditor>()?;
+            if let Some(why) = editor
+                .open
+                .and_then(|o| world.get::<cadrs_ui::DimEditBox>(o.entity))
+                .and_then(|b| b.error.clone())
+            {
+                return Some(why);
+            }
+            world
+                .get_resource::<crate::sketch_constrain::SketchAnalysis>()
+                .is_some_and(|a| !a.conflicting_sources().is_empty())
+                .then(|| tr("vr-why-conflict"))
+        }
+        Doing::Modelling => {
+            let (_, name, why) = failing(world)?;
+            Some(tr_with("vr-why-feature", &[("name", &name), ("reason", &why)]))
+        }
+        _ => None,
+    }
+}
+
+/// Why `feature` doesn't build, as the parts shown have it.
+fn failed(world: &World, feature: FeatureId) -> Option<String> {
+    let cache = world.get_resource::<crate::parts::PartCache>()?;
+    cache.errors.get(&feature).map(|why| in_short(why).to_string())
+}
+
+/// Whether the feature being edited doesn't build as it is.
+pub(super) fn edited_fails(world: &World) -> bool {
+    crate::variables_ui::edited_feature(world).is_some_and(|(_, f)| failed(world, f).is_some())
+}
+
+/// What an error comes to: "Fillet failed: operation failed: the R60 fillet is too large for
+/// the face beside edge 2: at the edge's middle ..." without what failed before it, which is
+/// known, and the working after it, which the dialog on the monitor has.
+fn in_short(why: &str) -> &str {
+    let why = why.rsplit_once("failed: ").map_or(why, |(_, w)| w);
+    let end = [": ", " (", "; "]
+        .iter()
+        .filter_map(|m| why.find(m))
+        .min()
+        .unwrap_or(why.len());
+    &why[..end]
+}
+
+/// The first feature of the Part Studio that doesn't build: which, its name and why.
+fn failing(world: &World) -> Option<(FeatureId, String, String)> {
+    let el = world
+        .get_resource::<crate::ActiveDocument>()?
+        .active_element()?;
+    el.features()
+        .iter()
+        .filter(|f| crate::feature_list::editable(el, f.id))
+        .find_map(|f| Some((f.id, f.name.clone(), failed(world, f.id)?)))
+}
+
+/// A number typed in the dialog is one it can't take (it is shown red there).
+fn number_refused(world: &World, dialog: Entity) -> bool {
+    let mut stack = vec![dialog];
+    while let Some(e) = stack.pop() {
+        if world
+            .get::<cadrs_ui::NumberFieldState>(e)
+            .is_some_and(|s| s.error)
+        {
+            return true;
+        }
+        if let Some(c) = world.get::<Children>(e) {
+            stack.extend(c.iter());
+        }
+    }
+    false
+}
+
+/// The sketch being extruded whose lines close no shape, with its name: there is nothing of it
+/// to extrude into a solid.
+fn open_outline(world: &World) -> Option<(FeatureId, String)> {
+    let e = crate::extrude::params(world).filter(|e| e.body == BodyType::Solid)?;
+    if !e.regions.is_empty() || !e.faces.is_empty() {
+        return None;
+    }
+    let el = world
+        .get_resource::<crate::ActiveDocument>()?
+        .active_element()?;
+    let sketches = || {
+        el.features()
+            .iter()
+            .filter_map(|f| Some((f, &f.sketch()?.geometry)))
+            .filter(|(f, _)| e.sketches.is_empty() || e.sketches.contains(&f.id))
+    };
+    let closed =
+        |s: &cadrs_sketch::Sketch| !cadrs_sketch::region::regions_shared(s).is_empty();
+    if sketches().any(|(_, s)| closed(s)) {
+        return None;
+    }
+    sketches()
+        .rfind(|(_, s)| s.curves.values().any(|c| !c.construction))
+        .map(|(f, _)| (f.id, f.name.clone()))
+}
+
 /// What to do next.
 fn hint(world: &World, doing: Doing) -> &'static str {
     match doing {
@@ -197,7 +332,10 @@ fn hint(world: &World, doing: Doing) -> &'static str {
         Doing::Sketching => {
             let editing = world
                 .get_resource::<crate::sketch_dimension::DimensionEditor>()
-                .is_some_and(|e| e.open.is_some());
+                .is_some_and(|e| e.open.is_some())
+                || world
+                    .get_resource::<crate::sketch_tools::QuickDimFlow>()
+                    .is_some_and(|f| f.open.is_some());
             if editing {
                 return "vr-shelf-hint-value";
             }
@@ -207,10 +345,40 @@ fn hint(world: &World, doing: Doing) -> &'static str {
             match world.resource::<ActiveSketchTool>().tool {
                 SketchTool::Select => "vr-shelf-hint-sketch",
                 SketchTool::Dimension => "vr-shelf-hint-dimension",
+                SketchTool::Constrain(cadrs_sketch::ConstraintKind::Midpoint) => {
+                    "vr-shelf-hint-midpoint"
+                }
                 SketchTool::Constrain(_) => "vr-shelf-hint-constrain",
+                SketchTool::Fillet | SketchTool::Chamfer
+                    if world
+                        .get_resource::<crate::sketch_entity_tools::EntityTools>()
+                        .is_some_and(|t| t.has_first()) =>
+                {
+                    "vr-shelf-hint-corner-more"
+                }
                 SketchTool::Fillet | SketchTool::Chamfer => "vr-shelf-hint-corner",
+                SketchTool::Slot => "vr-shelf-hint-slot",
                 SketchTool::Trim | SketchTool::Extend | SketchTool::Split => "vr-shelf-hint-trim",
-                SketchTool::Offset | SketchTool::Slot | SketchTool::Mirror => "vr-shelf-hint-curves",
+                SketchTool::Offset => {
+                    let picked = world
+                        .get_resource::<crate::sketch_edit_tools::OffsetTool>()
+                        .is_some_and(|o| !o.chain.is_empty());
+                    if picked {
+                        "vr-shelf-hint-offset-side"
+                    } else {
+                        "vr-shelf-hint-offset"
+                    }
+                }
+                SketchTool::Mirror => {
+                    let line = crate::sketch_tools::world_sketch(world)
+                        .zip(world.get_resource::<SketchSelection>())
+                        .and_then(|(s, sel)| crate::sketch_edit_tools::mirror_axis(s, sel));
+                    if line.is_some() {
+                        "vr-shelf-hint-mirror-shapes"
+                    } else {
+                        "vr-shelf-hint-mirror"
+                    }
+                }
                 _ if drawing => "vr-shelf-hint-size",
                 _ => "vr-shelf-hint-draw",
             }
@@ -254,6 +422,16 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
                 plain("undo", "common-undo", "undo", true, false),
                 plain("redo", "common-redo", "redo", true, false),
             ];
+            if let Some((_, name)) = open_outline(world) {
+                out.push(Item {
+                    id: "edit-outline".into(),
+                    label: tr_with("common-edit-named", &[("name", &name)]),
+                    icon: "edit".into(),
+                    enabled: true,
+                    chosen: false,
+                    main: true,
+                });
+            }
             // An extrude makes a part, adds to one or cuts it: the choice asked most.
             if let Some(e) = crate::extrude::params(world)
                 && e.body != BodyType::Surface
@@ -268,6 +446,16 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
                         main: false,
                     });
                 }
+                // How far, when it isn't a depth, and which way.
+                let end = |id: &str, label: &str, chosen: bool| Item {
+                    chosen,
+                    ..plain(id, label, "", true, false)
+                };
+                out.extend([
+                    end("through", "model-through-all", e.end == EndType::ThroughAll),
+                    end("symmetric", "common-symmetric", e.symmetric),
+                    end("flip", "vr-shelf-flip", false),
+                ]);
             }
             return out;
         }
@@ -277,6 +465,9 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
     } else {
         Vec::new()
     };
+    let failing = (doing == Doing::Modelling)
+        .then(|| failing(world))
+        .flatten();
     let tools = tools(world);
     let active = world.resource::<ActiveSketchTool>();
     let drawing = world
@@ -291,6 +482,7 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
     for id in ids {
         let item = match *id {
             "delete" => plain(id, "common-delete", "delete", selected, false),
+            "fit" => plain(id, "vr-shelf-fit", "zoom-fit", true, false),
             "stop" => {
                 let on = drawing || active.tool != SketchTool::Select;
                 plain(id, "vr-shelf-stop", "x-bold", on, false)
@@ -331,6 +523,17 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
         };
         out.push(item);
     }
+    // What doesn't build comes first: it is what the line above is about.
+    if let Some((_, name, _)) = failing {
+        out.push(Item {
+            id: "edit-failing".into(),
+            label: tr_with("common-edit-named", &[("name", &name)]),
+            icon: "edit".into(),
+            enabled: true,
+            chosen: false,
+            main: true,
+        });
+    }
     // What is selected can be changed: the feature that made it, and the sketch that is of.
     for (i, (_, name)) in made.into_iter().enumerate() {
         out.push(Item {
@@ -349,9 +552,9 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
     out
 }
 
-/// The feature that made the one thing selected, and the sketches it was made from, by name.
+/// The feature that made the thing selected last, and the sketches it was made from, by name.
 fn made_by(world: &World) -> Vec<(FeatureId, String)> {
-    let [pick] = world.resource::<Selection>().0[..] else {
+    let Some(&pick) = world.resource::<Selection>().0.last() else {
         return Vec::new();
     };
     let Some(el) = world
@@ -397,13 +600,18 @@ fn show(world: &mut World) {
         v.set_if_neq(want);
     }
     let Some(doing) = doing else { return };
-    let hint = tr(hint(world, doing));
+    let wrong = trouble(world, doing);
+    let (hint, wrong) = match wrong {
+        Some(why) => (why, true),
+        None => (tr(hint(world, doing)), false),
+    };
     let items = items(world, doing);
     let mut shelf = world.resource_mut::<Shelf>();
-    if shelf.hint == hint && shelf.items == items {
+    if shelf.hint == hint && shelf.wrong == wrong && shelf.items == items {
         return;
     }
     shelf.hint.clone_from(&hint);
+    shelf.wrong = wrong;
     shelf.items.clone_from(&items);
     let theme = world.resource::<Theme>().clone();
     world.entity_mut(ui).despawn_related::<Children>();
@@ -411,10 +619,11 @@ fn show(world: &mut World) {
         Name::new("vr-shelf-hint"),
         Text::new(hint),
         TextFont::from_font_size(HINT_FONT),
-        TextColor(theme.foreground),
+        TextColor(if wrong { theme.danger } else { theme.foreground }),
         Node {
             width: Val::Percent(100.0),
-            height: Val::Px(HINT_HEIGHT),
+            // (What is wrong may take another line: the buttons make room.)
+            min_height: Val::Px(HINT_HEIGHT),
             ..default()
         },
         ChildOf(ui),
@@ -472,7 +681,21 @@ fn on_button(a: On<Activate>, names: Query<&Name>, mut commands: Commands) {
     }
 }
 
+/// Changes the open extrude as one step.
+fn change_extrude(
+    world: &mut World,
+    label: &str,
+    f: impl FnOnce(&mut cadrs_core::document::ExtrudeFeature),
+) {
+    if let Some(mut e) = crate::extrude::params(world) {
+        f(&mut e);
+        crate::extrude::set_params(world, e, label);
+    }
+}
+
 fn press(world: &mut World, id: &str) {
+    crate::refusal::clear(world);
+    super::intro::close(world);
     let key = |code: KeyCode, logical: Key| KeySpec {
         code,
         logical,
@@ -493,6 +716,42 @@ fn press(world: &mut World, id: &str) {
                 world.trigger(cadrs_ui::TabStripSelect { entity, index });
             }
         }
+        ("through", Some(Doing::Dialog(_))) => change_extrude(world, "End type", |e| {
+            e.end = match e.end {
+                EndType::ThroughAll => EndType::Blind,
+                _ => EndType::ThroughAll,
+            };
+            e.up_to = None;
+            e.offset = None;
+        }),
+        ("symmetric", Some(Doing::Dialog(_))) => change_extrude(world, "Symmetric", |e| {
+            e.symmetric = !e.symmetric;
+            // Only a depth or all of the way is split in two.
+            if e.symmetric {
+                e.second = None;
+                if e.end != EndType::ThroughAll {
+                    e.end = EndType::Blind;
+                    e.up_to = None;
+                    e.offset = None;
+                }
+            }
+        }),
+        ("flip", Some(Doing::Dialog(_))) => {
+            change_extrude(world, "Flip direction", |e| e.flip = !e.flip)
+        }
+        ("edit-outline", Some(Doing::Dialog(_))) => {
+            if let Some((sketch, _)) = open_outline(world) {
+                crate::extrude::cancel_extrude(world);
+                world.resource_mut::<Selection>().0.clear();
+                crate::document::edit_feature(world, sketch);
+            }
+        }
+        ("edit-failing", Some(Doing::Modelling)) => {
+            if let Some((f, ..)) = failing(world) {
+                world.resource_mut::<Selection>().0.clear();
+                crate::document::edit_feature(world, f);
+            }
+        }
         (_, Some(Doing::Modelling)) if id.starts_with("edit-") => {
             let nth = id["edit-".len()..].parse::<usize>().ok();
             if let Some((f, _)) = nth.and_then(|i| made_by(world).into_iter().nth(i)) {
@@ -505,9 +764,13 @@ fn press(world: &mut World, id: &str) {
         ("delete", _) => world
             .resource_mut::<VrKeys>()
             .tap(key(KeyCode::Delete, Key::Delete)),
-        ("stop", _) => world
-            .resource_mut::<VrKeys>()
-            .tap(key(KeyCode::Escape, Key::Escape)),
+        ("stop", _) => crate::sketch_tools::stop_tool(world),
+        ("fit", _) => {
+            let feature = world.get_resource::<SketchSession>().map(|s| s.feature);
+            if let Some(f) = feature {
+                crate::viewport::frame_sketch(world, f);
+            }
+        }
         ("finish", _) => crate::sketch::accept_sketch(world),
         ("leave-sketch", _) => crate::sketch::cancel_sketch(world),
         ("extrude", Some(Doing::Sketching)) => crate::sketch::accept_and_extrude(world),
@@ -526,5 +789,18 @@ fn press(world: &mut World, id: &str) {
                 launch_tool(world, t.launch);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_is_told_in_short() {
+        let long = "Fillet failed: operation failed: the R60 fillet is too large for the face \
+                    beside edge 2: at the edge's middle the round reaches past its far side (a wall)";
+        assert_eq!(in_short(long), "the R60 fillet is too large for the face beside edge 2");
+        assert_eq!(in_short("nothing to cut"), "nothing to cut");
     }
 }

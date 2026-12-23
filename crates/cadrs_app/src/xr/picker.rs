@@ -96,6 +96,15 @@ pub fn flat_distance(cache: &PartCache, pick: Pick, o: Vec3, d: Vec3) -> Option<
     }
 }
 
+/// The point of the edge or corner `pick` nearest the middle of `view`, which picked it.
+pub fn snapped(cache: &PartCache, pick: Pick, view: &ViewState) -> Option<Vec3> {
+    match pick {
+        Pick::Edge(..) => crate::parts::pick_edge_point(cache, view, Vec2::ZERO),
+        Pick::Vertex(..) => crate::parts::pick_vertex_point(cache, view, Vec2::ZERO),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

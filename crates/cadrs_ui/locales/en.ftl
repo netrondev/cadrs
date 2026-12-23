@@ -2384,6 +2384,17 @@ sketch-dim-type-variable-name = Type a variable's name after #
 sketch-dim-variable-below = #{ $variable } is defined below this sketch; move it above the sketch to use it
 # { $variable } is a variable's name (after the #).
 sketch-dim-no-variable = There is no variable #{ $variable }
+# $size: a length with its unit, "20 mm"
+sketch-dim-fillet-too-large = Too large for this corner: it must be less than { $size }
+sketch-dim-fillet-no-room = The sketch's fillets have no room at this size
+# A dimension of what the sketch's other dimensions and constraints already settle.
+sketch-dim-only-measures = The sketch already fixes this size, so the dimension only shows it
+
+## crates/cadrs_app/src/sketch_typed.rs
+# A size typed while a shape is drawn that it can't have.
+sketch-typed-not-a-size = A size must be more than 0
+sketch-typed-sides = A polygon has 3 to 50 sides
+sketch-typed-no-reach = That radius is too small to reach both ends
 
 ## crates/cadrs_app/src/sketch_dxf.rs
 # The Insert DXF panel of a sketch (DXF, DWG, SVG, EPS and PDF are file formats).
@@ -8579,6 +8590,13 @@ vr-relaunch-failed = Cannot start cadrs again: { $why }
 vr-no-headset = No VR headset or OpenXR runtime found: cadrs runs on the desktop.
 vr-no-build = This build of cadrs has no VR (built without the xr feature): cadrs runs on the desktop.
 vr-intro-title = VR controls
+# The card shown the first time in VR.
+vr-intro-first-title = Make your first part
+vr-intro-begin = Point at Sketch on the panel beside you and pull the trigger. The line at the top of that panel always says what to do next.
+vr-intro-size = When there is a size to type, a number pad comes up at your pointing hand.
+vr-intro-turn = Grip to move the model. Grip with both hands to turn it and make it larger or smaller.
+# "VR controls" is the menu item's name (app-vr-controls).
+vr-intro-more = The other buttons are under VR controls in the menu at the top left of the monitor.
 vr-intro-point = Point at the monitor and pull the trigger to click. The thumbstick scrolls what you point at.
 vr-intro-shelf = Choose tools on the panel at your side: its top line says what to do next. Type sizes on the number pad on the other side.
 vr-intro-model = Point at the model and pull the trigger to select a face.
@@ -8615,27 +8633,47 @@ vr-opened-on-desktop = Opened on the desktop: { $url }
 vr-pad-major-axis = Major axis
 vr-pad-minor-axis = Minor axis
 vr-pad-sides = Number of sides
+# On the number pad: puts the number back as it was before it was typed over.
+vr-pad-clear = Clear
 # The three default planes, as buttons to start a sketch on.
 vr-shelf-plane-top = Top
 vr-shelf-plane-front = Front
 vr-shelf-plane-right = Right
 # Buttons (two short words at most).
 vr-shelf-stop = Stop tool
+# Fits the whole sketch on the board.
+vr-shelf-fit = Fit
 vr-shelf-finish = Finish sketch
+# Turns an extrude round to go the other way.
+vr-shelf-flip = Other way
 # One line over the tools: what to do next.
 vr-shelf-hint-model = Choose Sketch to draw a shape, or point at the model and pull the trigger to select.
 vr-shelf-hint-assembly = Point at a part and pull the trigger to select it, or choose a tool.
 vr-shelf-hint-plane = Point at a plane or a flat face and pull the trigger to draw on it.
-vr-shelf-hint-sketch = Choose a shape and draw it on the board. Extrude makes it solid.
+vr-shelf-hint-sketch = Choose a shape and draw it on the board. Pull the trigger on a size to change it.
 vr-shelf-hint-draw = Pull the trigger on the board where the shape starts.
 vr-shelf-hint-size = Type its size on the number pad, or pull the trigger where it ends.
 vr-shelf-hint-dimension = Pull the trigger on what to measure, then where its dimension goes.
 vr-shelf-hint-value = Type the value on the number pad, then OK.
 vr-shelf-hint-constrain = Pull the trigger on each line or point to constrain.
 vr-shelf-hint-corner = Pull the trigger on a corner, then type the size.
+vr-shelf-hint-corner-more = The next corners get the same size. Stop when you are done.
+vr-shelf-hint-slot = Pull the trigger where the slot starts and where it ends, or on a line to put one round it.
 vr-shelf-hint-trim = Pull the trigger on each piece to change.
-vr-shelf-hint-curves = Pull the trigger on the lines to use, then follow the values on the board.
+vr-shelf-hint-midpoint = Pull the trigger on a point, then on the line to centre it on.
+vr-shelf-hint-offset = Pull the trigger on the line or shape to offset.
+vr-shelf-hint-offset-side = Pull the trigger where the copy goes, then type how far.
+vr-shelf-hint-mirror = Pull the trigger on the line to mirror across.
+vr-shelf-hint-mirror-shapes = Pull the trigger on each line or shape to mirror. Stop when you are done.
 vr-shelf-hint-extrude = Pull the blue arrow, or type the depth, then OK.
 vr-shelf-hint-extrude-regions = Pull the trigger on the shapes to extrude.
 vr-shelf-hint-edges = Pull the trigger on the edges, type the size, then OK.
 vr-shelf-hint-dialog = Point at what the dialog asks for, then OK.
+# Why something wasn't done, or can't be: in place of the line above the tools in VR, in red.
+vr-why-value = That number can't be used here. Type another, or press Clear.
+vr-why-open = This outline isn't closed, so there is nothing to extrude. Edit the sketch and join its ends.
+# $reason: the kernel's, in English ("the fillet radius is too large")
+vr-why-failed = This can't be made: { $reason }
+# $name: the feature's, "Fillet 1"
+vr-why-feature = { $name } can't be made: { $reason }
+vr-why-conflict = The last constraint or size conflicts with the others. Undo takes it back.

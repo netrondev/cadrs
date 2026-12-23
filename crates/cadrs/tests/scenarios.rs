@@ -3614,6 +3614,62 @@ fn scenario_vr_fillet() {
     run_scenario("vr_fillet");
 }
 
+/// VR by hand alone: a radius that can't be made is refused with the reason, and Clear goes back to one that can.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_fillet_refused() {
+    run_scenario("vr_fillet_refused");
+}
+
+/// VR by hand alone: a size of 0 and a corner too large are refused; the next corners take the first one's radius.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_corners() {
+    run_scenario("vr_corners");
+}
+
+/// VR by hand alone: a slot by its two ends and a typed width, extruded a negative depth.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_slot() {
+    run_scenario("vr_slot");
+}
+
+/// VR by hand alone: undo in the middle of a chain, and the way back from an extrude to an outline left open.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_open_outline() {
+    run_scenario("vr_open_outline");
+}
+
+/// VR by hand alone: a size changed by one pull of the trigger, in inches; a hole through all; a block edited.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_sizes() {
+    run_scenario("vr_sizes");
+}
+
+/// VR by hand alone: perpendicular, a conflict taken back, and a midpoint.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_conflict() {
+    run_scenario("vr_conflict");
+}
+
+/// VR by hand alone: offset and Mirror.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_copies() {
+    run_scenario("vr_copies");
+}
+
+/// VR by hand alone: the left hand alone, with the first card left open.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_left_handed() {
+    run_scenario("vr_left_handed");
+}
+
 /// VR by hand alone, simulated: the extrude's arrow pulled, a hole cut through a face, the depth
 /// changed afterwards.
 #[test]

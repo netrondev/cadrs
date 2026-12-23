@@ -582,6 +582,12 @@ pub enum DrawState {
     MidLine {
         mid: SVec2,
     },
+    /// A slot drawn by its ends: the middle line from `start` to the cursor, which is made with
+    /// the slot round it. (A click on a line or an arc makes the slot round that instead,
+    /// `sketch_entity_tools`.)
+    Slot {
+        start: SVec2,
+    },
     /// An aligned rectangle (S3.3): the first side from `p0` (to `p1` once placed), then the
     /// cursor sets the width.
     AlignedRect {
@@ -1019,6 +1025,7 @@ pub fn places_points(tool: SketchTool) -> bool {
             | SketchTool::Point
             | SketchTool::Text
             | SketchTool::Spline
+            | SketchTool::Slot
     )
 }
 
@@ -1040,6 +1047,7 @@ pub fn tool_context(state: DrawState, draw: &SketchDraw, suppress: bool) -> Tool
         // A midpoint line and an aligned rectangle's first side are lines from their first
         // point: horizontal and vertical inference applies (`entity_tools.md`).
         DrawState::MidLine { mid } => (Some(mid), true),
+        DrawState::Slot { start } => (Some(start), true),
         DrawState::AlignedRect { p0, p1: None } => (Some(p0), true),
         DrawState::Circle3 { p1, p2: None } => (Some(p1), false),
         DrawState::Ellipse {
@@ -1406,6 +1414,8 @@ pub(crate) fn sketch_pointer(
                 let ctx = tool_context(draw.state, &draw, suppress);
                 if infers
                     && draw.state == DrawState::Idle
+                    && !(tool.tool == SketchTool::Slot
+                        && crate::sketch_entity_tools::slot_source(sketch, &map, pos).is_some())
                     && let Some((p, snap)) = snap_at(snap_sketch, &map, pos, &ctx)
                 {
                     began = begin(&mut draw, tool.tool, snap_sketch, p, snap);
@@ -1969,6 +1979,7 @@ fn begin(
     draw.pending_specs.clear();
     draw.state = match tool {
         SketchTool::MidpointLine => DrawState::MidLine { mid: p },
+        SketchTool::Slot => DrawState::Slot { start: p },
         SketchTool::AlignedRectangle => DrawState::AlignedRect { p0: p, p1: None },
         SketchTool::ThreePointCircle => DrawState::Circle3 { p1: p, p2: None },
         SketchTool::Ellipse | SketchTool::EllipseAxes => DrawState::Ellipse {
@@ -2443,6 +2454,27 @@ fn complete(
                 if let Some(c) = find_arc(world, ccw) {
                     crate::sketch_typed::apply_typed(world, vec![QuickDimTarget::Radius(c)], typed);
                 }
+            });
+        }
+        DrawState::Slot { start } => {
+            if start.distance(p) < tiny {
+                return;
+            }
+            draw.state = DrawState::Idle;
+            let mut specs = take_pending(draw, sketch);
+            specs.extend(placed_specs(sketch, p, &placed, Some(start), true));
+            let line = SketchOp::Batch(vec![
+                SketchOp::AddPolyline {
+                    points: vec![start, p],
+                    closed: false,
+                    construction: true,
+                    label: "Add line",
+                },
+                SketchOp::AddConstraints(specs),
+            ]);
+            let typed = draw.typed.take(stage_fields);
+            commands.queue(move |world: &mut World| {
+                crate::sketch_entity_tools::draw_slot(world, target, line, (start, p), typed)
             });
         }
         DrawState::MidLine { mid } => {
@@ -3405,6 +3437,51 @@ pub fn delete_op(
 pub fn starts_value(ch: &str) -> bool {
     let mut it = ch.chars();
     matches!((it.next(), it.next()), (Some(c), None) if c.is_ascii_digit() || ".,-(".contains(c))
+}
+
+/// After an undo, a chain of lines goes on from where it was before the segment taken back; with
+/// nothing left of it, nothing is being drawn.
+pub(crate) fn chain_after_undo(world: &mut World) {
+    let Some(DrawState::Line { start, from, .. }) =
+        world.get_resource::<SketchDraw>().map(|d| d.state)
+    else {
+        return;
+    };
+    let Some(sk) = world_sketch(world) else {
+        return;
+    };
+    let there = |q: SVec2| sk.points.values().any(|p| p.pos.distance(q) < cadrs_sketch::MERGE_EPS);
+    // (Its first segment starts anywhere.)
+    if from.is_none() || there(start) {
+        return;
+    }
+    let back = from.filter(|q| there(*q));
+    world.resource_mut::<SketchDraw>().state = back.map_or(DrawState::Idle, |start| {
+        DrawState::Line {
+            start,
+            prev: None,
+            from: None,
+            tangent: false,
+        }
+    });
+    close_passive_quick_dim(world);
+}
+
+/// Leaves the tool, whatever it was in the middle of: the lines of a chain, a spline's points so
+/// far and a dimension already placed stay, the rest is dropped, and nothing is selected.
+pub fn stop_tool(world: &mut World) {
+    let state = world.resource::<SketchDraw>().state;
+    if matches!(state, DrawState::Spline { .. } | DrawState::Bezier { .. }) {
+        finish_spline_world(world);
+    }
+    world.resource_mut::<SketchDraw>().state = DrawState::Idle;
+    close_passive_quick_dim(world);
+    if let Some(mut d) = world.get_resource_mut::<crate::sketch_dimension::DimensionTool>() {
+        d.picks.clear();
+        d.preview = None;
+    }
+    world.resource_mut::<ActiveSketchTool>().tool = SketchTool::Select;
+    world.resource_mut::<SketchSelection>().0.clear();
 }
 
 /// Closes a line's or tangent arc's box (the chain it belongs to has ended).

@@ -11,6 +11,7 @@ use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::prelude::*;
 use bevy::text::{EditableText, TextEdit};
 use cadrs_harness::keys::KeySpec;
+use cadrs_sketch::DimensionKind;
 use cadrs_ui::i18n::tr;
 use cadrs_ui::prelude::*;
 use cadrs_ui::{DimEditField, FeatureDialogAccept, FeatureDialogState, NumberFieldEdit, QuickDimField};
@@ -23,14 +24,14 @@ use crate::sketch_typed::{Measure, TypedBox};
 /// tremor at that distance several times over.
 const PAD: SideInterface = SideInterface {
     name: "vr-pad",
-    pixels: UVec2::new(410, 590),
+    pixels: UVec2::new(410, 688),
     width: 0.17,
     layer: 15,
     order: super::EYE_ORDER - 3,
     station: Station {
         ahead: 0.48,
         beside: 0.41,
-        below: 0.34,
+        below: 0.36,
     },
 };
 const KEY: f32 = 90.0;
@@ -41,13 +42,19 @@ const TITLE_FONT: f32 = 20.0;
 const VALUE_FONT: f32 = 34.0;
 
 /// The keys, row by row, by what follows `vr-pad-` in their names.
-const ROWS: [[&str; 4]; 5] = [
+const ROWS: [[&str; 4]; 6] = [
     ["7", "8", "9", "backspace"],
     ["4", "5", "6", "-"],
     ["1", "2", "3", "+"],
     ["0", ".", "/", "*"],
-    ["abc", "escape", "next", "ok"],
+    ["mm", "in", "deg", "#"],
+    ["abc", "clear", "next", "ok"],
 ];
+/// The keys that say what a number is in: they go after it, in place of the unit there.
+const UNITS: [&str; 3] = ["mm", "in", "deg"];
+/// How long a number rests before the model shows it (s): the pause after a digit that another
+/// doesn't follow.
+const REST: f32 = 0.5;
 
 /// The value the pad types into.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,6 +72,10 @@ struct Pad {
     panel: Entity,
     title: Entity,
     value: Entity,
+    /// The field being typed in, with what it held before.
+    was: Option<(Entity, String)>,
+    /// What is in it now and since when (s), until the model has been shown it.
+    typed: Option<(String, f32)>,
 }
 
 pub(super) fn build(app: &mut App) {
@@ -117,7 +128,8 @@ fn spawn(world: &mut World) {
         for id in row {
             let label = match id {
                 "backspace" => "⌫".to_string(),
-                "escape" => String::new(),
+                "clear" => tr("vr-pad-clear"),
+                "deg" => "°".to_string(),
                 "next" => tr("sketch-diag-next"),
                 "ok" => tr("common-ok"),
                 "*" => "×".to_string(),
@@ -131,14 +143,13 @@ fn spawn(world: &mut World) {
                 .width(Val::Px(KEY));
             let key = match id {
                 "ok" => key.primary(),
-                "escape" => key.icon("x-bold").icon_size(KEY_FONT),
                 _ => key,
             };
             let e = world.spawn((key.build(&theme), ChildOf(r))).id();
             if let Some(mut n) = world.get_mut::<Node>(e) {
                 n.height = Val::Px(KEY);
             }
-            let size = if matches!(id, "next" | "ok" | "abc") {
+            let size = if matches!(id, "next" | "ok" | "abc" | "clear") {
                 WORD_FONT
             } else {
                 KEY_FONT
@@ -150,6 +161,8 @@ fn spawn(world: &mut World) {
         panel,
         title,
         value,
+        was: None,
+        typed: None,
     });
 }
 
@@ -221,6 +234,29 @@ fn title(world: &mut World) -> String {
             Measure::Sides => "vr-pad-sides",
         });
     }
+    let edited = world
+        .get_resource::<crate::sketch_dimension::DimensionEditor>()
+        .and_then(|e| e.open)
+        .map(|o| o.id)
+        .or_else(|| {
+            use crate::sketch_tools::{QuickDimFlow, QuickDimTarget};
+            match world.get_resource::<QuickDimFlow>()?.open.as_ref()?.target {
+                QuickDimTarget::Dim(id) => Some(id),
+                _ => None,
+            }
+        })
+        .and_then(|id| Some(crate::sketch_tools::world_sketch(world)?.dimensions.get(id)?.kind));
+    if let Some(kind) = edited {
+        return tr(match kind {
+            DimensionKind::Radius { .. } => "model-radius",
+            DimensionKind::Diameter { .. } | DimensionKind::Diametral { .. } => "model-diameter",
+            DimensionKind::Aligned { .. }
+            | DimensionKind::Horizontal { .. }
+            | DimensionKind::Vertical { .. } => "model-length",
+            DimensionKind::Angle { .. } | DimensionKind::ArcAngle { .. } => "common-angle",
+            _ => "common-dimension",
+        });
+    }
     if let Some(d) = super::shelf::dialog(world)
         && let Some(s) = world.get::<FeatureDialogState>(d)
     {
@@ -253,14 +289,29 @@ fn show(world: &mut World) {
     if let Some(mut v) = world.get_mut::<Visibility>(panel) {
         v.set_if_neq(want);
     }
-    let Some(value) = value else { return };
-    let text = field(world, value)
+    let Some(value) = value else {
+        world.resource_mut::<Pad>().was = None;
+        return;
+    };
+    let on = field(world, value);
+    let text = on
         .and_then(|f| world.get::<EditableText>(f))
         .map(|t| t.value().to_string())
         .unwrap_or_default();
+    if let Some(on) = on {
+        remember(world, value, on, &text);
+    }
+    // The extrude's arrow is being pulled: how far, as it goes.
+    let text = super::arrow::pulled_to(world).unwrap_or(text);
     // A size that follows the hand is a measurement, not what was typed.
     let text = match value {
         Value::Size(_) => rounded(text),
+        // (Nor is what a field opened with.)
+        Value::Focused(_)
+            if world.resource::<Pad>().was.as_ref().is_some_and(|(_, w)| *w == text) =>
+        {
+            rounded(text)
+        }
         _ => text,
     };
     let name = title(world);
@@ -270,6 +321,44 @@ fn show(world: &mut World) {
         {
             t.0 = want;
         }
+    }
+}
+
+/// Notes what the field held before it was typed in, and shows the model a number that rests:
+/// a dialog's feature follows what is typed before OK, and says so if it can't be made.
+fn remember(world: &mut World, value: Value, on: Entity, text: &str) {
+    let now = world.resource::<Time>().elapsed_secs();
+    let fails = super::shelf::edited_fails(world);
+    let mut pad = world.resource_mut::<Pad>();
+    let typing = matches!(value, Value::Focused(_));
+    let known = pad.was.as_ref().is_some_and(|(f, _)| *f == on);
+    // (A size the feature can't be made with is nothing to go back to.)
+    if !typing && known && fails {
+        return;
+    }
+    if !typing || !known {
+        pad.was = Some((on, text.to_string()));
+        pad.typed = None;
+        return;
+    }
+    let held = pad.was.as_ref().is_some_and(|(_, w)| w == text);
+    match &pad.typed {
+        None if held => {}
+        Some((t, since)) if t == text => {
+            if now - since < REST {
+                return;
+            }
+            // (Shown: not again until it changes.)
+            pad.typed = Some((text.to_string(), f32::INFINITY));
+            if let Some(&NumberFieldEdit(entity)) = world.get::<NumberFieldEdit>(on) {
+                world.trigger(cadrs_ui::NumberFieldCommit {
+                    entity,
+                    text: text.to_string(),
+                    enter: false,
+                });
+            }
+        }
+        _ => pad.typed = Some((text.to_string(), now)),
     }
 }
 
@@ -310,7 +399,22 @@ fn press(world: &mut World, id: &str) {
     let key = match id {
         "abc" => {
             take_up(world, value);
-            world.resource_mut::<KeyboardShown>().by_hand = Some(true);
+            letters(world, value);
+            return;
+        }
+        "clear" => {
+            put_back(world, value);
+            return;
+        }
+        _ if UNITS.contains(&id) => {
+            let Some(f) = field(world, value) else { return };
+            let text = world
+                .get::<EditableText>(f)
+                .map(|t| t.value().to_string())
+                .unwrap_or_default();
+            let text = if matches!(value, Value::Size(_)) { rounded(text) } else { text };
+            take_up(world, value);
+            retype(world, f, &in_unit(&text, id), false);
             return;
         }
         // OK on a dialog whose number was left as it is takes the feature as it is.
@@ -322,21 +426,75 @@ fn press(world: &mut World, id: &str) {
         }
         "ok" => named(KeyCode::Enter, Key::Enter),
         "next" => named(KeyCode::Tab, Key::Tab),
-        "escape" => named(KeyCode::Escape, Key::Escape),
         "backspace" => named(KeyCode::Backspace, Key::Backspace),
         _ => {
             take_up(world, value);
             if let Some(c) = id.chars().next() {
                 world.resource_mut::<VrKeys>().char(c);
             }
+            // (A variable's name follows.)
+            if id == "#" {
+                letters(world, value);
+            }
             return;
         }
     };
-    // (✕ on a value not typed in yet is the tool's: it drops the shape, as Esc does.)
-    if id != "escape" {
-        take_up(world, value);
-    }
+    take_up(world, value);
     world.resource_mut::<VrKeys>().tap(key);
+}
+
+/// The keyboard comes up for the letters of `value`, and goes with it.
+fn letters(world: &mut World, value: Value) {
+    let f = field(world, value);
+    let mut k = world.resource_mut::<KeyboardShown>();
+    k.by_hand = Some(true);
+    k.for_value = f;
+}
+
+/// `text` in place of what the field holds, all of it selected if `selected`.
+fn retype(world: &mut World, field: Entity, text: &str, selected: bool) {
+    if let Some(mut t) = world.get_mut::<EditableText>(field) {
+        t.queue_edit(TextEdit::SelectAll);
+        t.queue_edit(TextEdit::Insert(text.into()));
+        if selected {
+            t.queue_edit(TextEdit::SelectAll);
+        }
+    }
+}
+
+/// `text` with its number in `unit`, in place of the unit it had.
+fn in_unit(text: &str, unit: &str) -> String {
+    let number = text.trim_end_matches(|c: char| c.is_alphabetic() || matches!(c, '°' | '"' | '\'' | ' '));
+    format!("{number} {unit}")
+}
+
+/// Clear: the value is what it was before it was typed in, and nothing else changes. A shape
+/// being drawn follows the hand again.
+fn put_back(world: &mut World, value: Value) {
+    // (A dialog's number has let the focus go once OK was refused.)
+    let (Value::Focused(f) | Value::Dialog(_, f)) = value else {
+        return;
+    };
+    if world.get::<QuickDimField>(f).is_some() {
+        let esc = KeySpec {
+            code: KeyCode::Escape,
+            logical: Key::Escape,
+            text: None,
+        };
+        world.resource_mut::<VrKeys>().tap(esc);
+        return;
+    }
+    let Some((_, text)) = world.resource::<Pad>().was.clone().filter(|(on, _)| *on == f) else {
+        return;
+    };
+    retype(world, f, &text, true);
+    if let Some(&NumberFieldEdit(entity)) = world.get::<NumberFieldEdit>(f) {
+        world.trigger(cadrs_ui::NumberFieldCommit {
+            entity,
+            text,
+            enter: false,
+        });
+    }
 }
 
 /// Speech goes into the value the pad is for (its field ready for it), if there is one.
@@ -347,4 +505,27 @@ pub fn dictate_into(world: &mut World) -> Option<Entity> {
     let value = value(world)?;
     take_up(world, value);
     field(world, value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A unit key gives the number that unit, whatever it had; a formula keeps all but the unit
+    /// at its end.
+    #[test]
+    fn a_unit_replaces_the_unit() {
+        for text in ["12.5", "12.5 mm", "12.5mm", "12.5 in ", "12.5 \""] {
+            assert_eq!(in_unit(text, "in"), "12.5 in");
+        }
+        assert_eq!(in_unit("45°", "deg"), "45 deg");
+        assert_eq!(in_unit("10 mm + 5", "mm"), "10 mm + 5 mm");
+    }
+
+    #[test]
+    fn a_measured_size_is_shown_to_the_micrometre() {
+        assert_eq!(rounded("4.99999".into()), "5");
+        assert_eq!(rounded("12.3456".into()), "12.346");
+        assert_eq!(rounded("#width".into()), "#width");
+    }
 }

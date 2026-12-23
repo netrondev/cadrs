@@ -1531,6 +1531,19 @@ fn number_change(
     );
     let v = match parsed {
         Ok(v) if v.is_finite() && (v > 0.0 || (zero_ok && v >= 0.0)) => v,
+        // A depth below 0 goes behind the sketch, whichever way it went (so that typing it, then
+        // leaving the field, says the same thing twice rather than turning it over and back).
+        Ok(v) if v.is_finite() && v < 0.0 && role == Role::Depth => {
+            let size = units.with_unit(-v, Quantity::Length);
+            return Some(Ok((
+                "Depth",
+                Box::new(move |e| {
+                    e.depth = -v;
+                    e.depth_expr = size;
+                    e.flip = true;
+                }),
+            )));
+        }
         _ => return Some(Err(())),
     };
     // A bare number gets its unit, as Onshape shows it ("30" → "30 mm").

@@ -577,6 +577,26 @@ pub fn slot(
     Ok(cap0)
 }
 
+/// Whether `curve` is a side or an end of a slot: an end is an arc round an end of another curve
+/// (the line or arc the slot was made round), and a side is tangent to one.
+pub fn slot_outline(s: &Sketch, curve: CurveId) -> bool {
+    let cap = |k: CurveId| match s.curves.get(k).map(|c| c.kind) {
+        Some(CurveKind::Arc { center, .. }) => s.curves_at(center).any(|c| {
+            c != k
+                && s.curve_ends(c)
+                    .is_some_and(|(a, b)| a == center || b == center)
+        }),
+        _ => false,
+    };
+    cap(curve)
+        || s.constraints.values().any(|c| match *c {
+            ConstraintOf::Tangent(CurveRef::Curve(a), CurveRef::Curve(b)) => {
+                (a == curve && cap(b)) || (b == curve && cap(a))
+            }
+            _ => false,
+        })
+}
+
 // ---------------------------------------------------------------------------------------------
 // Fillet and chamfer
 
@@ -809,6 +829,82 @@ pub fn max_fillet(s: &Sketch, corner: PointId) -> Option<f64> {
     let (u1, u2) = ((pa - p).normalize(), (pb - p).normalize());
     let theta = u1.dot(u2).clamp(-1.0, 1.0).acos();
     Some(p.distance(pa).min(p.distance(pb)) * (theta / 2.0).tan())
+}
+
+/// The two lines the fillet arc `arc` joins, each as its end on the arc and its other end, with
+/// the corner they would meet at.
+fn fillet_lines(s: &Sketch, arc: CurveId) -> Option<(PointId, [(PointId, PointId); 2])> {
+    let sharp = s.fillet_sharp(arc)?;
+    let CurveKind::Arc { start, end, .. } = s.curves[arc].kind else {
+        return None;
+    };
+    let line = |p: PointId| {
+        s.curves_at(p).filter(|k| *k != arc).find_map(|k| match s.curves[k].kind {
+            CurveKind::Line { a, b } => Some((p, if a == p { b } else { a })),
+            _ => None,
+        })
+    };
+    Some((sharp, [line(start)?, line(end)?]))
+}
+
+/// Whether the fillet `arc` still lies in its corner: each of its lines runs from the corner,
+/// past where the arc leaves it, to its other end. An outline turned over by a radius it has no
+/// room for fails this. (True of an arc that is no fillet of two lines.)
+pub fn fillet_fits(s: &Sketch, arc: CurveId) -> bool {
+    let Some((sharp, lines)) = fillet_lines(s, arc) else {
+        return true;
+    };
+    let p = s.pos(sharp);
+    lines.iter().all(|(on, far)| {
+        let (t, l) = (s.pos(*on) - p, s.pos(*far) - p);
+        t.dot(l) > 0.0 && t.length() < l.length()
+    })
+}
+
+/// The radius the fillet `arc`, and those Equal to it, have no room for: a corner of angle θ
+/// takes R / tan(θ / 2) of each of its lines, and two such corners share the line between them.
+/// Counted with the corners where they are.
+pub fn fillet_limit(s: &Sketch, arc: CurveId) -> Option<f64> {
+    let mut group = vec![arc];
+    let mut at = 0;
+    while at < group.len() {
+        for c in s.constraints.values() {
+            let ConstraintOf::Equal(CurveRef::Curve(a), CurveRef::Curve(b)) = *c else {
+                continue;
+            };
+            for (from, to) in [(a, b), (b, a)] {
+                if from == group[at] && !group.contains(&to) {
+                    group.push(to);
+                }
+            }
+        }
+        at += 1;
+    }
+    // Each corner: where it is, its lines, and how much of them a radius of 1 takes.
+    #[allow(clippy::type_complexity)]
+    let corners: Vec<(Vec2, [(PointId, PointId); 2], f64)> = group
+        .iter()
+        .filter_map(|c| {
+            let (sharp, lines) = fillet_lines(s, *c)?;
+            let p = s.pos(sharp);
+            let [u, v] = lines.map(|(_, far)| (s.pos(far) - p).normalize());
+            let theta = u.dot(v).clamp(-1.0, 1.0).acos();
+            Some((p, lines, 1.0 / (theta / 2.0).tan()))
+        })
+        .collect();
+    corners
+        .iter()
+        .flat_map(|(p, lines, k)| lines.iter().map(move |(_, far)| (p, far, k)))
+        .map(|(p, far, k)| {
+            let shared = corners
+                .iter()
+                .find(|(_, l, _)| l.iter().any(|(on, _)| on == far));
+            match shared {
+                Some((q, _, k2)) => p.distance(*q) / (k + k2),
+                None => p.distance(s.pos(*far)) / k,
+            }
+        })
+        .min_by(f64::total_cmp)
 }
 
 /// Replaces `corner` with `with` in `line` (or an arc).
@@ -1291,6 +1387,81 @@ mod tests {
             .find(|(_, c)| matches!(c.kind, CurveKind::Circle { .. }))
             .unwrap()
             .0
+    }
+
+    /// A w × h rectangle, its sides dimensioned, with the corners listed filleted alike.
+    fn filleted_rect(w: f64, h: f64, r: f64, corners: &[Vec2]) -> (Sketch, crate::DimensionId) {
+        let mut s = Sketch::new();
+        rect(&mut s, w, h);
+        let at = |s: &Sketch, q: Vec2| {
+            s.points
+                .iter()
+                .find(|(_, p)| p.pos.distance(q) < 1e-6)
+                .unwrap()
+                .0
+        };
+        let c = [v(0.0, 0.0), v(w, 0.0), v(w, h)].map(|q| at(&s, q));
+        for (a, b, len) in [(c[0], c[1], w), (c[1], c[2], h)] {
+            s.dimensions
+                .insert(Dimension::new(DimensionKind::Aligned { a, b }, len, 0.0));
+        }
+        let mut first = None;
+        for q in corners {
+            let p = at(&s, *q);
+            let arc = fillet(&mut s, p, r, first).unwrap();
+            first = first.or(Some(arc));
+        }
+        solve::solve(&mut s);
+        let radius = s
+            .dimensions
+            .iter()
+            .find(|(_, d)| matches!(d.kind, DimensionKind::Radius { .. }))
+            .unwrap()
+            .0;
+        (s, radius)
+    }
+
+    /// The sides and ends of a slot are its outline; the line it is round is not, nor is a
+    /// line drawn on from that one's end.
+    #[test]
+    fn a_slots_outline_is_told_from_its_middle() {
+        let mut s = Sketch::new();
+        for (a, b) in [(v(0.0, 0.0), v(30.0, 0.0)), (v(30.0, 0.0), v(50.0, 20.0))] {
+            s.add_line(a, b);
+        }
+        let lines: Vec<CurveId> = s.curves.keys().collect();
+        slot(&mut s, lines[0], 8.0, None, false).unwrap();
+        let outline: Vec<CurveId> = s.curves.keys().filter(|k| !lines.contains(k)).collect();
+        assert_eq!(outline.len(), 4);
+        assert!(outline.iter().all(|c| slot_outline(&s, *c)));
+        assert!(lines.iter().all(|c| !slot_outline(&s, *c)));
+    }
+
+    /// At a square corner a fillet takes its radius of each side: one corner of a 60 × 40
+    /// rectangle has room below 40, two along the short side share its 40. A radius below that
+    /// fits, one above turns the outline over.
+    #[test]
+    fn a_fillet_fits_up_to_the_side_it_shares() {
+        let (w, h) = (60.0, 40.0);
+        let ends = [v(w, 0.0), v(w, h)];
+        for (corners, limit) in [(&ends[..1], h), (&ends[..], h / 2.0)] {
+            let (s, dim) = filleted_rect(w, h, 5.0, corners);
+            let arcs: Vec<CurveId> = s
+                .curves
+                .iter()
+                .filter(|(_, c)| matches!(c.kind, CurveKind::Arc { .. }))
+                .map(|(k, _)| k)
+                .collect();
+            assert_eq!(arcs.len(), corners.len());
+            for a in &arcs {
+                assert!((fillet_limit(&s, *a).unwrap() - limit).abs() < 1e-6);
+            }
+            for (r, fits) in [(0.9 * limit, true), (2.0 * limit, false)] {
+                let mut t = s.clone();
+                let _ = SketchOp::SetDimensionValue { id: dim, value: r }.apply(&mut t);
+                assert_eq!(arcs.iter().all(|a| fillet_fits(&t, *a)), fits, "R{r}");
+            }
+        }
     }
 
     #[test]

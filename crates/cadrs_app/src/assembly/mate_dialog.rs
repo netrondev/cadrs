@@ -1223,9 +1223,13 @@ fn mate_lock(
     highlight: Res<PlaneHighlight>,
     session: Option<ResMut<MateSession>>,
     mut hover: ResMut<crate::viewport::HoverOverride>,
+    // What this put there: a hand in the room lights what it points at the same way.
+    mut ours: Local<Option<crate::viewport::Pick>>,
 ) {
     let Some(mut s) = session else {
-        if hover.0.is_some() {
+        if let Some(was) = ours.take()
+            && hover.0 == Some(was)
+        {
             hover.0 = None;
         }
         return;
@@ -1250,8 +1254,9 @@ fn mate_lock(
         EntityRef::Edge(e) => crate::viewport::Pick::Edge(super::occurrence_part(i), e),
         EntityRef::Vertex(v) => crate::viewport::Pick::Vertex(super::occurrence_part(i), v),
     });
-    if hover.0 != want {
+    if *ours != want {
         hover.0 = want;
+        *ours = want;
     }
 }
 

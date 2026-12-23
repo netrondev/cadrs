@@ -19,8 +19,9 @@ use super::{side_material, target_image, vr_on, VrPanel, VR_LAYER};
 
 /// The keyboard's image (px): four rows of eleven keys, and the space bar's.
 pub const KEYBOARD_PIXELS: UVec2 = UVec2::new(1100, 400);
-/// Its width in the room (m): the monitor's, a little narrower.
-pub const KEYBOARD_WIDTH: f32 = 0.7;
+/// Its width in the room (m): what is between the shelf and the number pad, so that both can be
+/// reached while it is there. Its keys are 4.5 cm.
+pub const KEYBOARD_WIDTH: f32 = 0.55;
 /// Where it is from the eyes: nearer than the board and the model on the table, and over
 /// their near edge.
 pub const KEYBOARD_STATION: super::Station = super::Station {
@@ -31,6 +32,9 @@ pub const KEYBOARD_STATION: super::Station = super::Station {
 /// A key's size in its image (px), and the gap between keys.
 pub const KEY_PX: f32 = 90.0;
 pub const KEY_GAP: f32 = 8.0;
+/// A key's height (the five rows and their gaps fill the image) and its letter's size (px).
+const KEY_HEIGHT: f32 = 70.0;
+const KEY_FONT: f32 = 34.0;
 /// A layer nothing else is on (its UI camera draws no meshes or sprites).
 pub const KEYBOARD_LAYER: usize = 14;
 
@@ -88,6 +92,8 @@ pub struct KeyboardPanel;
 #[derive(Resource, Default)]
 pub struct KeyboardShown {
     pub by_hand: Option<bool>,
+    /// Asked for by the number pad, for the letters of this field: it goes with the field.
+    pub for_value: Option<Entity>,
     shift: bool,
 }
 
@@ -179,10 +185,15 @@ fn spawn(
     }
     let last = commands.spawn((row_node(), ChildOf(keys_root))).id();
     for (name, label, width) in [
-        ("vr-key-shift", "⇧", KEY_PX * 1.5),
-        ("vr-key-space", "", KEY_PX * 5.0),
-        ("vr-key-backspace", "⌫", KEY_PX * 1.5),
-        ("vr-key-enter", "⏎", KEY_PX * 1.5),
+        ("vr-key-shift", "⇧", KEY_PX * 1.2),
+        // (What a formula or a variable's name takes besides letters and digits.)
+        ("vr-key-#", "#", KEY_PX),
+        ("vr-key-(", "(", KEY_PX),
+        ("vr-key-)", ")", KEY_PX),
+        ("vr-key-_", "_", KEY_PX),
+        ("vr-key-space", "", KEY_PX * 2.5),
+        ("vr-key-backspace", "⌫", KEY_PX * 1.2),
+        ("vr-key-enter", "⏎", KEY_PX * 1.2),
         ("vr-key-hide", "", KEY_PX),
     ] {
         let mut b = key(name.into(), label.into(), width);
@@ -191,6 +202,20 @@ fn spawn(
         }
         commands.spawn((b.build(&theme), ChildOf(last)));
     }
+    commands.queue(move |world: &mut World| {
+        let mut keys = world.query::<(Entity, &Name)>();
+        let keys: Vec<Entity> = keys
+            .iter(world)
+            .filter(|(_, n)| n.as_str().starts_with("vr-key-"))
+            .map(|(e, _)| e)
+            .collect();
+        for e in keys {
+            if let Some(mut n) = world.get_mut::<Node>(e) {
+                n.height = Val::Px(KEY_HEIGHT);
+            }
+            super::label_size(world, e, KEY_FONT);
+        }
+    });
     let shows = VrPanel::whole(image.clone(), KEYBOARD_PIXELS, KEYBOARD_WIDTH);
     let size = shows.size;
     commands.spawn((
@@ -243,6 +268,7 @@ fn on_key(
 
 /// Shown while A says so, else while a text field on the monitor has the focus (a number has
 /// the number pad, whose "abc" asks for this one).
+#[allow(clippy::type_complexity)]
 fn show(
     focus: Res<InputFocus>,
     fields: Query<
@@ -260,6 +286,10 @@ fn show(
     mut was_typing: Local<bool>,
 ) {
     let typing = focus.get().is_some_and(|e| fields.contains(e));
+    if shown.for_value.is_some() && shown.for_value != focus.get() {
+        shown.for_value = None;
+        shown.by_hand = None;
+    }
     // A new field taking the focus asks again, whatever A said last.
     if typing && !*was_typing {
         shown.by_hand = None;
@@ -292,6 +322,16 @@ mod tests {
         assert_eq!(seq[1], (KeyCode::KeyZ, ButtonState::Pressed));
         assert_eq!(seq[2], (KeyCode::KeyZ, ButtonState::Released));
         assert_eq!((seq[3].0, seq[3].1), (seq[0].0, ButtonState::Released));
+    }
+
+    /// Every key of the keyboard types its own character.
+    #[test]
+    fn every_key_types_its_character() {
+        for c in ROWS.iter().flat_map(|r| r.chars()).chain("#()_".chars()) {
+            let mut k = VrKeys::default();
+            k.char(c);
+            assert_eq!(k.0[0].0.text, Some(c.to_string()));
+        }
     }
 
     #[test]

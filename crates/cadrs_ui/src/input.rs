@@ -871,7 +871,9 @@ fn show_chips(
 /// Bevy draws a selected glyph in the selected-text color only if the glyph's bitmap lies
 /// entirely inside a selection rectangle. Glyphs such as a final "r" overhang their advance by a
 /// pixel, so the last selected glyph stayed dark (e.g. "Untitled folder"). When the caret sits at
-/// the end of the selection, extend the last rectangle under the caret so the glyph fits.
+/// the end of the selection, extend the last rectangle under the caret so the glyph fits. The
+/// first glyph's bitmap starts before the selection the same way (the 6 of "60 mm", dark on the
+/// blue): [`hold_glyphs`].
 #[allow(clippy::type_complexity)]
 fn fix_selection_end(
     mut q: Query<
@@ -886,6 +888,15 @@ fn fix_selection_end(
     >,
 ) {
     for mut info in &mut q {
+        if !info.selection_rects.is_empty() {
+            let info = info.bypass_change_detection();
+            let glyphs: Vec<Rect> = info
+                .glyphs
+                .iter()
+                .map(|g| Rect::from_center_size(g.position, g.atlas_info.rect.size()))
+                .collect();
+            hold_glyphs(&mut info.selection_rects, &glyphs);
+        }
         let Some((_, caret)) = info.cursor else {
             continue;
         };
@@ -897,6 +908,17 @@ fn fix_selection_end(
             let n = info.selection_rects.len();
             info.bypass_change_detection().selection_rects[n - 1].max.x = caret.max.x + 1.0;
         }
+    }
+}
+
+/// Grows each selection rectangle to hold the whole bitmap of every glyph it selects: those whose
+/// middle is in it.
+fn hold_glyphs(selection: &mut [Rect], glyphs: &[Rect]) {
+    for rect in selection {
+        *rect = glyphs
+            .iter()
+            .filter(|g| rect.contains(g.center()))
+            .fold(*rect, |held, g| held.union(*g));
     }
 }
 
@@ -973,7 +995,19 @@ pub fn set_field_text(world: &mut World, name: &str, value: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::chip_runs;
+    use super::{chip_runs, hold_glyphs};
+    use bevy::math::Rect;
+
+    #[test]
+    fn a_selection_holds_the_glyphs_it_selects() {
+        let glyph = |x0: f32, x1: f32| Rect::new(x0, 2.0, x1, 14.0);
+        // The first bitmap starts a pixel before the selection, the last is not selected.
+        let glyphs = [glyph(9.0, 19.0), glyph(19.0, 29.0), glyph(29.0, 39.0)];
+        let mut selection = [Rect::new(10.0, 0.0, 29.5, 16.0)];
+        hold_glyphs(&mut selection, &glyphs);
+        let holds = |g: &Rect| selection[0].contains(g.min) && selection[0].contains(g.max);
+        assert_eq!(glyphs.each_ref().map(holds), [true, true, false]);
+    }
 
     #[test]
     fn tokens_become_chip_runs() {

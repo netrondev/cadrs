@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use super::input::{Aim, Aiming, VrHand, VrPointer};
 use super::picker::HAND_PIXEL;
 use super::steady::Steady;
-use super::{vr_on, VrStage, VR_LAYER};
+use super::{vr_on, SideInterface, Station, VrHead, VrStage, VR_OVERLAY_LAYER};
 use crate::extrude::{ArrowState, ExtrudeSession, ARROW_GRAB};
 use crate::manipulator::Arrow3d;
 use crate::viewport::ViewportView;
@@ -22,6 +22,108 @@ pub const LENGTH: f32 = 90.0;
 /// A ray nearer to the arrow's own direction than this (radians, 10°) says nothing of how far
 /// along it is pulled: the arrow stays as it is.
 pub const ALONG: f32 = 0.175;
+
+/// The depth beside the arrow while it is pulled, where the eyes are.
+const READOUT: SideInterface = SideInterface {
+    name: "vr-depth",
+    pixels: UVec2::new(260, 84),
+    width: READOUT_ANGLE,
+    layer: 18,
+    order: super::EYE_ORDER - 5,
+    station: Station {
+        ahead: 0.0,
+        beside: 0.0,
+        below: 0.0,
+    },
+};
+/// How wide it looks (radians, 6.5°: its digits a degree and a half high), however far off the
+/// arrow is; its width in the room a metre off.
+const READOUT_ANGLE: f32 = 0.113;
+const READOUT_FONT: f32 = 46.0;
+
+#[derive(Resource)]
+struct Readout {
+    panel: Entity,
+    text: Entity,
+}
+
+fn spawn_readout(world: &mut World) {
+    let node = Node {
+        width: Val::Percent(100.0),
+        height: Val::Percent(100.0),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        ..default()
+    };
+    let Some((ui, panel)) = READOUT.spawn(world, node) else {
+        return;
+    };
+    // (It is only looked at: nothing on it takes the ray, and it is over the part.)
+    world
+        .entity_mut(panel)
+        .remove::<(super::VrPanel, super::keyboard::SidePanel, Station)>()
+        .insert(RenderLayers::layer(VR_OVERLAY_LAYER));
+    let colour = world.resource::<cadrs_ui::Theme>().foreground;
+    let text = world
+        .spawn((
+            Name::new("vr-depth-value"),
+            Text::new(""),
+            TextFont::from_font_size(READOUT_FONT),
+            TextColor(colour),
+            TextLayout::no_wrap(),
+            ChildOf(ui),
+        ))
+        .id();
+    world.insert_resource(Readout { panel, text });
+}
+
+/// The depth, by the tip of the arrow and facing the eyes, while the arrow is pulled.
+fn read_out(world: &mut World) {
+    let depth = pulled_to(world);
+    let (panel, text) = {
+        let r = world.resource::<Readout>();
+        (r.panel, r.text)
+    };
+    let mut place = None;
+    if depth.is_some()
+        && let Some((foot, axis, signed)) = world.resource::<ArrowState>().handle()
+    {
+        let way = if signed < 0.0 { -axis } else { axis };
+        let px = world.resource::<ViewportView>().view.px_flat(foot);
+        let stage = world.resource::<VrStage>().stage;
+        let tip = stage.to_stage(foot + way * LENGTH * px);
+        let head = world
+            .query_filtered::<&Transform, With<VrHead>>()
+            .iter(world)
+            .next()
+            .copied()
+            .unwrap_or_default();
+        let to = tip - head.translation;
+        let off = to.length();
+        if off > 0.0 {
+            let facing = Transform::from_translation(tip).looking_to(to, Vec3::Y);
+            // To the right of the tip, clear of the arrow and the ray.
+            let aside = facing.rotation * Vec3::X * (0.75 * READOUT_ANGLE * off);
+            place = Some(
+                facing
+                    .with_translation(tip + aside)
+                    .with_scale(Vec3::splat(off)),
+            );
+        }
+    }
+    let want = if place.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+    if let Some(mut v) = world.get_mut::<Visibility>(panel) {
+        v.set_if_neq(want);
+    }
+    if let (Some(to), Some(mut t)) = (place, world.get_mut::<Transform>(panel)) {
+        t.set_if_neq(to);
+    }
+    if let (Some(depth), Some(mut t)) = (depth, world.get_mut::<Text>(text))
+        && t.0 != depth
+    {
+        t.0 = depth;
+    }
+}
 
 /// The arrow held: by which hand, its direction, the point of it the ray met first and the
 /// signed depth then (mm).
@@ -37,13 +139,15 @@ struct Hold {
 }
 
 pub(super) fn build(app: &mut App) {
-    app.init_resource::<Held>().add_systems(
-        Update,
-        (pull, show)
-            .chain()
-            .after(super::input::Systems)
-            .run_if(vr_on),
-    );
+    app.init_resource::<Held>()
+        .add_systems(PostStartup, spawn_readout.run_if(vr_on))
+        .add_systems(
+            Update,
+            (pull, show, read_out.run_if(resource_exists::<Readout>))
+                .chain()
+                .after(super::input::Systems)
+                .run_if(vr_on),
+        );
 }
 
 /// The arrow in the room (the desktop's own is drawn flat, on the monitor).
@@ -70,7 +174,7 @@ fn show(
         (Some(a), None) => {
             commands
                 .spawn((crate::manipulator::arrow("vr-extrude-arrow", a), RoomArrow))
-                .insert(RenderLayers::layer(VR_LAYER));
+                .insert(RenderLayers::layer(VR_OVERLAY_LAYER));
         }
         (None, Some((e, _))) => commands.entity(e).despawn(),
         (None, None) => {}
@@ -119,6 +223,18 @@ pub fn nearest_along(p: Vec3, u: Vec3, o: Vec3, d: Vec3) -> Option<f32> {
     }
     let w = p - o;
     Some((cos * w.dot(d) - w.dot(u)) / sin2)
+}
+
+/// The depth the held arrow is pulled to, as typed ("25 mm", behind the sketch negative).
+pub fn pulled_to(world: &World) -> Option<String> {
+    world.resource::<Held>().0?;
+    let over = world.resource::<crate::parts::PartOverride>();
+    let (_, e) = over.extrude.as_ref()?;
+    Some(if e.flip {
+        format!("−{}", e.depth_expr)
+    } else {
+        e.depth_expr.clone()
+    })
 }
 
 fn pull(world: &mut World) {

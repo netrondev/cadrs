@@ -1229,6 +1229,18 @@ pub fn accept(world: &mut World) {
     };
     // A feature that doesn't rebuild is kept (red in the list with its reason, as Onshape keeps
     // the funnel's failing Shell, `ex4-step10.png`); an edit before it can fix it (PS21.11).
+    // Not in VR, where the list is far from the hand and small: its dialog stays, and the shelf
+    // says why.
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::xr::on() {
+        let features = world
+            .get_resource::<ActiveDocument>()
+            .and_then(|d| Some(d.doc.element(s.element)?.active_features()))
+            .unwrap_or_default();
+        if crate::accept::builds(world, "applied", features, f.id, accept) != Some(true) {
+            return;
+        }
+    }
     let label = if s.is_new {
         format!("Insert {}", f.name)
     } else {

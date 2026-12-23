@@ -11,8 +11,10 @@ use bevy::picking::pointer::{Location, PointerAction, PointerId, PointerInput};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
+use super::intro::pointing_of;
 use super::input::{Aim, Aiming, Buttons, Side, VrHand, VrPointer};
 use super::{vr_on, VrHead, VrMode, VrRoot, VrStage};
+use crate::preferences_ui::LocalPreferences;
 
 /// How far ahead of the eye the simulated hand is (m): its ray starts there, and dragging with
 /// it moves the stage as a hand that far out would.
@@ -78,7 +80,7 @@ fn spawn_hands(mut commands: Commands, roots: Query<Entity, With<VrRoot>>) {
     commands.spawn((Name::new("vr-hand-left"), VrHand::new(Side::Left), ChildOf(root)));
 }
 
-/// The mouse's buttons are the right hand's, the right button looks around, the wheel scrolls
+/// The mouse's buttons are the pointing hand's, the right button looks around, the wheel scrolls
 /// or zooms.
 #[allow(clippy::too_many_arguments)]
 fn mouse(
@@ -89,6 +91,7 @@ fn mouse(
     mut head: ResMut<SimHead>,
     mut hands: Query<(&mut VrHand, &Transform, &Aiming)>,
     pointer: Res<VrPointer>,
+    prefs: Option<Res<LocalPreferences>>,
     mut stage: ResMut<VrStage>,
     mut out: MessageWriter<PointerInput>,
 ) {
@@ -103,7 +106,10 @@ fn mouse(
         head.pitch =
             (head.pitch - motion.delta.y * LOOK_PER_PIXEL).clamp(-LOOK_PITCH_MAX, LOOK_PITCH_MAX);
     }
-    let Some((mut hand, pose, aiming)) = hands.iter_mut().find(|h| h.0.side == Side::Right) else {
+    let Some((mut hand, pose, aiming)) = hands
+        .iter_mut()
+        .find(|h| h.0.side == pointing_of(prefs.as_deref()))
+    else {
         return;
     };
     hand.buttons.select = buttons.pressed(MouseButton::Left);
@@ -160,13 +166,14 @@ fn look(head: Res<SimHead>, mut heads: Query<&mut Transform, With<VrHead>>) {
     }
 }
 
-/// The right hand sits on the ray from the eye through where it aims.
+/// The hand that points sits on the ray from the eye through where it aims.
 fn aim_hand(
     head: Res<SimHead>,
     cameras: Query<(&Camera, &GlobalTransform, &Transform), With<VrHead>>,
     roots: Query<&GlobalTransform, With<VrRoot>>,
     mut hands: Query<(&VrHand, &mut Transform), Without<VrHead>>,
     stage: Res<VrStage>,
+    prefs: Option<Res<LocalPreferences>>,
 ) {
     let Some((camera, g, local)) = cameras.iter().next() else {
         return;
@@ -182,21 +189,21 @@ fn aim_hand(
         .hold
         .map_or(local.translation + dir * SIM_REACH, |p| stage.stage.to_stage(p));
     for (hand, mut t) in &mut hands {
-        if hand.side == Side::Right {
+        if hand.side == pointing_of(prefs.as_deref()) {
             *t = Transform::from_translation(at).looking_to(dir, Vec3::Y);
         }
     }
 }
 
 /// The scenario's (and anyone's) commands:
-/// - `xr-aim <x> <y>`: the right hand aims at that pixel of the spectator's view.
+/// - `xr-aim <x> <y>`: the pointing hand aims at that pixel of the spectator's view.
 /// - `xr-look <yaw°> <pitch°>`: the simulated head turns to that bearing.
 /// - `xr-button <left|right> <select|squeeze|primary|secondary|menu> <on|off>`.
 /// - `xr-stick <left|right> <x> <y>`.
 /// - `xr-aim-ui <name>`: aims at the middle of a UI element on the monitor (through the
 ///   monitor's quad and the spectator's camera, as a hand's ray would come back).
 /// - `xr-aim-world <x> <y> <z>`: aims at a point of the model (mm).
-/// - `xr-hand-at <x> <y> <z>`: holds the right hand at a point of the model (mm);
+/// - `xr-hand-at <x> <y> <z>`: holds the pointing hand at a point of the model (mm);
 ///   `xr-hand-at spindle` at the active machine's spindle nose where it is now;
 ///   `xr-hand-at` alone puts it back out along the aim.
 /// - `xr-hand-move <dx> <dy> <dz>`: moves the held hand (mm).

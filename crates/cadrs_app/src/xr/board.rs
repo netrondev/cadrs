@@ -60,7 +60,7 @@ pub(super) fn build(app: &mut App) {
         .add_systems(Startup, spawn.after(super::Setup).run_if(vr_on))
         .add_systems(
             Update,
-            (show, hide_the_model, coarse)
+            (show, refit, veil, hide_the_model, coarse)
                 .chain()
                 .before(super::input::Systems)
                 .run_if(vr_on),
@@ -97,6 +97,7 @@ fn spawn(
 
 /// The board's parts.
 #[derive(SystemParam)]
+#[allow(clippy::type_complexity)]
 struct Parts<'w, 's> {
     panels: Query<
         'w,
@@ -196,6 +197,135 @@ fn frame(world: &mut World) {
     view.animate_to(to);
 }
 
+/// The sketch outgrew the board (a large size typed): it is fitted again. Only what it grew by
+/// counts, so a part of it looked at closely stays so while it is worked on.
+fn refit(world: &mut World, mut had: Local<Option<(cadrs_core::FeatureId, Rect)>>) {
+    use crate::viewport;
+    let sketch = world
+        .get_resource::<crate::sketch::SketchSession>()
+        .filter(|s| !s.waiting_for_plane)
+        .map(|s| s.feature);
+    let drawing = world
+        .get_resource::<crate::sketch_tools::SketchDraw>()
+        .is_some_and(|d| d.state.is_drawing() || d.drag.is_some());
+    let Some(feature) = sketch.filter(|_| world.resource::<Board>().shown()) else {
+        *had = None;
+        return;
+    };
+    // (A shape is not turned from under the hand drawing it.)
+    if drawing {
+        return;
+    }
+    let Some((frame, g)) = world
+        .get_resource::<crate::ActiveDocument>()
+        .and_then(|d| d.active_element()?.feature(feature)?.sketch())
+        .and_then(|s| Some((s.plane?.frame(), &s.geometry)))
+    else {
+        return;
+    };
+    let Some(now) = extent(g) else { return };
+    let grew = match had.replace((feature, now)) {
+        Some((f, was)) if f == feature => was.union(now) != was,
+        _ => false,
+    };
+    if !grew {
+        return;
+    }
+    let view = world.resource::<ViewportView>().target();
+    let half = world.resource::<viewport::ViewportRect>().0.size() / 2.0;
+    let outside = [now.min, Vec2::new(now.max.x, now.min.y), now.max, Vec2::new(now.min.x, now.max.y)]
+        .into_iter()
+        .map(|p| {
+            let q = frame.to_world(cadrs_sketch::Vec2::new(f64::from(p.x), f64::from(p.y)));
+            view.project(Vec3::from_array(q.map(|x| x as f32))).abs()
+        })
+        .any(|p| p.x > half.x || p.y > half.y);
+    if outside {
+        viewport::frame_sketch(world, feature);
+    }
+}
+
+/// The box round a sketch's points and round curves (mm, in its plane).
+fn extent(g: &cadrs_sketch::Sketch) -> Option<Rect> {
+    let points = g.points.values().map(|p| Rect::from_center_size(flat(p.pos), Vec2::ZERO));
+    let circles = g.curves.values().filter_map(|c| match c.kind {
+        cadrs_sketch::CurveKind::Circle { center, radius } => Some(Rect::from_center_half_size(
+            flat(g.pos(center)),
+            Vec2::splat(radius as f32),
+        )),
+        _ => None,
+    });
+    points.chain(circles).reduce(|a, b| a.union(b))
+}
+
+fn flat(p: cadrs_sketch::Vec2) -> Vec2 {
+    Vec2::new(p.x as f32, p.y as f32)
+}
+
+/// How much of the 3D view the monitor shows through while the board has it.
+const VEILED: f32 = 0.12;
+
+/// The sheet over the monitor's 3D view.
+#[derive(Component)]
+struct Veil;
+
+/// While the board is up, the monitor's 3D view, which shows the same sketch over again, is
+/// veiled, so that the eyes have one to look at. Pointed at, the monitor is clear: its menus and
+/// dialogs open over that view.
+#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
+fn veil(
+    board: Res<Board>,
+    boards: Query<&VrPanel, With<BoardPanel>>,
+    monitor: Query<(Entity, &VrPanel), (With<super::VrMonitor>, Without<BoardPanel>)>,
+    hands: Query<&super::input::Aiming>,
+    theme: Res<cadrs_ui::Theme>,
+    mut veils: Query<(&mut Transform, &mut Visibility), With<Veil>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut commands: Commands,
+) {
+    let (Some(shows), Some((monitor, panel))) =
+        (boards.iter().next().map(|b| b.shows), monitor.iter().next())
+    else {
+        return;
+    };
+    let pointed_at = hands
+        .iter()
+        .any(|a| matches!(a.0, super::input::Aim::Panel { panel, .. } if panel == monitor));
+    let want = if board.shown() && !pointed_at {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    let Some((mut at, mut shown)) = veils.iter_mut().next() else {
+        let ground = theme.viewport_background.with_alpha(1.0 - VEILED);
+        commands.spawn((
+            Name::new("vr-monitor-veil"),
+            Veil,
+            ChildOf(monitor),
+            Mesh3d(meshes.add(Rectangle::from_size(Vec2::ONE))),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: ground,
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                ..default()
+            })),
+            RenderLayers::layer(VR_LAYER),
+            Transform::default(),
+            Visibility::Hidden,
+        ));
+        return;
+    };
+    shown.set_if_neq(want);
+    // The same part of the image on the monitor, a millimetre in front of it.
+    let per_px = panel.size / panel.shows.size();
+    let middle = (shows.center() - panel.shows.center()) * per_px;
+    let to = Transform::from_xyz(middle.x, -middle.y, 0.001)
+        .with_scale((shows.size() * per_px).extend(1.0));
+    at.set_if_neq(to);
+}
+
 /// The room in which a board at `at`, [`BOARD_WIDTH`] across, shows the plane through `origin`
 /// (unit normal `normal`) where the view `view`, `width` px across, does.
 pub fn dock(view: &ViewState, width: f32, origin: Vec3, normal: Vec3, at: &Transform) -> Stage {
@@ -235,7 +365,7 @@ fn hide_the_model(
         }
         let want = match (pass, board.shown()) {
             (Some(_), true) => RenderLayers::none(),
-            (Some(p), false) => RenderLayers::layer(p.0),
+            (Some(p), false) => p.layers(),
             (None, true) => RenderLayers::layer(VR_LAYER),
             (None, false) => super::room_layers(),
         };
@@ -246,6 +376,22 @@ fn hide_the_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A sketch's box takes in its circles, not only their middles.
+    #[test]
+    fn a_circle_counts_to_its_rim() {
+        let mut s = cadrs_sketch::Sketch::new();
+        assert_eq!(extent(&s), None);
+        cadrs_sketch::SketchOp::AddCircle {
+            center: cadrs_sketch::Vec2::new(10.0, -5.0),
+            radius: 30.0,
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let want = Rect::from_center_half_size(Vec2::new(10.0, -5.0), Vec2::splat(30.0));
+        assert_eq!(extent(&s), Some(want));
+    }
 
     /// A point of the sketch is, in the room, at the place on the board where the desktop's
     /// view shows it: whichever plane the sketch is on, however the view is zoomed and panned.

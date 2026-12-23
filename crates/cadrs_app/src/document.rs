@@ -1889,6 +1889,7 @@ pub(crate) fn undo_step(world: &mut World) {
         && d.undo().is_some()
     {
         cadrs_ui::close_transient_toasts(world);
+        crate::sketch_tools::chain_after_undo(world);
     }
 }
 
@@ -7085,7 +7086,10 @@ fn document_shortcuts(
         }
         let changed = match k.shortcut_code() {
             KeyCode::KeyZ if shift => doc.redo().is_some(),
-            KeyCode::KeyZ if doc.history.undo_len() > floor => doc.undo().is_some(),
+            KeyCode::KeyZ if doc.history.undo_len() > floor => {
+                commands.queue(crate::sketch_tools::chain_after_undo);
+                doc.undo().is_some()
+            }
             KeyCode::KeyY => doc.redo().is_some(),
             _ => false,
         };

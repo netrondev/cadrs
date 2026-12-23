@@ -28,8 +28,9 @@ use cadrs_core::commands::EditSketch;
 use cadrs_sketch::constraint::{ConstraintOf, CurveRef, PointRef};
 use cadrs_sketch::entity::{
     chamfer_geometry, corner_lines, curvature_corner, fillet_corner, fillet_geometry, max_fillet,
+    slot_outline,
 };
-use cadrs_sketch::hit::hit_test;
+use cadrs_sketch::hit::{curve_distance_px, curve_tolerance_px, hit_test};
 use cadrs_sketch::modify::meet_lines;
 use cadrs_sketch::{
     ArcGeom, CurveId, CurveKind, DimensionId, DimensionKind, PointId, Sketch, SketchEntity,
@@ -89,6 +90,13 @@ pub struct EntityTools {
     pub handle: Option<Handle>,
     /// Its arrow being dragged.
     pub handle_drag: Option<HandleDrag>,
+}
+
+impl EntityTools {
+    /// The tool made one already in this use of it, whose size the next ones take.
+    pub fn has_first(&self) -> bool {
+        self.first.is_some() || self.first_chamfer.is_some() || !self.chamfer_dims.is_empty()
+    }
 }
 
 /// What a corner tool puts at a corner.
@@ -311,6 +319,57 @@ fn run(world: &mut World, op: SketchOp) -> Option<(Vec<CurveId>, Vec<DimensionId
     Some((curves, dims))
 }
 
+/// The line or arc under `pos` (screen) that a click with the Slot tool makes a slot round: not
+/// one of a slot's own sides or ends, and whatever points lie on it (its middle at the origin).
+pub(crate) fn slot_source(s: &Sketch, map: &ScreenMap, pos: Vec2) -> Option<CurveId> {
+    let at = SVec2::new(f64::from(pos.x), f64::from(pos.y));
+    s.curves
+        .iter()
+        .filter(|(_, c)| matches!(c.kind, CurveKind::Line { .. } | CurveKind::Arc { .. }))
+        .map(|(k, _)| (k, curve_distance_px(s, k, at, &|p| map.to_screen64(p))))
+        .filter(|(k, d)| *d <= curve_tolerance_px() && !slot_outline(s, *k))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(k, _)| k)
+}
+
+/// A slot drawn by its ends `from` and `to`: its middle line (`line` adds it), of the length
+/// typed for it, and the slot round it, as one step. Its width is asked for next.
+pub(crate) fn draw_slot(
+    world: &mut World,
+    target: (cadrs_core::ElementId, cadrs_core::FeatureId),
+    line: SketchOp,
+    (from, to): (SVec2, SVec2),
+    typed: Vec<Option<f64>>,
+) {
+    let Some(mark) = world
+        .get_resource::<ActiveDocument>()
+        .map(|d| d.history.undo_len())
+    else {
+        return;
+    };
+    crate::sketch_tools::execute_now(world, target, line);
+    let made = world_sketch(world).and_then(|s| {
+        let at = |q| s.point_at(q, cadrs_sketch::MERGE_EPS);
+        let (a, b) = (at(from)?, at(to)?);
+        let curve = s
+            .curves
+            .iter()
+            .find(|(_, c)| c.kind == CurveKind::Line { a, b })?
+            .0;
+        Some((curve, a))
+    });
+    let Some((curve, fixed)) = made else { return };
+    crate::sketch_typed::apply_typed(
+        world,
+        vec![crate::sketch_tools::QuickDimTarget::LineLength { curve, fixed }],
+        typed,
+    );
+    make_slot(world, curve);
+    if let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() {
+        doc.history.squash_since(mark, "Slot");
+    }
+}
+
 /// Makes a slot round `source` (equal to the first of this use, if any).
 fn make_slot(world: &mut World, source: CurveId) {
     let Some(sk) = world_sketch(world) else {
@@ -330,7 +389,7 @@ fn make_slot(world: &mut World, source: CurveId) {
         .and_then(|c| sk.arc_geom(c))
         .map_or(width, |g| g.radius * 2.0);
     let construction = world.resource::<ActiveSketchTool>().construction;
-    let Some((curves, _)) = run(
+    let Some((curves, dims)) = run(
         world,
         SketchOp::Slot {
             source,
@@ -350,6 +409,10 @@ fn make_slot(world: &mut World, source: CurveId) {
     let mut t = world.resource_mut::<EntityTools>();
     if t.first.is_none() {
         t.first = cap;
+    }
+    // Its width, to type; the slots made after it share it.
+    if first.is_none() {
+        crate::sketch_dimension::edit_in_turn(world, &dims);
     }
 }
 
@@ -477,14 +540,21 @@ fn make_corner(world: &mut World, at: CornerAt, kind: CornerKind, size: Option<f
         .resource::<EntityTools>()
         .first
         .filter(|c| sk.curves.contains_key(*c));
-    // Further clicks reuse the first fillet's radius (it drives them all).
+    // Further clicks reuse the first fillet's radius (it drives them all), where there is room
+    // for it: a tighter corner gets a radius of its own.
+    let room = max_fillet(sk, corner);
+    let first = first.filter(|c| {
+        sk.arc_geom(*c)
+            .zip(room)
+            .is_none_or(|(g, room)| g.radius < room)
+    });
     let r = match (size, first.and_then(|c| sk.arc_geom(c))) {
         (Some(r), _) => Some(r),
         (None, Some(g)) => Some(g.radius),
         (None, None) => default_radius(sk, corner),
     };
     let Some(r) = r else { return };
-    let r = r.min(max_fillet(sk, corner).unwrap_or(r) * 0.999);
+    let r = r.min(room.unwrap_or(r) * 0.999);
     let linked = first.filter(|_| size.is_none());
     let op = match at {
         CornerAt::Point(_) => SketchOp::Fillet {
@@ -723,6 +793,7 @@ fn entity_tools_pointer(
     session: Option<Res<SketchSession>>,
     doc: Option<Res<ActiveDocument>>,
     screen: Res<SketchScreen>,
+    draw: Res<crate::sketch_tools::SketchDraw>,
     tool: Res<ActiveSketchTool>,
     mut selection: ResMut<SketchSelection>,
     mut t: ResMut<EntityTools>,
@@ -774,7 +845,8 @@ fn entity_tools_pointer(
         let pos = input.location.position;
         match input.action {
             PointerAction::Press(PointerButton::Primary) => {
-                t.press = over.then(|| (pos, hit_at(pos)));
+                // (A slot being drawn by its ends takes its clicks itself.)
+                t.press = (over && !draw.state.is_drawing()).then(|| (pos, hit_at(pos)));
                 // On the resize arrow: its drag begins.
                 if over
                     && let Some(h) = t.handle.clone().filter(|h| h.hit(sketch, &map, pos))
@@ -832,12 +904,7 @@ fn entity_tools_pointer(
                 }
                 match tool.tool {
                     SketchTool::Slot => {
-                        if let Some(SketchEntity::Curve(c)) = hit
-                            && matches!(
-                                sketch.curves.get(c).map(|c| c.kind),
-                                Some(CurveKind::Line { .. } | CurveKind::Arc { .. })
-                            )
-                        {
+                        if let Some(c) = slot_source(sketch, &map, pos) {
                             commands.queue(move |world: &mut World| make_slot(world, c));
                         }
                     }

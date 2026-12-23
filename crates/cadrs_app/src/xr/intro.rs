@@ -1,6 +1,6 @@
-//! The controls, shown on the monitor the first time in VR (and from the app menu's
-//! **VR controls**), with the choice of the hand that points. They are told by "pointing hand"
-//! and "other hand", "lower" and "upper" button, which holds for either hand and every
+//! The controls, shown on the monitor from the app menu's **VR controls**, and the first time in
+//! VR the few of them that a first part takes, with the choice of the hand that points. They are
+//! told by "pointing hand" and "other hand", "lower" and "upper" button, which holds for either hand and every
 //! controller (Touch's A and X are both the lower).
 
 use bevy::prelude::*;
@@ -22,7 +22,14 @@ const TEXT: f32 = 22.0;
 /// Its button's size (px): the first thing aimed at.
 const DONE: Vec2 = Vec2::new(200.0, 48.0);
 
-/// The dialog's rows: each a catalog key.
+/// The first time's rows: what to do first, and the least it takes. Each a catalog key.
+const FIRST: [&str; 4] = [
+    "vr-intro-begin",
+    "vr-intro-size",
+    "vr-intro-turn",
+    "vr-intro-more",
+];
+/// The dialog's rows from the menu.
 const ROWS: [&str; 7] = [
     "vr-intro-point",
     "vr-intro-shelf",
@@ -53,6 +60,14 @@ pub fn other_of(prefs: Option<&LocalPreferences>) -> Side {
     }
 }
 
+/// The hand that points, from the preferences.
+pub fn pointing_of(prefs: Option<&LocalPreferences>) -> Side {
+    match other_of(prefs) {
+        Side::Left => Side::Right,
+        Side::Right => Side::Left,
+    }
+}
+
 /// Once, the first time in VR (when the preferences are in): the controls.
 fn first_time(
     prefs: Option<Res<LocalPreferences>>,
@@ -66,7 +81,7 @@ fn first_time(
     *done = true;
     if !prefs.0.vr.intro_seen {
         commands.queue(|w: &mut World| {
-            open(w);
+            show(w, "vr-intro-first-title", &FIRST);
             w.resource_mut::<LocalPreferences>().0.vr.intro_seen = true;
             crate::preferences_ui::save(w);
         });
@@ -75,6 +90,10 @@ fn first_time(
 
 /// Opens the controls.
 pub fn open(world: &mut World) {
+    show(world, "vr-intro-title", &ROWS);
+}
+
+fn show(world: &mut World, title: &str, rows: &'static [&'static str]) {
     let mut q = world.query_filtered::<&Name, With<DialogRoot>>();
     if q.iter(world).any(|n| n.as_str() == "vr-intro") {
         return;
@@ -85,7 +104,7 @@ pub fn open(world: &mut World) {
     let theme = world.resource::<Theme>().clone();
     let t = theme.clone();
     let dialog = Dialog::new("vr-intro")
-        .title(tr("vr-intro-title"))
+        .title(tr(title))
         .width(WIDTH)
         .body(move |b| {
             // The rows wrap inside the body's padding (the dialog's `space[4]` either side).
@@ -96,7 +115,7 @@ pub fn open(world: &mut World) {
                 ..default()
             })
             .with_children(|c| {
-                for key in ROWS {
+                for key in rows.iter().copied() {
                     c.spawn((
                         t.text(tr(key), TEXT, FontWeight::NORMAL, t.foreground),
                         Node {
@@ -153,19 +172,23 @@ pub fn open(world: &mut World) {
     }
 }
 
-fn on_activate(
-    a: On<Activate>,
-    names: Query<&Name>,
-    roots: Query<(Entity, &Name), With<DialogRoot>>,
-    mut commands: Commands,
-) {
-    if names.get(a.entity).map(Name::as_str) != Ok("vr-intro-done") {
-        return;
+/// Puts the controls away: with their button, or when the hand does as they say and chooses
+/// something on the shelf (they would lie over the board it draws on next).
+pub(super) fn close(world: &mut World) {
+    let mut roots = world.query_filtered::<(Entity, &Name), With<DialogRoot>>();
+    let open: Vec<Entity> = roots
+        .iter(world)
+        .filter(|(_, n)| n.as_str() == "vr-intro")
+        .map(|(e, _)| e)
+        .collect();
+    for entity in open {
+        world.trigger(DialogClose { entity });
     }
-    for (e, n) in &roots {
-        if n.as_str() == "vr-intro" {
-            commands.trigger(DialogClose { entity: e });
-        }
+}
+
+fn on_activate(a: On<Activate>, names: Query<&Name>, mut commands: Commands) {
+    if names.get(a.entity).map(Name::as_str) == Ok("vr-intro-done") {
+        commands.queue(close);
     }
 }
 

@@ -2132,7 +2132,9 @@ fn rubber_polylines(state: DrawState, cursor: SVec2, pending: &[SVec2]) -> Vec<V
             let (a, b) = cadrs_sketch::entity::midpoint_line(mid, cursor);
             vec![vec![a, b]]
         }
-        DrawState::AlignedRect { p0, p1: None } => vec![vec![p0, cursor]],
+        DrawState::AlignedRect { p0, p1: None } | DrawState::Slot { start: p0 } => {
+            vec![vec![p0, cursor]]
+        }
         DrawState::AlignedRect { p0, p1: Some(p1) } => {
             let c = cadrs_sketch::entity::aligned_corners(p0, p1, cursor);
             vec![vec![c[0], c[1], c[2], c[3], c[0]]]
@@ -2609,7 +2611,7 @@ fn draw_rubber(
                 )
             });
         }
-        DrawState::AlignedRect { p0, p1: None } => {
+        DrawState::AlignedRect { p0, p1: None } | DrawState::Slot { start: p0 } => {
             if p0.distance(cursor) < 1e-9 {
                 dot_at(p0);
                 return;
@@ -2866,12 +2868,25 @@ impl DimStyle {
 
 /// Dimension values: 15 px Inter (`screens/16a`, `17a`: digits 11 px tall).
 const DIM_TEXT_SIZE: f32 = 15.0;
+/// Half a digit's height and the room round it at that size (px).
+const DIM_TEXT_HALF: f64 = 6.5;
+
+/// How much larger the values are written under a finger or a hand, as the sketch's other marks
+/// are: they are read from further off and pointed at to be changed.
+fn dim_scale() -> f64 {
+    f64::from(crate::sketch_glyphs::mark_scale())
+}
+
+/// [`DIM_TEXT_SIZE`] for the pointer in use.
+fn dim_text_size() -> f32 {
+    DIM_TEXT_SIZE * crate::sketch_glyphs::mark_scale()
+}
 
 /// Their weight: SemiBold in the references, but ExtraBold matches their ink here (`screens/17`:
 /// about 83 px darker than 50% in "30").
 const DIM_TEXT_WEIGHT: FontWeight = FontWeight::EXTRA_BOLD;
 
-/// The approximate width (px) of a dimension value in 15 px Inter.
+/// The approximate width (px) of a dimension value in 15 px Inter, as large as it is written.
 fn dim_text_width(text: &str) -> f64 {
     text.chars()
         .map(|c| match c {
@@ -2882,7 +2897,8 @@ fn dim_text_width(text: &str) -> f64 {
             'R' => 9.5,
             _ => 9.0,
         })
-        .sum()
+        .sum::<f64>()
+        * dim_scale()
 }
 
 /// A dimension whose value follows the cursor (the Dimension tool's preview, or a dragged
@@ -2911,7 +2927,7 @@ pub(crate) fn clear_of_arrows(
     }
     let ppm = map.px_per_mm() as f64;
     let half_w = dim_text_width(text) / 2.0 + 3.0;
-    let st = LayoutStyle::new(ppm, (half_w, 6.5));
+    let st = LayoutStyle::new(ppm, (half_w, DIM_TEXT_HALF * dim_scale()));
     let (Some(l0), Some(l1)) = (
         layout(s, &d, st),
         layout(
@@ -3030,7 +3046,7 @@ fn pattern_fields(
             let Some(text) = crate::sketch_pattern_labels::field_text(kind, field) else {
                 continue;
             };
-            let st = LayoutStyle::new(ppm, (dim_text_width(&text) / 2.0, 6.5));
+            let st = LayoutStyle::new(ppm, (dim_text_width(&text) / 2.0, DIM_TEXT_HALF * dim_scale()));
             if let Some(layout) = field_layout(s, kind, &seed, field, st) {
                 out.push(PatternFieldDraw {
                     owner,
@@ -3064,7 +3080,7 @@ fn dimension_obstacles(
     use cadrs_sketch::dimension::{LayoutStyle, layout};
     let width = dim_text_width(text);
     let ppm = map.px_per_mm() as f64;
-    let Some(lay) = layout(s, d, LayoutStyle::new(ppm, (width / 2.0, 6.5))) else {
+    let Some(lay) = layout(s, d, LayoutStyle::new(ppm, (width / 2.0, DIM_TEXT_HALF * dim_scale()))) else {
         return Vec::new();
     };
     let sc = |p: SVec2| map.to_screen64(p);
@@ -3120,7 +3136,7 @@ fn layout_obstacles(
         out.extend([(t, l), (l, r), (r, t)]);
     }
     let c = map.to_screen64(lay.label);
-    let h = SVec2::new(width / 2.0 + 3.0, 10.0);
+    let h = SVec2::new(width / 2.0 + 3.0, 10.0 * dim_scale());
     // A radius or diameter value is written along its leader: its box turns with it.
     let (ux, uy) = match lay.label_dir {
         Some(d) => {
@@ -3183,7 +3199,7 @@ fn draw_dimension(
     let ppm = map.px_per_mm() as f64;
     let width = dim_text_width(&text);
     // The line keeps a 7 px gap around the value (`screens/17a`).
-    let lay = layout(s, d, LayoutStyle::new(ppm, (width / 2.0, 6.5)))?;
+    let lay = layout(s, d, LayoutStyle::new(ppm, (width / 2.0, DIM_TEXT_HALF * dim_scale())))?;
     Some(draw_layout(map, &lay, text, style, knock, g, labels))
 }
 
@@ -3262,7 +3278,7 @@ fn draw_layout(
         at,
         push: None,
         color: style.text,
-        size: DIM_TEXT_SIZE,
+        size: dim_text_size(),
         weight: DIM_TEXT_WEIGHT,
         background: Some(knock(lay.label)),
         angle,
@@ -3271,7 +3287,7 @@ fn draw_layout(
         name: None,
     });
     // The rotated box's bounds (for picking the value).
-    let half = Vec2::new(width as f32 / 2.0 + 3.0, 10.0);
+    let half = Vec2::new(width as f32 / 2.0 + 3.0, 10.0 * dim_scale() as f32);
     let (c, s) = (angle.cos().abs(), angle.sin().abs());
     (
         at,

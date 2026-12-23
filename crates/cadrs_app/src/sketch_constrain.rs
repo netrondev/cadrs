@@ -600,6 +600,13 @@ pub fn pick_for_constraint(
             if fit_op(kind, sketch, &[e], &at) != FitOp::Invalid {
                 selection.0.push(e);
             }
+            commands.queue(move |world: &mut World| {
+                let why = tr_with(
+                    "sketch-constraint-not-applicable",
+                    &[("constraint", &crate::sketch::constraint_label(kind))],
+                );
+                crate::refusal::refuse(world, why);
+            });
         }
     }
 }

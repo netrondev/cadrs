@@ -44,6 +44,9 @@ pub use stage::Stage;
 
 /// The render layer only the headset's eyes and the spectator see: panels, hands, rays.
 pub const VR_LAYER: usize = 12;
+/// What the eyes see in the room over everything, and the desktop's view doesn't (it has its
+/// own): what a hand must find though a part is in front of it.
+pub const VR_OVERLAY_LAYER: usize = 17;
 
 /// The virtual monitor's width (m): about a 27" screen's.
 pub const MONITOR_WIDTH: f32 = 0.9;
@@ -415,9 +418,21 @@ pub fn room_layers() -> RenderLayers {
 /// (what it draws hides behind the parts); the overlay pass draws over everything.
 #[derive(Component)]
 pub struct EyePass(
-    /// The render layer it draws.
+    /// The render layer it draws (its own, or the desktop's and the room's together:
+    /// [`EyePass::layers`]).
     pub usize,
 );
+
+impl EyePass {
+    pub fn layers(&self) -> RenderLayers {
+        match self.0 {
+            crate::viewport::OVERLAY_LAYER => {
+                RenderLayers::from_layers(&[self.0, VR_OVERLAY_LAYER])
+            }
+            l => RenderLayers::layer(l),
+        }
+    }
+}
 
 /// The two later passes of a view whose main pass is drawn at `order` into `target`.
 pub fn eye_passes(target: RenderTarget, projection: Projection, order: isize) -> [impl Bundle; 2] {
@@ -437,7 +452,7 @@ pub fn eye_passes(target: RenderTarget, projection: Projection, order: isize) ->
                 ..default()
             },
             projection.clone(),
-            RenderLayers::layer(layer),
+            EyePass(layer).layers(),
             Tonemapping::None,
             DebandDither::Disabled,
             Transform::default(),
@@ -759,9 +774,14 @@ static OPENED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new())
 /// VR is on in this process ([`prepare`]).
 static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether this process is in VR, where there is no world to ask.
+pub fn on() -> bool {
+    ON.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Notes, in VR, that `url` was opened on the desktop.
 pub fn opened_on_desktop(url: &str) {
-    if ON.load(std::sync::atomic::Ordering::Relaxed)
+    if on()
         && let Ok(mut o) = OPENED.lock()
     {
         o.push(url.to_string());
