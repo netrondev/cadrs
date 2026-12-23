@@ -399,6 +399,8 @@ fn modify_pointer(
                                     points: vec![],
                                 },
                             );
+                        } else {
+                            crate::sketch_tools::nothing_there(&mut commands);
                         }
                         t.preview = Preview::None;
                     }

@@ -191,6 +191,18 @@ pub fn dim_at(overlay: &SketchOverlay, p: Vec2) -> Option<DimensionId> {
         .map(|l| l.id)
 }
 
+/// The dimension whose value a hand's pull at `p` is for while it draws or constrains: the one
+/// whose text it is on or, with nothing of the sketch there (`taken`), beside.
+pub fn value_at(
+    overlay: &SketchOverlay,
+    p: Vec2,
+    taken: impl FnOnce() -> bool,
+) -> Option<DimensionId> {
+    let id = dim_at(overlay, p)?;
+    let on = |l: &DimLabel| l.id == id && l.beside(p) == 0.0;
+    (overlay.dims.iter().any(on) || !taken()).then_some(id)
+}
+
 /// The text a dimension shows: "50", "Ø20", "R8", "30°", "⌒47.12" (an arc's length, ISO 129-1's
 /// symbol before the value, #799), in the workspace units and to their
 /// decimal places, also while the dimension follows the cursor (#536); with their **Show units
@@ -418,7 +430,12 @@ fn dimension_pointer(
                 // A click elsewhere closes the editor (keeping a valid typed value).
                 if editor.open.is_some_and(|o| state.editing == Some(o.entity)) {
                     let edited = editor.open.map(|o| o.id);
+                    let was = editor.open.map(|o| o.entity);
                     commands.queue(move |world: &mut World| {
+                        // (The same pull may have opened another already.)
+                        if world.resource::<DimensionEditor>().open.map(|o| o.entity) != was {
+                            return;
+                        }
                         close_editor(world, true);
                         if let Some(id) = edited {
                             deselect_edited(world, id);
@@ -494,6 +511,9 @@ fn dimension_pointer(
                         commands.queue(|world: &mut World| {
                             crate::refusal::refuse(world, tr("sketch-dim-measure-to"))
                         });
+                    }
+                    else if hit.is_none() {
+                        crate::sketch_tools::nothing_there(&mut commands);
                     }
                     dim.picks.clear();
                     dim.clicks.clear();
@@ -787,6 +807,15 @@ fn on_dimension_menu(
             warn!("dimension menu: {e}");
         }
     });
+}
+
+/// Opens dimension `id`'s value, keeping what was typed in another.
+pub(crate) fn edit_value(world: &mut World, id: DimensionId) {
+    if let Some(was) = world.resource::<DimensionEditor>().open {
+        close_editor(world, true);
+        deselect_edited(world, was.id);
+    }
+    open_editor(world, id);
 }
 
 /// Opens the value editor on a dimension (closing any other).

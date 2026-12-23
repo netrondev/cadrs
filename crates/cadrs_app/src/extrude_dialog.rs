@@ -718,6 +718,7 @@ pub(crate) fn static_card(
         // No selection field is waiting for picks.
         field: ExtrudeField::Axis,
         op_auto: false,
+        cuts: None,
         direction_on: e.direction.is_some(),
         show_final: false,
         flip_check: None,

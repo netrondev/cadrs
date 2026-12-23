@@ -673,6 +673,10 @@ pub struct SketchDraw {
     /// says by where it goes (a polygon's sides, a tangent arc) is not taken from it.
     pub hand: bool,
     pub state: DrawState,
+    /// The corners of the chain of lines being drawn, before the one it is at.
+    corners: Vec<SVec2>,
+    /// The dimension whose value a hand's trigger went down on: it is let go to change it.
+    value_pull: Option<cadrs_sketch::DimensionId>,
     /// The grid step (mm) points snap to where nothing else snaps, while Snap to grid is on
     /// ([`sync_grid_snap`]).
     pub grid: Option<f64>,
@@ -1443,6 +1447,26 @@ pub(crate) fn sketch_pointer(
                 }
                 // A click in the viewport closes quick-dimension boxes.
                 close_quick_dims(&mut flow, &mut commands);
+                // A hand with a tool that waits for nothing changes the size it points at. (The
+                // next rectangle began on the "60" of the one just drawn.)
+                let waits = draw.state != DrawState::Idle
+                    || constraint_tool.is_some() && !selection.0.is_empty();
+                if cadrs_sketch::hit::coarse_pointer()
+                    && (infers || constraint_tool.is_some())
+                    && !select
+                    && !dimension_tool
+                    && !waits
+                    && let Some(id) = crate::sketch_dimension::value_at(&overlay, pos, || {
+                        matches!(
+                            pick_at(pos),
+                            Some(SketchEntity::Point(_) | SketchEntity::Curve(_))
+                        )
+                    })
+                {
+                    draw.value_pull = Some(id);
+                    draw.press = None;
+                    continue;
+                }
                 // The pattern dialog's own: a drag arrow, or one of its numbers on the sketch
                 // (`sketch_pattern`), not a pick for its fields.
                 if select && crate::sketch_pattern::takes_press(&overlay, pos) {
@@ -1482,6 +1506,12 @@ pub(crate) fn sketch_pointer(
             }
             PointerAction::Release(PointerButton::Primary) => {
                 draw.cursor_screen = Some(pos);
+                if let Some(id) = draw.value_pull.take() {
+                    commands.queue(move |world: &mut World| {
+                        crate::sketch_dimension::edit_value(world, id)
+                    });
+                    continue;
+                }
                 if let Some(mut h) = draw.spline_handle.take() {
                     if let Some(p) = map.to_sketch(pos) {
                         h.pos = p;
@@ -1570,7 +1600,8 @@ pub(crate) fn sketch_pointer(
                             ),
                             // Pierce's curve is outside the sketch (`sketch_links`).
                             None if kind != cadrs_sketch::ConstraintKind::Pierce => {
-                                selection.0.clear()
+                                selection.0.clear();
+                                nothing_there(&mut commands);
                             }
                             None => {}
                         }
@@ -2042,6 +2073,16 @@ pub(crate) fn sketch_pointer(
     }
 }
 
+/// A hand's pull with a tool that takes what is there was on nothing: it can't tell that from a
+/// pull that wasn't seen.
+pub(crate) fn nothing_there(commands: &mut Commands) {
+    if cadrs_sketch::hit::coarse_pointer() {
+        commands.queue(|world: &mut World| {
+            crate::refusal::refuse(world, cadrs_ui::i18n::tr("vr-shelf-missed"))
+        });
+    }
+}
+
 /// Starts a shape at `p`. Returns false if the tool cannot start there.
 fn begin(
     draw: &mut SketchDraw,
@@ -2054,6 +2095,7 @@ fn begin(
         Some(Kind::Point(k)) => Some(k),
         _ => None,
     };
+    draw.corners.clear();
     draw.pending = vec![(p, snap.map(|c| c.constraints).unwrap_or_default())];
     draw.pending_specs.clear();
     draw.state = match tool {
@@ -2384,6 +2426,7 @@ fn complete(
                 execute_with(commands, target, arc_op(arc, construction), specs);
                 let typed = draw.typed.take(stage_fields);
                 typed_arc_radius(commands, a, start, typed);
+                draw.corners.push(start);
                 draw.state = if closes_by_hand(sketch, start, p) {
                     DrawState::Idle
                 } else {
@@ -2413,6 +2456,7 @@ fn complete(
             );
             let typed = draw.typed.take(stage_fields);
             typed_line_length(commands, start, p, typed);
+            draw.corners.push(start);
             draw.arc_gesture = ArcGesture::Placed;
             draw.state = if drag || closes {
                 DrawState::Idle
@@ -3596,8 +3640,9 @@ pub fn starts_value(ch: &str) -> bool {
 /// After an undo, a chain of lines goes on from where it was before the segment taken back; with
 /// nothing left of it, nothing is being drawn.
 pub(crate) fn chain_after_undo(world: &mut World) {
-    let Some(DrawState::Line { start, from, .. }) =
-        world.get_resource::<SketchDraw>().map(|d| d.state)
+    let Some((DrawState::Line { start, from, .. }, mut corners)) = world
+        .get_resource::<SketchDraw>()
+        .map(|d| (d.state, d.corners.clone()))
     else {
         return;
     };
@@ -3605,20 +3650,72 @@ pub(crate) fn chain_after_undo(world: &mut World) {
         return;
     };
     let there = |q: SVec2| sk.points.values().any(|p| p.pos.distance(q) < cadrs_sketch::MERGE_EPS);
-    // (Its first segment starts anywhere.)
-    if from.is_none() || there(start) {
+    // (Its first segment starts anywhere. The one before is still there: something else was
+    // taken back.)
+    let joined = |a: SVec2, b: SVec2| {
+        let at = |q| sk.point_at(q, cadrs_sketch::MERGE_EPS);
+        at(a).zip(at(b)).is_some_and(|ends| {
+            let of = |c| sk.curve_ends(c).is_some_and(|(p, q)| (p, q) == ends || (q, p) == ends);
+            sk.curves.keys().any(of)
+        })
+    };
+    if from.is_none_or(|f| joined(f, start)) {
         return;
     }
-    let back = from.filter(|q| there(*q));
-    world.resource_mut::<SketchDraw>().state = back.map_or(DrawState::Idle, |start| {
-        DrawState::Line {
-            start,
-            prev: None,
-            from: None,
-            tangent: false,
-        }
+    // (The corner before that one too, for the next undo: the line hung from a corner that was
+    // gone.)
+    while corners.pop_if(|c| !there(*c) || c.distance(start) < cadrs_sketch::MERGE_EPS).is_some() {}
+    let back = corners.pop();
+    let mut draw = world.resource_mut::<SketchDraw>();
+    draw.state = back.map_or(DrawState::Idle, |start| DrawState::Line {
+        start,
+        prev: None,
+        from: corners.last().copied(),
+        tangent: false,
     });
+    draw.corners = corners;
     close_passive_quick_dim(world);
+}
+
+/// Whether a hand is in the middle of something Undo would jump over: a shape started (a chain
+/// of lines goes back a line at a time), or something picked for a constraint or a dimension
+/// that waits for more.
+pub(crate) fn started_by_hand(world: &World) -> bool {
+    let Some(draw) = world.get_resource::<SketchDraw>().filter(|d| d.hand) else {
+        return false;
+    };
+    let constrains = world
+        .get_resource::<ActiveSketchTool>()
+        .is_some_and(|t| matches!(t.tool, SketchTool::Constrain(_)));
+    match draw.state {
+        DrawState::Line { from: Some(_), .. } => false,
+        s if s.is_drawing() => true,
+        _ if constrains => world
+            .get_resource::<SketchSelection>()
+            .is_some_and(|s| !s.0.is_empty()),
+        _ => world
+            .get_resource::<crate::sketch_dimension::DimensionTool>()
+            .is_some_and(|d| !d.picks.is_empty()),
+    }
+}
+
+/// Drops it; the tool stays.
+pub(crate) fn drop_started(world: &mut World) {
+    let drawing = world.resource::<SketchDraw>().state.is_drawing();
+    if drawing {
+        drop_shape(world);
+        close_passive_quick_dim(world);
+        return;
+    }
+    if let Some(mut d) = world.get_resource_mut::<crate::sketch_dimension::DimensionTool>()
+        && !d.picks.is_empty()
+    {
+        d.picks.clear();
+        d.preview = None;
+    }
+    if let Some(mut s) = world.get_resource_mut::<SketchSelection>() {
+        s.0.clear();
+    }
 }
 
 /// How many curves the open sketch has.

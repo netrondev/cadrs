@@ -3929,6 +3929,34 @@ fn scenario_vr_nothing_there() {
     run_scenario("vr_nothing_there");
 }
 
+/// VR: Undo drops what was just started first.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_undo_started() {
+    run_scenario("vr_undo_started");
+}
+
+/// VR: a size is changed with the shape's tool still on.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_change_size() {
+    run_scenario("vr_change_size");
+}
+
+/// VR: an extrude turned into the part cuts it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_pushed_in() {
+    run_scenario("vr_pushed_in");
+}
+
+/// VR: Through all alone makes a hole, and the pad says why a value can't be.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_through_first() {
+    run_scenario("vr_through_first");
+}
+
 /// VR by hand alone, simulated: the extrude's arrow pulled, a hole cut through a face, the depth
 /// changed afterwards.
 #[test]

@@ -8668,6 +8668,7 @@ vr-shelf-hint-plane = Point at a plane or a flat face and pull the trigger to dr
 # $name: Top, Front or Right
 vr-shelf-hint-plane-named = { $name } plane: pull the trigger to draw on it.
 vr-shelf-hint-sketch = Choose a shape and draw it on the board, or pull the trigger on a size to change it. The thumbstick zooms.
+vr-shelf-hint-size-change = Pull the trigger to change this size.
 vr-shelf-hint-size-later = To change this size, choose Stop tool first.
 vr-shelf-hint-sketch-done = The sketch is done. Choose Extrude to make it solid.
 vr-shelf-hint-selected = Edit or delete what is selected with its buttons below, or choose a tool to use on it.
@@ -8730,6 +8731,7 @@ vr-shelf-hint-dialog = Point at what the dialog asks for, then OK.
 vr-why-value = That number can't be used here. Type another.
 vr-why-zero = The size can't be 0. Type another.
 vr-why-construction = This sketch has only construction lines, which are guides. Edit the sketch and draw a closed shape.
+vr-why-empty = Nothing is drawn in this sketch yet. Cancel, then edit the sketch and draw a closed shape.
 vr-why-open = This outline isn't closed, so there is nothing to extrude. Edit the sketch and join its ends.
 # $reason: the kernel's, in English ("the fillet radius is too large")
 vr-why-failed = This can't be made: { $reason }

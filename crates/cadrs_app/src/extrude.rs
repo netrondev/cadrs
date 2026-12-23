@@ -103,6 +103,9 @@ pub struct ExtrudeSession {
     pub field: ExtrudeField,
     /// New or Add is chosen by itself (PS5.2) until a tab is clicked.
     pub op_auto: bool,
+    /// Which way (after its flip) it cuts, while Remove was chosen by itself ([`cuts_by_itself`]):
+    /// turned round, it adds again.
+    pub cuts: Option<bool>,
     /// The Direction option is on (its field may still be empty).
     pub direction_on: bool,
     /// The dialog's Final button (P3.7): show the features after this one too.
@@ -405,9 +408,106 @@ fn aim_cut(world: &World, was_empty: bool, e: &mut ExtrudeFeature) {
     }
 }
 
+/// In VR an extrude pushed into the part it is drawn on cuts it, till it is pulled out again:
+/// added there it changes nothing, and nothing said so. (On the desktop the operation's tabs are
+/// beside the depth.) True while it cuts.
+fn cuts_by_itself(world: &mut World) -> bool {
+    if !crate::in_vr(world) {
+        return false;
+    }
+    let (Some(mut e), Some(cuts)) = (
+        params(world),
+        world.get_resource::<ExtrudeSession>().map(|s| s.cuts),
+    ) else {
+        return false;
+    };
+    if cuts.is_some_and(|way| e.op == BooleanOp::Remove && way == e.flip) {
+        return true;
+    }
+    if cuts.is_some() {
+        if e.op == BooleanOp::Remove {
+            e.op = BooleanOp::Add;
+            set_params(world, e, BooleanOp::Add.label());
+        }
+        world.resource_mut::<ExtrudeSession>().cuts = None;
+        return false;
+    }
+    if !matches!(e.op, BooleanOp::New | BooleanOp::Add)
+        || e.body != cadrs_core::BodyType::Solid
+        || e.symmetric
+        || e.second.is_some()
+        || e.is_empty()
+        || !solid_right_ahead(world, &e)
+    {
+        return false;
+    }
+    cut_by_itself(world, e);
+    true
+}
+
+/// Makes the open extrude `e` a Remove, chosen by itself.
+fn cut_by_itself(world: &mut World, mut e: ExtrudeFeature) {
+    e.op = BooleanOp::Remove;
+    world.resource_mut::<ExtrudeSession>().cuts = Some(e.flip);
+    set_params(world, e, BooleanOp::Remove.label());
+}
+
+/// Through all, chosen for the open extrude or not any more (VR). To go through is to cut: as
+/// long as the operation is chosen by itself it is Remove then, towards the part.
+pub(crate) fn toggle_through(world: &mut World) {
+    let Some(mut e) = params(world) else { return };
+    e.up_to = None;
+    e.offset = None;
+    e.end = match e.end {
+        EndType::ThroughAll => EndType::Blind,
+        _ => EndType::ThroughAll,
+    };
+    let auto = world
+        .get_resource::<ExtrudeSession>()
+        .is_some_and(|s| s.op_auto && s.cuts.is_none());
+    let sides = (e.end == EndType::ThroughAll && auto && e.body == cadrs_core::BodyType::Solid)
+        .then(|| material_sides(world, &e))
+        .flatten();
+    match sides {
+        Some((behind, ahead)) if behind || ahead => {
+            if op_flips(world, &e, BooleanOp::Remove) {
+                e.flip = !e.flip;
+            }
+            cut_by_itself(world, e);
+        }
+        _ => {
+            set_params(world, e, "End type");
+        }
+    }
+}
+
 /// Whether there is solid material behind and ahead of the open extrude's profiles, along its
 /// direction (after its flip), in the parts on screen other than its own New body.
 fn material_sides(world: &World, e: &ExtrudeFeature) -> Option<(bool, bool)> {
+    let (points, dir, solid) = profile_probe(world, e)?;
+    // Material somewhere along the way: 0.05 mm out, doubling to about 3 m.
+    let along = |d: Vec3| {
+        points
+            .iter()
+            .any(|p| (0..16).any(|i| solid(*p + d * (0.05 * 2f32.powi(i)))))
+    };
+    Some((along(-dir), along(dir)))
+}
+
+/// Whether every profile of the open extrude goes straight into solid material.
+fn solid_right_ahead(world: &World, e: &ExtrudeFeature) -> bool {
+    profile_probe(world, e).is_some_and(|(points, dir, solid)| {
+        !points.is_empty() && points.iter().all(|p| solid(*p + dir * 0.05))
+    })
+}
+
+/// A point on each profile of the open extrude, which way it goes, and whether a point is in one
+/// of the parts on screen other than its own New body.
+#[allow(clippy::type_complexity)]
+fn profile_probe<'a>(
+    world: &'a World,
+    e: &ExtrudeFeature,
+) -> Option<(Vec<Vec3>, Vec3, impl Fn(Vec3) -> bool + 'a)> {
     let s = world.get_resource::<ExtrudeSession>()?;
     let cache = world.get_resource::<PartCache>()?;
     let doc = world.get_resource::<ActiveDocument>();
@@ -430,7 +530,7 @@ fn material_sides(world: &World, e: &ExtrudeFeature) -> Option<(bool, bool)> {
     }
     let base = extrude_direction(doc, cache, s, e);
     let dir = if e.flip { -base } else { base };
-    let solid = |at: Vec3| {
+    let solid = move |at: Vec3| {
         cache
             .parts
             .iter()
@@ -441,13 +541,7 @@ fn material_sides(world: &World, e: &ExtrudeFeature) -> Option<(bool, bool)> {
             })
             .any(|q| inside(&q.solid, at))
     };
-    // Material somewhere along the way: 0.05 mm out, doubling to about 3 m.
-    let along = |d: Vec3| {
-        points
-            .iter()
-            .any(|p| (0..16).any(|i| solid(*p + d * (0.05 * 2f32.powi(i)))))
-    };
-    Some((along(-dir), along(dir)))
+    Some((points, dir, solid))
 }
 
 /// True if `p` is inside the closed mesh of `s`: an odd number of its triangles across a ray
@@ -546,6 +640,7 @@ pub(crate) fn start_session(
         before,
         field: ExtrudeField::Input,
         op_auto: is_new,
+        cuts: None,
         direction_on,
         show_final: false,
         flip_check: None,
@@ -1244,6 +1339,9 @@ fn automatic_operation(
         .is_some_and(|c| c.touches.iter().any(|p| !cache.is_out_of_sight(*p)));
     let feature = s.feature;
     commands.queue(move |world: &mut World| {
+        if cuts_by_itself(world) {
+            return;
+        }
         let Some(mut e) = params(world) else { return };
         if !matches!(e.op, BooleanOp::New | BooleanOp::Add)
             || e.body == cadrs_core::BodyType::Surface

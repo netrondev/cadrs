@@ -82,7 +82,8 @@ number. In a feature's dialog the part shows a number as soon as you stop typing
 What you typed counts, with or without **OK**: the shape shows it as you type, and it is kept when
 you pull the trigger where the shape ends, choose another tool, or go on to **Extrude** or
 **Finish sketch**. On its way to the number pad your hand crosses the board; the shape goes back to
-how it was when your hand last stood still, so a line you drew upright stays upright. A size that can't be is told instead, and the next digit after a refused **OK**
+how it was when your hand last stood still, so a line you drew upright stays upright. A size that can't be is told instead, on the
+pad too, and the next digit after a refused **OK**
 starts a new number. A number is one **Undo**, however slowly it was typed.
 
 1. **Sketch**, then point at a plane or a flat face and pull the trigger (or choose Top, Front or
@@ -98,12 +99,14 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
    type its value. **Horizontal**, **Parallel**, **Tangent** and the other constraints: the
    trigger on each line or point; one that doesn't fit is refused with what the constraint takes,
    and those already picked stay. **Fillet**: the trigger on a corner, then the radius; the next
-   corners get the same. To change a size, pull the trigger on it or on its line, with no
-   shape or constraint tool chosen (**Stop tool**); **Delete dimension** then takes
+   corners get the same. To change a size, pull the trigger on it, also with a shape's or a
+   constraint's tool still on (with none, on its line too); **Delete dimension** then takes
    it away. The line above the tools says what each tool asks for next.
 4. **Extrude** finishes the sketch and makes it solid. Pull the blue arrow standing on it (the depth
    shows beside it), or type the depth, then **OK**. Of a sketch with several shapes, the trigger on
-   one leaves it out, and again takes it back. A depth below 0 goes the other way, as **Other way** does.
+   one leaves it out, and again takes it back. A depth below 0 goes the other way, as **Other way** does. Turned into
+   the part it is drawn on, it cuts (**Remove**), and **Through all** makes a hole, until you choose
+   an operation yourself.
 5. **Fillet**, **Chamfer** and the rest: choose the tool, pull the trigger on the edges on the
    table, or on a face for all of its edges, type the size, **OK**. A pull that
    hits nothing says so. **Hole** goes on the points of a sketch: make one on the face first, with
@@ -111,7 +114,8 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
 6. To change something, pull the trigger on it: the shelf has a button to edit the feature that
    made it, one for its sketch, and one to delete it, each with its name.
 
-**Undo** in a sketch goes back as far as choosing its plane; **Redo** there brings the sketch back.
+**Undo** first drops a shape you have started and not finished, then takes back what is done, a chain
+of lines one at a time. In a sketch it goes back as far as choosing its plane; **Redo** there brings the sketch back.
 
 The planes Top, Front and Right stand on the table until there is a part, and again whenever a plane
 is asked for.

@@ -25,7 +25,7 @@ use crate::sketch_typed::{Measure, TypedBox};
 /// tremor at that distance several times over.
 const PAD: SideInterface = SideInterface {
     name: "vr-pad",
-    pixels: UVec2::new(410, 688),
+    pixels: UVec2::new(410, 712),
     width: 0.17,
     layer: 15,
     order: super::EYE_ORDER - 3,
@@ -133,11 +133,15 @@ fn spawn(world: &mut World) {
     let title = line("vr-pad-title", TITLE_FONT, theme.muted_foreground);
     let value = line("vr-pad-value", VALUE_FONT, theme.foreground);
     // (As tall empty as with a number in it: the keys under it stay where they are.)
-    for (e, font) in [(title, TITLE_FONT), (value, VALUE_FONT)] {
+    // (And the title has a second line, for why a value can't be.)
+    for (e, height) in [(title, TITLE_FONT * 2.0), (value, VALUE_FONT)] {
         if let Some(mut n) = world.get_mut::<Node>(e) {
-            n.height = Val::Px(font * LINE);
+            n.height = Val::Px(height * LINE);
             n.flex_shrink = 0.0;
         }
+    }
+    if let Some(mut l) = world.get_mut::<TextLayout>(title) {
+        *l = TextLayout::new(Justify::Left, LineBreak::WordBoundary);
     }
     let (mut ok, mut next) = (ui, ui);
     for row in ROWS {
@@ -451,7 +455,13 @@ fn show(world: &mut World) {
             }
         }
     }
-    let name = title(world, on);
+    let refused = super::shelf::refused_value(world);
+    let theme = world.resource::<Theme>();
+    let colour = if refused.is_some() { theme.danger } else { theme.muted_foreground };
+    if let Some(mut c) = world.get_mut::<TextColor>(title_line) {
+        c.set_if_neq(TextColor(colour));
+    }
+    let name = refused.unwrap_or_else(|| title(world, on));
     for (line, want) in [(title_line, name), (value_line, text)] {
         if let Some(mut t) = world.get_mut::<Text>(line)
             && t.0 != want

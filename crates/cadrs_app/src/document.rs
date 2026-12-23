@@ -1874,12 +1874,21 @@ pub(crate) fn can_undo_redo(world: &World) -> (bool, bool) {
     );
     world
         .get_resource::<ActiveDocument>()
-        .map(|d| (d.history.undo_len() > floor, d.history.can_redo()))
+        .map(|d| {
+            let started = crate::sketch_tools::started_by_hand(world);
+            (started || d.history.undo_len() > floor, d.history.can_redo())
+        })
         .unwrap_or((false, false))
 }
 
 /// Undo, unless it would undo the insertion of the sketch whose dialog is open.
 pub(crate) fn undo_step(world: &mut World) {
+    // (What was just started is what a hand takes back first. It has no Esc for that, and Undo
+    // took the shape finished before it.)
+    if crate::sketch_tools::started_by_hand(world) {
+        crate::sketch_tools::drop_started(world);
+        return;
+    }
     let floor = undo_floor(
         world.get_resource::<SketchSession>(),
         world.get_resource::<crate::extrude::ExtrudeSession>(),
@@ -7066,17 +7075,12 @@ fn document_shortcuts(
     q_fields: Query<(), With<cadrs_ui::KeyboardField>>,
     q_dialogs: Query<(), With<cadrs_ui::DialogRoot>>,
     doc: Option<ResMut<ActiveDocument>>,
-    (session, extrude): (
-        Option<Res<SketchSession>>,
-        Option<Res<crate::extrude::ExtrudeSession>>,
-    ),
     mut commands: Commands,
 ) {
     let Some(mut doc) = doc else {
         keys_in.clear();
         return;
     };
-    let floor = undo_floor(session.as_deref(), extrude.as_deref());
     let typing = focus.get().is_some_and(|e| q_fields.contains(e));
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
@@ -7086,9 +7090,9 @@ fn document_shortcuts(
         }
         let changed = match k.shortcut_code() {
             KeyCode::KeyZ if shift => doc.redo().is_some(),
-            KeyCode::KeyZ if doc.history.undo_len() > floor => {
-                commands.queue(crate::sketch_tools::chain_after_undo);
-                doc.undo().is_some()
+            KeyCode::KeyZ => {
+                commands.queue(undo_step);
+                false
             }
             KeyCode::KeyY => doc.redo().is_some(),
             _ => false,

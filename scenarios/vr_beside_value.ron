@@ -1,4 +1,4 @@
-// VR by hand alone: a second circle begun on the first one's value is a circle, and the size typed
+// VR by hand alone: a second circle begun beside the first one's value is a circle, and the size typed
 // is its own: 10·(60·40 − π·6² − π·4²).
 Scenario(
     start: Some("document"),
@@ -130,14 +130,18 @@ Scenario(
         Wait(10),
         Wait(10),
         Screenshot("on-value"),
-        ExpectText("vr-shelf-hint", "To change this size, choose Stop tool first."),
+        ExpectText("vr-shelf-hint", "Pull the trigger to change this size."),
+        Custom("xr-aim-world 8 8 0"),
+        Wait(10),
+        Wait(5),
+        ExpectText("vr-shelf-hint", "Pull the trigger on the board where the middle of the shape goes."),
         Custom("xr-button right select on"),
         Wait(2),
         Custom("xr-button right select off"),
         Wait(8),
         Wait(5),
         ExpectText("vr-shelf-hint", "Type its size on the number pad, or pull the trigger where it ends."),
-        Custom("xr-aim-world 8 16 0"),
+        Custom("xr-aim-world 18 9 0"),
         Wait(10),
         WaitFor("vr-pad-8"),
         Custom("xr-aim-ui vr-pad-8"),

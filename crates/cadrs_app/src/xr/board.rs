@@ -31,6 +31,9 @@ pub const TABLE_AWAY: f32 = 0.5;
 /// How much of the board what is there already fills when a new sketch comes up: the rest is
 /// room to draw round it and for the dimensions.
 const FILL: f32 = 0.6;
+/// How much of it a shape fills that came out too small to work on ([`TOO_SMALL`]): what is
+/// drawn next is as likely beside it as in it, so there is a shape's width free on every side.
+const FILL_SMALL: f32 = 1.0 / 3.0;
 /// What is on the board is too small to work on when its longest side is this little of what it
 /// would be fitted: about 2 cm on the board, where a hand no longer tells a side from the
 /// corners at its ends. A 3 mm plate drawn on a board set out for 100 mm is brought closer; a
@@ -149,7 +152,7 @@ fn show(
     };
     if board.before.is_none() {
         board.before = Some(stage.stage);
-        commands.queue(frame);
+        commands.queue(|world: &mut World| frame(world, FILL));
     }
     let shows = Rect {
         min: plane.rect.min * plane.px,
@@ -202,7 +205,7 @@ fn away(
 /// default planes: at the desk's zoom, which may be any, it could be a speck or run off the
 /// board, and a hole alone doesn't show where on its plate it is. (The shelf's Fit brings the
 /// sketch alone up close.)
-fn frame(world: &mut World) {
+fn frame(world: &mut World, fill: f32) {
     use crate::viewport;
     let Some(feature) = world
         .get_resource::<crate::sketch::SketchSession>()
@@ -211,15 +214,15 @@ fn frame(world: &mut World) {
         return;
     };
     viewport::frame_sketch(world, feature);
-    let Some((to, _)) = fitted(world) else { return };
+    let Some((to, _)) = fitted(world, fill) else { return };
     let mut view = world.resource_mut::<ViewportView>();
     view.drop_framed_pivot();
     view.animate_to(to);
 }
 
-/// The board's view with the sketch and the parts in it ([`FILL`]), and how long the longest side
+/// The board's view with the sketch and the parts in it, `fill` of it theirs, and how long the longest side
 /// of the box round them is (mm).
-fn fitted(world: &World) -> Option<(crate::camera::ViewState, f32)> {
+fn fitted(world: &World, fill: f32) -> Option<(crate::camera::ViewState, f32)> {
     let feature = world.get_resource::<crate::sketch::SketchSession>()?.feature;
     let sketch = world
         .get_resource::<crate::ActiveDocument>()?
@@ -249,7 +252,7 @@ fn fitted(world: &World) -> Option<(crate::camera::ViewState, f32)> {
     let longest = (hi - lo).max_element();
     // (Its dimensions stand off the shapes by so many pixels: where they are at the zoom the
     // shapes alone would get, near enough.)
-    let alone = view.fitted_beside(&corners, size, FILL, 0.0);
+    let alone = view.fitted_beside(&corners, size, fill, 0.0);
     let ppm = f64::from(alone.scale).recip();
     corners.extend(crate::viewport::dimension_points(&sketch.geometry, &plane, ppm));
     let all = view.fitted_beside(&corners, size, 1.0, 0.0);
@@ -262,13 +265,16 @@ fn fitted(world: &World) -> Option<(crate::camera::ViewState, f32)> {
 /// many pixels off its shape, and is placed for the view it will be seen in.
 pub(crate) fn closer(world: &World) -> f64 {
     let up = world.get_resource::<Board>().is_some_and(Board::shown);
-    let Some((to, longest)) = up.then(|| fitted(world)).flatten() else {
+    let Some((to, longest)) = up.then(|| fitted(world, FILL)).flatten() else {
         return 1.0;
     };
     let now = world.resource::<ViewportView>().target().scale;
     let board = world.resource::<crate::viewport::ViewportRect>().0.size();
     let is = longest / now / (FILL * board.min_element());
-    if is < TOO_SMALL || is * FILL > 1.0 {
+    if is < TOO_SMALL {
+        // (Shown smaller by as much as it fills less.)
+        f64::from(now / to.scale * FILL_SMALL / FILL)
+    } else if is * FILL > 1.0 {
         f64::from(now / to.scale)
     } else {
         1.0
@@ -278,7 +284,11 @@ pub(crate) fn closer(world: &World) -> f64 {
 /// The sketch outgrew the board (a large size typed), or came out a dot on it (a small one): it
 /// is fitted again. Only a change of its size counts, so a part of it looked at closely, or all
 /// of it from afar, stays so while it is worked on.
-fn refit(world: &mut World, mut had: Local<Option<(cadrs_core::FeatureId, Rect)>>) {
+fn refit(
+    world: &mut World,
+    mut had: Local<Option<(cadrs_core::FeatureId, Rect)>>,
+    mut before: Local<Option<(Rect, crate::camera::ViewState)>>,
+) {
     use crate::viewport;
     let sketch = world
         .get_resource::<crate::sketch::SketchSession>()
@@ -289,6 +299,7 @@ fn refit(world: &mut World, mut had: Local<Option<(cadrs_core::FeatureId, Rect)>
         .is_some_and(|d| d.state.is_drawing() || d.drag.is_some());
     let Some(feature) = sketch.filter(|_| world.resource::<Board>().shown()) else {
         *had = None;
+        *before = None;
         return;
     };
     // (A shape is not turned from under the hand drawing it.)
@@ -303,12 +314,19 @@ fn refit(world: &mut World, mut had: Local<Option<(cadrs_core::FeatureId, Rect)>
         return;
     };
     let Some(now) = extent(g) else { return };
-    let (grew, changed) = match had.replace((feature, now)) {
-        Some((f, was)) if f == feature => (was.union(now) != was, was != now),
-        _ => (false, true),
-    };
+    let was = had.replace((feature, now)).filter(|(f, _)| *f == feature).map(|(_, r)| r);
+    let (grew, changed) = was.map_or((false, true), |was| (was.union(now) != was, was != now));
+    // (The size that made it so is undone: it is seen as it was before.)
+    if changed && let Some((_, view)) = before.take_if(|(r, _)| *r == now) {
+        let mut v = world.resource_mut::<ViewportView>();
+        v.drop_framed_pivot();
+        v.animate_to(view);
+        return;
+    }
+    let seen = world.resource::<ViewportView>().target();
     if changed && closer(world) > 1.0 {
-        frame(world);
+        *before = was.map(|r| (r, seen));
+        frame(world, FILL_SMALL);
         return;
     }
     if !grew {
@@ -324,6 +342,7 @@ fn refit(world: &mut World, mut had: Local<Option<(cadrs_core::FeatureId, Rect)>
         })
         .any(|p| p.x > half.x || p.y > half.y);
     if outside {
+        *before = was.map(|r| (r, seen));
         viewport::frame_sketch(world, feature);
     }
 }

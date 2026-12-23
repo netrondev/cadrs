@@ -247,6 +247,10 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
                 return None;
             }
             let why = failed(world, feature).filter(|why| !asks(why))?;
+            // (Its sketch holds nothing: there never was a shape that is gone.)
+            if crate::extrude::params(world).is_some() && no_shapes(world) {
+                return Some(tr("vr-why-empty"));
+            }
             Some(tr_with("vr-why-failed", &[("reason", &why)]))
         }
         Doing::Sketching => {
@@ -418,6 +422,31 @@ fn open_outline(world: &World) -> Option<(FeatureId, String)> {
     sketches()
         .rfind(|(_, s)| !s.curves.is_empty())
         .map(|(f, _)| (f.id, f.name.clone()))
+}
+
+/// The sketches being extruded have nothing drawn in them.
+fn no_shapes(world: &World) -> bool {
+    let empty = |id: FeatureId| {
+        world
+            .get_resource::<crate::ActiveDocument>()
+            .and_then(|d| Some(d.active_element()?.feature(id)?.sketch()?.geometry.curves.is_empty()))
+            .unwrap_or(false)
+    };
+    crate::extrude::params(world).is_some_and(|e| {
+        let of = e.sketches.iter().copied().chain(e.regions.iter().map(|r| r.sketch));
+        let mut of = of.peekable();
+        e.faces.is_empty() && of.peek().is_some() && of.all(empty)
+    })
+}
+
+/// Why what is typed on the pad can't be: said there too, where the user looks.
+pub(super) fn refused_value(world: &mut World) -> Option<String> {
+    let doing = doing(world)?;
+    let refused = world.get_resource::<crate::refusal::Refusal>();
+    match refused.and_then(|r| Some((r.why.clone()?, r.note))) {
+        Some((why, false)) => Some(why),
+        _ => trouble(world, doing),
+    }
 }
 
 fn has_part(world: &World) -> bool {
@@ -604,7 +633,10 @@ fn hint(world: &World, doing: Doing) -> &'static str {
             match tool {
                 SketchTool::Select => "vr-shelf-hint-sketch",
                 t if on_value && !drawing && t != SketchTool::Dimension => {
-                    "vr-shelf-hint-size-later"
+                    let changes = crate::sketch_tools::places_points(t)
+                        || matches!(t, SketchTool::Constrain(_))
+                            && world.resource::<SketchSelection>().0.is_empty();
+                    if changes { "vr-shelf-hint-size-change" } else { "vr-shelf-hint-size-later" }
                 }
                 SketchTool::Dimension
                     if world
@@ -766,7 +798,11 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
                     ..plain(id, label, "", true, false)
                 };
                 out.extend([
-                    end("through", "model-through-all", e.end == EndType::ThroughAll),
+                    // (There has to be a part to go through.)
+                    Item {
+                        enabled: has_part(world) || e.end == EndType::ThroughAll,
+                        ..end("through", "model-through-all", e.end == EndType::ThroughAll)
+                    },
                     end("symmetric", "common-symmetric", e.symmetric),
                     end("flip", "vr-shelf-flip", false),
                 ]);
@@ -1106,14 +1142,7 @@ fn press(world: &mut World, id: &str) {
                 world.trigger(cadrs_ui::TabStripSelect { entity, index });
             }
         }
-        ("through", Some(Doing::Dialog(_))) => change_extrude(world, "End type", |e| {
-            e.end = match e.end {
-                EndType::ThroughAll => EndType::Blind,
-                _ => EndType::ThroughAll,
-            };
-            e.up_to = None;
-            e.offset = None;
-        }),
+        ("through", Some(Doing::Dialog(_))) => crate::extrude::toggle_through(world),
         ("symmetric", Some(Doing::Dialog(_))) => change_extrude(world, "Symmetric", |e| {
             e.symmetric = !e.symmetric;
             // Only a depth or all of the way is split in two.
