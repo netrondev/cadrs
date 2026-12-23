@@ -212,7 +212,10 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
             }
             let (_, feature) = crate::variables_ui::edited_feature(world)?;
             // (Nothing is wrong while it waits for what it is to be made of, or for its size.)
-            if awaits_pick(world, feature) || super::keypad::waits(world) {
+            if awaits_pick(world, feature)
+                || super::keypad::waits(world)
+                || super::keypad::unshown(world)
+            {
                 return None;
             }
             let why = failed(world, feature).filter(|why| !asks(why))?;
@@ -467,12 +470,40 @@ fn constraint_hint(kind: cadrs_sketch::ConstraintKind, picked: bool) -> &'static
     }
 }
 
+/// The slot just made waits for its width.
+pub(super) fn asks_slot_width(world: &World) -> bool {
+    world
+        .get_resource::<crate::sketch_entity_tools::EntityTools>()
+        .is_some_and(|t| t.width_open(world.get_resource()))
+}
+
+/// The sketch selected last, if it has a closed shape and nothing is made of it yet: what it is
+/// for comes next.
+fn sketch_to_use(world: &World) -> bool {
+    let Some(&crate::viewport::Pick::Feature(id)) = world.resource::<Selection>().0.last() else {
+        return false;
+    };
+    world
+        .get_resource::<crate::ActiveDocument>()
+        .and_then(|d| d.active_element())
+        .is_some_and(|el| {
+            let shape = el.feature(id).and_then(|f| f.sketch());
+            shape.is_some_and(|s| !cadrs_sketch::region::regions_shared(&s.geometry).is_empty())
+                && !el.features().iter().any(|f| f.parents().contains(&id))
+        })
+}
+
 /// What to do next.
 fn hint(world: &World, doing: Doing) -> &'static str {
     match doing {
+        Doing::Modelling if sketch_to_use(world) => "vr-shelf-hint-sketch-done",
+        Doing::Modelling if !made_by(world).is_empty() => "vr-shelf-hint-selected",
         Doing::Modelling => "vr-shelf-hint-model",
         Doing::Assembling => "vr-shelf-hint-assembly",
         Doing::ChoosingPlane if on_curved(world) => "vr-shelf-hint-plane-curved",
+        Doing::ChoosingPlane if crate::document::can_undo_redo(world).1 => {
+            "vr-shelf-hint-plane-undone"
+        }
         Doing::ChoosingPlane => "vr-shelf-hint-plane",
         Doing::Dialog(d) => match world.get::<Name>(d).map(Name::as_str) {
             _ if super::keypad::waits(world) => "vr-shelf-hint-value",
@@ -512,10 +543,7 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                 || world
                     .get_resource::<crate::sketch_tools::QuickDimFlow>()
                     .is_some_and(|f| f.open.is_some());
-            let slot = world
-                .get_resource::<crate::sketch_entity_tools::EntityTools>()
-                .is_some_and(|t| t.width_open(world.get_resource()));
-            if slot {
+            if asks_slot_width(world) {
                 return "vr-shelf-hint-slot-width";
             }
             let scales = world
@@ -529,8 +557,16 @@ fn hint(world: &World, doing: Doing) -> &'static str {
             let typing = world
                 .get_resource::<crate::sketch_typed::TypedBox>()
                 .is_some_and(|b| b.open.is_some());
-            match world.resource::<ActiveSketchTool>().tool {
+            let tool = world.resource::<ActiveSketchTool>().tool;
+            let on_value = world
+                .get_resource::<crate::sketch_dimension::DimensionTool>()
+                .is_some_and(|d| d.pointed.is_some())
+                && world.get_resource::<SketchDraw>().is_some_and(|d| !d.away);
+            match tool {
                 SketchTool::Select => "vr-shelf-hint-sketch",
+                t if on_value && !drawing && t != SketchTool::Dimension => {
+                    "vr-shelf-hint-size-later"
+                }
                 SketchTool::Dimension
                     if world
                         .get_resource::<crate::sketch_dimension::DimensionTool>()
@@ -556,6 +592,13 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                         .is_some_and(|t| t.has_first()) =>
                 {
                     "vr-shelf-hint-corner-more"
+                }
+                SketchTool::Fillet | SketchTool::Chamfer
+                    if world
+                        .get_resource::<crate::sketch_entity_tools::EntityTools>()
+                        .is_some_and(|t| t.has_line()) =>
+                {
+                    "vr-shelf-hint-corner-line"
                 }
                 SketchTool::Fillet | SketchTool::Chamfer => "vr-shelf-hint-corner",
                 SketchTool::Slot if !drawing => "vr-shelf-hint-slot",
@@ -626,6 +669,7 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
         Doing::ChoosingPlane => {
             use crate::viewport::PlaneKind;
             let at = plane_pointed_at(world);
+            let (undo, redo) = crate::document::can_undo_redo(world);
             let plane = |k| {
                 let (id, label) = plane_button(k);
                 Item {
@@ -638,6 +682,9 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
                 plane(PlaneKind::Front),
                 plane(PlaneKind::Right),
                 plain("leave-sketch", "common-cancel", "x-bold", true, false),
+                // (An undo too many takes back the plane and all that was drawn on it.)
+                plain("undo", "common-undo", "undo", undo, false),
+                plain("redo", "common-redo", "redo", redo, redo),
             ];
         }
         Doing::Dialog(d) => {
@@ -700,6 +747,7 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
     let drawing = world
         .get_resource::<SketchDraw>()
         .is_some_and(|d| d.state != DrawState::Idle);
+    let to_use = doing == Doing::Modelling && sketch_to_use(world);
     let deletes = (doing == Doing::Modelling).then(|| deleted(world)).flatten();
     let selected = match doing {
         Doing::Sketching => !world.resource::<SketchSelection>().0.is_empty(),
@@ -762,7 +810,7 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
                                 }),
                             _ => false,
                         },
-                    main: false,
+                    main: to_use && *id == "extrude",
                 }
             }
         };
@@ -809,11 +857,16 @@ fn in_use(world: &World) -> bool {
         .is_some_and(|el| el.features().iter().any(|f| f.parents().contains(&sketch)))
 }
 
-/// What a constraint tool was given and is still waiting on is not for the next tool.
+/// What a constraint or corner tool was given and is still waiting on is not for the next tool.
 fn let_go(world: &mut World) {
     let waiting = matches!(
         world.get_resource::<ActiveSketchTool>().map(|t| t.tool),
-        Some(SketchTool::Constrain(_))
+        Some(
+            SketchTool::Constrain(_)
+                | SketchTool::Fillet
+                | SketchTool::Chamfer
+                | SketchTool::CurvatureFillet
+        )
     );
     if waiting {
         world.resource_mut::<SketchSelection>().0.clear();
@@ -1118,6 +1171,11 @@ mod tests {
         assert_eq!(
             in_short("Through all: no part lies in the extrude direction"),
             "no part lies in the extrude direction"
+        );
+        // (What to do about it comes first.)
+        assert_eq!(
+            in_short("the size is too large for the face between two of the edges: their blends overlap"),
+            "the size is too large for the face between two of the edges"
         );
         // (Only a number of an edge is left out.)
         assert_eq!(in_short("no room beside edge loop"), "no room beside edge loop");

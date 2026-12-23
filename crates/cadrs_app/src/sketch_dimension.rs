@@ -85,6 +85,8 @@ pub struct DimensionTool {
     pub clicks: Vec<SVec2>,
     /// The dimension the picks make with the label at the cursor (drawn with a live value).
     pub preview: Option<Dimension>,
+    /// The dimension whose value the pointer is on, whatever the tool.
+    pub pointed: Option<DimensionId>,
 }
 
 /// The open value editor.
@@ -112,12 +114,14 @@ pub struct OpenEdit {
     pub id: DimensionId,
 }
 
-/// A dimension label drawn this frame: its dimension and screen box (center, half size).
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// A dimension label drawn this frame: its dimension, its screen box (center, half size) and
+/// the dimension's lines.
+#[derive(Debug, Clone, PartialEq)]
 pub struct DimLabel {
     pub id: DimensionId,
     pub center: Vec2,
     pub half: Vec2,
+    pub lines: Vec<[Vec2; 2]>,
 }
 
 impl DimLabel {
@@ -127,6 +131,54 @@ impl DimLabel {
         let beside = Vec2::splat((curve_tolerance_px() - CURVE_TOLERANCE_PX) as f32);
         (p - self.center).abs().cmple(self.half + beside).all()
     }
+
+    /// How far `p` is from the value's box (px).
+    fn beside(&self, p: Vec2) -> f32 {
+        ((p - self.center).abs() - self.half).max(Vec2::ZERO).length()
+    }
+
+    /// How far `p` is from the dimension's lines (px).
+    fn off_lines(&self, p: Vec2) -> f32 {
+        let off = |[a, b]: &[Vec2; 2]| {
+            let d = *b - *a;
+            let t = ((p - *a).dot(d) / d.length_squared().max(f32::EPSILON)).clamp(0.0, 1.0);
+            p.distance(*a + d * t)
+        };
+        self.lines.iter().map(off).fold(f32::INFINITY, f32::min)
+    }
+}
+
+/// The dimension a pointer at `p` means: the one whose value it is on or, for a hand, with
+/// nothing of the sketch there, the one whose value is beside it or whose lines it is on.
+pub fn dim_meant(
+    overlay: &SketchOverlay,
+    s: &cadrs_sketch::Sketch,
+    map: &crate::sketch_tools::ScreenMap,
+    p: Vec2,
+) -> Option<DimensionId> {
+    use crate::sketch_tools::BESIDE;
+    use cadrs_sketch::hit;
+    let on = dim_at(overlay, p);
+    if on.is_some() || !hit::coarse_pointer() {
+        return on;
+    }
+    let at = SVec2::new(p.x as f64, p.y as f64);
+    if hit::hit_test(s, at, |q| map.to_screen64(q)).is_some()
+        || crate::sketch_glyphs::glyph_at(overlay, p).is_some()
+    {
+        return None;
+    }
+    let nearest = |off: &dyn Fn(&DimLabel) -> f32, reach: f64| {
+        overlay
+            .dims
+            .iter()
+            .map(|l| (l.id, off(l)))
+            .filter(|(_, d)| f64::from(*d) <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id)
+    };
+    nearest(&|l| l.beside(p), BESIDE * hit::point_tolerance_px())
+        .or_else(|| nearest(&|l| l.off_lines(p), BESIDE * hit::curve_tolerance_px()))
 }
 
 /// The dimension whose value label is under a screen point.
@@ -352,6 +404,11 @@ fn dimension_pointer(
                 state.editing = editor.open.map(|o| o.entity);
             }
             PointerAction::Release(PointerButton::Primary) => {
+                // (A hand's pull on the open value is to type it anew. The caret it put before the
+                // digits made 8070 of 80 typed over 70.)
+                if cadrs_sketch::hit::coarse_pointer() && on_editor(pos) {
+                    commands.queue(select_open_value);
+                }
                 let Some(press) = state.press.take() else {
                     continue;
                 };
@@ -369,7 +426,13 @@ fn dimension_pointer(
                 let placing = active
                     && dim.preview.is_some()
                     && cadrs_sketch::hit::coarse_pointer();
-                if let Some(id) = dim_at(&overlay, pos).filter(|_| !placing) {
+                // (While a hand draws or constrains, a pull is for that: one beside a value began
+                // a shape and opened the value too, and the size typed went to the value.)
+                let for_tool = cadrs_sketch::hit::coarse_pointer() && !active && !tool.tool.selects();
+                let meant = (!placing && !for_tool)
+                    .then(|| dim_meant(&overlay, sketch, &map, pos))
+                    .flatten();
+                if let Some(id) = meant {
                     let now = time.elapsed_secs();
                     // (A hand's click is on the value or not at all: one is enough.)
                     let hand = cadrs_sketch::hit::coarse_pointer();
@@ -429,6 +492,10 @@ fn dimension_pointer(
             }
             _ => {}
         }
+    }
+    let pointed = state.cursor.filter(|_| over).and_then(|c| dim_at(&overlay, c));
+    if dim.pointed != pointed {
+        dim.pointed = pointed;
     }
     // The dimension follows the cursor: its value centered 5 px above the pointer's tip
     // (`screens/16a`: pointer at (355, 103), text center (354, 98)).
@@ -777,6 +844,28 @@ pub(crate) fn delete_edited(world: &mut World) {
     crate::sketch_tools::execute_now(world, target, op);
 }
 
+/// The open editor's value takes the focus, all of it selected.
+fn select_open_value(world: &mut World) {
+    let Some(open) = world.resource::<DimensionEditor>().open else {
+        return;
+    };
+    let mut stack = vec![open.entity];
+    while let Some(e) = stack.pop() {
+        if world.get::<cadrs_ui::DimEditField>(e).is_some() {
+            if let Some(mut t) = world.get_mut::<bevy::text::EditableText>(e) {
+                t.queue_edit(bevy::text::TextEdit::SelectAll);
+            }
+            world
+                .resource_mut::<bevy::input_focus::InputFocus>()
+                .set(e, bevy::input_focus::FocusCause::Pressed);
+            return;
+        }
+        if let Some(c) = world.get::<Children>(e) {
+            stack.extend(c.iter());
+        }
+    }
+}
+
 /// Closes the value editor; with `commit`, a valid typed value is set first.
 fn close_editor(world: &mut World, commit: bool) {
     let Some(open) = world.resource_mut::<DimensionEditor>().open.take() else {
@@ -865,6 +954,11 @@ fn value_for(world: &World, id: DimensionId, text: &str) -> Result<f64, String> 
             }
             e => e.to_string(),
         })?;
+    // (To a hand a dimension is a size, as it is while a shape is drawn: a minus slipped in turned
+    // the sketch over or did nothing to be seen.)
+    if v < 0.0 && d.kind.signed() && cadrs_sketch::hit::coarse_pointer() {
+        return Err(tr("sketch-typed-not-a-size"));
+    }
     // The sketch's own rule (#96: a distance may be negative, the other side; an angle up to
     // 360°, round the outside past 180°), its first letter up.
     cadrs_sketch::ops::check_value(&d, v).map_err(|e| {
@@ -1256,6 +1350,22 @@ fn sync_dim_edit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How far a pull is from a value's box and from the dimension's lines.
+    #[test]
+    fn a_pull_beside_a_value_is_measured() {
+        let l = DimLabel {
+            id: DimensionId::default(),
+            center: Vec2::new(100.0, 50.0),
+            half: Vec2::new(20.0, 10.0),
+            lines: vec![[Vec2::new(0.0, 50.0), Vec2::new(80.0, 50.0)]],
+        };
+        assert_eq!(l.beside(Vec2::new(110.0, 55.0)), 0.0);
+        assert_eq!(l.beside(Vec2::new(123.0, 64.0)), 5.0);
+        assert_eq!(l.off_lines(Vec2::new(40.0, 53.0)), 3.0);
+        // Past its end.
+        assert_eq!(l.off_lines(Vec2::new(-3.0, 54.0)), 5.0);
+    }
 
     #[test]
     fn texts() {

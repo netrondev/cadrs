@@ -561,7 +561,12 @@ pub fn begin_sketch(world: &mut World) {
         return;
     }
     // A selected plane, or a selected planar face (sketch on face), becomes the sketch plane.
-    let selection = world.resource::<Selection>().clone();
+    let mut selection = world.resource::<Selection>().clone();
+    // (In VR each pull adds to what is selected: the last one is what is meant, as it is for
+    // the shelf's Edit and Delete.)
+    if crate::in_vr(world) {
+        selection.0 = selection.0.last().copied().into_iter().collect();
+    }
     let face_plane = selection.face().and_then(|(f, tag)| {
         let doc = world.get_resource::<ActiveDocument>()?;
         let el = doc.active_element()?;

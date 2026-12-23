@@ -1749,7 +1749,7 @@ fn draw_sketches(
                 settings.show_expressions,
                 settings.show_names,
             );
-            if let Some((center, half)) =
+            if let Some((center, half, lines)) =
                 draw_dimension(sketch, &map, &d, text, style, &knock, &mut thin, &mut out)
             {
                 if let Some(l) = out.last_mut() {
@@ -1762,6 +1762,7 @@ fn draw_sketches(
                     id: k,
                     center,
                     half,
+                    lines,
                 });
             }
         }
@@ -3194,13 +3195,15 @@ fn draw_dimension(
     knock: &dyn Fn(SVec2) -> Color,
     g: &mut Gizmos<SketchThinGizmos>,
     labels: &mut Vec<LabelSpec>,
-) -> Option<(Vec2, Vec2)> {
+) -> Option<(Vec2, Vec2, Vec<[Vec2; 2]>)> {
     use cadrs_sketch::dimension::{LayoutStyle, layout};
     let ppm = map.px_per_mm() as f64;
     let width = dim_text_width(&text);
     // The line keeps a 7 px gap around the value (`screens/17a`).
     let lay = layout(s, d, LayoutStyle::new(ppm, (width / 2.0, DIM_TEXT_HALF * dim_scale())))?;
-    Some(draw_layout(map, &lay, text, style, knock, g, labels))
+    let (center, half) = draw_layout(map, &lay, text, style, knock, g, labels);
+    let lines = lay.lines.iter().map(|(a, b)| [map.to_screen(*a), map.to_screen(*b)]).collect();
+    Some((center, half, lines))
 }
 
 /// Draws a dimension's layout (a dimension's, or what is drawn as one: a sketch pattern's

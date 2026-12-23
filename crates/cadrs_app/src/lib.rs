@@ -1446,3 +1446,14 @@ mod tests {
         assert_eq!(d.active, Some(id));
     }
 }
+
+/// Whether the app is being used in VR.
+pub(crate) fn in_vr(world: &bevy::prelude::World) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return world.get_resource::<xr::VrMode>().is_some_and(|m| m.on());
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = world;
+        false
+    }
+}

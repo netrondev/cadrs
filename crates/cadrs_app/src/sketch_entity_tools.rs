@@ -100,6 +100,11 @@ impl EntityTools {
         self.first.is_some() || self.first_chamfer.is_some() || !self.chamfer_dims.is_empty()
     }
 
+    /// One line of a corner is picked: the other is still to be.
+    pub fn has_line(&self) -> bool {
+        self.first_line.is_some()
+    }
+
     /// The slot just made waits for its width: a hand may show it where a side goes
     /// ([`slot_width_at`]) instead of typing it.
     pub fn width_open(&self, editor: Option<&crate::sketch_dimension::DimensionEditor>) -> bool {
@@ -767,6 +772,20 @@ fn handle_commit(world: &mut World, drag: HandleDrag, cursor: SVec2) {
     }
 }
 
+/// The corner a hand with a corner tool means: the one it points beside, before the lines that
+/// run to it.
+pub(crate) fn corner_beside(
+    s: &Sketch,
+    tool: SketchTool,
+    at: SVec2,
+    to_screen: impl Fn(SVec2) -> SVec2,
+) -> Option<SketchEntity> {
+    use cadrs_sketch::hit;
+    let lines = CornerKind::of(tool).filter(|_| hit::coarse_pointer())?.lines_only();
+    let corner = |e| matches!(e, SketchEntity::Point(p) if corner_ok(s, p, lines));
+    hit::hit_where(s, at, to_screen, crate::sketch_tools::BESIDE, corner).map(|h| h.entity)
+}
+
 /// The corner a pick means: a point where two lines meet (for a fillet, lines or arcs), or the
 /// second of two such curves that meet (the first is remembered). For a fillet or chamfer, the
 /// second of two lines that share no end gives the two lines (#801).
@@ -862,10 +881,9 @@ fn entity_tools_pointer(
     }
     let over = over_viewport(&hover_map, &q_area);
     let hit_at = |pos: Vec2| {
-        hit_test(sketch, SVec2::new(pos.x as f64, pos.y as f64), |p| {
-            map.to_screen64(p)
-        })
-        .map(|h| h.entity)
+        let (at, screen) = (SVec2::new(pos.x as f64, pos.y as f64), |p| map.to_screen64(p));
+        corner_beside(sketch, tool.tool, at, screen)
+            .or_else(|| hit_test(sketch, at, screen).map(|h| h.entity))
     };
     let kind = kind.unwrap_or(CornerKind::Fillet);
     let chamfer = kind.lines_only();

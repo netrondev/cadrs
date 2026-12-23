@@ -3719,7 +3719,7 @@ fn check_overlaps(
                                 "blend: edges {ei} and {ej} overlap on face {fi}: {d} apart, setbacks {ai} + {aj}"
                             );
                         }
-                        return Err(KernelError::TooLarge { op: "blend", why: "the blends of two edges overlap: the size is too large for the face between them".into() });
+                        return Err(KernelError::TooLarge { op: "blend", why: "the size is too large for the face between two of the edges: their blends overlap".into() });
                     }
                 }
             }

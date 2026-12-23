@@ -65,7 +65,7 @@ pub(super) fn build(app: &mut App) {
         .add_systems(Startup, spawn.after(super::Setup).run_if(vr_on))
         .add_systems(
             Update,
-            (show, refit, veil, hide_the_model, coarse)
+            (show, refit, veil, hide_the_model, coarse, away)
                 .chain()
                 .before(super::input::Systems)
                 .run_if(vr_on),
@@ -174,6 +174,27 @@ fn show(
     }
 }
 
+/// Notes that the hand that draws points elsewhere than at the board (at a button, mostly).
+fn away(
+    board: Res<Board>,
+    pointer: Res<super::input::VrPointer>,
+    hands: Query<&super::input::Aiming>,
+    panels: Query<(), With<BoardPanel>>,
+    draw: Option<ResMut<crate::sketch_tools::SketchDraw>>,
+) {
+    use super::input::Aim;
+    let Some(mut draw) = draw else { return };
+    let hand = pointer.hand.filter(|_| board.shown() && pointer.by_hand());
+    let away = hand.and_then(|h| hands.get(h).ok()).is_some_and(|a| match a.0 {
+        Aim::Panel { panel, .. } => !panels.contains(panel),
+        Aim::Sketch { .. } => false,
+        _ => true,
+    });
+    if draw.away != away {
+        draw.away = away;
+    }
+}
+
 /// Fits the sketch in the board, with the parts it is drawn on, or (a new one with none) the
 /// default planes: at the desk's zoom, which may be any, it could be a speck or run off the
 /// board, and a hole alone doesn't show where on its plate it is. (The shelf's Fit brings the
@@ -223,7 +244,14 @@ fn fitted(world: &World) -> Option<(crate::camera::ViewState, f32)> {
         .iter()
         .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
     let longest = (hi - lo).max_element();
-    Some((view.fitted_beside(&corners, size, FILL, 0.0), longest))
+    // (Its dimensions stand off the shapes by so many pixels: where they are at the zoom the
+    // shapes alone would get, near enough.)
+    let alone = view.fitted_beside(&corners, size, FILL, 0.0);
+    let ppm = f64::from(alone.scale).recip();
+    corners.extend(crate::viewport::dimension_points(&sketch.geometry, &plane, ppm));
+    let all = view.fitted_beside(&corners, size, 1.0, 0.0);
+    // The shapes fill what they do of the board, unless a dimension would be off it.
+    Some((if all.scale > alone.scale { all } else { alone }, longest))
 }
 
 /// How many times larger the board is about to show the sketch: 1, unless all there is on it is

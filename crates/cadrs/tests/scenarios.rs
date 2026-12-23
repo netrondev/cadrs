@@ -3824,6 +3824,41 @@ fn scenario_vr_rounds_meet() {
     run_scenario("vr_rounds_meet");
 }
 
+/// VR: a shape begun on a dimension's value.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_beside_value() {
+    run_scenario("vr_beside_value");
+}
+
+/// VR: an Undo too many and its Redo.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_undo_plane() {
+    run_scenario("vr_undo_plane");
+}
+
+/// VR: a size below 0.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_negative_size() {
+    run_scenario("vr_negative_size");
+}
+
+/// VR: pulls a little beside values and corners.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_near_misses() {
+    run_scenario("vr_near_misses");
+}
+
+/// VR: the face selected last is sketched on.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_last_face() {
+    run_scenario("vr_last_face");
+}
+
 /// VR by hand alone, simulated: the extrude's arrow pulled, a hole cut through a face, the depth
 /// changed afterwards.
 #[test]

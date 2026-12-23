@@ -91,7 +91,8 @@ number. In a feature's dialog the part shows a number as soon as you stop typing
    type its value. **Horizontal**, **Parallel**, **Tangent** and the other constraints: the
    trigger on each line or point; one that doesn't fit is refused with what the constraint takes,
    and those already picked stay. **Fillet**: the trigger on a corner, then the radius; the next
-   corners get the same. To change a size, pull the trigger on it; **Delete dimension** then takes
+   corners get the same. To change a size, pull the trigger on it or on its line, with no
+   shape or constraint tool chosen (**Stop tool**); **Delete dimension** then takes
    it away. The line above the tools says what each tool asks for next.
 4. **Extrude** finishes the sketch and makes it solid. Pull the blue arrow standing on it (the depth
    shows beside it), or type the depth, then **OK**. Of a sketch with several shapes, the trigger on
@@ -100,6 +101,8 @@ number. In a feature's dialog the part shows a number as soon as you stop typing
    table, type the size, **OK**.
 6. To change something, pull the trigger on it: the shelf has a button to edit the feature that
    made it, one for its sketch, and one to delete it, each with its name.
+
+**Undo** in a sketch goes back as far as choosing its plane; **Redo** there brings the sketch back.
 
 The planes Top, Front and Right stand on the table until there is a part, and again whenever a plane
 is asked for.

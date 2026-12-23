@@ -759,10 +759,7 @@ pub(crate) fn one_by_one(
     sketches: &mut Vec<FeatureId>,
     regions: &mut Vec<RegionRef>,
 ) {
-    #[cfg(not(target_arch = "wasm32"))]
-    let in_vr = world.get_resource::<crate::xr::VrMode>().is_some_and(|m| m.on());
-    #[cfg(target_arch = "wasm32")]
-    let in_vr = false;
+    let in_vr = crate::in_vr(world);
     let Some(i) = sketches.iter().position(|s| in_vr && *s == sketch) else {
         return;
     };

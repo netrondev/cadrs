@@ -2420,7 +2420,7 @@ pub fn frame_sketch(world: &mut World, feature: FeatureId) {
 
 /// Where a sketch's dimensions are drawn at `ppm` pixels a millimetre, in the model: their
 /// lines' ends and the corners of their labels.
-fn dimension_points(
+pub(crate) fn dimension_points(
     g: &cadrs_sketch::Sketch,
     frame: &cadrs_sketch::PlaneFrame,
     ppm: f64,

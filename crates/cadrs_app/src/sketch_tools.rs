@@ -665,6 +665,9 @@ struct Press {
 /// The drawing state and the cursor on the sketch plane.
 #[derive(Resource, Debug, Default)]
 pub struct SketchDraw {
+    /// The hand that draws points elsewhere than at the sketch (VR): what is being drawn waits
+    /// where it was.
+    pub away: bool,
     pub state: DrawState,
     /// The grid step (mm) points snap to where nothing else snaps, while Snap to grid is on
     /// ([`sync_grid_snap`]).
@@ -1275,7 +1278,7 @@ pub(crate) fn sketch_pointer(
             })
             .or_else(|| {
                 (select || dimension_tool)
-                    .then(|| crate::sketch_dimension::dim_at(&overlay, pos))
+                    .then(|| crate::sketch_dimension::dim_meant(&overlay, sketch, &map, pos))
                     .flatten()
                     .map(SketchEntity::Dimension)
             })
@@ -1306,16 +1309,18 @@ pub(crate) fn sketch_pointer(
                 }
                 .map(|h| h.entity);
                 // A hand with a constraint tool takes what the constraint can be made of, if
-                // there is any beside what it points at; an axis, which runs right across the
-                // sketch, only well away from everything drawn.
+                // there is any beside what it points at (an axis, which runs right across the
+                // sketch, only well away from everything drawn); with a corner tool, the corner
+                // beside it.
                 let near = |reach| cadrs_sketch::hit::hit_where(on, at, screen, reach, fits);
                 let hit = match constraint_tool.filter(|_| hand) {
                     Some(_) if hit.is_some_and(fits) => hit,
                     Some(_) => near(1.0)
-                        .or_else(|| map.axis_at(pos).and_then(|_| near(CLEAR_OF_AXES)))
+                        .or_else(|| near(BESIDE))
                         .map(|h| h.entity)
                         .or(hit),
-                    None => hit,
+                    None => crate::sketch_entity_tools::corner_beside(sketch, tool.tool, at, screen)
+                        .or(hit),
                 };
                 match hit {
                     Some(SketchEntity::Point(_) | SketchEntity::Origin) => hit,
@@ -1974,6 +1979,8 @@ pub(crate) fn sketch_pointer(
     let dragged = draw.drag.as_ref().map(|d| d.entity);
     let new_hover = match (cursor, over, draw.state) {
         _ if dragged.is_some() => dragged,
+        // (Lit after the hand has gone to a button, it looked picked.)
+        _ if draw.away => None,
         (Some(_), true, DrawState::BoxSelect { .. }) | (_, false, _) | (None, ..) => None,
         (Some(c), true, _) => {
             if infers {
@@ -4133,8 +4140,9 @@ pub(crate) fn apply_quick_dim(world: &mut World, target: QuickDimTarget, v: f64)
     true
 }
 
-/// How many times further off than anything is picked a hand is clear of it, and an axis is meant.
-const CLEAR_OF_AXES: f64 = 2.0;
+/// How many times further off than anything is picked a hand still means what its tool takes,
+/// where the tool takes nothing nearer.
+pub(crate) const BESIDE: f64 = 2.0;
 
 /// Whether a new dimension says what already follows from the sketch: a rectangle drawn from a
 /// corner of the part to its opposite one, and its width typed, is as wide as the part whatever

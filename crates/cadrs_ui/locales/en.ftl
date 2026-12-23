@@ -8666,6 +8666,11 @@ vr-shelf-hint-plane = Point at a plane or a flat face and pull the trigger to dr
 # $name: Top, Front or Right
 vr-shelf-hint-plane-named = { $name } plane: pull the trigger to draw on it.
 vr-shelf-hint-sketch = Choose a shape and draw it on the board, or pull the trigger on a size to change it. The thumbstick zooms.
+vr-shelf-hint-size-later = To change this size, choose Stop tool first.
+vr-shelf-hint-sketch-done = The sketch is done. Choose Extrude to make it solid.
+vr-shelf-hint-selected = Edit or delete what is selected with its buttons below, or choose a tool to use on it.
+vr-shelf-hint-plane-undone = The plane was undone, and the sketch with it. Redo brings them back, or choose a plane.
+vr-shelf-hint-corner-line = Now the other line of the corner.
 vr-shelf-hint-draw = Pull the trigger on the board where the shape starts.
 vr-shelf-hint-draw-centre = Pull the trigger on the board where the middle of the shape goes.
 vr-shelf-hint-sides = Type how many sides it has, then OK.

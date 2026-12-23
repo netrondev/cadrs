@@ -764,11 +764,12 @@ pub fn table_stick(
     }
 }
 
-/// The stick at life size, on a hand not pointing at a panel: left or right turns the user,
+/// The stick at life size, on a hand not pointing at a panel that scrolls: left or right turns the user,
 /// forward aims a teleport that happens when it is let go. (On the table: [`table_stick`].)
 fn stick(
     mut hands: Query<(&VrHand, &Transform, &Aiming, &mut Stick)>,
     heads: Query<&Transform, (With<VrHead>, Without<VrHand>)>,
+    side: Query<(), With<super::keyboard::SidePanel>>,
     mut stage: ResMut<VrStage>,
     board: Res<super::board::Board>,
     cache: Option<Res<PartCache>>,
@@ -780,7 +781,9 @@ fn stick(
     }
     let head = heads.iter().next().copied().unwrap_or_default();
     for (hand, pose, aiming, mut s) in &mut hands {
-        if matches!(aiming.0, Aim::Panel { .. }) {
+        // (The hand's own panels have nothing to scroll: a hand still on the button it pulled
+        // turns the model.)
+        if matches!(aiming.0, Aim::Panel { panel, .. } if !side.contains(panel)) {
             s.teleport = None;
             continue;
         }

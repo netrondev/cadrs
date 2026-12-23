@@ -64,6 +64,8 @@ const REST: f32 = 0.5;
 enum Value {
     /// A field with the focus.
     Focused(Entity),
+    /// A dimension's open value that has lost the focus (its own box was pulled on): its field.
+    Open(Entity),
     /// The size of the shape being drawn, not typed in yet: its box.
     Size(Entity),
     /// The first number of the open dialog, not typed in yet: the dialog and the field.
@@ -201,11 +203,31 @@ fn value(world: &mut World) -> Option<Value> {
         // (A field for a name or a search is the keyboard's.)
         return number.then_some(Value::Focused(f));
     }
+    let edited = world
+        .get_resource::<crate::sketch_dimension::DimensionEditor>()
+        .and_then(|e| e.open);
+    if let Some(f) = edited.and_then(|o| field_of(world, o.entity)) {
+        return Some(Value::Open(f));
+    }
     if let Some(open) = world.resource::<TypedBox>().open {
         return Some(Value::Size(open.entity));
     }
     let dialog = super::shelf::dialog(world)?;
     first_number(world, dialog).map(|f| Value::Dialog(dialog, f))
+}
+
+/// The field of a dimension's editor.
+fn field_of(world: &World, editor: Entity) -> Option<Entity> {
+    let mut stack = vec![editor];
+    while let Some(e) = stack.pop() {
+        if world.get::<DimEditField>(e).is_some() {
+            return Some(e);
+        }
+        if let Some(c) = world.get::<Children>(e) {
+            stack.extend(c.iter());
+        }
+    }
+    None
 }
 
 /// The first number shown in a dialog that can be typed in.
@@ -234,7 +256,7 @@ fn first_number(world: &World, dialog: Entity) -> Option<Entity> {
 /// The field whose text the pad shows.
 fn field(world: &World, value: Value) -> Option<Entity> {
     match value {
-        Value::Focused(f) | Value::Dialog(_, f) => Some(f),
+        Value::Focused(f) | Value::Open(f) | Value::Dialog(_, f) => Some(f),
         Value::Size(b) => world
             .get::<Children>(b)?
             .iter()
@@ -262,6 +284,10 @@ fn label(world: &World, field: Entity) -> Option<String> {
 
 /// What the value is called: the size being drawn, a dimension, or the dialog it is in.
 fn title(world: &mut World, on: Option<Entity>) -> String {
+    // (A slot's width is kept as the diameter of its ends.)
+    if super::shelf::asks_slot_width(world) {
+        return tr("sheet-measure-width");
+    }
     if let Some(open) = world.resource::<TypedBox>().open {
         return tr(match open.measure() {
             Measure::Length => "model-length",
@@ -462,7 +488,7 @@ fn take_up(world: &mut World, value: Value) {
     match value {
         Value::Focused(_) => {}
         Value::Size(b) => cadrs_ui::quick_dim_start_editing(world, b),
-        Value::Dialog(_, f) => {
+        Value::Open(f) | Value::Dialog(_, f) => {
             if let Some(mut t) = world.get_mut::<EditableText>(f) {
                 t.queue_edit(TextEdit::SelectAll);
             }
@@ -556,7 +582,7 @@ fn in_unit(text: &str, unit: &str) -> String {
 /// just drawn, goes: it is what the hand gives again.
 fn clear(world: &mut World, value: Value) {
     // (A dialog's number has let the focus go once OK was refused.)
-    let (Value::Focused(f) | Value::Dialog(_, f)) = value else {
+    let (Value::Focused(f) | Value::Open(f) | Value::Dialog(_, f)) = value else {
         return;
     };
     if world.get::<QuickDimField>(f).is_some() {
@@ -586,6 +612,13 @@ pub(super) fn is_zero(world: &World) -> bool {
         let number = t.0.trim_end_matches(|c: char| !c.is_ascii_digit());
         number.trim().parse::<f64>() == Ok(0.0)
     })
+}
+
+/// A number is being typed that the model doesn't show yet: what is wrong with the one before is
+/// not wrong with it.
+pub(super) fn unshown(world: &World) -> bool {
+    let typed = world.get_resource::<Pad>().and_then(|p| p.typed.as_ref());
+    typed.is_some_and(|(_, since)| since.is_finite())
 }
 
 /// The number pad's field stands empty: a number is to be typed before OK.
