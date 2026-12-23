@@ -156,7 +156,7 @@ Scenario(
         Custom("xr-button right select off"),
         Wait(8),
         Wait(5),
-        ExpectText("vr-shelf-hint", "Now the one to make as large."),
+        ExpectText("vr-shelf-hint", "Now the other. The two come out the same size."),
         Custom("xr-aim-world 18 10.392304845413264 0"),
         Wait(10),
         Custom("xr-button right select on"),

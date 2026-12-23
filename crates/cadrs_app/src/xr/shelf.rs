@@ -200,10 +200,15 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
     match doing {
         Doing::Dialog(d) => {
             if number_refused(world, d) {
-                return Some(tr("vr-why-value"));
+                let zero = super::keypad::is_zero(world);
+                return Some(tr(if zero { "vr-why-zero" } else { "vr-why-value" }));
             }
-            if open_outline(world).is_some() {
-                return Some(tr("vr-why-open"));
+            if let Some((sketch, _)) = open_outline(world) {
+                let guides = world
+                    .get_resource::<crate::ActiveDocument>()
+                    .and_then(|d| d.active_element()?.feature(sketch)?.sketch())
+                    .is_some_and(|s| s.geometry.curves.values().all(|c| c.construction));
+                return Some(tr(if guides { "vr-why-construction" } else { "vr-why-open" }));
             }
             let (_, feature) = crate::variables_ui::edited_feature(world)?;
             // (Nothing is wrong while it waits for what it is to be made of, or for its size.)
@@ -369,7 +374,7 @@ fn open_outline(world: &World) -> Option<(FeatureId, String)> {
         return None;
     }
     sketches()
-        .rfind(|(_, s)| s.curves.values().any(|c| !c.construction))
+        .rfind(|(_, s)| !s.curves.is_empty())
         .map(|(f, _)| (f.id, f.name.clone()))
 }
 
@@ -533,6 +538,13 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                 {
                     "vr-shelf-hint-dimension-place"
                 }
+                SketchTool::Dimension
+                    if world
+                        .get_resource::<crate::sketch_dimension::DimensionTool>()
+                        .is_some_and(|d| d.picks.len() == 2) =>
+                {
+                    "vr-shelf-hint-dimension-between"
+                }
                 SketchTool::Dimension => "vr-shelf-hint-dimension",
                 SketchTool::Constrain(kind) => {
                     let picked = world.resource::<SketchSelection>().0.len();
@@ -573,8 +585,18 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                     "vr-shelf-hint-arc-end"
                 }
                 _ if matches!(state, Some(DrawState::Arc { .. })) => "vr-shelf-hint-arc-through",
+                _ if matches!(state, Some(DrawState::Polygon { size: Some(_), .. })) => {
+                    "vr-shelf-hint-sides"
+                }
                 _ if drawing && typing => "vr-shelf-hint-size",
                 _ if drawing => "vr-shelf-hint-end",
+                SketchTool::CenterRectangle
+                | SketchTool::Circle
+                | SketchTool::CenterArc
+                | SketchTool::Ellipse
+                | SketchTool::EllipseAxes
+                | SketchTool::Polygon
+                | SketchTool::CircumscribedPolygon => "vr-shelf-hint-draw-centre",
                 _ => "vr-shelf-hint-draw",
             }
         }
@@ -770,9 +792,32 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
     }
     // A sketch goes on to an extrude more often than not: one button does both.
     if doing == Doing::Sketching {
-        out.push(plain("extrude", "common-extrude", "extrude", true, true));
+        // (Not for one that is something already: opened to be changed, it is finished.)
+        out.push(plain("extrude", "common-extrude", "extrude", true, !in_use(world)));
     }
     out
+}
+
+/// The sketch being edited is what a feature is made from.
+fn in_use(world: &World) -> bool {
+    let Some(sketch) = world.get_resource::<SketchSession>().map(|s| s.feature) else {
+        return false;
+    };
+    world
+        .get_resource::<crate::ActiveDocument>()
+        .and_then(|d| d.active_element())
+        .is_some_and(|el| el.features().iter().any(|f| f.parents().contains(&sketch)))
+}
+
+/// What a constraint tool was given and is still waiting on is not for the next tool.
+fn let_go(world: &mut World) {
+    let waiting = matches!(
+        world.get_resource::<ActiveSketchTool>().map(|t| t.tool),
+        Some(SketchTool::Constrain(_))
+    );
+    if waiting {
+        world.resource_mut::<SketchSelection>().0.clear();
+    }
 }
 
 /// What Delete deletes in a Part Studio, by name: the feature that made the thing selected last
@@ -1023,7 +1068,10 @@ fn press(world: &mut World, id: &str) {
         ("delete", _) => world
             .resource_mut::<VrKeys>()
             .tap(key(KeyCode::Delete, Key::Delete)),
-        ("stop", _) => crate::sketch_tools::stop_tool(world),
+        ("stop", _) => {
+            let_go(world);
+            crate::sketch_tools::stop_tool(world)
+        }
         ("fit", _) => {
             let feature = world.get_resource::<SketchSession>().map(|s| s.feature);
             match feature.filter(|_| doing == Some(Doing::Sketching)) {
@@ -1048,6 +1096,7 @@ fn press(world: &mut World, id: &str) {
         _ => {
             let tool = tools(world).into_iter().find(|t| t.id == id && t.enabled);
             if let Some(t) = tool {
+                let_go(world);
                 launch_tool(world, t.launch);
             }
         }

@@ -1959,22 +1959,16 @@ fn mesh_face_split(
         }
     }
     let mut cons: Vec<[usize; 2]> = Vec::new();
-    let mut count: HashMap<(usize, usize), usize> = HashMap::default();
     for &(a, b) in &loops {
         for i in a..b {
             let j = if i + 1 == b { a } else { i + 1 };
             let (x, y) = (handle[i], handle[j]);
             if x != y {
                 cons.push([x, y]);
-                *count.entry(pair(x, y)).or_insert(0) += 1;
             }
         }
     }
-    let flip: FastSet<(usize, usize)> = count
-        .into_iter()
-        .filter(|&(_, n)| n % 2 == 1)
-        .map(|(k, _)| k)
-        .collect();
+    let flip = bounding(&cons);
     let setup = Setup {
         dom: &dom,
         f,
@@ -2088,6 +2082,49 @@ fn spade_or_none<T>(f: impl FnOnce() -> T) -> Option<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
 }
 
+/// The boundary segments that bound, by their ends: those there an odd number of times (a slit is
+/// there both ways).
+fn bounding(cons: &[[usize; 2]]) -> FastSet<(usize, usize)> {
+    let mut count: HashMap<(usize, usize), usize> = HashMap::default();
+    for &[x, y] in cons {
+        *count.entry(pair(x, y)).or_insert(0) += 1;
+    }
+    count
+        .into_iter()
+        .filter(|&(_, n)| n % 2 == 1)
+        .map(|(k, _)| k)
+        .collect()
+}
+
+/// The boundary segments with each cut at the boundary points that lie on it to within the
+/// face's tolerance; None when there are none. Where a hole's side runs along the outline (two
+/// fillets that meet use up the strip between them) the two are one line, but each side's ends
+/// are off the other's by its own round-off: they crossed, and the segments left out for it left
+/// parts of the face without triangles.
+fn cut_where_touched(s: &Setup) -> Option<Vec<[usize; 2]>> {
+    let mut out = Vec::with_capacity(s.cons.len());
+    for &[a, b] in &s.cons {
+        let (p, d) = (s.verts[a].p, s.verts[b].p - s.verts[a].p);
+        let len = d.norm();
+        let mut on: Vec<(f64, usize)> = (0..s.n_boundary)
+            .filter(|&k| k != a && k != b)
+            .filter_map(|k| {
+                let v = s.verts[k].p - p;
+                let along = v.dot(&d) / len;
+                let off = (v - d * (along / len)).norm();
+                (off <= s.tol && along > s.tol && along < len - s.tol).then_some((along, k))
+            })
+            .collect();
+        on.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let mut from = a;
+        for k in on.into_iter().map(|(_, k)| k).chain([b]) {
+            out.push([from, k]);
+            from = k;
+        }
+    }
+    (out.len() > s.cons.len()).then_some(out)
+}
+
 /// The constrained Delaunay triangulation of a face, refined to the controls when `refine`.
 fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
     let Setup {
@@ -2118,6 +2155,18 @@ fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
     let Some((mut cdt, at)) = load_cdt(verts, &s.cons, |c| conflicts.push(c)) else {
         return FaceMesh::default();
     };
+    if !conflicts.is_empty()
+        && let Some(cons) = cut_where_touched(s)
+    {
+        let flip = bounding(&cons);
+        let cut = Setup {
+            verts: verts.clone(),
+            cons,
+            flip,
+            ..*s
+        };
+        return triangulate(&cut, p, refine);
+    }
     // From here on by the triangulation's numbers: the segments, those that bound, and which
     // vertices are on the boundary.
     let cons: Vec<[usize; 2]> = s.cons.iter().map(|c| c.map(|i| at[i])).collect();

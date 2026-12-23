@@ -883,21 +883,25 @@ fn shown_box(world: &World) -> Option<(Vec3, Vec3)> {
     use crate::viewport::{ActiveKind, PLANE_HALF};
     let v = |p: [f64; 3]| Vec3::from_array(p.map(|x| x as f32));
     let cache = world.get_resource::<crate::parts::PartCache>()?;
+    let shapes = |(lo, hi): (Vec3, Vec3)| {
+        cache
+            .regions
+            .iter()
+            .flat_map(|r| r.regions.iter().flat_map(|g| &g.outer).map(|p| v(r.frame.to_world(*p))))
+            .fold((lo, hi), |(lo, hi), w| (lo.min(w), hi.max(w)))
+    };
     if let Some((lo, hi)) = cache.shown_bounds() {
-        return Some((v(lo), v(hi)));
+        let part = (v(lo), v(hi));
+        // While shapes are chosen to be extruded or turned, those left out are still there to be
+        // taken: leaving one out doesn't bring the rest closer, and it out of reach.
+        let choosing = world.contains_resource::<crate::extrude::ExtrudeSession>();
+        return Some(if choosing { shapes(part) } else { part });
     }
     let empty = *world.get_resource::<ActiveKind>()? == ActiveKind::PartStudio && !cache.rebuilding;
     if !empty {
         return None;
     }
-    let (mut lo, mut hi) = (Vec3::splat(-PLANE_HALF), Vec3::splat(PLANE_HALF));
-    for r in &cache.regions {
-        for p in r.regions.iter().flat_map(|g| &g.outer) {
-            let w = v(r.frame.to_world(*p));
-            (lo, hi) = (lo.min(w), hi.max(w));
-        }
-    }
-    Some((lo, hi))
+    Some(shapes((Vec3::splat(-PLANE_HALF), Vec3::splat(PLANE_HALF))))
 }
 
 /// Where the active assembly's machine has its tool mount (the spindle's nose) at home, if

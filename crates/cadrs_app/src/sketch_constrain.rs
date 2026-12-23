@@ -538,6 +538,21 @@ fn normal_to_plane(
     }
 }
 
+/// What a constraint is made of, in words.
+fn made_of(kind: ConstraintKind) -> Option<&'static str> {
+    use ConstraintKind as K;
+    Some(match kind {
+        K::Coincident => "sketch-constraint-of-point-and-any",
+        K::Horizontal | K::Vertical => "sketch-constraint-of-line-or-points",
+        K::Parallel | K::Perpendicular => "sketch-constraint-of-lines",
+        K::Tangent => "sketch-constraint-of-touching",
+        K::Equal => "sketch-constraint-of-alike",
+        K::Midpoint => "sketch-constraint-of-point-and-line",
+        K::Concentric => "sketch-constraint-of-rounds",
+        _ => return None,
+    })
+}
+
 /// A pick with a constraint tool active: adds the entity to the picks and applies the
 /// constraint once they fit. `at` places part vertices in the sketch (see
 /// [`crate::sketch_links::sketch_vertex_at`]). With `ext`, the sketch the snap copy was made
@@ -595,14 +610,27 @@ pub fn pick_for_constraint(
             selection.0.extend(axis);
         }
         FitOp::Invalid => {
-            // The next pick starts again. (The last one was kept if it could begin a set: whoever
-            // then picked two others had the first of them constrained to it.)
-            selection.0.clear();
+            // What was picked before it still waits for one that fits; this one doesn't stay.
+            // (Kept where it could begin a set, whoever then picked two others had the first of
+            // them constrained to it.)
+            selection.0.retain(|x| *x != e);
+            let waits = !selection.0.is_empty()
+                && fit_op(kind, sketch, &selection.0, &at) == FitOp::Partial;
+            if !waits {
+                selection.0.clear();
+            }
             commands.queue(move |world: &mut World| {
-                let why = tr_with(
-                    "sketch-constraint-not-applicable",
-                    &[("constraint", &crate::sketch::constraint_label(kind))],
-                );
+                let constraint = crate::sketch::constraint_label(kind);
+                let why = match made_of(kind) {
+                    Some(what) => tr_with(
+                        "sketch-constraint-takes",
+                        &[("constraint", &constraint), ("what", &tr(what))],
+                    ),
+                    None => tr_with(
+                        "sketch-constraint-not-applicable",
+                        &[("constraint", &constraint)],
+                    ),
+                };
                 crate::refusal::refuse(world, why);
             });
         }

@@ -158,6 +158,35 @@ pub fn curve_distance_px(
         .fold(f64::INFINITY, f64::min)
 }
 
+/// [`hit_test`] among what `keep` takes, from `reach` times as far off.
+pub fn hit_where(
+    s: &Sketch,
+    cursor: Vec2,
+    to_screen: impl Fn(Vec2) -> Vec2,
+    reach: f64,
+    keep: impl Fn(Entity) -> bool,
+) -> Option<Hit> {
+    let nearest = |hits: &mut dyn Iterator<Item = (Entity, f64)>, tolerance: f64| {
+        hits.filter(|(e, d)| *d <= tolerance * reach && keep(*e))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(entity, distance)| Hit { entity, distance })
+    };
+    let mut points = s
+        .points
+        .iter()
+        .filter(|(k, _)| !s.hidden_point(*k))
+        .map(|(k, p)| (Entity::Point(k), to_screen(p.pos).distance(cursor)))
+        .chain([(Entity::Origin, to_screen(Vec2::ZERO).distance(cursor))]);
+    let mut curves = s.curves.keys().map(|k| {
+        (
+            Entity::Curve(k),
+            curve_distance_px(s, k, cursor, &to_screen),
+        )
+    });
+    nearest(&mut points, point_tolerance_px())
+        .or_else(|| nearest(&mut curves, curve_tolerance_px()))
+}
+
 /// [`hit_test`] for what works on a shape's sides (an offset, a side's length): a point that
 /// only marks where a curve touches another (the middle of a polygon's side, on the circle in
 /// it) gives way to the curve it is on, and a construction curve no nearer than a pixel to a

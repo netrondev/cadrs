@@ -2310,6 +2310,14 @@ view-repair-edit-healthy = Edit healthy moment of { $name }…
 
 ## crates/cadrs_app/src/sketch_constrain.rs
 # A toast; { $constraint } is a constraint's name ("Parallel").
+sketch-constraint-takes = { $constraint } takes { $what }.
+sketch-constraint-of-point-and-any = a point, and a point, line or circle to join it to
+sketch-constraint-of-line-or-points = a line, or two points
+sketch-constraint-of-lines = two lines
+sketch-constraint-of-touching = a line and a circle or arc, or two circles or arcs
+sketch-constraint-of-alike = two lines, or two circles or arcs
+sketch-constraint-of-point-and-line = a point and a line
+sketch-constraint-of-rounds = two circles or arcs
 sketch-constraint-not-applicable = { $constraint } does not apply to the selection
 sketch-normal-pick-line-first = Pick a line first, then the plane
 sketch-normal-plane-parallel = Normal: the plane is parallel to the sketch
@@ -8659,11 +8667,14 @@ vr-shelf-hint-plane = Point at a plane or a flat face and pull the trigger to dr
 vr-shelf-hint-plane-named = { $name } plane: pull the trigger to draw on it.
 vr-shelf-hint-sketch = Choose a shape and draw it on the board, or pull the trigger on a size to change it. The thumbstick zooms.
 vr-shelf-hint-draw = Pull the trigger on the board where the shape starts.
+vr-shelf-hint-draw-centre = Pull the trigger on the board where the middle of the shape goes.
+vr-shelf-hint-sides = Type how many sides it has, then OK.
 vr-shelf-hint-size = Type its size on the number pad, or pull the trigger where it ends.
 vr-shelf-hint-end = Pull the trigger where it ends.
 vr-shelf-hint-arc-end = Pull the trigger where the arc ends.
 vr-shelf-hint-arc-through = Pull the trigger on a point the arc passes through, or type its radius.
 vr-shelf-hint-dimension = Pull the trigger on what to measure, then where its dimension goes.
+vr-shelf-hint-dimension-between = Now pull the trigger where the dimension goes.
 vr-shelf-hint-dimension-place = Pull the trigger where the dimension goes, or on a second line or point to measure between the two.
 vr-shelf-hint-value = Type the value on the number pad, then OK.
 # The first size typed in a sketch scales all of it.
@@ -8686,7 +8697,7 @@ vr-shelf-hint-parallel = Parallel: pull the trigger on the first of two lines.
 vr-shelf-hint-perpendicular = Perpendicular: pull the trigger on the first of two lines.
 vr-shelf-hint-line-2 = Now the second line.
 vr-shelf-hint-equal = Equal: pull the trigger on the first of two lines, or of two circles or arcs.
-vr-shelf-hint-equal-2 = Now the one to make as large.
+vr-shelf-hint-equal-2 = Now the other. The two come out the same size.
 vr-shelf-hint-tangent = Tangent: pull the trigger on a circle or arc, or on a line that is to touch one.
 vr-shelf-hint-tangent-2 = Now what it should touch.
 vr-shelf-hint-concentric = Concentric: pull the trigger on the first of two circles or arcs.
@@ -8708,6 +8719,8 @@ vr-shelf-hint-revolve-axis = Pull the trigger on the line to turn it about, then
 vr-shelf-hint-dialog = Point at what the dialog asks for, then OK.
 # Why something wasn't done, or can't be: in place of the line above the tools in VR, in red.
 vr-why-value = That number can't be used here. Type another.
+vr-why-zero = The size can't be 0. Type another.
+vr-why-construction = This sketch has only construction lines, which are guides. Edit the sketch and draw a closed shape.
 vr-why-open = This outline isn't closed, so there is nothing to extrude. Edit the sketch and join its ends.
 # $reason: the kernel's, in English ("the fillet radius is too large")
 vr-why-failed = This can't be made: { $reason }

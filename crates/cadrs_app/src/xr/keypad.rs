@@ -579,6 +579,15 @@ fn clear(world: &mut World, value: Value) {
     }
 }
 
+/// The number refused is 0.
+pub(super) fn is_zero(world: &World) -> bool {
+    let shown = world.get::<Text>(world.resource::<Pad>().value);
+    shown.is_some_and(|t| {
+        let number = t.0.trim_end_matches(|c: char| !c.is_ascii_digit());
+        number.trim().parse::<f64>() == Ok(0.0)
+    })
+}
+
 /// The number pad's field stands empty: a number is to be typed before OK.
 pub(super) fn waits(world: &World) -> bool {
     let on = world

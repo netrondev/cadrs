@@ -1243,6 +1243,18 @@ pub(crate) fn sketch_pointer(
             .flatten()
             .map(SketchEntity::Link)
     };
+    // What the constraint tool takes after what it has.
+    let chosen = selection.0.clone();
+    let fits = |e: SketchEntity| {
+        use cadrs_sketch::constraint::{Fit, fit};
+        let mut with = chosen.clone();
+        if !with.contains(&e) {
+            with.push(e);
+        }
+        // (A part's corner is a point once it is used.)
+        matches!(e, SketchEntity::Link(_))
+            || constraint_tool.is_none_or(|k| fit(k, snap_sketch, &with) != Fit::Invalid)
+    };
     // What is under the pointer for selecting: a constraint glyph (with no tool), a dimension
     // value (with no tool or the Dimension tool), else a point, a part vertex or a curve.
     let pick_at = |pos: Vec2| {
@@ -1286,12 +1298,25 @@ pub(crate) fn sketch_pointer(
                             | cadrs_sketch::ConstraintKind::Midpoint
                     )
                 );
-                let hit = if cadrs_sketch::hit::coarse_pointer() && !holds_point {
+                let hand = cadrs_sketch::hit::coarse_pointer();
+                let hit = if hand && !holds_point {
                     cadrs_sketch::hit::hit_side(on, at, screen)
                 } else {
                     hit_test(on, at, screen)
                 }
                 .map(|h| h.entity);
+                // A hand with a constraint tool takes what the constraint can be made of, if
+                // there is any beside what it points at; an axis, which runs right across the
+                // sketch, only well away from everything drawn.
+                let near = |reach| cadrs_sketch::hit::hit_where(on, at, screen, reach, fits);
+                let hit = match constraint_tool.filter(|_| hand) {
+                    Some(_) if hit.is_some_and(fits) => hit,
+                    Some(_) => near(1.0)
+                        .or_else(|| map.axis_at(pos).and_then(|_| near(CLEAR_OF_AXES)))
+                        .map(|h| h.entity)
+                        .or(hit),
+                    None => hit,
+                };
                 match hit {
                     Some(SketchEntity::Point(_) | SketchEntity::Origin) => hit,
                     _ => vertex_at(pos).or(hit),
@@ -1658,7 +1683,7 @@ pub(crate) fn sketch_pointer(
                     &draw.typed.current,
                     draw.square,
                 ) {
-                    Some(q) => (q, Vec::new()),
+                    Some(q) => (q, still_placed(snap_sketch, draw.state, placed, p, q)),
                     None => (p, placed),
                 };
                 complete(
@@ -1974,7 +1999,8 @@ pub(crate) fn sketch_pointer(
             {
                 None
             } else {
-                pick_at(c)
+                // (What a constraint tool can't take doesn't light up under a hand.)
+                pick_at(c).filter(|e| !cadrs_sketch::hit::coarse_pointer() || fits(*e))
             }
         }
     };
@@ -2203,6 +2229,48 @@ fn rim_spec(sketch: &Sketch, placed: &[Placed], curve: CurveSpec) -> Vec<Constra
             _ => None,
         })
         .collect()
+}
+
+/// What a snap at `from` still says of the point once a typed size has put it at `to`: all of it
+/// where that is the same place, else which way a line runs (level, upright, along or square to
+/// another, on from an arc). A line snapped level and typed 60 long is a level line of 60: left
+/// free, it leaned as soon as another size changed.
+fn still_placed(
+    s: &Sketch,
+    state: DrawState,
+    mut placed: Vec<Placed>,
+    from: SVec2,
+    to: SVec2,
+) -> Vec<Placed> {
+    use cadrs_sketch::CurveRef;
+    use infer::Guide;
+    if from.distance(to) <= cadrs_sketch::MERGE_EPS {
+        return placed;
+    }
+    let DrawState::Line {
+        start,
+        tangent: false,
+        ..
+    } = state
+    else {
+        return Vec::new();
+    };
+    // (Tangent to the arc it starts from; one it would have ended on, it ends elsewhere now.)
+    let goes_on = |c: CurveRef| {
+        let (CurveRef::Curve(c), Some(p)) = (c, s.point_at(start, cadrs_sketch::MERGE_EPS)) else {
+            return false;
+        };
+        s.curves_at(p).any(|k| k == c)
+    };
+    placed.retain(|p| match *p {
+        Placed::Horizontal(Guide::Anchor)
+        | Placed::Vertical(Guide::Anchor)
+        | Placed::Parallel(_)
+        | Placed::Perpendicular(_) => true,
+        Placed::Tangent(c) => goes_on(c),
+        _ => false,
+    });
+    placed
 }
 
 /// Whether a piece from `start` to `p` closes an outline drawn by a finger or a hand: the chain
@@ -2959,6 +3027,10 @@ pub(crate) fn place_typed(world: &mut World) {
     };
     let p = crate::sketch_typed::typed_point(draw.state, cursor, &draw.typed.current, draw.square)
         .unwrap_or(cursor);
+    let snapped = draw.inference.as_ref().filter(|c| c.pos == cursor);
+    let placed = snapped.map_or_else(Vec::new, |c| {
+        still_placed(&sketch, draw.state, c.constraints.clone(), cursor, p)
+    });
     let mut queue = bevy::ecs::world::CommandQueue::default();
     {
         let mut commands = Commands::new(&mut queue, world);
@@ -2968,7 +3040,7 @@ pub(crate) fn place_typed(world: &mut World) {
             target,
             &sketch,
             &map,
-            (p, Vec::new()),
+            (p, placed),
             false,
             construction,
         );
@@ -4060,6 +4132,9 @@ pub(crate) fn apply_quick_dim(world: &mut World, target: QuickDimTarget, v: f64)
     }
     true
 }
+
+/// How many times further off than anything is picked a hand is clear of it, and an axis is meant.
+const CLEAR_OF_AXES: f64 = 2.0;
 
 /// Whether a new dimension says what already follows from the sketch: a rectangle drawn from a
 /// corner of the part to its opposite one, and its width typed, is as wide as the part whatever

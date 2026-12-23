@@ -2038,7 +2038,7 @@ fn live_label(text: String, at: Vec2, push: Option<(Vec2, f32)>) -> LabelSpec {
         at,
         push,
         color: rubber(),
-        size: 13.0,
+        size: 13.0 * crate::sketch_glyphs::mark_scale(),
         weight: FontWeight::MEDIUM,
         background: None,
         angle: 0.0,

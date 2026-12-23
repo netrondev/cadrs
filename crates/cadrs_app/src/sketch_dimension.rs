@@ -241,6 +241,8 @@ struct PointerState {
     cursor: Option<Vec2>,
     /// The last click on a dimension label, for double-clicks.
     last_label_click: Option<(DimensionId, f32)>,
+    /// The Dimension tool was on the frame before.
+    was_active: bool,
 }
 
 fn reset_dimension_tool(
@@ -271,6 +273,7 @@ fn dimension_pointer(
     q_edit: Query<(&ComputedNode, &UiGlobalTransform), With<DimEditBox>>,
     mut state: Local<PointerState>,
     external: Res<crate::sketch_tools::ExternalSnap>,
+    mut selection: ResMut<crate::sketch_tools::SketchSelection>,
     mut commands: Commands,
 ) {
     let (Some(map), Some(sketch)) = (
@@ -287,6 +290,18 @@ fn dimension_pointer(
         .and_then(|s| external.get(s.feature))
         .map_or(sketch, |(_, e)| &e.sketch);
     let active = tool.tool == SketchTool::Dimension;
+    // Chosen by a hand with something selected that can be measured, it measures that, as a
+    // constraint tool takes what is selected.
+    if active && !std::mem::replace(&mut state.was_active, active)
+        && cadrs_sketch::hit::coarse_pointer()
+        && dim.picks.is_empty()
+        && (1..=2).contains(&selection.0.len())
+        && accepts(sketch, &selection.0)
+    {
+        dim.picks = std::mem::take(&mut selection.0);
+        dim.clicks = vec![SVec2::new(f64::NAN, f64::NAN); dim.picks.len()];
+    }
+    state.was_active = active;
     if !active && (!dim.picks.is_empty() || dim.preview.is_some()) {
         dim.picks.clear();
         dim.preview = None;
@@ -735,8 +750,8 @@ fn editor_formula(
     shown_formula(world_sketch(world)?, id, d, u).map(str::to_string)
 }
 
-/// Closes the value editor; with `commit`, a valid typed value is set first.
-/// Deletes the dimension whose value is being edited.
+/// Deletes the dimension whose value is being edited (VR's Delete button).
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn delete_edited(world: &mut World) {
     let Some(open) = world.resource::<DimensionEditor>().open else {
         return;
@@ -762,6 +777,7 @@ pub(crate) fn delete_edited(world: &mut World) {
     crate::sketch_tools::execute_now(world, target, op);
 }
 
+/// Closes the value editor; with `commit`, a valid typed value is set first.
 fn close_editor(world: &mut World, commit: bool) {
     let Some(open) = world.resource_mut::<DimensionEditor>().open.take() else {
         return;

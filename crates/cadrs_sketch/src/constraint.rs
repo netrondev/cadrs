@@ -847,6 +847,10 @@ pub fn fit(kind: ConstraintKind, s: &Sketch, sel: &[crate::SketchEntity]) -> Fit
     };
     let first = picks[0];
     let rest = &picks[1..];
+    // Alone, a pick waits for the next only if the constraint can be made of it.
+    if rest.is_empty() && !can_begin(kind, s, first) {
+        return Fit::Invalid;
+    }
     let mut out: Vec<Constraint> = Vec::new();
     let pairwise = |f: &dyn Fn(Pick, Pick) -> Option<Vec<Constraint>>| -> Fit {
         if rest.is_empty() {
@@ -1023,6 +1027,28 @@ pub fn fit(kind: ConstraintKind, s: &Sketch, sel: &[crate::SketchEntity]) -> Fit
             }
         }
         f => f,
+    }
+}
+
+/// Whether a constraint can be made of `p` and something else.
+fn can_begin(kind: ConstraintKind, s: &Sketch, p: Pick) -> bool {
+    use ConstraintKind as K;
+    match kind {
+        K::Coincident => !matches!(p, Pick::Bezier(_)),
+        K::Horizontal | K::Vertical => matches!(p, Pick::Point(_) | Pick::Line(_)),
+        K::Parallel | K::Perpendicular => matches!(p, Pick::Line(_)),
+        K::Tangent => !matches!(p, Pick::Point(_)),
+        K::Curvature => !matches!(p, Pick::Point(_) | Pick::Ellipse(_)),
+        K::Equal => !matches!(p, Pick::Point(_) | Pick::Bezier(_)),
+        K::Midpoint => match p {
+            Pick::Point(_) | Pick::Line(_) => true,
+            Pick::Round(c) => is_arc(s, c),
+            _ => false,
+        },
+        K::Normal => !matches!(p, Pick::Point(_) | Pick::Bezier(_)),
+        K::Concentric => matches!(p, Pick::Point(_) | Pick::Round(_)),
+        // (These say themselves what they wait for.)
+        K::Symmetric | K::Fix | K::Pierce => true,
     }
 }
 
@@ -1215,6 +1241,43 @@ mod tests {
         ])
         .apply(s)
         .unwrap();
+    }
+
+    /// A pick a constraint can't be made of is refused at once, not taken to wait for another
+    /// that could never fit it.
+    #[test]
+    fn a_pick_that_cannot_fit_is_refused_alone() {
+        let mut s = crate::Sketch::new();
+        for op in [
+            crate::SketchOp::AddPolyline {
+                points: vec![Vec2::new(0.0, 0.0), Vec2::new(30.0, 0.0)],
+                closed: false,
+                construction: false,
+                label: "Add line",
+            },
+            crate::SketchOp::AddCircle {
+                center: Vec2::new(10.0, 20.0),
+                radius: 5.0,
+                construction: false,
+            },
+        ] {
+            op.apply(&mut s).unwrap();
+        }
+        let of = |circle: bool| {
+            let is = |c: &crate::Curve| matches!(c.kind, CurveKind::Circle { .. }) == circle;
+            crate::SketchEntity::Curve(s.curves.iter().find(|(_, c)| is(c)).unwrap().0)
+        };
+        let alone = |kind, circle| fit(kind, &s, &[of(circle)]);
+        use ConstraintKind as K;
+        for kind in [K::Parallel, K::Perpendicular] {
+            assert_eq!((alone(kind, false), alone(kind, true)), (Fit::Partial, Fit::Invalid));
+        }
+        for kind in [K::Concentric] {
+            assert_eq!((alone(kind, false), alone(kind, true)), (Fit::Invalid, Fit::Partial));
+        }
+        for kind in [K::Tangent, K::Equal, K::Coincident] {
+            assert_eq!((alone(kind, false), alone(kind, true)), (Fit::Partial, Fit::Partial));
+        }
     }
 
     #[test]

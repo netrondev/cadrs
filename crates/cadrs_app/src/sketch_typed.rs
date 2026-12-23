@@ -368,7 +368,12 @@ fn value_text(measure: Measure, v: f64, units: &cadrs_sketch::units::Units) -> S
     if measure == Measure::Sides {
         format!("{}", v.round() as i64)
     } else {
-        units.live(v)
+        // (A hand's point is no finer than what a dimension shows: "20", not "19.99999".)
+        if cadrs_sketch::hit::coarse_pointer() {
+            units.value(v, cadrs_sketch::units::Quantity::Length)
+        } else {
+            units.live(v)
+        }
     }
 }
 

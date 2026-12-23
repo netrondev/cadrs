@@ -198,6 +198,7 @@ fn toggle_region(world: &mut World, sketch: FeatureId, index: u32) {
     let rr = RegionRef::new(sketch, &region);
     let same =
         |x: &RegionRef| x.sketch == sketch && x.curves == rr.curves && region.contains(x.seed);
+    crate::extrude::one_by_one(world, sketch, &rr, &mut r.sketches, &mut r.regions);
     let label = if let Some(i) = r.regions.iter().position(same) {
         r.regions.remove(i);
         format!("Deselect Face of {name}")

@@ -347,7 +347,15 @@ pub(crate) fn preselected(world: &World, picks: &[Pick]) -> Option<Preselected> 
             _ => {}
         }
     }
-    // A whole sketch replaces its single regions.
+    // A whole sketch replaces its single regions, unless one was picked after it: the sketch just
+    // finished is still selected when a shape of it is picked to be extruded.
+    let after = |r: &RegionRef| {
+        let last = |f: &dyn Fn(&Pick) -> bool| picks.iter().rposition(f);
+        last(&|p| matches!(p, Pick::Region(s, _) if *s == r.sketch))
+            > last(&|p| matches!(p, Pick::Feature(s) if *s == r.sketch))
+    };
+    let single: Vec<FeatureId> = out.regions.iter().filter(|r| after(r)).map(|r| r.sketch).collect();
+    out.sketches.retain(|s| !single.contains(s));
     out.regions.retain(|r| !out.sketches.contains(&r.sketch));
     if out.faces.is_empty() && out.regions.is_empty() && out.sketches.is_empty() {
         return None;
@@ -738,6 +746,57 @@ pub(crate) fn params(world: &World) -> Option<ExtrudeFeature> {
     current(world, s)?.extrude().cloned()
 }
 
+/// In VR, a sketch taken whole is taken by its regions instead, for `picked` of them to be
+/// toggled: all of them look taken there, and a pull on one is to leave it out. (On the desktop
+/// the field says that the sketch is taken, and clicks on its shapes name them one after another:
+/// they take nothing off.) Where `picked`
+/// is all the sketch gives, leaving it out would leave nothing: the pick is to take it, so it is
+/// not among them yet.
+pub(crate) fn one_by_one(
+    world: &World,
+    sketch: FeatureId,
+    picked: &RegionRef,
+    sketches: &mut Vec<FeatureId>,
+    regions: &mut Vec<RegionRef>,
+) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let in_vr = world.get_resource::<crate::xr::VrMode>().is_some_and(|m| m.on());
+    #[cfg(target_arch = "wasm32")]
+    let in_vr = false;
+    let Some(i) = sketches.iter().position(|s| in_vr && *s == sketch) else {
+        return;
+    };
+    let whole = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| d.active_element()?.feature(sketch)?.sketch())
+        .map(|s| cadrs_core::rebuild::whole_sketch_regions(&s.geometry));
+    let shown = world.resource::<PartCache>().sketch_regions(sketch);
+    let (Some(whole), Some(shown)) = (whole, shown) else {
+        return;
+    };
+    sketches.remove(i);
+    // (A face's own edges may cut what is shown finer than the whole sketch is.)
+    let each = each_but_an_only(
+        shown
+            .regions
+            .iter()
+            .map(|r| RegionRef::new(sketch, r))
+            .filter(|r| whole.iter().any(|w| w.contains(r.seed)))
+            .collect(),
+        picked,
+    );
+    regions.retain(|r| !each.contains(r));
+    regions.extend(each);
+}
+
+/// `each` of a sketch's regions, but for `picked` where it is the only one.
+fn each_but_an_only(each: Vec<RegionRef>, picked: &RegionRef) -> Vec<RegionRef> {
+    match &each[..] {
+        [only] if only == picked => Vec::new(),
+        _ => each,
+    }
+}
+
 /// A picked region toggles in the "Faces and sketch regions" field.
 fn toggle_region(world: &mut World, sketch: FeatureId, index: u32) {
     let Some(mut e) = params(world) else {
@@ -761,6 +820,7 @@ fn toggle_region(world: &mut World, sketch: FeatureId, index: u32) {
     let same =
         |x: &RegionRef| x.sketch == sketch && x.curves == r.curves && region.contains(x.seed);
     let was_empty = e.is_empty();
+    one_by_one(world, sketch, &r, &mut e.sketches, &mut e.regions);
     let label = if let Some(i) = e.regions.iter().position(same) {
         e.regions.remove(i);
         format!("Deselect Face of {name}")
@@ -2369,6 +2429,22 @@ pub fn face_label(cache: &PartCache, feature: FeatureId) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A sketch just finished is taken whole; a pull on its only shape then takes that shape,
+    /// and one on a shape among others leaves that one out.
+    #[test]
+    fn a_pick_on_the_only_shape_takes_it() {
+        let at = |x: f64| RegionRef {
+            sketch: FeatureId::new(),
+            curves: Vec::new(),
+            seed: cadrs_sketch::Vec2::new(x, 0.0),
+        };
+        let (a, b) = (at(0.0), at(50.0));
+        assert_eq!(each_but_an_only(vec![a.clone()], &a), vec![]);
+        assert_eq!(each_but_an_only(vec![a.clone(), b.clone()], &a), vec![a.clone(), b.clone()]);
+        // The disc in a plate, which the sketch taken whole leaves as a hole: the plate stays.
+        assert_eq!(each_but_an_only(vec![a.clone()], &b), vec![a]);
+    }
 
     #[test]
     fn dragging_snaps_and_flips() {

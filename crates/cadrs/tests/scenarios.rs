@@ -3775,6 +3775,55 @@ fn scenario_vr_shell() {
     run_scenario("vr_shell");
 }
 
+/// VR: lines of typed lengths stay level and upright.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_typed_lines() {
+    run_scenario("vr_typed_lines");
+}
+
+/// VR: a shape left out of an extrude and taken again.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_leave_out() {
+    run_scenario("vr_leave_out");
+}
+
+/// VR: a plate left out and the disc in it kept.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_leave_ring() {
+    run_scenario("vr_leave_ring");
+}
+
+/// VR: a constraint says what it takes.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_wrong_pick() {
+    run_scenario("vr_wrong_pick");
+}
+
+/// VR: Dimension measures what is selected.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_dimension_selected() {
+    run_scenario("vr_dimension_selected");
+}
+
+/// VR: construction lines to extrude.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_guides_only() {
+    run_scenario("vr_guides_only");
+}
+
+/// VR: two rounds that use up what is between them.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_rounds_meet() {
+    run_scenario("vr_rounds_meet");
+}
+
 /// VR by hand alone, simulated: the extrude's arrow pulled, a hole cut through a face, the depth
 /// changed afterwards.
 #[test]

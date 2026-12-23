@@ -579,3 +579,47 @@ fn a_long_thin_rod_meshes_in_few_rows() {
     assert!(check.is_watertight(), "{check:?}");
     assert!(m.indices.len() < 3_000, "{} triangles", m.indices.len());
 }
+
+/// The top of a block with a pocket in it, both rounded along one side so far that the strip
+/// between them is gone: the pocket's outline runs along the block's. The mesh covers the face
+/// all the same, its triangles' area that of the face.
+#[test]
+fn a_hole_whose_side_lies_on_the_outline() {
+    let rect = |x0: f64, y0: f64, x1: f64, y1: f64| {
+        let c = [p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)];
+        region((0..4).map(|i| line(c[i], c[(i + 1) % 4])).collect())
+    };
+    let mut k = NativeKernel::new();
+    let make = |k: &mut NativeKernel, z: f64, h: f64, r: Region| {
+        let mut plane = Plane::top();
+        plane.origin.z = z;
+        k.extrude(&Profile::new(plane, vec![r]), Extent::Blind(h)).unwrap().bodies[0]
+    };
+    let block = make(&mut k, 0.0, 10.0, rect(-40.0, -25.0, 40.0, 25.0));
+    let pocket = make(&mut k, 4.0, 6.0, rect(-25.0, -15.0, 25.0, 15.0));
+    let b = k.boolean(BoolOp::Subtract, block, &[pocket]).unwrap().bodies[0];
+    let edges: Vec<EdgeId> = [-25.0, -15.0]
+        .map(|y| {
+            let at = Point3::new(0.0, y, 10.0);
+            k.edges(b)
+                .unwrap()
+                .into_iter()
+                .min_by(|a, b| (a.mid - at).norm().total_cmp(&(b.mid - at).norm()))
+                .unwrap()
+                .id
+        })
+        .to_vec();
+    let r = 5.0;
+    let b = k.fillet(b, &edges, r).unwrap().bodies[0];
+    // (The rounds take 5 of the block and 5 of the strip: the pocket goes to the outline.)
+    let area = 80.0 * (50.0 - r) - 50.0 * (30.0 + r);
+    let body = k.get(b).unwrap();
+    let (meshes, _) = tess::mesh_body(body, 0.05, 0.2);
+    let top: f64 = meshes
+        .iter()
+        .flat_map(|m| m.indices.iter().map(|t| t.map(|i| m.positions[i as usize])))
+        .filter(|t| t.iter().all(|q| (q.z - 10.0).abs() < 1e-9))
+        .map(|t| (t[1] - t[0]).cross(&(t[2] - t[0])).norm() / 2.0)
+        .sum();
+    assert!((top - area).abs() < 1e-6 * area, "{top} is not {area}");
+}

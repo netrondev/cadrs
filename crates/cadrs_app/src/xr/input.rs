@@ -319,6 +319,7 @@ struct Room<'w, 's> {
 fn aim(
     mut hands: Query<(&VrHand, &GlobalTransform, &mut Aiming, &mut Steady)>,
     panels: Query<(Entity, &VrPanel, &GlobalTransform, &InheritedVisibility)>,
+    side: Query<(), With<super::keyboard::SidePanel>>,
     roots: Query<&GlobalTransform, With<VrRoot>>,
     room: Room,
     time: Res<Time>,
@@ -363,8 +364,15 @@ fn aim(
             } else if let Some((dist, m)) = room.on_model(cache, ray)
                 && dist < near
                 // What is seen through (a default plane, a sketch's region) lets a ray through
-                // to a panel behind it, unless one is asked for.
-                && (matches!(m, Aim::Model { .. }) || near.is_infinite() || room.picker.asked())
+                // to a panel behind it, unless one is asked for: then only to the hand's own
+                // panels, whose buttons are what is meant by pointing at them.
+                && (matches!(m, Aim::Model { .. })
+                    || match a {
+                        Aim::Panel { panel, .. } => {
+                            room.picker.asked() && !side.contains(panel)
+                        }
+                        _ => true,
+                    })
             {
                 a = m;
             }
