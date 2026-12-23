@@ -287,3 +287,49 @@ fn an_edge_a_fillet_ran_past_its_curve_is_written_to_its_vertices() {
     }
     assert!(splines >= 4, "{splines} edges on B-splines");
 }
+
+/// Issue #986: a cross-shaped plate whose top and bottom edges are rounded. At each sharp inner
+/// corner the round turns about the corner's edge: a torus whose ring is the tube's radius, but
+/// for the round-off of the sketch's solved coordinates. The file had rings a few 1e-15 under
+/// the tube, tori that cross themselves, which OCCT never finished reading. The fixture is the
+/// reporter's document.
+#[test]
+fn a_round_about_a_sharp_inner_corner_is_written_as_a_horn_torus() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/issue986_step_horn_torus.ron"
+    );
+    let doc = cadrs_core::Store::load_path(std::path::Path::new(path))
+        .unwrap()
+        .document;
+    let studio = doc
+        .elements
+        .iter()
+        .find(|e| !e.features().is_empty())
+        .unwrap();
+    let features = studio.active_features();
+    let build = Rebuilder::new().rebuild(&features);
+    assert!(build.errors.is_empty(), "{:?}", build.errors);
+    let parts: Vec<PartId> = build.parts.iter().map(|p| p.id).collect();
+    let files = Rebuilder::new()
+        .export_step(&features, &request(&parts, false, true))
+        .unwrap();
+    let text = std::str::from_utf8(&files[0].bytes).unwrap();
+    let mut tori = 0;
+    for body in records(text).values() {
+        let Some(radii) = body.strip_prefix("TOROIDAL_SURFACE(") else {
+            continue;
+        };
+        let radii: Vec<f64> = radii
+            .trim_end_matches(')')
+            .split(',')
+            .skip(2)
+            .map(|n| n.trim().parse().unwrap())
+            .collect();
+        tori += 1;
+        // The fillet's radius is 2: its ring at an inner corner is 2 too, exactly.
+        assert_eq!(radii[0], radii[1], "{body}");
+    }
+    // Four inner corners, top and bottom.
+    assert_eq!(tori, 8);
+}

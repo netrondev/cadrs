@@ -815,3 +815,70 @@ fn a_ball_cut_through_its_poles_reads_back_the_same_side() {
     let w = vol(&k, back[0]);
     assert!((w - u).abs() < 1e-6 * u, "read back {w}, written {u}");
 }
+
+/// The uncertainty each `ADVANCED_BREP_SHAPE_REPRESENTATION` of a written file states, by the
+/// representation's name.
+fn stated_uncertainties(text: &str) -> Vec<(String, String)> {
+    let record = |id: &str| {
+        let head = format!("#{id}=");
+        text.lines()
+            .find_map(|l| l.strip_prefix(&head))
+            .unwrap_or_else(|| panic!("no record #{id}"))
+    };
+    // The reference that follows `key` in a record.
+    let after = |rec: &str, key: &str| {
+        let at = rec
+            .rfind(key)
+            .unwrap_or_else(|| panic!("no {key} in {rec}"))
+            + key.len();
+        rec[at..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect::<String>()
+    };
+    text.lines()
+        .filter_map(|l| l.split_once("=ADVANCED_BREP_SHAPE_REPRESENTATION('"))
+        .map(|(_, rest)| {
+            let name = rest.split('\'').next().unwrap().to_string();
+            let ctx = record(&after(rest, "),#"));
+            let unc = record(&after(ctx, "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#"));
+            let value = unc
+                .split_once("LENGTH_MEASURE(")
+                .and_then(|(_, v)| v.split_once(')'))
+                .unwrap()
+                .0;
+            (name, value.to_string())
+        })
+        .collect()
+}
+
+/// Issue 962: a reader takes a representation's uncertainty as its working precision, so each
+/// part states its own. A loose part written beside an exact one leaves the exact one exact.
+#[test]
+fn step_part_states_its_own_uncertainty() {
+    use cadrs_kernel::native::topo::TOL_MIN;
+    let mut k = NativeKernel::new();
+    let b = block(&mut k);
+    let exact = k.get(b).unwrap().as_ref().clone();
+    // Any tolerance above the floor serves.
+    let loose_tol = TOL_MIN.sqrt();
+    let mut loose = exact.clone();
+    loose.verts[0].tol = loose_tol;
+    let text = String::from_utf8(step::write(
+        "pair",
+        &[(&exact, "exact"), (&loose, "loose")],
+        &[],
+    ))
+    .unwrap();
+    let said = stated_uncertainties(&text);
+    assert_eq!(
+        said,
+        vec![
+            ("exact".to_string(), step::real(TOL_MIN).to_string()),
+            ("loose".to_string(), step::real(loose_tol).to_string()),
+        ]
+    );
+    // Both still read back, each from its own context.
+    let model = step::read(text.as_bytes()).unwrap();
+    assert_eq!(model.parts.len(), 2);
+}

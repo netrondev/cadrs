@@ -81,6 +81,7 @@ mod rebuild_stop;
 mod reference_parts;
 mod reference_robustness;
 mod reflector;
+mod region_past_face_edge;
 mod render;
 mod revolve;
 mod rib;

@@ -330,6 +330,28 @@ impl Region {
     pub fn contains(&self, p: Vec2) -> bool {
         point_in_polygon(p, &self.outer) && !self.holes.iter().any(|h| point_in_polygon(p, h))
     }
+
+    /// The hole `p` is in, if it is in one.
+    pub fn hole_around(&self, p: Vec2) -> Option<usize> {
+        self.holes.iter().position(|h| point_in_polygon(p, h))
+    }
+
+    /// The region with `inner`, the region that fills its hole `hole`, taken back in: the hole
+    /// is gone and `inner`'s holes are its own.
+    pub fn with_hole_filled(&self, hole: usize, inner: &Region) -> Region {
+        fn swap<T: Clone>(mine: &mut Vec<T>, hole: usize, theirs: &[T]) {
+            if hole < mine.len() {
+                mine.remove(hole);
+            }
+            mine.extend_from_slice(theirs);
+        }
+        let mut r = self.clone();
+        swap(&mut r.holes, hole, &inner.holes);
+        swap(&mut r.hole_curves, hole, &inner.hole_curves);
+        swap(&mut r.hole_pieces, hole, &inner.hole_pieces);
+        swap(&mut r.hole_piece_curves, hole, &inner.hole_piece_curves);
+        r
+    }
 }
 
 /// A closed boundary's pieces as one ring of points (the first not repeated at the end), arcs

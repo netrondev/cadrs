@@ -667,6 +667,17 @@ impl Element {
         }
     }
 
+    /// Every eye's setting ([`Self::sketch_visibility`]): the list's sketches and planes, and
+    /// the sketches a Derived feature brings in.
+    pub fn sketch_visibilities(&self) -> &[(FeatureId, bool)] {
+        match &self.kind {
+            ElementKind::PartStudio {
+                sketch_visibility, ..
+            } => sketch_visibility,
+            _ => &[],
+        }
+    }
+
     /// Which default planes are hidden (Top, Front, Right); none outside a Part Studio.
     pub fn hidden_planes(&self) -> [bool; 3] {
         match &self.kind {
@@ -1637,7 +1648,8 @@ impl RegionRef {
 
     /// The region of `geometry` this refers to: the one with the same boundary curves (the one
     /// around the seed point if several share them, like the two halves of a circle a line
-    /// cuts), else the smallest one containing the seed point.
+    /// cuts; with what a face's imprinted edge cut out of it around the seed point), else the
+    /// smallest one containing the seed point.
     pub fn resolve(&self, geometry: &Sketch) -> Option<Region> {
         let all = cadrs_sketch::region::regions_shared(geometry);
         let same = |r: &&Region| {
@@ -1647,11 +1659,37 @@ impl RegionRef {
             c == self.curves
         };
         let same_curves: Vec<&Region> = all.iter().filter(same).collect();
-        if let Some(r) = same_curves
-            .iter()
-            .find(|r| r.contains(self.seed))
-            .or(same_curves.first())
-        {
+        if let Some(r) = same_curves.iter().find(|r| r.contains(self.seed)) {
+            return Some((*r).clone());
+        }
+        // The seed in a hole that a face's imprinted edges alone cut out of it (a circle on a
+        // face grown past the face's edge, #988): the region was picked whole, so the region
+        // filling that hole is still part of it. A hole the sketch's own curves bound is a hole.
+        let imprinted = |c: &CurveId| geometry.imprint.iter().any(|i| i.id == *c);
+        let boundary = |curves: &[CurveId]| {
+            let mut c = curves.to_vec();
+            c.sort();
+            c.dedup();
+            c
+        };
+        for r in &same_curves {
+            let Some(hole) = r.hole_around(self.seed) else {
+                continue;
+            };
+            let Some(edge) = r.hole_piece_curves.get(hole).map(|c| boundary(c)) else {
+                continue;
+            };
+            if edge.is_empty() || !edge.iter().all(imprinted) {
+                continue;
+            }
+            if let Some(inner) = all
+                .iter()
+                .find(|s| s.contains(self.seed) && boundary(&s.curves) == edge)
+            {
+                return Some(r.with_hole_filled(hole, inner));
+            }
+        }
+        if let Some(r) = same_curves.first() {
             return Some((*r).clone());
         }
         // P3D.4 (IR6.10): never guess. A sketch redrawn from scratch (none of the boundary

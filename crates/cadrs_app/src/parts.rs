@@ -2807,10 +2807,8 @@ fn update_part_cache(
     if cache.key.as_ref().is_some_and(|(id, ..)| *id != el.id) && cache.isolated.is_some() {
         cache.isolate(None);
     }
-    let visibility: Vec<(FeatureId, bool)> = features
-        .iter()
-        .filter_map(|f| Some((f.id, el.sketch_visibility(f.id)?)))
-        .collect();
+    // (Every eye's: a Derived feature's sketches aren't in the list, #971.)
+    let visibility = el.sketch_visibilities().to_vec();
     let visibility_changed = cache.visibility != visibility;
     let active = active_key(el);
     // A command that only wrote a sketch's dimensions somewhere else (a label dragged aside)
@@ -8883,6 +8881,38 @@ mod tests {
             assert_eq!(cache.sketch_curves.iter().any(|c| c.sketch == sk), visible);
             assert!(cache.pending.is_none() && !cache.rebuilding);
             assert_eq!(rebuilds(&app), before, "showing a sketch rebuilt the parts");
+        }
+    }
+
+    /// #971: the eye of a sketch a Derived feature brought in (not in the list) hides it at once.
+    #[test]
+    fn hiding_a_derived_sketch_shows_at_once() {
+        let (mut app, el, sk, ..) = box_app();
+        let mut derived = app
+            .world()
+            .resource::<ActiveDocument>()
+            .active_element()
+            .and_then(|e| e.feature(sk))
+            .unwrap()
+            .clone();
+        derived.id = FeatureId::new();
+        let id = derived.id;
+        app.world_mut()
+            .resource_mut::<PartCache>()
+            .derived_sketches
+            .push(derived);
+        for visible in [false, true] {
+            app.world_mut()
+                .resource_mut::<ActiveDocument>()
+                .execute(&cadrs_core::commands::SetSketchVisibility {
+                    element: el,
+                    sketch: id,
+                    visible: Some(visible),
+                })
+                .unwrap();
+            app.update();
+            let cache = app.world().resource::<PartCache>();
+            assert_eq!(cache.hidden_sketches.contains(&id), !visible);
         }
     }
 

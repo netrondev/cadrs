@@ -452,6 +452,9 @@ pub struct ActiveDocument {
     pub meta: Option<DocumentMeta>,
     /// The document as last saved, to detect changes (shared with its save in the background).
     saved: std::sync::Arc<Document>,
+    /// The stored file's document where opening it changed it (duplicate curves removed, a
+    /// stale copy refreshed), until the next save: what the store still holds.
+    read: Option<std::sync::Arc<Document>>,
     /// The document as it was opened (a new thumbnail is rendered only if it changed).
     opened: Document,
     /// Render a thumbnail when closing even if nothing changed (a document just created).
@@ -555,6 +558,7 @@ impl ActiveDocument {
 
     /// A scratch document that is not saved.
     pub fn new(mut doc: Document) -> Self {
+        let read = std::sync::Arc::new(doc.clone());
         // Curves drawn twice (a DXF imported before such copies were left out, #337) become
         // one, so deleting one in the sketch doesn't leave the other behind.
         let removed = cadrs_core::duplicate_curves::remove(&mut doc);
@@ -572,8 +576,14 @@ impl ActiveDocument {
         cadrs_core::configuration::refresh_copies(&mut doc);
         // An earlier file's instances and mates get their entries in the feature list.
         cadrs_core::assembly::placed::sync(&mut doc);
+        let (saved, read) = if *read == doc {
+            (read, None)
+        } else {
+            (std::sync::Arc::new(doc.clone()), Some(read))
+        };
         Self {
-            saved: std::sync::Arc::new(doc.clone()),
+            saved,
+            read,
             opened: doc.clone(),
             fresh: false,
             active: doc.elements.first().map(|e| e.id),
@@ -975,6 +985,7 @@ impl ActiveDocument {
         };
         store.save(&self.doc, meta)?;
         self.saved = std::sync::Arc::new(self.doc.clone());
+        self.read = None;
         Ok(())
     }
 
@@ -986,7 +997,7 @@ impl ActiveDocument {
     /// True if `doc` (read from the store) is the document as this session last loaded or saved
     /// it; false when it was changed elsewhere since (a re-import while it was open).
     pub fn is_last_saved(&self, doc: &Document) -> bool {
-        *self.saved == *doc
+        **self.read.as_ref().unwrap_or(&self.saved) == *doc
     }
 
     /// True if the document changed since it was last saved.
@@ -1012,6 +1023,7 @@ impl ActiveDocument {
         meta.modified_by = user.to_string();
         store.save(&self.doc, meta)?;
         self.saved = std::sync::Arc::new(self.doc.clone());
+        self.read = None;
         Ok(())
     }
 
@@ -1029,6 +1041,7 @@ impl ActiveDocument {
         meta.modified = now;
         meta.modified_by = user.to_string();
         self.saved = std::sync::Arc::new(self.doc.clone());
+        self.read = None;
         store.save_in_background(self.saved.clone(), meta.clone());
     }
 }
@@ -1383,6 +1396,44 @@ mod tests {
         // Redo deletes it again and moves to its neighbor.
         d.redo();
         assert!(d.active.is_some() && d.active != Some(asm));
+    }
+
+    /// #985: a file whose duplicate curves opening removed is still the file last read, so a
+    /// full rebuild saves the open edits and doesn't take the file for changed elsewhere.
+    #[test]
+    fn a_file_cleaned_on_open_is_still_the_one_last_read() {
+        use cadrs_core::{Feature, FeatureId, FeatureKind};
+        let mut file = Document::new("Doc");
+        let mut sk = cadrs_core::document::SketchFeature::new(Some(cadrs_sketch::PlaneRef::Top));
+        for _ in 0..2 {
+            cadrs_sketch::SketchOp::AddCircle {
+                center: cadrs_sketch::Vec2::new(0.0, 0.0),
+                radius: 20.0,
+                construction: false,
+            }
+            .apply(&mut sk.geometry)
+            .unwrap();
+        }
+        let studio = file.elements[0].id;
+        (file.element_mut(studio).unwrap().features_mut().unwrap()).push(Feature::new(
+            FeatureId::new(),
+            "Sketch 1",
+            FeatureKind::Sketch(sk),
+        ));
+        let mut d = ActiveDocument::new(file.clone());
+        assert_ne!(d.doc, file, "opening removes the second circle");
+        assert!(d.is_last_saved(&file));
+        d.execute(&AddElement {
+            id: ElementId::new(),
+            kind: NewElementKind::PartStudio,
+            name: None,
+            after: None,
+        })
+        .unwrap();
+        assert!(d.is_last_saved(&file));
+        // A file changed elsewhere is not.
+        file.name = "Renamed elsewhere".into();
+        assert!(!d.is_last_saved(&file));
     }
 
     /// P3G.3 (DV1.9): a linked document opened read-only refuses every edit, undo and redo, and

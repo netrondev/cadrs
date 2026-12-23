@@ -78,6 +78,8 @@ pub enum Launch {
     SketchVariant(Entity, crate::sketch::SketchTool),
     /// P3I.9: a sheet metal tool of `crate::sheetmetal_p3i9_ui`.
     Sm9(&'static str),
+    /// An item of a button's menu of tools ([`cadrs_ui::ToolSubmenu`]), picked as in the menu.
+    MenuPick(Entity, String),
     Undo,
     Redo,
 }
@@ -253,6 +255,35 @@ pub(crate) fn toolbar_tools(world: &mut World, root: &str, out: &mut Vec<ToolEnt
                 continue;
             }
         }
+        // A button that only opens a menu of tools (Move face, Thicken): each of the menu's
+        // tools is one, started as the menu starts it. The button is named for its first.
+        if world.get::<cadrs_ui::HoverMenuOnly>(e).is_some()
+            && let Some(submenu) = world.get::<cadrs_ui::ToolSubmenu>(e).copied()
+        {
+            let items = (submenu.0)()
+                .into_entries()
+                .into_iter()
+                .filter_map(|x| match x {
+                    cadrs_ui::MenuEntry::Item(item) => Some(item),
+                    _ => None,
+                });
+            for (i, item) in items.enumerate() {
+                out.push(ToolEntry {
+                    id: if i == 0 {
+                        id.clone()
+                    } else {
+                        item.name().to_string()
+                    },
+                    section,
+                    label: item.text().to_string(),
+                    icon: item.icon_name().map_or_else(|| icon.clone(), String::from),
+                    shortcut: None,
+                    enabled,
+                    launch: Launch::MenuPick(e, item.name().to_string()),
+                });
+            }
+            continue;
+        }
         // P3I.2 (X1): the sheet metal tools of the Sheet metal model button's ▾ (greyed until
         // they are built).
         let sheet_metal = id == "sheet-metal-model";
@@ -383,6 +414,11 @@ pub(crate) fn launch_tool(world: &mut World, launch: Launch) {
         Launch::SketchVariant(e, t) => {
             if world.get_entity(e).is_ok() {
                 crate::sketch::choose_variant(world, e, t);
+            }
+        }
+        Launch::MenuPick(e, item) => {
+            if world.get_entity(e).is_ok() {
+                world.trigger(cadrs_ui::ToolMenuPick { entity: e, item });
             }
         }
         Launch::Undo => crate::document::undo_step(world),
