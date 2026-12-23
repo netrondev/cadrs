@@ -173,6 +173,11 @@ impl ArrowState {
     pub fn axis(&self) -> Option<(Vec3, f64)> {
         self.axis.map(|(n, signed, _)| (n, signed))
     }
+
+    /// Where the arrow stands (its foot, world mm), with [`Self::axis`].
+    pub fn handle(&self) -> Option<(Vec3, Vec3, f64)> {
+        self.axis.map(|(n, signed, foot)| (foot, n, signed))
+    }
 }
 
 /// An arrow drag in progress.
@@ -194,7 +199,7 @@ pub struct ArrowDrag {
 
 /// Arrow length on screen (px) and how close the pointer must be to grab it.
 const ARROW_LEN: f32 = 48.0;
-const ARROW_GRAB: f32 = 8.0;
+pub(crate) const ARROW_GRAB: f32 = 8.0;
 
 // ---------------------------------------------------------------------------------------------
 // Lifecycle

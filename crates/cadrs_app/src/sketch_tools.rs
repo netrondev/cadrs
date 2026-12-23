@@ -1075,14 +1075,23 @@ pub fn tool_context(state: DrawState, draw: &SketchDraw, suppress: bool) -> Tool
 /// The grid step points snap to: the 3D view's grid's at its zoom
 /// ([`crate::ground_grid::step_for`]), while the preference is on and the grid shows (issue
 /// #140). The grid is in the sketch's own coordinates: on the Top plane it is the one drawn.
+/// On VR's drafting board it is on whatever the preference, by the round step nearest to what
+/// a hand can place ([`crate::extrude::snap_step`]): a shape drawn by hand has round sizes.
 fn sync_grid_snap(
     prefs: Res<crate::preferences_ui::LocalPreferences>,
     view: Res<crate::viewport::ViewportView>,
+    #[cfg(not(target_arch = "wasm32"))] board: Option<Res<crate::xr::board::Board>>,
     mut draw: ResMut<SketchDraw>,
 ) {
     // Only while the grid shows: no snapping to a grid one can't see.
     let grid = (prefs.0.snap_to_grid && prefs.0.grid != cadrs_core::preferences::GridStyle::Off)
         .then(|| crate::ground_grid::step_for(view.view.scale) as f64);
+    #[cfg(not(target_arch = "wasm32"))]
+    let grid = grid.or_else(|| {
+        board
+            .is_some_and(|b| b.shown())
+            .then(|| crate::extrude::snap_step(1.0 / view.view.scale))
+    });
     if draw.grid != grid {
         draw.grid = grid;
     }

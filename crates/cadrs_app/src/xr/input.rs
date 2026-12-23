@@ -13,7 +13,9 @@ use bevy::prelude::*;
 use bevy::window::{CursorMoved, PrimaryWindow};
 
 use super::panel::{ray_quad, Quad};
+use super::picker::{flat_distance, hand_view, Picker};
 use super::stage::{snap_turn, Stage};
+use super::steady::{Steady, DRAG_ANGLE, NUDGE_ANGLE};
 use super::{vr_on, VrGizmos, VrHead, VrMode, VrPanel, VrRoot, VrStage, VrSurfaces};
 use crate::parts::PartCache;
 use crate::viewport::Pick;
@@ -43,6 +45,8 @@ pub enum Side {
 pub struct Buttons {
     /// The trigger: click.
     pub select: bool,
+    /// The trigger begun to be pulled (it is, all the while [`Self::select`] is).
+    pub pulling: bool,
     /// The grip: grab.
     pub squeeze: bool,
     /// A / X.
@@ -54,7 +58,7 @@ pub struct Buttons {
 
 /// A hand (a controller): its pose is its `Transform` (stage-local).
 #[derive(Component, Clone, Debug)]
-#[require(Transform, Visibility, Aiming, Stick)]
+#[require(Transform, Visibility, Aiming, Stick, Steady)]
 pub struct VrHand {
     pub side: Side,
     pub tracked: bool,
@@ -95,16 +99,27 @@ pub enum Aim {
         pixel: Vec2,
         at: Vec3,
     },
-    /// A face of the model, `at` in the world (mm), `dist` along the ray in the room (m);
-    /// `desk`: where the desktop view shows it (the monitor and its pixel), when that view sees
-    /// this face there too (`super::sketch_ray::Desk::seen`).
+    /// A face of the model, `at` in the world (mm), `dist` along the ray in the room (m).
+    /// `pick`: what a click there picks (the face, an edge or corner beside the ray, or
+    /// nothing when the open dialog takes none of them; `super::picker`). `desk`: where the
+    /// desktop view shows it (the monitor and its pixel), when a click there picks the same.
     Model {
         at: Vec3,
         part: cadrs_core::PartId,
         face: cadrs_sketch::FaceName,
         dist: f32,
+        pick: Option<Pick>,
         desk: Option<(Entity, Vec2)>,
     },
+    /// A default plane, or a sketch's region, curve or point, as [`Aim::Model`].
+    Flat {
+        at: Vec3,
+        dist: f32,
+        pick: Pick,
+        desk: Option<(Entity, Vec2)>,
+    },
+    /// The open extrude's arrow, which the trigger takes hold of (`super::arrow`).
+    Arrow { at: Vec3, dist: f32 },
     /// The open sketch's plane (`super::sketch_ray`), `at` in the world (mm): the sketch tools
     /// take it as the mouse at `pixel` of the monitor `panel`, where the desktop view shows it.
     Sketch {
@@ -118,6 +133,17 @@ pub enum Aim {
 #[derive(Component, Clone, Copy, Default, Debug)]
 pub struct Aiming(pub Aim);
 
+impl Aim {
+    /// What a click there picks, and where the desktop view shows the same, when it does.
+    pub fn picks(&self) -> Option<(Pick, Option<(Entity, Vec2)>)> {
+        match *self {
+            Aim::Model { pick, desk, .. } => pick.map(|p| (p, desk)),
+            Aim::Flat { pick, desk, .. } => Some((pick, desk)),
+            _ => None,
+        }
+    }
+}
+
 /// A thumbstick's arming: turned this push already; the teleport target while aiming one.
 #[derive(Component, Clone, Copy, Default, Debug)]
 pub struct Stick {
@@ -125,17 +151,76 @@ pub struct Stick {
     pub teleport: Option<Vec3>,
 }
 
-/// The mouse pointer as the hands (and the desk's mouse) drive it on the panels.
+/// The pointer on the side panels (the shelf, the number pad, the keyboard, the wrist). The
+/// monitor and the drafting board are the mouse's; a hand that goes to the number pad leaves the
+/// mouse where it was, on the shape being drawn, as reaching for a keypad does at a desk.
+pub const SIDE_POINTER: PointerId = PointerId::Custom(uuid::Uuid::from_u128(0x7c1d_5a1d_e0f0_4c0b_9a57_c4d2_5000_0001));
+
+type Spot = (NormalizedRenderTarget, Vec2);
+
+/// The pointers as the hands (and the desk's mouse) drive them on the panels.
 #[derive(Resource, Default)]
 pub struct VrPointer {
-    /// The hand moving it (the last to click).
+    /// The hand moving them (the last to click).
     pub hand: Option<Entity>,
-    pub at: Option<(NormalizedRenderTarget, Vec2)>,
-    pub pressed: bool,
-    /// The press was on the model through the desktop view: the pointer holds still till the
-    /// trigger is let go, so a hand's tremor clicks rather than drags.
-    still: bool,
+    /// Where the mouse is.
+    pub at: Option<Spot>,
+    /// Where the side pointer is ([`SIDE_POINTER`]).
+    side: Option<Spot>,
+    /// The trigger's press: which pointer it went to, and the ray then while it has hardly
+    /// moved since. Till it does the pointer holds still, so that a tremor or the pull of the
+    /// trigger clicks and does not drag.
+    pressed: Option<(PointerId, Option<Vec3>)>,
+    /// The last click: when, where and the ray then, for a second one to be on the same spot.
+    clicked: Option<(f32, PointerId, Spot, Vec3)>,
     scroll: f32,
+    /// The desk's mouse moved since the hands did: it has the pointer, and the hands' rays were
+    /// these then ([`takes_back`]).
+    desk: Option<Vec<(Entity, Vec3)>>,
+    /// How many of the mouse pointer's messages since [`desk_takes`] looked are the hands'.
+    sent: usize,
+}
+
+impl VrPointer {
+    /// Whether a hand has the pointer, not the desk's mouse.
+    pub fn by_hand(&self) -> bool {
+        self.hand.is_some() && self.desk.is_none()
+    }
+}
+
+/// How far (radians) a hand swings to take the pointer back from the desk's mouse: 5°, which a
+/// hand lying on a desk beside a mouse does not.
+const SWING: f32 = 0.087;
+
+/// Whether a hand takes the pointer back from the desk's mouse: its trigger is touched, or it
+/// points somewhere else than when the mouse took it.
+fn takes_back(then: Option<Vec3>, now: Vec3, pulling: bool) -> bool {
+    pulling || then.is_none_or(|then| then.angle_between(now) > SWING)
+}
+
+/// The mouse pointer moved, and not by a hand: the desk's mouse has it. (A ray, even a steady
+/// one, always drifts a little; the two would pull the pointer to and fro between them.)
+fn desk_takes(
+    mut moves: MessageReader<PointerInput>,
+    hands: Query<(Entity, &Steady), With<VrHand>>,
+    mut pointer: ResMut<VrPointer>,
+) {
+    let mut seen = 0;
+    let mut last = None;
+    for m in moves.read().filter(|m| m.pointer_id == PointerId::Mouse) {
+        seen += 1;
+        last = Some((m.location.target.clone(), m.location.position));
+    }
+    let ours = std::mem::take(&mut pointer.sent);
+    if seen > ours && pointer.pressed.is_none() {
+        pointer.at = last;
+        pointer.desk = Some(
+            hands
+                .iter()
+                .filter_map(|(e, s)| Some((e, s.ray()?.1)))
+                .collect(),
+        );
+    }
 }
 
 /// What the hands hold: the stage (one hand drags it, two turn and scale it) or a panel.
@@ -163,11 +248,22 @@ pub(super) fn build(app: &mut App) {
         .init_resource::<PointedAt>()
         .add_systems(
             Update,
-            (aim, point, grab, stick, draw)
+            (aim, desk_takes, point, grab, stick, draw)
                 .chain()
                 .in_set(Systems)
                 .run_if(vr_on),
         )
+        .add_systems(Startup, |mut c: Commands| {
+            c.spawn((Name::new("vr-side-pointer"), SIDE_POINTER));
+        })
+        .add_systems(
+            PreUpdate,
+            hover_side
+                .after(bevy::picking::PickingSystems::Hover)
+                .run_if(vr_on),
+        )
+        .add_observer(keep_focus)
+        .add_observer(never_focused)
         .add_systems(Update, buttons.after(Systems).run_if(vr_on))
         .add_systems(Update, desk_mouse.run_if(resource_equals(VrMode::Headset)))
         .add_systems(Last, remember_buttons.run_if(vr_on));
@@ -197,53 +293,86 @@ fn root(roots: &Query<&GlobalTransform, With<VrRoot>>) -> GlobalTransform {
     roots.iter().next().copied().unwrap_or_default()
 }
 
+/// Where a desktop's mouse would be over the model: the parts, the view, the picks.
+#[derive(bevy::ecs::system::SystemParam)]
+struct Room<'w, 's> {
+    cache: Option<Res<'w, PartCache>>,
+    stage: Res<'w, VrStage>,
+    desk: super::sketch_ray::Desk<'w, 's>,
+    picker: Picker<'w>,
+    board: Res<'w, super::board::Board>,
+    arrow: super::arrow::Handle<'w>,
+    dialogs: Query<'w, 's, (), With<cadrs_ui::DialogRoot>>,
+}
+
 fn aim(
-    mut hands: Query<(&VrHand, &GlobalTransform, &mut Aiming)>,
+    mut hands: Query<(&VrHand, &GlobalTransform, &mut Aiming, &mut Steady)>,
     panels: Query<(Entity, &VrPanel, &GlobalTransform, &InheritedVisibility)>,
     roots: Query<&GlobalTransform, With<VrRoot>>,
-    cache: Option<Res<PartCache>>,
-    stage: Res<VrStage>,
-    desk: super::sketch_ray::Desk,
+    room: Room,
+    time: Res<Time>,
 ) {
     let root = root(&roots);
-    let plane = desk.sketch_plane();
-    for (hand, g, mut aiming) in &mut hands {
-        aiming.0 = if hand.tracked {
-            let local = in_room(&root, g);
-            let mut a = aim_one(&root, &local, &panels, cache.as_deref(), &stage.stage);
-            if let (Aim::Model { at, part, face, desk: d, .. }, Some(cache)) = (&mut a, &cache) {
-                *d = desk.seen(cache, *at, *part, *face);
-            }
-            if let Some(plane) = &plane {
-                let (o, d) = ray_of(&local);
-                // Only a panel in front hides the plane: the parts don't, as the desktop
-                // sketches on a plane through them.
-                let near = match a {
-                    Aim::Panel { at, .. } => Some(o.distance(at)),
-                    _ => None,
-                };
-                if let Some(s) = plane.aim(&stage.stage, o, d)
-                    && let Aim::Sketch { dist, .. } = s
-                    && near.is_none_or(|n| dist < n)
-                {
-                    a = s;
-                }
-            }
-            a
-        } else {
-            Aim::Nothing
+    let stage = &room.stage.stage;
+    // On the drafting board the sketch is what it shows; off it, its plane in the room.
+    let plane = room.desk.sketch_plane().filter(|_| !room.board.shown());
+    for (hand, g, mut aiming, mut steady) in &mut hands {
+        if !hand.tracked {
+            aiming.0 = Aim::Nothing;
+            steady.lost();
+            continue;
+        }
+        let (o, d) = ray_of(&in_room(&root, g));
+        let (o, d) = steady.follow(o, d, time.delta_secs());
+        let mut a = on_panel(&root, (o, d), &panels);
+        let near = match a {
+            Aim::Panel { at, .. } => o.distance(at),
+            _ => f32::INFINITY,
         };
+        if let Some(plane) = &plane {
+            // Only a panel in front hides the plane: the parts don't, as the desktop sketches
+            // on a plane through them.
+            if let Some(s) = plane.aim(stage, o, d)
+                && let Aim::Sketch { dist, .. } = s
+                && dist < near
+            {
+                a = s;
+            }
+        } else if !room.board.shown()
+            // A dialog that wants an answer has everything, as on the desktop.
+            && room.dialogs.is_empty()
+            && let Some(cache) = &room.cache
+        {
+            let ray = (stage.to_world(o), stage.dir_to_world(d));
+            if let Some(dist) = room.arrow.under(ray, stage.scale).filter(|t| *t < near) {
+                a = Aim::Arrow {
+                    at: ray.0 + ray.1 * dist * stage.scale,
+                    dist,
+                };
+            } else if let Some((dist, m)) = room.on_model(cache, ray)
+                && dist < near
+                // What is seen through (a default plane, a sketch's region) lets a ray through
+                // to a panel behind it, unless one is asked for.
+                && (matches!(m, Aim::Model { .. }) || near.is_infinite() || room.picker.asked())
+            {
+                a = m;
+            }
+        }
+        aiming.0 = a;
+        if hand.rose(|b| b.pulling) {
+            steady.pulled = Some((a, d));
+        } else if !hand.buttons.pulling {
+            steady.pulled = None;
+        }
     }
 }
 
-fn aim_one(
+/// The nearest panel a ray in the room meets.
+fn on_panel(
     root: &GlobalTransform,
-    hand: &Transform,
+    (o, d): (Vec3, Vec3),
     panels: &Query<(Entity, &VrPanel, &GlobalTransform, &InheritedVisibility)>,
-    cache: Option<&PartCache>,
-    stage: &Stage,
 ) -> Aim {
-    let (o, d) = ray_of(hand);
     let mut best: Option<(f32, Aim)> = None;
     for (e, panel, g, shown) in panels {
         if !shown.get() {
@@ -253,21 +382,38 @@ fn aim_one(
         if let Some((t, uv)) = ray_quad(o, d, &q)
             && best.is_none_or(|(bt, _)| t < bt)
         {
-            let pixel = uv * panel.pixels.as_vec2();
+            let pixel = panel.pixel(uv);
             best = Some((t, Aim::Panel { panel: e, pixel, at: o + d * t }));
         }
     }
-    if let Some(cache) = cache {
-        let (wo, wd) = (stage.to_world(o), stage.dir_to_world(d));
-        if let Some((part, face, t)) = crate::parts::pick_face_on_ray(cache, wo, wd) {
-            let dist = t / stage.scale;
-            if best.is_none_or(|(bt, _)| dist < bt) {
-                let at = wo + wd * t;
-                best = Some((dist, Aim::Model { at, part, face, dist, desk: None }));
-            }
-        }
-    }
     best.map_or(Aim::Nothing, |(_, a)| a)
+}
+
+impl Room<'_, '_> {
+    /// What the world ray (`o`, `d`) meets of the model, and how far off in the room (m).
+    fn on_model(&self, cache: &PartCache, (o, d): (Vec3, Vec3)) -> Option<(f32, Aim)> {
+        let scale = self.stage.stage.scale;
+        let face = crate::parts::pick_face_on_ray(cache, o, d);
+        // (Pointed at no face, picks are as far off as what is shown is.)
+        let reach = face.map_or_else(
+            || super::board::TABLE_AWAY * scale,
+            |(.., t)| t,
+        );
+        let pick = self.picker.pick(cache, &hand_view(o, d, reach), Vec2::ZERO);
+        if let Some(pick) = pick
+            && let Some(t) = flat_distance(cache, pick, o, d)
+        {
+            let at = o + d * t;
+            let desk = self.desk.shows(cache, &self.picker, at, pick);
+            let dist = t / scale;
+            return Some((dist, Aim::Flat { at, dist, pick, desk }));
+        }
+        let (part, face, t) = face?;
+        let at = o + d * t;
+        let desk = pick.and_then(|p| self.desk.shows(cache, &self.picker, at, p));
+        let dist = t / scale;
+        Some((dist, Aim::Model { at, part, face, dist, pick, desk }))
+    }
 }
 
 /// The pointer target of a panel's image.
@@ -280,71 +426,77 @@ const NOWHERE: Vec2 = Vec2::splat(-1.0);
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn point(
-    hands: Query<(Entity, &VrHand, &Aiming)>,
-    panels: Query<&VrPanel>,
+    hands: Query<(Entity, &VrHand, &Aiming, &Steady)>,
+    panels: Query<(&VrPanel, Has<super::keyboard::SidePanel>)>,
     mut pointer: ResMut<VrPointer>,
     mut out: MessageWriter<PointerInput>,
     mut picks: MessageWriter<crate::viewport::PickRequest>,
     mut pointed: ResMut<PointedAt>,
+    mut hover: Option<ResMut<crate::viewport::HoverOverride>>,
+    mut hovered: Local<Option<Pick>>,
     time: Res<Time>,
     tool: Res<super::tools::VrTool>,
-    cache: Res<crate::parts::PartCache>,
-    view: Res<crate::viewport::ViewportView>,
+    sketch: Option<Res<crate::sketch::SketchSession>>,
 ) {
+    let now = time.elapsed_secs();
     // The hand that clicks takes the pointer; the right one has it to begin with.
-    for (e, hand, _) in &hands {
+    for (e, hand, _, steady) in &hands {
+        if let (Some(desk), Some((_, ray))) = (&pointer.desk, steady.ray()) {
+            let then = desk.iter().find(|(h, _)| *h == e).map(|(_, d)| *d);
+            if takes_back(then, ray, hand.buttons.pulling || hand.buttons.select) {
+                pointer.desk = None;
+                pointer.hand = Some(e);
+            }
+        }
         if hand.rose(|b| b.select) || pointer.hand.is_none() && hand.side == Side::Right {
             pointer.hand = Some(e);
         }
-    }
-    for (_, hand, aiming) in &hands {
-        if let Aim::Model { part, face, at, .. } = aiming.0 {
+        // (The assistant is told what a hand points at.)
+        if let Ok((.., aiming, _)) = hands.get(e)
+            && let Aim::Model { part, face, at, .. } = aiming.0
+        {
             *pointed = PointedAt {
                 hit: Some((part, face, at)),
                 secs: time.elapsed_secs_f64(),
             };
-            // (The other tools take the trigger on the model: `tools`.) Where the desktop view
-            // sees the face, the trigger clicks there (below); where it doesn't, the face is
-            // picked as a click on it would pick it, or the corner or edge the ray is beside.
-            if hand.rose(|b| b.select)
-                && *tool == super::tools::VrTool::Select
-                && matches!(aiming.0, Aim::Model { desk: None, .. })
-            {
-                // A corner, else an edge, of the face near where the ray meets it, within the
-                // vertex and edge picks' reach as the eye sees it there (as the desktop prefers
-                // them to the face).
-                let px = view.view.px_at(at);
-                let vertex = crate::parts::VERTEX_PICK_PX * px;
-                let edge = crate::parts::EDGE_PICK_PX * px;
-                let pick = crate::parts::vertex_of_face_near(&cache, part, &face, at, vertex)
-                    .map(|v| Pick::Vertex(part, v))
-                    .or_else(|| {
-                        crate::parts::edge_of_face_near(&cache, part, &face, at, edge)
-                            .map(|e| Pick::Edge(part, e))
-                    })
-                    .unwrap_or(Pick::Face(part, face));
-                picks.write(crate::viewport::PickRequest(Some(pick)));
-            }
         }
     }
-    let Some((_, hand, aiming)) = pointer.hand.and_then(|e| hands.get(e).ok()) else {
+    let Some((_, hand, aiming, steady)) = pointer.hand.and_then(|e| hands.get(e).ok()) else {
         return;
     };
-    let select = *tool == super::tools::VrTool::Select;
-    let on = match aiming.0 {
-        Aim::Panel { panel, pixel, .. }
-        | Aim::Sketch { panel, pixel, .. }
-        | Aim::Model { desk: Some((panel, pixel)), .. }
-            if select || !matches!(aiming.0, Aim::Model { .. }) => panels
-            .get(panel)
-            .ok()
-            .and_then(|p| image_target(&p.image))
-            .map(|t| (t, pixel)),
+    if pointer.desk.is_some() {
+        return;
+    }
+    let ray = steady.ray().map_or(Vec3::NEG_Z, |r| r.1);
+    let clicked = hand.rose(|b| b.select);
+    let aim = if clicked { steady.click(aiming.0) } else { aiming.0 };
+    // The other tools take the trigger on the model (`tools`), and the pointer stays off it.
+    let picks_model = *tool == super::tools::VrTool::Select;
+    let spot = |(panel, pixel): (Entity, Vec2)| {
+        let (p, side) = panels.get(panel).ok()?;
+        let id = if side { SIDE_POINTER } else { PointerId::Mouse };
+        Some((id, (image_target(&p.image)?, pixel)))
+    };
+    let on = match aim {
+        Aim::Panel { panel, pixel, .. } | Aim::Sketch { panel, pixel, .. } => spot((panel, pixel)),
+        _ if picks_model => aim.picks().and_then(|(_, desk)| spot(desk?)),
         _ => None,
     };
-    let mut send = |at: &(NormalizedRenderTarget, Vec2), action| {
+    // What a click would pick lights up, on the model and the monitor.
+    let lit = aim.picks().map(|(p, _)| p).filter(|_| picks_model);
+    if *hovered != lit {
+        if let Some(h) = &mut hover
+            && h.0 == *hovered
+        {
+            h.0 = lit;
+        }
+        *hovered = lit;
+    }
+    let mut sent = 0;
+    let mut send = |id: PointerId, at: &Spot, action| {
+        sent += usize::from(id == PointerId::Mouse);
         out.write(PointerInput::new(
-            PointerId::Mouse,
+            id,
             Location {
                 target: at.0.clone(),
                 position: at.1,
@@ -352,37 +504,82 @@ pub(super) fn point(
             action,
         ));
     };
-    match (&on, pointer.at.clone()) {
-        _ if pointer.pressed && pointer.still => {}
-        (Some(now), before) if before.as_ref() != Some(now) => {
-            let delta = before.map_or(Vec2::ZERO, |b| now.1 - b.1);
-            send(now, PointerAction::Move { delta });
-            pointer.at = Some(now.clone());
+    let held = match &mut pointer.pressed {
+        Some((_, still)) => {
+            if still.is_some_and(|from| from.angle_between(ray) > DRAG_ANGLE) {
+                *still = None;
+            }
+            still.is_some()
         }
-        // Off the panels: the pointer leaves (unless a drag holds it).
-        (None, Some(before)) if !pointer.pressed && before.1 != NOWHERE => {
-            let away = (before.0.clone(), NOWHERE);
-            send(&away, PointerAction::Move { delta: Vec2::ZERO });
-            pointer.at = Some(away);
+        None => false,
+    };
+    // A second click soon after the first, about where it was, is on the very spot.
+    let on = match (&pointer.clicked, on) {
+        (Some((at, id, spot, from)), Some((on_id, on_spot)))
+            if clicked
+                && now - at <= cadrs_ui::inline_edit::DOUBLE_CLICK_TIME
+                && *id == on_id
+                && spot.0 == on_spot.0
+                && from.angle_between(ray) < NUDGE_ANGLE =>
+        {
+            Some((on_id, spot.clone()))
         }
-        _ => {}
+        (_, on) => on,
+    };
+    if !held {
+        match &on {
+            Some((id, to)) => {
+                let was = if *id == SIDE_POINTER { &mut pointer.side } else { &mut pointer.at };
+                if was.as_ref() != Some(to) {
+                    let delta = was.as_ref().map_or(Vec2::ZERO, |b| to.1 - b.1);
+                    send(*id, to, PointerAction::Move { delta });
+                    *was = Some(to.clone());
+                }
+            }
+            None => {}
+        }
+        // Off the panels the pointers leave them (unless a drag holds one, and but for the mouse
+        // while a sketch is open: what is being drawn waits where it was).
+        let dragging = pointer.pressed.is_some();
+        let on_side = matches!(on, Some((SIDE_POINTER, _)));
+        let on_mouse = matches!(on, Some((PointerId::Mouse, _)));
+        let mut leave = |id: PointerId, was: &mut Option<Spot>| {
+            if let Some(b) = was
+                && b.1 != NOWHERE
+            {
+                let away = (b.0.clone(), NOWHERE);
+                send(id, &away, PointerAction::Move { delta: Vec2::ZERO });
+                *was = Some(away);
+            }
+        };
+        if !dragging && !on_side {
+            leave(SIDE_POINTER, &mut pointer.side);
+        }
+        if !dragging && !on_mouse && !on_side && sketch.is_none() {
+            leave(PointerId::Mouse, &mut pointer.at);
+        }
     }
-    if hand.rose(|b| b.select)
-        && let Some(now) = &on
+    if clicked {
+        if let Some((id, at)) = &on {
+            send(*id, at, PointerAction::Press(PointerButton::Primary));
+            pointer.pressed = Some((*id, Some(ray)));
+            pointer.clicked = Some((now, *id, at.clone(), ray));
+        } else if picks_model && !matches!(aim, Aim::Arrow { .. }) {
+            // What the desktop's view shows elsewhere, or not at all, is picked as a click on
+            // it would pick it; a click on nothing clears the selection, as there.
+            picks.write(crate::viewport::PickRequest(aim.picks().map(|(p, _)| p)));
+        }
+    }
+    if hand.fell(|b| b.select)
+        && let Some((id, _)) = pointer.pressed.take()
     {
-        send(now, PointerAction::Press(PointerButton::Primary));
-        pointer.pressed = true;
-        pointer.still = matches!(aiming.0, Aim::Model { .. });
-    }
-    if hand.fell(|b| b.select) && pointer.pressed {
-        if let Some(at) = pointer.at.clone() {
-            send(&at, PointerAction::Release(PointerButton::Primary));
+        let at = if id == SIDE_POINTER { &pointer.side } else { &pointer.at };
+        if let Some(at) = at {
+            send(id, at, PointerAction::Release(PointerButton::Primary));
         }
-        pointer.pressed = false;
-        pointer.still = false;
     }
     // The stick scrolls the panel pointed at.
-    if let Some(now) = &on
+    if let Some((id, at)) = &on
         && hand.stick.y.abs() > STICK_OFF
     {
         pointer.scroll += hand.stick.y * SCROLL_LINES_PER_SEC * time.delta_secs();
@@ -390,7 +587,8 @@ pub(super) fn point(
         if lines != 0.0 {
             pointer.scroll -= lines;
             send(
-                now,
+                *id,
+                at,
                 PointerAction::Scroll {
                     unit: MouseScrollUnit::Line,
                     x: 0.0,
@@ -401,6 +599,55 @@ pub(super) fn point(
         }
     } else {
         pointer.scroll = 0.0;
+    }
+    pointer.sent += sent;
+}
+
+/// The side panels' buttons light up under their pointer (bevy marks only what the mouse is
+/// over as hovered).
+fn hover_side(
+    map: Res<bevy::picking::hover::HoverMap>,
+    parents: Query<&ChildOf>,
+    buttons: Query<(), With<bevy::picking::hover::Hovered>>,
+    mut commands: Commands,
+) {
+    let Some(over) = map.get(&SIDE_POINTER) else {
+        return;
+    };
+    for e in over.keys() {
+        for b in std::iter::once(*e).chain(parents.iter_ancestors(*e)) {
+            if buttons.contains(b) {
+                commands.entity(b).insert(bevy::picking::hover::Hovered(true));
+            }
+        }
+    }
+}
+
+/// A press on a side panel leaves the keyboard with the field being typed in: its keys are for
+/// that field.
+fn keep_focus(
+    mut ev: On<bevy::input_focus::AcquireFocus>,
+    roots: Query<(), With<super::keyboard::KeepsFocus>>,
+) {
+    if roots.contains(ev.focused_entity) {
+        ev.propagate(false);
+    }
+}
+
+/// …and so its buttons never take the focus themselves.
+fn never_focused(
+    added: On<Add<bevy::input_focus::Focusable>>,
+    parents: Query<&ChildOf>,
+    roots: Query<(), With<super::keyboard::KeepsFocus>>,
+    mut commands: Commands,
+) {
+    if parents.iter_ancestors(added.entity).any(|e| roots.contains(e)) {
+        commands
+            .entity(added.entity)
+            .remove::<(
+                bevy::input_focus::Focusable,
+                bevy::input_focus::tab_navigation::TabIndex,
+            )>();
     }
 }
 
@@ -461,7 +708,12 @@ fn stick(
     mut hands: Query<(&VrHand, &Transform, &Aiming, &mut Stick)>,
     heads: Query<&Transform, (With<VrHead>, Without<VrHand>)>,
     mut stage: ResMut<VrStage>,
+    board: Res<super::board::Board>,
 ) {
+    // On the board the sketch's plane is held to it: the room neither turns nor moves.
+    if board.shown() {
+        return;
+    }
     let head = heads.iter().next().copied().unwrap_or_default();
     for (hand, pose, aiming, mut s) in &mut hands {
         if matches!(aiming.0, Aim::Panel { .. }) {
@@ -500,7 +752,7 @@ pub fn teleport_target(stage: &Stage, hand: &Transform, aim: Aim) -> Option<Vec3
 }
 
 fn draw(
-    hands: Query<(&VrHand, &GlobalTransform, &Aiming, &Stick)>,
+    hands: Query<(&VrHand, &Aiming, &Stick, &Steady)>,
     roots: Query<&GlobalTransform, With<VrRoot>>,
     stage: Res<VrStage>,
     mode: Res<VrMode>,
@@ -508,15 +760,17 @@ fn draw(
 ) {
     let root = root(&roots);
     let scale = stage.stage.scale;
-    for (hand, g, aiming, s) in &hands {
-        if !hand.tracked {
+    for (hand, aiming, s, steady) in &hands {
+        let Some((o, d)) = steady.ray().filter(|_| hand.tracked) else {
             continue;
-        }
-        let o = g.translation();
-        let d = g.forward().as_vec3();
+        };
+        let (o, d) = (root.transform_point(o), stage.stage.dir_to_world(d));
         let (end, hit) = match aiming.0 {
             Aim::Panel { at, .. } => (root.transform_point(at), true),
-            Aim::Model { at, .. } | Aim::Sketch { at, .. } => (at, true),
+            Aim::Model { at, .. }
+            | Aim::Sketch { at, .. }
+            | Aim::Flat { at, .. }
+            | Aim::Arrow { at, .. } => (at, true),
             Aim::Nothing => (o + d * RAY_LENGTH * scale, false),
         };
         let colour = if hand.buttons.select {
@@ -586,7 +840,7 @@ fn buttons(world: &mut World) {
             Do::Talk(true) => crate::ai_chat::start_listening(world, true),
             Do::Talk(false) => crate::ai_chat::release_to_talk(world),
             Do::TableOrLife => {
-                let life = world.resource::<VrStage>().stage.scale > super::stage::LIFE_SIZE;
+                let life = !world.resource::<VrStage>().life;
                 super::place(world, life);
             }
             Do::Recenter => super::recenter(world, false),
@@ -639,7 +893,6 @@ fn desk_mouse(
         let delta = m.delta.unwrap_or_default() * scale;
         send(p, PointerAction::Move { delta });
         pointer.at = Some((target.clone(), p));
-        pointer.hand = None;
     }
     let at = pointer.at.as_ref().map(|a| a.1).unwrap_or(NOWHERE);
     for b in buttons.read() {
@@ -673,6 +926,18 @@ fn desk_mouse(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The desk's mouse keeps the pointer from a hand that trembles or lies there, not from one
+    /// that swings or touches its trigger.
+    #[test]
+    fn a_hand_takes_the_pointer_back_by_meaning_to() {
+        let then = Vec3::NEG_Z;
+        let at = |deg: f32| Quat::from_rotation_y(deg.to_radians()) * then;
+        assert!(!takes_back(Some(then), at(1.0), false));
+        assert!(takes_back(Some(then), at(8.0), false));
+        assert!(takes_back(Some(then), then, true));
+        assert!(takes_back(None, then, false), "a hand that was not there");
+    }
 
     #[test]
     fn a_teleport_lands_on_the_ground_ahead() {

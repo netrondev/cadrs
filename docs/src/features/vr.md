@@ -20,7 +20,8 @@ The desktop window shows what the headset shows, for anyone watching.
 
 - **Point** at the monitor (or the keyboard, or the wrist panel): the ray is your mouse. The
   **trigger** clicks; the **thumbstick** scrolls what you point at.
-- **Point at the model** and pull the trigger to select a face, as a click does on the desktop.
+- **Point at the model** and pull the trigger to select a face, an edge or a corner, as a click
+  does on the desktop.
 - **Grip** to grab the model and move it; grip with **both hands** to turn it and to make it
   larger or smaller (pull your hands apart or together). Grip a panel to move the panel.
 - **Thumbstick** left or right (pointing away from the panels) turns you 30°; push it forward
@@ -33,7 +34,8 @@ The first time in VR the controls show on the monitor (again from the app menu's
 controls**). Tick **I point with my left hand** to swap the hands: the right hand then talks
 and carries the wrist panel, and the left hand's buttons show the keyboard and undo.
 
-The keyboard also comes up by itself when a text field takes the focus. A keyboard and mouse on
+The keyboard also comes up by itself when a text field takes the focus (a number takes the number
+pad). A keyboard and mouse on
 your desk still work: the mouse moves the pointer on the monitor.
 
 ## Tools on the wrist
@@ -56,12 +58,39 @@ The wrist panel's buttons choose what the trigger does on the model:
   your hand takes it as far as its mates let it (a slider slides, a hinge turns), the parts
   mated to it following; let go to keep it there.
 
-## Sketching
+## Drawing a part
 
-With a sketch open, point at its plane: where the ray meets it is your mouse there. Every sketch
-tool works as it does with the mouse (pick it on the monitor or the keyboard), so pull the
-trigger at the start and end of a line, the centre and edge of a circle. The plane takes the ray
-even through a part, as the desktop sketches through parts; only the panels are in front of it.
+Everything from an empty document to a finished part can be done with one hand on the trigger.
+
+**The tool shelf** stands at your other hand's side, with the tools for what you are doing as
+large buttons, and above them one line that says what to do next. It changes as you go: features
+in a Part Studio; shapes, constraints and dimensions in a sketch; **OK** and **Cancel** in a
+dialog (and New, Add, Remove and Intersect in an extrude's). What isn't on it is on the monitor.
+
+**The number pad** comes up at your pointing hand's side whenever there is a size to type, with
+the size's name and value over the keys. **Next** goes to the next value and **OK** takes it;
+**abc** brings the keyboard, for a variable or a unit. Or hold X and say the number.
+
+1. **Sketch**, then point at a plane or a flat face and pull the trigger (or choose Top, Front or
+   Right on the shelf). The sketch comes up on a **drafting board** in front of you, square on,
+   fitted to what is there. The thumbstick zooms.
+2. Choose a shape and pull the trigger where it starts. Move, and pull it again where it ends, or
+   type its size.
+3. **Dimension**: the trigger on a line, a circle or two things, then where the dimension goes;
+   type its value. **Horizontal**, **Parallel**, **Tangent** and the other constraints: the
+   trigger on each line or point. **Fillet**: the trigger on a corner, then the radius.
+4. **Extrude** finishes the sketch and makes it solid. Pull the blue arrow standing on it, or type
+   the depth, then **OK**.
+5. **Fillet**, **Chamfer** and the rest: choose the tool, pull the trigger on the edges on the
+   table, type the size, **OK**.
+
+To change something, select it: the shelf then has **Edit** for the feature that made it, and for
+that feature's sketch.
+
+The ray is steadied while your hand rests, and a click lands where you pointed when you began to
+pull the trigger, not where the pull took it. A controller ticks when the ray comes onto something
+a click takes, and more firmly when it takes it. With a mouse on your desk, the pointer is
+whichever moved last: the mouse keeps it until you touch a trigger or swing a hand.
 
 ## Dialogs
 

@@ -448,6 +448,11 @@ pub fn open(world: &mut World) {
 /// The input field's text.
 /// The focused text field other than the chat's own: where speech is dictated into.
 fn dictation_field(world: &mut World) -> Option<Entity> {
+    // In VR, the value the number pad is for, touched or not.
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(value) = crate::xr::keypad::dictate_into(world) {
+        return Some(value);
+    }
     let focused = world.get_resource::<bevy::input_focus::InputFocus>()?.get()?;
     let e = world.get_entity(focused).ok()?;
     (e.contains::<cadrs_ui::input::TextInputField>()

@@ -1,10 +1,12 @@
 //! The stage: how the headset's tracked space (metres, Y up, as OpenXR gives it) sits in the
 //! model's world (millimetres, Z up). The model is never moved or scaled: the tracking root is.
 //!
-//! A stage point `q` (m) is at `world = anchor + R · (s · q)` in the world, with `R` a turn
-//! about the world's Z (`yaw`) after the turn that stands OpenXR's Y up on the world's Z, and
-//! `s` the millimetres one stage metre covers: [`LIFE_SIZE`] at life size, more on a table top
-//! (the model looks smaller).
+//! A stage point `q` (m) is at `world = anchor + R · (s · q)` in the world. `R` is a turn about
+//! the world's Z after the turn that stands OpenXR's Y up on the world's Z ([`Stage::level`]),
+//! except while a sketch is on the drafting board, when the model leans with it
+//! (`super::board`). `s` is the millimetres one stage metre covers: [`LIFE_SIZE`] at life size,
+//! more for a large model on a table top (it looks smaller), less for a small part shown
+//! larger than it is.
 
 use bevy::math::{Quat, Vec2, Vec3};
 use bevy::transform::components::Transform;
@@ -12,13 +14,16 @@ use bevy::transform::components::Transform;
 /// Millimetres in a metre: the stage's scale at life size.
 pub const LIFE_SIZE: f32 = 1000.0;
 
+/// The largest a model is shown: a hundred times life, a tenth of a millimetre as a centimetre.
+pub const MOST_MAGNIFIED: f32 = LIFE_SIZE / 100.0;
+
 /// The stage in the world.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stage {
     /// Where the stage's origin (the floor's centre) is in the world (mm).
     pub anchor: Vec3,
-    /// Its turn about the world's Z (radians).
-    pub yaw: f32,
+    /// Its turn in the world.
+    pub rotation: Quat,
     /// Millimetres per stage metre.
     pub scale: f32,
 }
@@ -27,7 +32,7 @@ impl Default for Stage {
     fn default() -> Self {
         Stage {
             anchor: Vec3::ZERO,
-            yaw: 0.0,
+            rotation: y_up_to_z_up(),
             scale: LIFE_SIZE,
         }
     }
@@ -39,9 +44,25 @@ pub fn y_up_to_z_up() -> Quat {
 }
 
 impl Stage {
+    /// The turn of a level stage (its floor on the model's XY plane), `yaw` radians about the
+    /// world's Z.
+    pub fn level(yaw: f32) -> Quat {
+        Quat::from_rotation_z(yaw) * y_up_to_z_up()
+    }
+
     /// The stage's turn in the world.
     pub fn rotation(&self) -> Quat {
-        Quat::from_rotation_z(self.yaw) * y_up_to_z_up()
+        self.rotation
+    }
+
+    /// The stage of this turn and scale that shows the world point `centre` (mm) at the stage
+    /// point `at` (m).
+    pub fn showing(centre: Vec3, at: Vec3, rotation: Quat, scale: f32) -> Stage {
+        Stage {
+            anchor: centre - rotation * (scale * at),
+            rotation,
+            scale,
+        }
     }
 
     /// The tracking root's transform: the stage's frame in the world.
@@ -68,42 +89,24 @@ impl Stage {
         self.rotation() * d
     }
 
-    /// The stage that shows `centre` (world mm) at the stage point `at` (m), with `size` (mm,
-    /// the model's largest extent) filling `room` metres: a table top when the model is larger
-    /// than the room given, never larger than life.
-    pub fn fit(centre: Vec3, size: f32, at: Vec3, room: f32, yaw: f32) -> Stage {
-        let scale = (size / room).max(LIFE_SIZE);
-        let mut s = Stage {
-            anchor: Vec3::ZERO,
-            yaw,
-            scale,
-        };
-        s.anchor = centre - s.rotation() * (scale * at);
-        s
+    /// The stage that shows `centre` (world mm) at the stage point `at` (m), the model's largest
+    /// extent `size` (mm) at [`table_scale`]: a level table top.
+    pub fn fit(centre: Vec3, size: f32, at: Vec3, room: (f32, f32), yaw: f32) -> Stage {
+        Self::showing(centre, at, Self::level(yaw), table_scale(size, room))
     }
 
     /// Life size, with the stage point `at` (m) on the world point `centre` (mm).
     pub fn life_size(centre: Vec3, at: Vec3, yaw: f32) -> Stage {
-        let mut s = Stage {
-            anchor: Vec3::ZERO,
-            yaw,
-            scale: LIFE_SIZE,
-        };
-        s.anchor = centre - s.rotation() * (LIFE_SIZE * at);
-        s
+        Self::showing(centre, at, Self::level(yaw), LIFE_SIZE)
     }
 
     /// Turned by `angle` about the vertical through the stage point `pivot` (the head): what
     /// the user sees turns about them.
     pub fn turned(&self, angle: f32, pivot: Vec3) -> Stage {
-        let w = self.to_world(pivot);
-        let mut s = Stage {
-            yaw: self.yaw + angle,
-            ..*self
-        };
+        // A turn about the room's up (Y), which on a level stage is one about the world's Z.
+        let rotation = self.rotation * Quat::from_rotation_y(angle);
         // The pivot stays where it was in the world.
-        s.anchor = w - s.rotation() * (s.scale * pivot);
-        s
+        Self::showing(self.to_world(pivot), pivot, rotation, self.scale)
     }
 
     /// Moved so the stage point `from` (the head, on the floor) is at the world point `to`.
@@ -126,19 +129,15 @@ impl Stage {
     }
 
     /// Two hands pulled apart (`k` > 1: the model grows) about the stage point `between`, which
-    /// keeps the world point it shows. Clamped so the model is never larger than life.
+    /// keeps the world point it shows, up to [`MOST_MAGNIFIED`].
     pub fn zoomed(&self, k: f32, between: Vec3) -> Stage {
-        let w = self.to_world(between);
-        let scale = (self.scale / k).max(LIFE_SIZE);
-        let mut s = Stage { scale, ..*self };
-        s.anchor = w - s.rotation() * (scale * between);
-        s
+        let scale = (self.scale / k).max(MOST_MAGNIFIED);
+        Self::showing(self.to_world(between), between, self.rotation, scale)
     }
 
     /// Both hands grabbing, from where they were (`from`, room m, on the stage `start`) to where
     /// they are: the world point between them stays between them, turned about the vertical as
-    /// the line between the hands turns, and scaled as they pull apart (the model grows), never
-    /// past life size.
+    /// the line between the hands turns, and scaled as they pull apart (the model grows).
     pub fn two_handed(start: &Stage, from: (Vec3, Vec3), to: (Vec3, Vec3)) -> Stage {
         let (m0, m1) = ((from.0 + from.1) / 2.0, (to.0 + to.1) / 2.0);
         let held = start.to_world(m0);
@@ -152,15 +151,19 @@ impl Stage {
         // to (x cos θ + z sin θ, −x sin θ + z cos θ), whose angle in this plane is −θ.
         let theta = -d0.angle_to(d1);
         let k = (to.1 - to.0).length() / (from.1 - from.0).length();
-        let mut s = Stage {
-            anchor: Vec3::ZERO,
-            // The world turns with the hands: R' R_y(θ) = R, and R_y stands on the world's Z.
-            yaw: start.yaw - theta,
-            scale: (start.scale / k).max(LIFE_SIZE),
-        };
-        s.anchor = held - s.rotation() * (s.scale * m1);
-        s
+        // The world turns with the hands: R' R_y(θ) = R.
+        let rotation = start.rotation * Quat::from_rotation_y(-theta);
+        Self::showing(held, m1, rotation, (start.scale / k).max(MOST_MAGNIFIED))
     }
+}
+
+/// The scale a model `size` mm across is shown at on a table: life size when it is between
+/// `room.0` and `room.1` metres across, else made larger or smaller to the nearer of the two.
+/// A small part is held up close, as a hand would bring it to the eye; a large one is a model of
+/// itself.
+pub fn table_scale(size: f32, room: (f32, f32)) -> f32 {
+    let (least, most) = (size / room.1, size / room.0);
+    LIFE_SIZE.clamp(least.min(most), most).max(MOST_MAGNIFIED)
 }
 
 /// A snap turn's angle from a thumbstick's x: none until it passes `threshold`, then `step`
@@ -199,7 +202,7 @@ mod tests {
     fn to_stage_undoes_to_world() {
         let s = Stage {
             anchor: Vec3::new(10.0, -20.0, 5.0),
-            yaw: 0.7,
+            rotation: Stage::level(0.7) * Quat::from_rotation_x(0.5),
             scale: 4000.0,
         };
         let q = Vec3::new(0.2, 1.1, -0.4);
@@ -207,28 +210,34 @@ mod tests {
     }
 
     #[test]
-    fn a_large_model_fits_the_table_and_a_small_one_stays_life_size() {
+    fn a_large_model_fits_the_table_and_a_small_one_is_held_up_close() {
         let centre = Vec3::new(100.0, 200.0, 300.0);
         let at = Vec3::new(0.0, 1.0, -0.6);
         // A 4 m car on a 0.8 m table: 5000 mm per stage metre, its centre on the table.
-        let car = Stage::fit(centre, 4000.0, at, 0.8, 0.0);
+        let room = (0.4, 0.8);
+        let car = Stage::fit(centre, 4000.0, at, room, 0.0);
         assert!((car.scale - 5000.0).abs() < 1e-3);
         assert!(near(car.to_world(at), centre));
-        // A 100 mm part is never blown up past life size.
-        assert_eq!(Stage::fit(centre, 100.0, at, 0.8, 0.0).scale, LIFE_SIZE);
+        // One that fits as it is stays life size; a 100 mm part is shown 400 mm across.
+        assert_eq!(Stage::fit(centre, 500.0, at, room, 0.0).scale, LIFE_SIZE);
+        let part = Stage::fit(centre, 100.0, at, room, 0.0);
+        assert!((100.0 / part.scale - 0.4).abs() < 1e-6);
+        // A speck is magnified no more than the most.
+        assert_eq!(table_scale(0.01, room), MOST_MAGNIFIED);
     }
 
     #[test]
     fn a_snap_turn_keeps_the_head_where_it_is() {
         let s = Stage {
             anchor: Vec3::new(50.0, 0.0, 0.0),
-            yaw: 0.2,
+            rotation: Stage::level(0.2),
             scale: 2000.0,
         };
         let head = Vec3::new(0.4, 1.7, 0.3);
         let t = s.turned(std::f32::consts::FRAC_PI_4, head);
         assert!(near(t.to_world(head), s.to_world(head)));
-        assert!((t.yaw - s.yaw - std::f32::consts::FRAC_PI_4).abs() < 1e-6);
+        let turned = Stage::level(0.2 + std::f32::consts::FRAC_PI_4);
+        assert!(t.rotation.angle_between(turned) < 1e-3);
     }
 
     #[test]
@@ -244,7 +253,7 @@ mod tests {
     fn a_dragged_point_follows_the_hand() {
         let s = Stage {
             anchor: Vec3::ZERO,
-            yaw: 0.3,
+            rotation: Stage::level(0.3),
             scale: 3000.0,
         };
         let grabbed = Vec3::new(0.1, 1.0, -0.4);
@@ -254,24 +263,24 @@ mod tests {
     }
 
     #[test]
-    fn zooming_keeps_the_point_between_the_hands_and_stops_at_life_size() {
+    fn zooming_keeps_the_point_between_the_hands_and_stops_at_the_most() {
         let s = Stage {
             anchor: Vec3::new(5.0, 6.0, 7.0),
-            yaw: 0.0,
+            rotation: Stage::level(0.0),
             scale: 8000.0,
         };
         let between = Vec3::new(0.0, 1.1, -0.5);
         let z = s.zoomed(2.0, between);
         assert!((z.scale - 4000.0).abs() < 1e-3);
         assert!(near(z.to_world(between), s.to_world(between)));
-        assert_eq!(s.zoomed(100.0, between).scale, LIFE_SIZE);
+        assert_eq!(s.zoomed(1e6, between).scale, MOST_MAGNIFIED);
     }
 
     #[test]
     fn two_hands_carry_the_points_they_hold() {
         let start = Stage {
             anchor: Vec3::new(10.0, 20.0, 30.0),
-            yaw: 0.4,
+            rotation: Stage::level(0.4),
             scale: 6000.0,
         };
         let from = (Vec3::new(-0.15, 1.0, -0.5), Vec3::new(0.15, 1.0, -0.5));

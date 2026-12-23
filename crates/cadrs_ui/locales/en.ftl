@@ -8580,6 +8580,7 @@ vr-no-headset = No VR headset or OpenXR runtime found: cadrs runs on the desktop
 vr-no-build = This build of cadrs has no VR (built without the xr feature): cadrs runs on the desktop.
 vr-intro-title = VR controls
 vr-intro-point = Point at the monitor and pull the trigger to click. The thumbstick scrolls what you point at.
+vr-intro-shelf = Choose tools on the panel at your side: its top line says what to do next. Type sizes on the number pad on the other side.
 vr-intro-model = Point at the model and pull the trigger to select a face.
 vr-intro-grip = Grip to move the model; grip with both hands to turn it and make it larger or smaller. Grip a machine's spindle to jog the machine.
 vr-intro-stick = Push the thumbstick left or right to turn; push it forward to aim a teleport, and let go to go there.
@@ -8609,3 +8610,32 @@ vr-section-hint = Hold the trigger and turn your hand: the model is cut across i
 vr-section-hand = By hand
 # A link opened from VR: { $url } is the address.
 vr-opened-on-desktop = Opened on the desktop: { $url }
+
+## The number pad in VR (what it is typing, over the value) and the tool shelf.
+vr-pad-major-axis = Major axis
+vr-pad-minor-axis = Minor axis
+vr-pad-sides = Number of sides
+# The three default planes, as buttons to start a sketch on.
+vr-shelf-plane-top = Top
+vr-shelf-plane-front = Front
+vr-shelf-plane-right = Right
+# Buttons (two short words at most).
+vr-shelf-stop = Stop tool
+vr-shelf-finish = Finish sketch
+# One line over the tools: what to do next.
+vr-shelf-hint-model = Choose Sketch to draw a shape, or point at the model and pull the trigger to select.
+vr-shelf-hint-assembly = Point at a part and pull the trigger to select it, or choose a tool.
+vr-shelf-hint-plane = Point at a plane or a flat face and pull the trigger to draw on it.
+vr-shelf-hint-sketch = Choose a shape and draw it on the board. Extrude makes it solid.
+vr-shelf-hint-draw = Pull the trigger on the board where the shape starts.
+vr-shelf-hint-size = Type its size on the number pad, or pull the trigger where it ends.
+vr-shelf-hint-dimension = Pull the trigger on what to measure, then where its dimension goes.
+vr-shelf-hint-value = Type the value on the number pad, then OK.
+vr-shelf-hint-constrain = Pull the trigger on each line or point to constrain.
+vr-shelf-hint-corner = Pull the trigger on a corner, then type the size.
+vr-shelf-hint-trim = Pull the trigger on each piece to change.
+vr-shelf-hint-curves = Pull the trigger on the lines to use, then follow the values on the board.
+vr-shelf-hint-extrude = Pull the blue arrow, or type the depth, then OK.
+vr-shelf-hint-extrude-regions = Pull the trigger on the shapes to extrude.
+vr-shelf-hint-edges = Pull the trigger on the edges, type the size, then OK.
+vr-shelf-hint-dialog = Point at what the dialog asks for, then OK.

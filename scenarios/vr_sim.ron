@@ -12,7 +12,7 @@ Scenario(
         Wait(5),
         Screenshot("controls"),
         Custom("xr-aim-ui vr-intro-done"),
-        Wait(3),
+        Wait(10),
         Custom("xr-button right select on"),
         Wait(2),
         Custom("xr-button right select off"),
@@ -37,7 +37,7 @@ Scenario(
         Screenshot("table"),
         // The ray on the monitor: Sketch opens the sketch dialog.
         Custom("xr-aim-ui sketch"),
-        Wait(3),
+        Wait(10),
         Custom("xr-button right select on"),
         Wait(2),
         Custom("xr-button right select off"),
@@ -47,7 +47,7 @@ Scenario(
         Wait(5),
         // The ray on the model: the box's top face (5 mm up, the extrude's default depth).
         Custom("xr-aim-world 0 0 5"),
-        Wait(3),
+        Wait(10),
         Custom("xr-button right select on"),
         Wait(2),
         Custom("xr-button right select off"),

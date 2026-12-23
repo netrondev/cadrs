@@ -118,7 +118,7 @@ pub fn matching(tools: &[ToolEntry], query: &str) -> Vec<usize> {
 }
 
 /// Undo, Redo and the toolbar's buttons as tools.
-fn gather(world: &mut World) -> Vec<ToolEntry> {
+pub(crate) fn gather(world: &mut World) -> Vec<ToolEntry> {
     let (can_undo, can_redo) = crate::document::can_undo_redo(world);
     let mut out = vec![
         ToolEntry {

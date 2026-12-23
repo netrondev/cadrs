@@ -9,8 +9,15 @@
 //! Everything in the room (panels, hands, rays) is a child of the stage root, in metres; the model
 //! stays where it is in millimetres, and the root's transform says where the room is in it.
 
+pub mod arrow;
+pub mod board;
+pub mod feel;
 pub mod comfort;
+pub mod keypad;
+pub mod picker;
 pub mod scrub;
+pub mod shelf;
+pub mod steady;
 pub mod sketch_ray;
 pub mod input;
 pub mod intro;
@@ -42,8 +49,9 @@ pub const VR_LAYER: usize = 12;
 pub const MONITOR_WIDTH: f32 = 0.9;
 /// How far in front of the eyes the monitor is put (m): arm's length, as a desk's screen.
 pub const MONITOR_DISTANCE: f32 = 0.75;
-/// How far below the eyes its centre is (m): eyes rest a little below level.
-pub const MONITOR_DROP: f32 = 0.12;
+/// How far below the eyes its centre is (m): eyes rest a little below level, and the model on
+/// the table hides no more than its lower edge.
+pub const MONITOR_DROP: f32 = 0.06;
 /// A seated head's height above the floor (m), until the headset says where it is.
 pub const SEATED_EYES: f32 = 1.2;
 /// The spectator's vertical field of view (degrees), about a headset's.
@@ -90,6 +98,8 @@ pub struct VrSurfaces {
 pub struct VrStage {
     pub stage: Stage,
     pub placed: bool,
+    /// Placed standing at life size, not on the table.
+    pub life: bool,
 }
 
 /// The stage root: the room's frame (`XrTrackingRoot` with a headset).
@@ -109,10 +119,169 @@ pub struct VrMonitor;
 #[derive(Component, Clone, Debug)]
 pub struct VrPanel {
     pub image: Handle<Image>,
-    /// The image's size (px).
-    pub pixels: UVec2,
+    /// The part of the image it shows (px).
+    pub shows: Rect,
     /// The panel's size (m).
     pub size: Vec2,
+}
+
+impl VrPanel {
+    /// One that shows all of `image`, `pixels` large, `width` m across.
+    pub fn whole(image: Handle<Image>, pixels: UVec2, width: f32) -> VrPanel {
+        let px = pixels.as_vec2().max(Vec2::ONE);
+        VrPanel {
+            image,
+            shows: Rect::from_corners(Vec2::ZERO, px),
+            size: Vec2::new(width, width * px.y / px.x),
+        }
+    }
+
+    /// The pixel of the image at `uv` (0 to 1, from its top left) of the panel.
+    pub fn pixel(&self, uv: Vec2) -> Vec2 {
+        self.shows.min + uv * self.shows.size()
+    }
+}
+
+/// Where the user works: eyes level, at the place and bearing the room was last set out for
+/// (when the model was put down, or recentred). The panels stand about it ([`Station`]) and
+/// stay put while the head moves.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct Workplace(pub Transform);
+
+impl Default for Workplace {
+    fn default() -> Self {
+        Workplace(Transform::from_xyz(0.0, SEATED_EYES, 0.0))
+    }
+}
+
+/// Where a panel stands from the eyes (m); it faces them. `beside` is towards the pointing
+/// hand. Put there when it is made and when the room is set out again, so a panel moved by its
+/// grip stays where it was put.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct Station {
+    pub ahead: f32,
+    pub beside: f32,
+    pub below: f32,
+}
+
+impl Station {
+    /// Its pose for eyes at `eyes`; `hand`: 1 for one who points with the right hand, -1 with
+    /// the left.
+    pub fn pose(&self, eyes: &Transform, hand: f32) -> Transform {
+        let forward = level_forward(eyes.rotation);
+        let right = forward.cross(Vec3::Y);
+        let way = forward * self.ahead + right * (self.beside * hand) - Vec3::Y * self.below;
+        // (A quad's front is its +Z.)
+        Transform::from_translation(eyes.translation + way).looking_to(way, Vec3::Y)
+    }
+}
+
+/// Sets the size (px) of the text in a button: a panel's is read from further off than a
+/// screen's.
+pub(crate) fn label_size(world: &mut World, button: Entity, size: f32) {
+    let mut stack = vec![button];
+    while let Some(e) = stack.pop() {
+        if let Some(mut f) = world.get_mut::<TextFont>(e) {
+            f.font_size = TextFont::from_font_size(size).font_size;
+        }
+        if let Some(c) = world.get::<Children>(e) {
+            stack.extend(c.iter());
+        }
+    }
+}
+
+/// Sets the panels out about the user.
+fn set_out(
+    place: Res<Workplace>,
+    prefs: Option<Res<crate::preferences_ui::LocalPreferences>>,
+    mut panels: Query<(Ref<Station>, &mut Transform)>,
+) {
+    let hand = match intro::other_of(prefs.as_deref()) {
+        input::Side::Left => 1.0,
+        input::Side::Right => -1.0,
+    };
+    let again = place.is_changed() || prefs.is_some_and(|p| p.is_changed());
+    for (station, mut t) in &mut panels {
+        if again || station.is_changed() {
+            *t = station.pose(&place.0, hand);
+        }
+    }
+}
+
+/// A panel with an interface of its own (the number pad, the shelf): the image its camera
+/// draws, and the panel that shows it.
+pub struct SideInterface {
+    pub name: &'static str,
+    pub pixels: UVec2,
+    /// Its width in the room (m).
+    pub width: f32,
+    /// The layer its camera draws, which nothing else is on.
+    pub layer: usize,
+    /// Its camera's order: before the eyes', each its own.
+    pub order: isize,
+    pub station: Station,
+}
+
+impl SideInterface {
+    /// Spawns the camera, the interface's root (named `name`, laid out by `node`) and the
+    /// panel (named `name-panel`, hidden); the root and the panel.
+    pub fn spawn(
+        &self,
+        world: &mut World,
+        node: Node,
+    ) -> Option<(Entity, Entity)> {
+        let root = world
+            .query_filtered::<Entity, With<VrRoot>>()
+            .iter(world)
+            .next()?;
+        let ground = world.resource::<cadrs_ui::Theme>().popover;
+        let image = world
+            .resource_mut::<Assets<Image>>()
+            .add(target_image(self.pixels));
+        let camera = world
+            .spawn((
+                Name::new(format!("{}-camera", self.name)),
+                Camera2d,
+                RenderTarget::Image(image.clone().into()),
+                Camera {
+                    order: self.order,
+                    clear_color: ClearColorConfig::Custom(ground),
+                    ..default()
+                },
+                RenderLayers::layer(self.layer),
+            ))
+            .id();
+        let ui = world
+            .spawn((
+                Name::new(self.name),
+                keyboard::KeepsFocus,
+                bevy::ui::UiTargetCamera(camera),
+                node,
+            ))
+            .id();
+        let panel = VrPanel::whole(image.clone(), self.pixels, self.width);
+        let mesh = world
+            .resource_mut::<Assets<Mesh>>()
+            .add(Rectangle::from_size(panel.size));
+        let material = world
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(side_material(image));
+        let panel = world
+            .spawn((
+                Name::new(format!("{}-panel", self.name)),
+                keyboard::SidePanel,
+                self.station,
+                panel,
+                Mesh3d(mesh),
+                MeshMaterial3d(material),
+                ChildOf(root),
+                RenderLayers::layer(VR_LAYER),
+                Transform::default(),
+                Visibility::Hidden,
+            ))
+            .id();
+        Some((ui, panel))
+    }
 }
 
 /// The rays, cursors and teleport arc: drawn only for the eyes and the spectator.
@@ -187,6 +356,8 @@ impl Plugin for VrPlugin {
         }
         app.init_resource::<VrMode>()
             .init_resource::<VrStage>()
+            .init_resource::<Workplace>()
+            .add_systems(Update, set_out.before(input::Systems).run_if(vr_on))
             .init_gizmo_group::<VrGizmos>()
             .add_systems(
                 Startup,
@@ -208,6 +379,11 @@ impl Plugin for VrPlugin {
                     .run_if(vr_on),
             );
         input::build(app);
+        board::build(app);
+        arrow::build(app);
+        feel::build(app);
+        keypad::build(app);
+        shelf::build(app);
         sim::build(app);
         wrist::build(app);
         keyboard::build(app);
@@ -238,7 +414,10 @@ pub fn room_layers() -> RenderLayers {
 /// spectator, into the same target, after it. The occluded pass loads the main pass's depth
 /// (what it draws hides behind the parts); the overlay pass draws over everything.
 #[derive(Component)]
-pub struct EyePass;
+pub struct EyePass(
+    /// The render layer it draws.
+    pub usize,
+);
 
 /// The two later passes of a view whose main pass is drawn at `order` into `target`.
 pub fn eye_passes(target: RenderTarget, projection: Projection, order: isize) -> [impl Bundle; 2] {
@@ -246,7 +425,7 @@ pub fn eye_passes(target: RenderTarget, projection: Projection, order: isize) ->
     let pass = move |name: &'static str, layer: usize, k: isize, depth| {
         (
             Name::new(name),
-            EyePass,
+            EyePass(layer),
             Camera3d {
                 depth_load_op: depth,
                 ..default()
@@ -324,18 +503,12 @@ fn setup(
     for pass in eye_passes(surfaces.spectator.clone(), projection, SPECTATOR_ORDER) {
         commands.spawn((pass, ChildOf(spectator)));
     }
-    let size = Vec2::new(
-        MONITOR_WIDTH,
-        MONITOR_WIDTH * surfaces.size.y as f32 / surfaces.size.x.max(1) as f32,
-    );
+    let panel = VrPanel::whole(surfaces.monitor.clone(), surfaces.size, MONITOR_WIDTH);
+    let size = panel.size;
     commands.spawn((
         Name::new("vr-monitor"),
         VrMonitor,
-        VrPanel {
-            image: surfaces.monitor.clone(),
-            pixels: surfaces.size,
-            size,
-        },
+        panel,
         ChildOf(root),
         Mesh3d(meshes.add(Rectangle::from_size(size))),
         MeshMaterial3d(materials.add(panel_material(surfaces.monitor.clone()))),
@@ -344,12 +517,26 @@ fn setup(
     ));
 }
 
+/// How much nearer than it is a side panel is drawn, in steps of a 32-bit depth: 2²³ of them add
+/// the depth's own power of two, so twice that draws it at less than half its distance. The
+/// ground's grid, at the table's height, would else be drawn over the foot of the panels that
+/// reach below it. (Nothing stands between them and the eyes.)
+const SIDE_DEPTH_BIAS: f32 = (1u32 << 24) as f32;
+
 /// A panel's look: the image as it is, unlit.
 pub fn panel_material(image: Handle<Image>) -> StandardMaterial {
     StandardMaterial {
         base_color_texture: Some(image),
         unlit: true,
         ..default()
+    }
+}
+
+/// A side panel's look ([`keyboard::SidePanel`]).
+pub fn side_material(image: Handle<Image>) -> StandardMaterial {
+    StandardMaterial {
+        depth_bias: SIDE_DEPTH_BIAS,
+        ..panel_material(image)
     }
 }
 
@@ -383,6 +570,7 @@ fn follow_head_until_placed(
     stage: Res<VrStage>,
     heads: Query<&Transform, (With<VrHead>, Changed<Transform>)>,
     mut monitors: Query<&mut Transform, (With<VrMonitor>, Without<VrHead>)>,
+    mut place: ResMut<Workplace>,
 ) {
     if stage.placed {
         return;
@@ -393,6 +581,7 @@ fn follow_head_until_placed(
     for mut m in &mut monitors {
         *m = in_front_of(*head, MONITOR_DISTANCE, MONITOR_DROP);
     }
+    place.0 = *head;
 }
 
 /// The table a model is put on in front of the user (m above the floor): a desk's height.
@@ -405,9 +594,11 @@ pub fn table_height(eyes: f32) -> f32 {
     (eyes - (SEATED_EYES - TABLE_HEIGHT)).max(0.0)
 }
 /// How far in front of the head the table's centre is (m): within reach.
-pub const TABLE_REACH: f32 = 0.55;
-/// The size (m) a model larger than it is shown at on the table: what two arms span.
-pub const TABLE_SIZE: f32 = 0.6;
+pub const TABLE_REACH: f32 = 0.5;
+/// The least and the most (m) a model is across on the table. A smaller one is shown larger
+/// than it is, big enough to point at its edges with a hand's ray (a 5 mm fillet on an 80 mm
+/// part is 2 cm); a larger one smaller, to what two arms span.
+pub const TABLE_SIZES: (f32, f32) = (0.32, 0.6);
 /// How far in front a model shown life size stands (m): a step or two away.
 pub const LIFE_DISTANCE: f32 = 1.5;
 /// How far ahead (m) a machine's spindle is put at life size: an arm's length, so a hand can
@@ -436,14 +627,9 @@ pub fn head(world: &mut World) -> Transform {
 /// Places the stage so the shown model is in front of the user: on the table (larger models
 /// made smaller to fit), or `life` size standing ahead. False when there is nothing shown.
 pub fn place(world: &mut World, life: bool) -> bool {
-    let Some((lo, hi)) = world
-        .get_resource::<crate::parts::PartCache>()
-        .and_then(|c| c.shown_bounds())
-    else {
+    let Some((lo, hi)) = shown_box(world) else {
         return false;
     };
-    let v = |p: [f64; 3]| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
-    let (lo, hi) = (v(lo), v(hi));
     let head = head(world);
     let forward = level_forward(head.rotation);
     // The stage turned so the model's front (−Y, as the Front view shows it) faces the user.
@@ -467,14 +653,43 @@ pub fn place(world: &mut World, life: bool) -> bool {
         let centre = (lo + hi) / 2.0;
         let size = (hi - lo).max_element();
         // The model's box sits on the table: its centre half its height above.
-        let scale = (size / TABLE_SIZE).max(stage::LIFE_SIZE);
+        let scale = stage::table_scale(size, TABLE_SIZES);
         let lift = (hi.z - lo.z) / 2.0 / scale;
         let table = table_height(head.translation.y);
         let at = floor + forward * TABLE_REACH + Vec3::Y * (table + lift);
-        Stage::fit(centre, size, at, TABLE_SIZE, yaw)
+        Stage::fit(centre, size, at, TABLE_SIZES, yaw)
     };
-    world.resource_mut::<VrStage>().stage = stage;
+    let boarded = world.resource_mut::<board::Board>().put(stage);
+    let mut vr = world.resource_mut::<VrStage>();
+    if !boarded {
+        vr.stage = stage;
+    }
+    vr.life = life;
     true
+}
+
+/// The box (world mm) round what the open tab shows in 3D: its parts, else its sketches and
+/// the default planes, so that a new document is on the table to begin on. `None` when the tab
+/// has no 3D view or its parts are still being built.
+fn shown_box(world: &World) -> Option<(Vec3, Vec3)> {
+    use crate::viewport::{ActiveKind, PLANE_HALF};
+    let v = |p: [f64; 3]| Vec3::from_array(p.map(|x| x as f32));
+    let cache = world.get_resource::<crate::parts::PartCache>()?;
+    if let Some((lo, hi)) = cache.shown_bounds() {
+        return Some((v(lo), v(hi)));
+    }
+    let empty = *world.get_resource::<ActiveKind>()? == ActiveKind::PartStudio && !cache.rebuilding;
+    if !empty {
+        return None;
+    }
+    let (mut lo, mut hi) = (Vec3::splat(-PLANE_HALF), Vec3::splat(PLANE_HALF));
+    for r in &cache.regions {
+        for p in r.regions.iter().flat_map(|g| &g.outer) {
+            let w = v(r.frame.to_world(*p));
+            (lo, hi) = (lo.min(w), hi.max(w));
+        }
+    }
+    Some((lo, hi))
 }
 
 /// Where the active assembly's machine has its tool mount (the spindle's nose) at home, if
@@ -527,8 +742,9 @@ pub fn recenter(world: &mut World, model: bool) {
     for mut m in q.iter_mut(world) {
         *m = in_front_of(head, MONITOR_DISTANCE, MONITOR_DROP);
     }
+    world.resource_mut::<Workplace>().0 = head;
     if model {
-        let life = world.resource::<VrStage>().stage.scale <= stage::LIFE_SIZE;
+        let life = world.resource::<VrStage>().life;
         place(world, life);
     }
 }
@@ -673,14 +889,8 @@ pub fn facing_yaw(forward: Vec3) -> f32 {
 
 /// The middle of the shown model's box (world mm).
 pub fn model_centre(world: &World) -> Option<Vec3> {
-    let (lo, hi) = world
-        .get_resource::<crate::parts::PartCache>()?
-        .shown_bounds()?;
-    Some(Vec3::new(
-        (lo[0] + hi[0]) as f32 / 2.0,
-        (lo[1] + hi[1]) as f32 / 2.0,
-        (lo[2] + hi[2]) as f32 / 2.0,
-    ))
+    let (lo, hi) = shown_box(world)?;
+    Some((lo + hi) / 2.0)
 }
 
 #[cfg(test)]
@@ -705,7 +915,7 @@ mod tests {
         for angle in [0.0f32, 0.8, 2.0, -2.5] {
             let forward = Quat::from_rotation_y(angle) * Vec3::NEG_Z;
             let s = Stage {
-                yaw: facing_yaw(forward),
+                rotation: Stage::level(facing_yaw(forward)),
                 ..Stage::default()
             };
             // Looking ahead, the user looks along the world's +Y: at the model's front.

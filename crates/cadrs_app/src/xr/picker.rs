@@ -1,0 +1,124 @@
+//! What a hand picks in the room: what the desktop's view would pick looking from the hand along
+//! its ray ([`hand_view`]), by the same rules. An edge or a corner beside the ray comes before
+//! the face it bounds, nothing hidden from the hand is taken, and an open dialog takes only the
+//! kinds of thing it asks for. A default plane or a sketch's region is picked like a face.
+
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+
+use super::sketch_ray::plane_hit;
+use crate::camera::ViewState;
+use crate::parts::{PartCache, PickFilter};
+use crate::viewport::{ActiveKind, Pick, PickFilterOverride, PlanesVisible, Selection};
+
+/// The angle (radians) one of the desktop's pixels is to a hand: a tenth of a degree, so that
+/// what is picked from a few pixels off with a mouse is picked from about half a degree off
+/// with a hand's ray, whatever its distance.
+pub const HAND_PIXEL: f32 = 0.1 * std::f32::consts::PI / 180.0;
+
+/// What may be picked now, and from what.
+#[derive(SystemParam)]
+pub struct Picker<'w> {
+    kind: Option<Res<'w, ActiveKind>>,
+    planes: Option<Res<'w, PlanesVisible>>,
+    sketch: Option<Res<'w, crate::sketch::SketchSession>>,
+    extrude: Option<Res<'w, crate::extrude::ExtrudeSession>>,
+    applied: Option<Res<'w, crate::applied::AppliedSession>>,
+    create: Option<Res<'w, crate::create_selection::CreateSelection>>,
+    forced: Option<Res<'w, PickFilterOverride>>,
+    selection: Option<Res<'w, Selection>>,
+}
+
+/// The view from a hand at `o` along the unit `d` (world), its focus `dist` mm ahead: the ray
+/// through its middle is the hand's.
+pub fn hand_view(o: Vec3, d: Vec3, dist: f32) -> ViewState {
+    let scale = dist * HAND_PIXEL.tan();
+    let up = if d.z.abs() > 0.99 { Vec3::Y } else { Vec3::Z };
+    ViewState {
+        focus: o + d * dist,
+        scale,
+        perspective: true,
+        focal: dist / scale,
+        ..default()
+    }
+    .with_rotation(Transform::IDENTITY.looking_to(d, up).rotation)
+}
+
+impl Picker<'_> {
+    /// The kinds of thing a click takes now, as in the desktop's view.
+    pub fn filter(&self) -> Option<PickFilter> {
+        let forced = self.forced.as_deref().and_then(|f| f.0);
+        let asked = forced.or(crate::viewport::pick_filter(
+            self.planes.as_deref().map_or([false; 3], |p| p.0),
+            self.sketch.as_deref(),
+            self.extrude.as_deref(),
+            self.applied.as_deref(),
+            self.create.as_deref(),
+        ));
+        match self.kind.as_deref()? {
+            ActiveKind::PartStudio => asked,
+            ActiveKind::Assembly if forced.is_none() => {
+                asked.map(|_| crate::assembly::pick_filter())
+            }
+            ActiveKind::Assembly | ActiveKind::CamStudio => forced,
+            _ => None,
+        }
+    }
+
+    /// Something is waiting for a pick: a sketch for its plane, a feature's dialog.
+    pub fn asked(&self) -> bool {
+        self.sketch.as_ref().is_some_and(|s| s.waiting_for_plane)
+            || self.extrude.is_some()
+            || self.applied.is_some()
+            || self.create.is_some()
+            || self.forced.as_deref().is_some_and(|f| f.0.is_some())
+    }
+
+    /// What `view` picks at `offset` from its middle.
+    pub fn pick(&self, cache: &PartCache, view: &ViewState, offset: Vec2) -> Option<Pick> {
+        let selected = self.selection.as_deref().map_or(&[][..], |s| &s.0);
+        crate::parts::pick_scene_selected(cache, view, offset, self.filter()?, selected)
+    }
+}
+
+/// How far along the ray `o`, `d` a pick that is on no part is: a default plane, a sketch's
+/// region, curve or point (on the sketch's plane), the origin.
+pub fn flat_distance(cache: &PartCache, pick: Pick, o: Vec3, d: Vec3) -> Option<f32> {
+    match pick {
+        Pick::Plane(k) => plane_hit(o, d, Vec3::ZERO, k.u().cross(k.v())),
+        Pick::Region(f, _) | Pick::SketchCurve(f, _) | Pick::SketchPoint(f, _) => {
+            let r = cache.regions.iter().find(|r| r.sketch == f)?;
+            let v = |p: [f64; 3]| Vec3::from_array(p.map(|x| x as f32));
+            plane_hit(o, d, v(r.frame.origin), v(r.frame.normal()).normalize())
+        }
+        Pick::Origin => Some((-o).dot(d)).filter(|t| *t > 0.0),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The hand's view looks from the hand along its ray, whichever way that is, and a desktop
+    /// pixel in it is [`HAND_PIXEL`] wide at any distance.
+    #[test]
+    fn the_hand_is_the_views_eye() {
+        let o = Vec3::new(120.0, -300.0, 90.0);
+        for d in [
+            Vec3::new(0.3, 0.8, -0.5),
+            Vec3::new(-1.0, 0.1, 0.0),
+            Vec3::NEG_Z,
+        ] {
+            let d = d.normalize();
+            for dist in [50.0, 700.0] {
+                let v = hand_view(o, d, dist);
+                let (eye, ray) = v.ray(Vec2::ZERO);
+                assert!(eye.distance(o) < 1e-2, "{eye} is not {o}");
+                assert!(ray.distance(d) < 1e-4, "{ray} is not {d}");
+                let (_, beside) = v.ray(Vec2::X);
+                assert!((beside.angle_between(ray) / HAND_PIXEL - 1.0).abs() < 0.05);
+            }
+        }
+    }
+}

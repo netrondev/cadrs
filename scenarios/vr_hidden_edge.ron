@@ -10,7 +10,7 @@ Scenario(
         WaitFor("vr-intro-done"),
         Wait(5),
         Custom("xr-aim-ui vr-intro-done"),
-        Wait(3),
+        Wait(10),
         Custom("xr-button right select on"),
         Wait(2),
         Custom("xr-button right select off"),
@@ -35,7 +35,7 @@ Scenario(
         Screenshot("table"),
         // The ray on the monitor: Sketch opens the sketch dialog.
         Custom("xr-aim-ui sketch"),
-        Wait(3),
+        Wait(10),
         Custom("xr-button right select on"),
         Wait(2),
         Custom("xr-button right select off"),
@@ -45,7 +45,7 @@ Scenario(
         Key("Ctrl+Numpad1"),
         Wait(5),
         Custom("xr-aim-world 0 -25 4.9"),
-        Wait(3),
+        Wait(10),
         Custom("xr-button right select on"),
         Wait(2),
         Custom("xr-button right select off"),
@@ -57,7 +57,7 @@ Scenario(
         // (Anywhere on the front, 5 mm tall, is within the edge pick's reach of an edge at this
         // scale: a few headset pixels.)
         Custom("xr-aim-world 0 0 5"),
-        Wait(3),
+        Wait(10),
         Custom("xr-button right select on"),
         Wait(2),
         Custom("xr-button right select off"),
@@ -66,8 +66,8 @@ Scenario(
         ExpectValue("edges-selected", 1.0),
         // Beside the front's top right corner: the corner (a vertex before an edge, as on the
         // desktop).
-        Custom("xr-aim-world 39 -25 4.9"),
-        Wait(3),
+        Custom("xr-aim-world 39.5 -25 4.9"),
+        Wait(10),
         Custom("xr-button right select on"),
         Wait(2),
         Custom("xr-button right select off"),

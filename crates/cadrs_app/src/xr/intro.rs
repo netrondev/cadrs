@@ -15,11 +15,17 @@ use super::vr_on;
 use crate::preferences_ui::LocalPreferences;
 
 /// The dialog's width (px).
-const WIDTH: f32 = 620.0;
+const WIDTH: f32 = 1040.0;
+/// Its text's size (px): it is the first thing read in the headset, on a monitor over a metre
+/// off, by someone who has not found out yet how to come nearer.
+const TEXT: f32 = 22.0;
+/// Its button's size (px): the first thing aimed at.
+const DONE: Vec2 = Vec2::new(200.0, 48.0);
 
 /// The dialog's rows: each a catalog key.
-const ROWS: [&str; 6] = [
+const ROWS: [&str; 7] = [
     "vr-intro-point",
+    "vr-intro-shelf",
     "vr-intro-model",
     "vr-intro-grip",
     "vr-intro-stick",
@@ -86,13 +92,13 @@ pub fn open(world: &mut World) {
             let row = WIDTH - 2.0 * t.space[4];
             b.spawn(Node {
                 flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(10.0),
+                row_gap: Val::Px(12.0),
                 ..default()
             })
             .with_children(|c| {
                 for key in ROWS {
                     c.spawn((
-                        t.text(tr(key), t.font_base, FontWeight::NORMAL, t.foreground),
+                        t.text(tr(key), TEXT, FontWeight::NORMAL, t.foreground),
                         Node {
                             max_width: Val::Px(row),
                             ..default()
@@ -120,6 +126,31 @@ pub fn open(world: &mut World) {
         });
     let theme = world.resource::<Theme>().clone();
     world.spawn(dialog.build(&theme));
+    world.flush();
+    let mut named = world.query::<(Entity, &Name)>();
+    let (mut left, mut done) = (None, None);
+    for (e, n) in named.iter(world) {
+        match n.as_str() {
+            "vr-intro-left-handed" => left = Some(e),
+            "vr-intro-done" => done = Some(e),
+            _ => {}
+        }
+    }
+    for e in [left, done].into_iter().flatten() {
+        super::label_size(world, e, TEXT);
+    }
+    if let Some(mut n) = done.and_then(|e| world.get_mut::<Node>(e)) {
+        n.width = Val::Px(DONE.x);
+        n.height = Val::Px(DONE.y);
+        n.justify_content = JustifyContent::Center;
+    }
+    // (The footer is made for a button of a dialog's usual size.)
+    let footer = done
+        .and_then(|e| world.get::<ChildOf>(e))
+        .map(ChildOf::parent);
+    if let Some(mut n) = footer.and_then(|e| world.get_mut::<Node>(e)) {
+        n.height = Val::Auto;
+    }
 }
 
 fn on_activate(

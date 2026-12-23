@@ -411,6 +411,11 @@ pub struct OpenTyped {
 }
 
 impl OpenTyped {
+    /// What it sets.
+    pub fn measure(&self) -> Measure {
+        self.measure
+    }
+
     /// Which of its stage's values it is.
     pub fn field(&self) -> usize {
         self.key.2

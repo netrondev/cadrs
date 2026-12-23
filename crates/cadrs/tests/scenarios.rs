@@ -3599,6 +3599,36 @@ fn scenario_vr_sketch() {
     run_scenario("vr_sketch");
 }
 
+/// The designer in VR by hand alone, simulated: an outline constrained, dimensioned, filleted and
+/// extruded from the tool shelf and the number pad.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_constrain() {
+    run_scenario("vr_constrain");
+}
+
+/// VR by hand alone, simulated: a box of typed sizes and a fillet of a typed radius.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_fillet() {
+    run_scenario("vr_fillet");
+}
+
+/// VR by hand alone, simulated: the extrude's arrow pulled, a hole cut through a face, the depth
+/// changed afterwards.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_hole() {
+    run_scenario("vr_hole");
+}
+
+/// VR by hand alone, simulated: the shelf's shapes, and a typed value corrected.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_shapes() {
+    run_scenario("vr_shapes");
+}
+
 /// The operator in VR, simulated: a toolpath's preview played and scrubbed from the wrist.
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]

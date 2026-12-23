@@ -48,7 +48,9 @@ pub fn strength(was: &Stage, now: &Stage, head: Vec3, dt: f32) -> f32 {
     // Where the model point under the head was is now somewhere else in the room: that slide.
     let under = was.to_world(head);
     let slide = now.to_stage(under).distance(head) / dt;
-    let turn = (now.yaw - was.yaw).abs() / dt;
+    // (By the tangent: the cosine of a small angle is 1 to a float.)
+    let by = now.rotation * was.rotation.inverse();
+    let turn = 2.0 * by.xyz().length().atan2(by.w.abs()) / dt;
     let zoom = (now.scale / was.scale).ln().abs() / dt;
     (slide / FULL_SLIDE)
         .max(turn / FULL_TURN)
@@ -122,10 +124,18 @@ fn follow(
     time: Res<Time>,
     mut last: Local<Option<Stage>>,
     mut shown: Local<f32>,
+    board: Res<super::board::Board>,
+    mut drawing: Local<bool>,
 ) {
     let dt = time.delta_secs();
     let head = heads.iter().next().map_or(Vec3::ZERO, |t| t.translation);
-    let want = last.map_or(0.0, |was| strength(&was, &stage.stage, head, dt)) * MAX_DARK;
+    // The room follows the drafting board's view while that is up, unseen: nothing moves.
+    let unseen = board.shown() || *drawing;
+    *drawing = board.shown();
+    let want = last
+        .filter(|_| !unseen)
+        .map_or(0.0, |was| strength(&was, &stage.stage, head, dt))
+        * MAX_DARK;
     *last = Some(stage.stage);
     *shown += (want - *shown) * (FOLLOW_RATE * dt).min(1.0);
     for (m, mut vis) in &mut vignettes {
@@ -157,7 +167,7 @@ mod tests {
         };
         assert!((strength(&s, &slid, head, 0.1) - 1.0).abs() < 1e-4);
         let half = Stage {
-            yaw: s.yaw + FULL_TURN * 0.05,
+            rotation: Stage::level(FULL_TURN * 0.05),
             ..s
         };
         assert!((strength(&s, &half, head, 0.1) - 0.5).abs() < 1e-3);

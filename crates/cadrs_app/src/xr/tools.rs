@@ -282,20 +282,13 @@ fn pull(
             }
         }
         Some((from, axis)) => {
-            let Some(session) = world.get_resource::<ExtrudeSession>().cloned() else {
+            if !world.contains_resource::<ExtrudeSession>() {
                 *world.resource_mut::<VrTool>() = VrTool::Pull(None);
                 return;
             };
             if !h.buttons.select {
                 // Let go: the depth as one step, and the extrude made.
-                let shown = world
-                    .resource::<crate::parts::PartOverride>()
-                    .extrude
-                    .clone();
-                world.resource_mut::<crate::parts::PartOverride>().extrude = None;
-                if let Some((_, e)) = shown {
-                    crate::extrude::set_params(world, e, "Drag depth");
-                }
+                keep_depth(world);
                 crate::extrude::accept_extrude(world);
                 *world.resource_mut::<VrTool>() = VrTool::Pull(None);
                 return;
@@ -305,26 +298,45 @@ fn pull(
                 return;
             };
             *world.resource_mut::<VrTool>() = VrTool::Pull(Some((from, Some((n, start)))));
-            let Some(mut e) = crate::extrude::params(world) else {
-                return;
-            };
             let moved = stage.to_world(pose.translation) - stage.to_world(from);
             let (depth, flip) = pulled_depth(start, moved.dot(n), stage.scale);
-            e.end = cadrs_core::document::EndType::Blind;
-            e.up_to = None;
-            e.offset = None;
-            e.depth = depth;
-            e.flip = flip;
-            e.depth_expr = world
-                .resource::<crate::WorkspaceUnits>()
-                .0
-                .with_unit(depth, cadrs_sketch::units::Quantity::Length);
-            let want = Some((session.feature, e));
-            let mut over = world.resource_mut::<crate::parts::PartOverride>();
-            if over.extrude != want {
-                over.extrude = want;
-            }
+            preview_depth(world, depth, flip);
         }
+    }
+}
+
+/// Shows the open extrude `depth` deep, one way or the other, while a hand pulls it.
+pub(super) fn preview_depth(world: &mut World, depth: f64, flip: bool) {
+    let feature = world
+        .get_resource::<crate::extrude::ExtrudeSession>()
+        .map(|s| s.feature);
+    let (Some(feature), Some(mut e)) = (feature, crate::extrude::params(world)) else {
+        return;
+    };
+    e.end = cadrs_core::document::EndType::Blind;
+    e.up_to = None;
+    e.offset = None;
+    e.depth = depth;
+    e.flip = flip;
+    e.depth_expr = world
+        .resource::<crate::WorkspaceUnits>()
+        .0
+        .with_unit(depth, cadrs_sketch::units::Quantity::Length);
+    let want = Some((feature, e));
+    let mut over = world.resource_mut::<crate::parts::PartOverride>();
+    if over.extrude != want {
+        over.extrude = want;
+    }
+}
+
+/// The hand lets go: the depth shown becomes the extrude's, one step.
+pub(super) fn keep_depth(world: &mut World) {
+    let shown = world
+        .resource_mut::<crate::parts::PartOverride>()
+        .extrude
+        .take();
+    if let Some((_, e)) = shown {
+        crate::extrude::set_params(world, e, "Drag depth");
     }
 }
 

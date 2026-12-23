@@ -4,6 +4,8 @@
 //! Bindings are suggested for the common controllers (Touch, Index, Vive, Windows Mixed
 //! Reality, and the simple controller every runtime has); the runtime maps others onto one.
 
+use std::time::Duration;
+
 use bevy::camera::RenderTarget;
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::math::Isometry3d;
@@ -18,11 +20,14 @@ use bevy_mod_xr::camera::XrCamera;
 use bevy_mod_xr::session::{XrSessionCreated, XrState, XrTrackingRoot};
 use bevy_mod_xr::spaces::{XrSpaceLocationFlags, XrSpaceSyncSet};
 
+use super::feel::{Tick, Ticks};
 use super::input::{Side, VrHand};
 use super::{room_layers, VrHead, VrRoot, EYE_ORDER};
 
 /// A trigger or grip counts as pressed past half its travel, where runtimes put a click.
 pub const PRESSED: f32 = 0.5;
+/// …and has begun to be pulled past this: just past what a resting finger does.
+pub const PULLING: f32 = 0.1;
 
 #[derive(Resource)]
 struct Actions {
@@ -34,6 +39,7 @@ struct Actions {
     secondary: openxr::Action<bool>,
     menu: openxr::Action<bool>,
     stick: openxr::Action<openxr::Vector2f>,
+    feel: openxr::Action<openxr::Haptic>,
     hands: [openxr::Path; 2],
 }
 
@@ -72,7 +78,8 @@ pub(super) fn build(app: &mut App) {
                 .after(XrSpaceSyncSet)
                 .run_if(openxr_session_running),
         )
-        .add_systems(Update, (eyes, follow_eye).before(super::input::Systems));
+        .add_systems(Update, (eyes, follow_eye).before(super::input::Systems))
+        .add_systems(PostUpdate, tick.run_if(openxr_session_running));
 }
 
 fn create_actions(instance: Res<OxrInstance>, mut commands: Commands) {
@@ -90,6 +97,7 @@ fn create_actions(instance: Res<OxrInstance>, mut commands: Commands) {
             secondary: set.create_action("secondary", "Table, undo", &hands)?,
             menu: set.create_action("menu", "Recenter", &hands)?,
             stick: set.create_action("stick", "Turn, teleport, scroll", &hands)?,
+            feel: set.create_action("feel", "Ticks", &hands)?,
             set,
             hands,
         })
@@ -97,6 +105,38 @@ fn create_actions(instance: Res<OxrInstance>, mut commands: Commands) {
     match made {
         Ok(a) => commands.insert_resource(a),
         Err(e) => error!("VR: cannot make the controllers' actions: {e}"),
+    }
+}
+
+/// Where the controllers' motors are.
+const FEEL: [&str; 2] = ["/user/hand/left/output/haptic", "/user/hand/right/output/haptic"];
+
+/// How strong a tick is (0 to 1), and how long, by what it says: both short, so that a ray drawn
+/// across a row of buttons gives a tick for each and not a buzz.
+fn strength(tick: Tick) -> (f32, Duration) {
+    match tick {
+        Tick::On => (0.2, Duration::from_millis(8)),
+        Tick::Taken => (0.6, Duration::from_millis(16)),
+    }
+}
+
+/// Gives the hands' ticks to the controllers.
+fn tick(actions: Option<Res<Actions>>, session: Res<OxrSession>, mut ticks: ResMut<Ticks>) {
+    let Some(a) = actions else {
+        return;
+    };
+    for (side, tick) in ticks.0.drain(..) {
+        let path = a.hands[match side {
+            Side::Left => 0,
+            Side::Right => 1,
+        }];
+        let (amplitude, long) = strength(tick);
+        let event = openxr::HapticVibration::new()
+            .amplitude(amplitude)
+            .frequency(openxr::FREQUENCY_UNSPECIFIED)
+            .duration(openxr::Duration::from_nanos(long.as_nanos() as i64));
+        // (A controller without a motor, or asleep, feels nothing.)
+        let _ = a.feel.apply_feedback(&session, path, &event);
     }
 }
 
@@ -187,6 +227,12 @@ fn suggest(actions: Option<Res<Actions>>, mut out: MessageWriter<OxrSuggestActio
         return;
     };
     for (profile, list) in bindings() {
+        // (Every one of the controllers has it.)
+        out.write(OxrSuggestActionBinding {
+            action: a.feel.as_raw(),
+            interaction_profile: profile.into(),
+            bindings: FEEL.iter().map(|p| (*p).into()).collect(),
+        });
         for (name, paths) in list {
             if paths.is_empty() {
                 continue;
@@ -297,6 +343,10 @@ fn read_hands(
         };
         hand.tracked = flags.position_tracked || flags.rotation_tracked;
         hand.buttons.select = f(&a.select);
+        hand.buttons.pulling = a
+            .select
+            .state(&session, path)
+            .is_ok_and(|s| s.is_active && s.current_state > PULLING);
         hand.buttons.squeeze = f(&a.squeeze);
         hand.buttons.primary = b(&a.primary);
         hand.buttons.secondary = b(&a.secondary);

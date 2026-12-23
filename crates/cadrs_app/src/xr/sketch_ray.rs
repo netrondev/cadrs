@@ -32,12 +32,12 @@ pub struct Desk<'w, 's> {
 
 /// The open sketch's plane and how the desktop view shows it.
 pub struct OnPlane {
-    origin: Vec3,
-    normal: Vec3,
-    view: crate::camera::ViewState,
-    rect: Rect,
+    pub(super) origin: Vec3,
+    pub(super) normal: Vec3,
+    pub(super) view: crate::camera::ViewState,
+    pub(super) rect: Rect,
     /// Physical pixels of the monitor's image per logical pixel of the interface.
-    px: f32,
+    pub(super) px: f32,
     monitor: Entity,
 }
 
@@ -53,24 +53,24 @@ impl Desk<'_, '_> {
         ))
     }
 
-    /// Where the desktop view shows the model's point `at` on the face `face` of `part`, if it
-    /// sees that face there (no other face in front of it from where that view looks): the
-    /// monitor and its pixel. A click there picks what the hand points at, through every pick
-    /// the desktop's clicks make (a dialog's faces, edges, a mate's connectors).
-    pub fn seen(
+    /// Where the desktop view shows the model's point `at`, if a click there picks `pick` too
+    /// (nothing else is in front of it from where that view looks): the monitor and its pixel.
+    /// The click then goes through everything the desktop's clicks do (a double click edits the
+    /// feature, a mate takes the connector).
+    pub fn shows(
         &self,
         cache: &crate::parts::PartCache,
+        picker: &super::picker::Picker,
         at: Vec3,
-        part: cadrs_core::PartId,
-        face: cadrs_sketch::FaceName,
+        pick: crate::viewport::Pick,
     ) -> Option<(Entity, Vec2)> {
         let (view, rect, px, monitor) = self.view()?;
         let offset = view.project(at);
         if !rect.contains(rect.center() + offset) {
             return None;
         }
-        let (p, f, _) = crate::parts::pick_face(cache, &view, offset)?;
-        ((p, f) == (part, face)).then_some((monitor, (rect.center() + offset) * px))
+        (picker.pick(cache, &view, offset)? == pick)
+            .then_some((monitor, (rect.center() + offset) * px))
     }
 
     /// The open sketch's plane, once it has one (none while it waits for its plane).

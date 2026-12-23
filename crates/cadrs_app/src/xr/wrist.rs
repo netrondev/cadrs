@@ -9,7 +9,7 @@ use bevy::ui::UiTargetCamera;
 use cadrs_ui::{i18n::tr, Theme};
 
 use super::input::VrHand;
-use super::{panel_material, target_image, vr_on, VrMode, VrMonitor, VrPanel, VR_LAYER};
+use super::{side_material, target_image, vr_on, VrMode, VrMonitor, VrPanel, VR_LAYER};
 
 /// The panel's image (px): about a phone's screen, held at a hand's distance.
 pub const WRIST_PIXELS: UVec2 = UVec2::new(480, 360);
@@ -23,7 +23,7 @@ pub const WRIST_TILT: f32 = -1.0;
 pub const WRIST_REPLY_CHARS: usize = 360;
 /// A layer nothing else is on: the wrist's UI camera draws no meshes or sprites.
 pub const WRIST_LAYER: usize = 13;
-/// Simulated, how far left of the monitor's centre it stands (m).
+/// Simulated, how far right of the monitor's centre it stands (m).
 pub const SIM_BESIDE: f32 = 0.62;
 /// The text's size in its image (px).
 pub const WRIST_FONT: f32 = 18.0;
@@ -162,6 +162,7 @@ fn spawn(
     };
     commands.spawn((
         Name::new("vr-wrist"),
+        super::keyboard::KeepsFocus,
         UiTargetCamera(camera),
         Node {
             width: Val::Percent(100.0),
@@ -199,21 +200,16 @@ fn spawn(
             text(Line::Toasts, WRIST_FONT),
         ],
     ));
-    let size = Vec2::new(
-        WRIST_WIDTH,
-        WRIST_WIDTH * WRIST_PIXELS.y as f32 / WRIST_PIXELS.x as f32,
-    );
+    let shows = VrPanel::whole(image.clone(), WRIST_PIXELS, WRIST_WIDTH);
+    let size = shows.size;
     commands.spawn((
         Name::new("vr-wrist-panel"),
         WristPanel,
-        VrPanel {
-            image: image.clone(),
-            pixels: WRIST_PIXELS,
-            size,
-        },
+        shows,
+        super::keyboard::SidePanel,
         ChildOf(root),
         Mesh3d(meshes.add(Rectangle::from_size(size))),
-        MeshMaterial3d(materials.add(panel_material(image))),
+        MeshMaterial3d(materials.add(side_material(image))),
         RenderLayers::layer(VR_LAYER),
         Transform::default(),
     ));
@@ -253,7 +249,7 @@ fn attach(
                 return;
             };
             if let Ok(mut t) = poses.get_mut(panel) {
-                let beside = m.translation - m.rotation * Vec3::X * SIM_BESIDE;
+                let beside = m.translation + m.rotation * Vec3::X * SIM_BESIDE;
                 let want = Transform::from_translation(beside).with_rotation(m.rotation);
                 if *t != want {
                     *t = want;

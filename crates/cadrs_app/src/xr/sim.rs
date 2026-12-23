@@ -34,6 +34,9 @@ pub struct SimHead {
     /// Where the right hand aims, in the spectator's view (px); the window's cursor when there
     /// is one.
     pub aim: Option<Vec2>,
+    /// Turned from its bearing to see what a command aims at (yaw, pitch), as a user turns to
+    /// what is beside them.
+    pub turned: Option<(f32, f32)>,
     /// The right hand held at this point of the model (mm) and not out along the aim: for
     /// taking hold of things there (`xr-hand-at`).
     pub hold: Option<Vec3>,
@@ -45,6 +48,7 @@ impl Default for SimHead {
             yaw: 0.0,
             pitch: START_PITCH,
             aim: None,
+            turned: None,
             hold: None,
         }
     }
@@ -93,6 +97,7 @@ fn mouse(
         return;
     };
     head.aim = Some(cursor);
+    head.turned = None;
     if buttons.pressed(MouseButton::Right) {
         head.yaw -= motion.delta.x * LOOK_PER_PIXEL;
         head.pitch =
@@ -102,6 +107,7 @@ fn mouse(
         return;
     };
     hand.buttons.select = buttons.pressed(MouseButton::Left);
+    hand.buttons.pulling = hand.buttons.select;
     hand.buttons.squeeze = buttons.pressed(MouseButton::Middle);
     for w in wheel.read() {
         let lines = match w.unit {
@@ -127,7 +133,7 @@ fn mouse(
             _ => {
                 // About the point aimed at (or the hand's own), towards it as the wheel turns up.
                 let about = match aiming.0 {
-                    Aim::Model { at, .. } => stage.stage.to_stage(at),
+                    Aim::Model { at, .. } | Aim::Flat { at, .. } => stage.stage.to_stage(at),
                     _ => pose.translation,
                 };
                 // (As much as a line zooms the desktop's view.)
@@ -139,9 +145,15 @@ fn mouse(
     }
 }
 
+/// The head's turn at a yaw and pitch (radians).
+fn bearing(yaw: f32, pitch: f32) -> Quat {
+    Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0)
+}
+
 fn look(head: Res<SimHead>, mut heads: Query<&mut Transform, With<VrHead>>) {
     for mut t in &mut heads {
-        let r = Quat::from_euler(EulerRot::YXZ, head.yaw, head.pitch, 0.0);
+        let (yaw, pitch) = head.turned.unwrap_or((head.yaw, head.pitch));
+        let r = bearing(yaw, pitch);
         if t.rotation != r {
             t.rotation = r;
         }
@@ -216,13 +228,17 @@ fn run(world: &mut World, words: &[String]) {
                 let mut h = world.resource_mut::<SimHead>();
                 h.yaw = yaw.to_radians();
                 h.pitch = pitch.to_radians().clamp(-LOOK_PITCH_MAX, LOOK_PITCH_MAX);
+                h.turned = None;
             }
         }
         "xr-button" => {
             let Some(s) = side(1) else { return };
             let on = words.get(3).map(String::as_str) == Some("on");
             let set: fn(&mut Buttons, bool) = match words.get(2).map(String::as_str) {
-                Some("select") => |b, v| b.select = v,
+                Some("select") => |b, v| {
+                    b.select = v;
+                    b.pulling = v;
+                },
                 Some("squeeze") => |b, v| b.squeeze = v,
                 Some("primary") => |b, v| b.primary = v,
                 Some("secondary") => |b, v| b.secondary = v,
@@ -241,17 +257,14 @@ fn run(world: &mut World, words: &[String]) {
         }
         "xr-aim-ui" => {
             let Some(name) = words.get(1) else { return };
-            match ui_point(world, name).and_then(|p| spectator_pixel(world, p)) {
-                Some(px) => world.resource_mut::<SimHead>().aim = Some(px),
-                None => warn!("xr-aim-ui: {name:?} is not on the monitor in view"),
+            match ui_point(world, name) {
+                Some(p) => aim_at(world, p),
+                None => warn!("xr-aim-ui: {name:?} is not on a panel"),
             }
         }
         "xr-aim-world" => {
             let (Some(x), Some(y), Some(z)) = (num(1), num(2), num(3)) else { return };
-            match spectator_pixel(world, Vec3::new(x, y, z)) {
-                Some(px) => world.resource_mut::<SimHead>().aim = Some(px),
-                None => warn!("xr-aim-world: ({x}, {y}, {z}) is not in view"),
-            }
+            aim_at(world, Vec3::new(x, y, z));
         }
         "xr-hand-at" => {
             let at = match (words.get(1).map(String::as_str), num(1), num(2), num(3)) {
@@ -315,25 +328,52 @@ fn ui_point(world: &mut World, name: &str) -> Option<Vec3> {
             bevy::camera::RenderTarget::Image(i) => Some(i.handle.id()),
             _ => None,
         });
+    // The monitor's elements in the 3D view are on the drafting board too while it is up,
+    // which is nearer.
+    let monitor = world.get_resource::<super::VrSurfaces>()?.monitor.id();
     let mut panels = world.query::<(
         &super::VrPanel,
         &GlobalTransform,
+        &InheritedVisibility,
         Has<super::VrMonitor>,
     )>();
-    let (panel, g, _) = panels.iter(world).find(|(p, _, monitor)| match image {
-        Some(id) => p.image.id() == id,
-        None => *monitor,
-    })?;
-    let uv = pixel / panel.pixels.as_vec2();
+    let (panel, g, ..) = panels
+        .iter(world)
+        .filter(|(p, _, shown, _)| {
+            shown.get() && p.image.id() == image.unwrap_or(monitor) && p.shows.contains(pixel)
+        })
+        .min_by_key(|(.., is_monitor)| *is_monitor)?;
+    let uv = (pixel - panel.shows.min) / panel.shows.size();
     let local = Vec3::new((uv.x - 0.5) * panel.size.x, (0.5 - uv.y) * panel.size.y, 0.0);
     Some(g.transform_point(local))
 }
 
-/// Where a world point shows in the spectator's view (px).
-fn spectator_pixel(world: &mut World, p: Vec3) -> Option<Vec2> {
-    let mut q = world.query_filtered::<(&Camera, &GlobalTransform), With<VrHead>>();
-    let (camera, g) = q.iter(world).next()?;
-    camera.world_to_viewport(g, p).ok()
+/// Aims the right hand at a world point, the head turned to it if it is out of view.
+fn aim_at(world: &mut World, p: Vec3) {
+    let stage = world.resource::<VrStage>().stage;
+    let head = *world.resource::<SimHead>();
+    let mut q = world.query_filtered::<(&Camera, &Transform), With<VrHead>>();
+    let Some((camera, at)) = q.iter(world).next() else {
+        return;
+    };
+    let from = Transform::from_translation(at.translation)
+        .with_rotation(bearing(head.yaw, head.pitch));
+    let to = stage.to_stage(p) - at.translation;
+    // (The room is its own world here: the camera sees by angles, not by size.)
+    let px = camera
+        .world_to_viewport(&GlobalTransform::from(from), at.translation + to)
+        .ok()
+        .filter(|px| {
+            camera
+                .logical_viewport_size()
+                .is_some_and(|size| Rect::from_corners(Vec2::ZERO, size).contains(*px))
+        });
+    let mut head = world.resource_mut::<SimHead>();
+    head.aim = px;
+    head.turned = px.is_none().then(|| {
+        let d = to.normalize_or(Vec3::NEG_Z);
+        ((-d.x).atan2(-d.z), d.y.asin())
+    });
 }
 
 fn for_hand(world: &mut World, side: Side, f: impl Fn(&mut VrHand)) {

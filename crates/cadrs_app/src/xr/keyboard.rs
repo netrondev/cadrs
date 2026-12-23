@@ -15,17 +15,19 @@ use bevy::window::PrimaryWindow;
 use cadrs_harness::keys::{char_key, parse_chord, KeySpec};
 use cadrs_ui::prelude::*;
 
-use super::{panel_material, target_image, vr_on, VrMonitor, VrPanel, VR_LAYER};
+use super::{side_material, target_image, vr_on, VrPanel, VR_LAYER};
 
 /// The keyboard's image (px): four rows of eleven keys, and the space bar's.
 pub const KEYBOARD_PIXELS: UVec2 = UVec2::new(1100, 400);
 /// Its width in the room (m): the monitor's, a little narrower.
 pub const KEYBOARD_WIDTH: f32 = 0.7;
-/// How far below the monitor's centre, and how far towards the user, it sits (m).
-pub const KEYBOARD_BELOW: f32 = 0.42;
-pub const KEYBOARD_TOWARDS: f32 = 0.15;
-/// How far it leans back, like a desk keyboard seen from above (radians).
-pub const KEYBOARD_TILT: f32 = -0.6;
+/// Where it is from the eyes: nearer than the board and the model on the table, and over
+/// their near edge.
+pub const KEYBOARD_STATION: super::Station = super::Station {
+    ahead: 0.40,
+    beside: 0.0,
+    below: 0.44,
+};
 /// A key's size in its image (px), and the gap between keys.
 pub const KEY_PX: f32 = 90.0;
 pub const KEY_GAP: f32 = 8.0;
@@ -69,6 +71,15 @@ impl VrKeys {
     }
 }
 
+/// A panel beside the monitor and the board, with a pointer of its own
+/// ([`super::input::SIDE_POINTER`]).
+#[derive(Component)]
+pub struct SidePanel;
+
+/// The root of an interface whose buttons leave the keyboard with the field being typed in.
+#[derive(Component)]
+pub struct KeepsFocus;
+
 /// The keyboard panel, shown or not.
 #[derive(Component)]
 pub struct KeyboardPanel;
@@ -85,7 +96,7 @@ pub(super) fn build(app: &mut App) {
         .init_resource::<KeyboardShown>()
         .add_systems(PostStartup, spawn.run_if(vr_on))
         .add_systems(First, send_keys.run_if(vr_on))
-        .add_systems(Update, (show, place).run_if(vr_on))
+        .add_systems(Update, show.run_if(vr_on))
         .add_observer(on_key);
 }
 
@@ -145,6 +156,7 @@ fn spawn(
     let keys_root = commands
         .spawn((
             Name::new("vr-keyboard"),
+            KeepsFocus,
             UiTargetCamera(camera),
             Node {
                 width: Val::Percent(100.0),
@@ -171,25 +183,25 @@ fn spawn(
         ("vr-key-space", "", KEY_PX * 5.0),
         ("vr-key-backspace", "⌫", KEY_PX * 1.5),
         ("vr-key-enter", "⏎", KEY_PX * 1.5),
-        ("vr-key-hide", "✕", KEY_PX),
+        ("vr-key-hide", "", KEY_PX),
     ] {
-        commands.spawn((key(name.into(), label.into(), width).build(&theme), ChildOf(last)));
+        let mut b = key(name.into(), label.into(), width);
+        if name == "vr-key-hide" {
+            b = b.icon("x-bold");
+        }
+        commands.spawn((b.build(&theme), ChildOf(last)));
     }
-    let size = Vec2::new(
-        KEYBOARD_WIDTH,
-        KEYBOARD_WIDTH * KEYBOARD_PIXELS.y as f32 / KEYBOARD_PIXELS.x as f32,
-    );
+    let shows = VrPanel::whole(image.clone(), KEYBOARD_PIXELS, KEYBOARD_WIDTH);
+    let size = shows.size;
     commands.spawn((
         Name::new("vr-keyboard-panel"),
         KeyboardPanel,
-        VrPanel {
-            image: image.clone(),
-            pixels: KEYBOARD_PIXELS,
-            size,
-        },
+        KEYBOARD_STATION,
+        shows,
+        SidePanel,
         ChildOf(root),
         Mesh3d(meshes.add(Rectangle::from_size(size))),
-        MeshMaterial3d(materials.add(panel_material(image))),
+        MeshMaterial3d(materials.add(side_material(image))),
         RenderLayers::layer(VR_LAYER),
         Transform::default(),
         Visibility::Hidden,
@@ -229,10 +241,20 @@ fn on_key(
     }
 }
 
-/// Shown while A says so, else while a text field on the monitor has the focus.
+/// Shown while A says so, else while a text field on the monitor has the focus (a number has
+/// the number pad, whose "abc" asks for this one).
 fn show(
     focus: Res<InputFocus>,
-    fields: Query<(), With<cadrs_ui::input::TextInputField>>,
+    fields: Query<
+        (),
+        (
+            With<cadrs_ui::input::TextInputField>,
+            // (A number is typed on the number pad.)
+            Without<cadrs_ui::NumberFieldEdit>,
+            Without<cadrs_ui::QuickDimField>,
+            Without<cadrs_ui::DimEditField>,
+        ),
+    >,
     mut shown: ResMut<KeyboardShown>,
     mut panels: Query<&mut Visibility, With<KeyboardPanel>>,
     mut was_typing: Local<bool>,
@@ -252,25 +274,6 @@ fn show(
         };
         if *v != to {
             *v = to;
-        }
-    }
-}
-
-/// Under the monitor, leaning back, a little towards the user.
-fn place(
-    monitors: Query<&Transform, (With<VrMonitor>, Without<KeyboardPanel>)>,
-    mut panels: Query<&mut Transform, With<KeyboardPanel>>,
-) {
-    let Some(m) = monitors.iter().next() else {
-        return;
-    };
-    for mut t in &mut panels {
-        let at = m.translation - m.rotation * Vec3::Y * KEYBOARD_BELOW
-            + m.rotation * Vec3::Z * KEYBOARD_TOWARDS;
-        let want = Transform::from_translation(at)
-            .with_rotation(m.rotation * Quat::from_rotation_x(KEYBOARD_TILT));
-        if *t != want {
-            *t = want;
         }
     }
 }
