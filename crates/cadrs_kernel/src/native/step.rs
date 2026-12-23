@@ -3871,6 +3871,14 @@ impl Writer {
             }
             Surface::Torus { f, rmaj, rmin } => {
                 let a = self.axis2(&f.o, &f.z, &f.x);
+                // A ring the tube's own radius but for round-off is a horn torus: written a
+                // hair under it, the file's torus crosses itself, and OCCT never finishes
+                // reading the face.
+                let rmaj = if (rmaj - rmin).abs() <= rmin.abs() * tol::REL {
+                    rmin
+                } else {
+                    rmaj
+                };
                 self.add(format_args!(
                     "TOROIDAL_SURFACE('',#{a},{},{})",
                     real(*rmaj),
