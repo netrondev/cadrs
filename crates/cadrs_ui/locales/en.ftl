@@ -8645,6 +8645,8 @@ vr-opened-on-desktop = Opened on the desktop: { $url }
 vr-pad-major-axis = Major axis
 vr-pad-minor-axis = Minor axis
 vr-pad-sides = Number of sides
+# Over the number pad, while the sketch's first size is typed.
+vr-pad-first = First size: the whole sketch is scaled to match
 # On the number pad: puts the number back as it was before it was typed over.
 vr-pad-clear = Clear
 # The three default planes, as buttons to start a sketch on.
@@ -8668,6 +8670,13 @@ vr-shelf-hint-plane = Point at a plane or a flat face and pull the trigger to dr
 # $name: Top, Front or Right
 vr-shelf-hint-plane-named = { $name } plane: pull the trigger to draw on it.
 vr-shelf-hint-sketch = Choose a shape and draw it on the board, or pull the trigger on a size to change it. The thumbstick zooms.
+# Construction is on, and no shape is chosen yet.
+vr-shelf-hint-construction = Construction is on: what you draw is a guide, dashed, and not made solid. Pull the trigger on a line to change it.
+vr-shelf-hint-draw-guide = Pull the trigger where the guide starts. (Choose Construction again to draw solid shapes.)
+# $count: how many lines, points and so on are selected in the sketch
+vr-shelf-hint-picked = { $count } selected. Choose what to do with it, or pull the trigger beside it to let go.
+# $count: how many faces, edges and so on are selected on the model
+vr-shelf-hint-picked-model = { $count } selected. A tool takes them all; Edit and Delete the last. Pull the trigger beside the model to let go.
 vr-shelf-hint-size-change = Pull the trigger to change this size.
 vr-shelf-hint-size-later = To change this size, choose Stop tool first.
 vr-shelf-hint-sketch-done = The sketch is done. Choose Extrude to make it solid.

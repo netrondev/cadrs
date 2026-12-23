@@ -754,6 +754,15 @@ pub fn accept_sketch(world: &mut World) {
     doc.squash_element_since(s.mark, s.element, label);
     end_session(world);
     // The closed sketch stays selected, so Extrude, Revolve and the other part tools take it.
+    // (In VR not one a feature is made of already: there is nothing to do with it next, and its
+    // plane's outline would stand over the part.)
+    let used = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| d.doc.element(s.element))
+        .is_some_and(|el| el.features().iter().any(|f| f.parents().contains(&s.feature)));
+    if used && crate::in_vr(world) {
+        return;
+    }
     if let Some(mut selection) = world.get_resource_mut::<Selection>() {
         selection.0 = vec![Pick::Feature(s.feature)];
     }

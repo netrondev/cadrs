@@ -23,9 +23,9 @@ use crate::sketch_typed::{Measure, TypedBox};
 
 /// The pad: its image's size gives a key 90 px, nearly 4 cm in the room, wider than a hand's
 /// tremor at that distance several times over.
-const PAD: SideInterface = SideInterface {
+pub(super) const PAD: SideInterface = SideInterface {
     name: "vr-pad",
-    pixels: UVec2::new(410, 712),
+    pixels: UVec2::new(410, 736),
     width: 0.17,
     layer: 15,
     order: super::EYE_ORDER - 3,
@@ -133,8 +133,8 @@ fn spawn(world: &mut World) {
     let title = line("vr-pad-title", TITLE_FONT, theme.muted_foreground);
     let value = line("vr-pad-value", VALUE_FONT, theme.foreground);
     // (As tall empty as with a number in it: the keys under it stay where they are.)
-    // (And the title has a second line, for why a value can't be.)
-    for (e, height) in [(title, TITLE_FONT * 2.0), (value, VALUE_FONT)] {
+    // (And the title has three lines, for why a value can't be.)
+    for (e, height) in [(title, TITLE_FONT * 3.0), (value, VALUE_FONT)] {
         if let Some(mut n) = world.get_mut::<Node>(e) {
             n.height = Val::Px(height * LINE);
             n.flex_shrink = 0.0;
@@ -343,7 +343,12 @@ fn title(world: &mut World, on: Option<Entity>) -> String {
     let edited = world
         .get_resource::<crate::sketch_dimension::DimensionEditor>()
         .and_then(|e| e.open)
-        .map(|o| o.id)
+        .map(|o| o.id);
+    // (The first size typed in a sketch scales all of it.)
+    if super::shelf::scales_all(world) {
+        return tr("vr-pad-first");
+    }
+    let edited = edited
         .or_else(|| {
             use crate::sketch_tools::{QuickDimFlow, QuickDimTarget};
             match world.get_resource::<QuickDimFlow>()?.open.as_ref()?.target {

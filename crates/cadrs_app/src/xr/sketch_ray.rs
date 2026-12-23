@@ -18,6 +18,13 @@ use crate::ActiveDocument;
 /// ray and the plane's normal is taken as zero (a hand's ray is a unit vector).
 const GRAZING: f32 = 1e-4;
 
+/// Three points a pixel off a click, a third of a turn apart.
+const ROUND_IT: [Vec2; 3] = [
+    Vec2::new(0.0, -1.0),
+    Vec2::new(0.866, 0.5),
+    Vec2::new(-0.866, 0.5),
+];
+
 /// The desktop view as the monitor shows it: where a point of the model is on the monitor, and
 /// the open sketch's plane.
 #[derive(SystemParam)]
@@ -69,7 +76,12 @@ impl Desk<'_, '_> {
         if !rect.contains(rect.center() + offset) {
             return None;
         }
-        (picker.pick(cache, &view, offset)? == pick)
+        // (A face that view sees edge-on is a line on it, where rounding decides whether the
+        // click lands on it or on its neighbour: it is shown only where the clicks round the
+        // point pick it too. No line through the point has all three on it.)
+        std::iter::once(offset)
+            .chain(ROUND_IT.map(|by| offset + by))
+            .all(|o| picker.pick(cache, &view, o) == Some(pick))
             .then_some((monitor, (rect.center() + offset) * px))
     }
 

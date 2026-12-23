@@ -677,6 +677,9 @@ pub struct SketchDraw {
     corners: Vec<SVec2>,
     /// The dimension whose value a hand's trigger went down on: it is let go to change it.
     value_pull: Option<cadrs_sketch::DimensionId>,
+    /// The size a hand's pull would change where it points now, with a tool on that takes none
+    /// (the shelf says so).
+    pub(crate) on_size: Option<cadrs_sketch::DimensionId>,
     /// The grid step (mm) points snap to where nothing else snaps, while Snap to grid is on
     /// ([`sync_grid_snap`]).
     pub grid: Option<f64>,
@@ -1337,6 +1340,42 @@ pub(crate) fn sketch_pointer(
             })
             .or_else(|| map.axis_at(pos))
     };
+    // The size a hand changes by a pull at `pos` while it draws or constrains.
+    let size_at = |pos: Vec2| {
+        let changes = cadrs_sketch::hit::coarse_pointer()
+            && (infers || constraint_tool.is_some())
+            && !select
+            && !dimension_tool;
+        // (A constraint is for lines: one the ray is on as a mouse would be is meant, though a
+        // size is written over it.)
+        let on_line = || {
+            let reach =
+                cadrs_sketch::hit::CURVE_TOLERANCE_PX / cadrs_sketch::hit::curve_tolerance_px();
+            let at = SVec2::new(pos.x as f64, pos.y as f64);
+            let screen = |p| map.to_screen64(p);
+            constraint_tool.is_some()
+                && cadrs_sketch::hit::hit_where(sketch, at, screen, reach, fits).is_some()
+        };
+        let taken = || {
+            matches!(
+                pick_at(pos),
+                Some(SketchEntity::Point(_) | SketchEntity::Curve(_))
+            )
+        };
+        changes
+            .then(|| crate::sketch_dimension::value_at(&overlay, pos, taken))
+            .flatten()
+            .filter(|_| !on_line())
+    };
+    let on_size = draw
+        .cursor_screen
+        .filter(|_| {
+            draw.state == DrawState::Idle && (constraint_tool.is_none() || selection.0.is_empty())
+        })
+        .and_then(size_at);
+    if draw.on_size != on_size {
+        draw.on_size = on_size;
+    }
     let mut drag_moved = false;
     for input in inputs.read() {
         if input.pointer_id != PointerId::Mouse {
@@ -1451,18 +1490,7 @@ pub(crate) fn sketch_pointer(
                 // next rectangle began on the "60" of the one just drawn.)
                 let waits = draw.state != DrawState::Idle
                     || constraint_tool.is_some() && !selection.0.is_empty();
-                if cadrs_sketch::hit::coarse_pointer()
-                    && (infers || constraint_tool.is_some())
-                    && !select
-                    && !dimension_tool
-                    && !waits
-                    && let Some(id) = crate::sketch_dimension::value_at(&overlay, pos, || {
-                        matches!(
-                            pick_at(pos),
-                            Some(SketchEntity::Point(_) | SketchEntity::Curve(_))
-                        )
-                    })
-                {
+                if !waits && let Some(id) = size_at(pos) {
                     draw.value_pull = Some(id);
                     draw.press = None;
                     continue;
@@ -1644,6 +1672,16 @@ pub(crate) fn sketch_pointer(
                         draw.state = DrawState::Idle;
                     } else if !moved {
                         match press.hit {
+                            // With Construction on, a hand's pull makes a drawn line a guide, or
+                            // a guide a line again.
+                            Some(SketchEntity::Curve(c)) if draw.hand && construction => {
+                                let was = sketch.curves.get(c).is_some_and(|c| c.construction);
+                                let op = SketchOp::SetConstruction {
+                                    curves: vec![c],
+                                    construction: !was,
+                                };
+                                execute(&mut commands, target, op);
+                            }
                             Some(e) => selection.toggle(e),
                             None => {
                                 // Inside a closed region: select it (X2, the Area readout);

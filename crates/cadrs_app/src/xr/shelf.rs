@@ -22,7 +22,7 @@ use crate::viewport::{ActiveKind, Selection};
 
 /// Three columns of buttons, 6 cm by 4 cm each in the room, between the board's edge (30° to
 /// the side) and the edge of a headset's view (50°).
-const SHELF: SideInterface = SideInterface {
+pub(super) const SHELF: SideInterface = SideInterface {
     name: "vr-shelf",
     pixels: UVec2::new(470, 1010),
     width: 0.21,
@@ -449,6 +449,32 @@ pub(super) fn refused_value(world: &mut World) -> Option<String> {
     }
 }
 
+/// The size being typed is the sketch's first: all of it is scaled to match.
+pub(super) fn scales_all(world: &World) -> bool {
+    world
+        .get_resource::<crate::sketch_dimension::DimensionEditor>()
+        .is_some_and(|e| e.first.is_some() && e.first == e.open.map(|o| o.id))
+}
+
+/// How many things are selected (in the sketch, or of the model) with nothing yet done with
+/// them, and the words for it.
+fn picked(world: &World, doing: Doing) -> Option<String> {
+    let (count, words) = match doing {
+        Doing::Sketching if world.resource::<ActiveSketchTool>().tool == SketchTool::Select => {
+            let n = world.resource::<SketchSelection>().0.len();
+            (n, "vr-shelf-hint-picked")
+        }
+        Doing::Modelling => {
+            let n = world.resource::<Selection>().0.len();
+            (n, "vr-shelf-hint-picked-model")
+        }
+        _ => return None,
+    };
+    let least = if doing == Doing::Sketching { 1 } else { 2 };
+    (count >= least && !edits_dimension(world))
+        .then(|| tr_with(words, &[("count", &count.to_string())]))
+}
+
 fn has_part(world: &World) -> bool {
     world
         .get_resource::<crate::parts::PartCache>()
@@ -614,11 +640,8 @@ fn hint(world: &World, doing: Doing) -> &'static str {
             if asks_slot_width(world) {
                 return "vr-shelf-hint-slot-width";
             }
-            let scales = world
-                .get_resource::<crate::sketch_dimension::DimensionEditor>()
-                .is_some_and(|e| e.first.is_some() && e.first == e.open.map(|o| o.id));
             if editing {
-                return if scales { "vr-shelf-hint-value-first" } else { "vr-shelf-hint-value" };
+                return if scales_all(world) { "vr-shelf-hint-value-first" } else { "vr-shelf-hint-value" };
             }
             let state = world.get_resource::<SketchDraw>().map(|d| d.state);
             let drawing = state.is_some_and(|s| s != DrawState::Idle);
@@ -630,13 +653,30 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                 .get_resource::<crate::sketch_dimension::DimensionTool>()
                 .is_some_and(|d| d.pointed.is_some())
                 && world.get_resource::<SketchDraw>().is_some_and(|d| !d.away);
+            let on_size = world
+                .get_resource::<SketchDraw>()
+                .is_some_and(|d| d.on_size.is_some() && !d.away);
             match tool {
+                SketchTool::Select if world.resource::<ActiveSketchTool>().construction => {
+                    "vr-shelf-hint-construction"
+                }
                 SketchTool::Select => "vr-shelf-hint-sketch",
-                t if on_value && !drawing && t != SketchTool::Dimension => {
-                    let changes = crate::sketch_tools::places_points(t)
-                        || matches!(t, SketchTool::Constrain(_))
-                            && world.resource::<SketchSelection>().0.is_empty();
-                    if changes { "vr-shelf-hint-size-change" } else { "vr-shelf-hint-size-later" }
+                t if world.resource::<ActiveSketchTool>().construction
+                    && !drawing
+                    && !on_value
+                    && t != SketchTool::Point
+                    && crate::sketch_tools::places_points(t) =>
+                {
+                    "vr-shelf-hint-draw-guide"
+                }
+                _ if on_size => "vr-shelf-hint-size-change",
+                t if on_value
+                    && !drawing
+                    && t != SketchTool::Dimension
+                    && !matches!(t, SketchTool::Constrain(_))
+                    && !crate::sketch_tools::places_points(t) =>
+                {
+                    "vr-shelf-hint-size-later"
                 }
                 SketchTool::Dimension
                     if world
@@ -849,6 +889,15 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
                     ),
                     ..plain(id, "common-delete", "delete", true, false)
                 },
+                None if doing == Doing::Sketching
+                    && world.resource::<SketchSelection>().0.len() > 1 =>
+                {
+                    let count = world.resource::<SketchSelection>().0.len();
+                    Item {
+                        label: tr_with("vr-shelf-delete-named", &[("name", &count.to_string())]),
+                        ..plain(id, "common-delete", "delete", true, false)
+                    }
+                }
                 None => plain(id, "common-delete", "delete", selected, false),
             },
             "fit" => plain(id, "vr-shelf-fit", "zoom-fit", true, false),
@@ -1026,7 +1075,8 @@ fn show(world: &mut World) {
         let name = tr(plane_button(k).1);
         (tr_with("vr-shelf-hint-plane-named", &[("name", &name)]), false)
     } else {
-        (asked_for(world, doing).unwrap_or_else(|| tr(hint(world, doing))), false)
+        let says = asked_for(world, doing).or_else(|| picked(world, doing));
+        (says.unwrap_or_else(|| tr(hint(world, doing))), false)
     };
     let items = items(world, doing);
     let mut shelf = world.resource_mut::<Shelf>();

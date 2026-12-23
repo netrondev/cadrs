@@ -27,6 +27,10 @@ pub const EXPLODE_REACH: f32 = 0.5;
 /// How finely a hand is placed (m): about a millimetre. A pulled depth snaps to the extrude
 /// arrow's steps no finer than that, in the model's millimetres.
 pub const HAND_RESOLUTION: f32 = 0.001;
+/// How finely a ray is held on the table (m): a third of a degree of it, half a metre off
+/// ([`super::board::TABLE_AWAY`]). The arrow pulled by one gives whole millimetres on a part a
+/// hand long. (Any other depth is typed.)
+pub const RAY_RESOLUTION: f32 = 0.003;
 
 pub(super) fn build(app: &mut App) {
     app.init_resource::<VrTool>()
@@ -299,7 +303,7 @@ fn pull(
             };
             *world.resource_mut::<VrTool>() = VrTool::Pull(Some((from, Some((n, start)))));
             let moved = stage.to_world(pose.translation) - stage.to_world(from);
-            let (depth, flip) = pulled_depth(start, moved.dot(n), stage.scale);
+            let (depth, flip) = pulled_depth(start, moved.dot(n), stage.scale, HAND_RESOLUTION);
             preview_depth(world, depth, flip);
         }
     }
@@ -322,6 +326,7 @@ pub(super) fn preview_depth(world: &mut World, depth: f64, flip: bool) {
         .resource::<crate::WorkspaceUnits>()
         .0
         .with_unit(depth, cadrs_sketch::units::Quantity::Length);
+    e.op = crate::extrude::op_when_kept(world, &e);
     let want = Some((feature, e));
     let mut over = world.resource_mut::<crate::parts::PartOverride>();
     if over.extrude != want {
@@ -335,19 +340,23 @@ pub(super) fn keep_depth(world: &mut World) {
         .resource_mut::<crate::parts::PartOverride>()
         .extrude
         .take();
-    if let Some((_, e)) = shown {
+    // (Its operation is still chosen by itself, from where it ends.)
+    if let Some((_, mut e)) = shown {
+        if let Some(was) = crate::extrude::params(world) {
+            e.op = was.op;
+        }
         crate::extrude::set_params(world, e, "Drag depth");
     }
 }
 
 /// The depth (mm, never zero) and flip of a face pulled `along` mm along its normal from the
-/// signed depth `start`, snapped as the extrude arrow snaps a drag, no finer than a hand is
-/// placed in a room of `scale` mm per metre.
-pub fn pulled_depth(start: f64, along: f32, scale: f32) -> (f64, bool) {
+/// signed depth `start`, snapped as the extrude arrow snaps a drag, no finer than what pulls it
+/// is held (`finest`, m) in a room of `scale` mm per metre.
+pub fn pulled_depth(start: f64, along: f32, scale: f32, finest: f32) -> (f64, bool) {
     let signed = start + f64::from(along);
-    // `snap_step` takes the steps no finer than 2.5 of its "pixels": a hand's millimetre of the
+    // `snap_step` takes the steps no finer than 2.5 of its "pixels": the finest of the
     // room (in the model's mm) is 2.5 of them.
-    let step = crate::extrude::snap_step(2.5 / (HAND_RESOLUTION * scale));
+    let step = crate::extrude::snap_step(2.5 / (finest * scale));
     let depth = ((signed.abs() / step).round() * step).max(step);
     (depth, signed < 0.0)
 }
@@ -412,10 +421,10 @@ mod tests {
     /// than a hand's millimetre, 1 mm); pushed back through the face, the other way.
     #[test]
     fn a_pulled_face_snaps_to_the_hand() {
-        assert_eq!(pulled_depth(5.0, 12.3, 1000.0), (17.0, false));
-        assert_eq!(pulled_depth(5.0, -9.0, 1000.0), (4.0, true));
+        assert_eq!(pulled_depth(5.0, 12.3, 1000.0, HAND_RESOLUTION), (17.0, false));
+        assert_eq!(pulled_depth(5.0, -9.0, 1000.0, HAND_RESOLUTION), (4.0, true));
         // On a table a tenth of life size, a hand's millimetre is 10 mm of the model.
-        assert_eq!(pulled_depth(5.0, 22.0, 10000.0), (30.0, false));
+        assert_eq!(pulled_depth(5.0, 22.0, 10000.0, HAND_RESOLUTION), (30.0, false));
     }
 
     /// Pulled an arm's reach towards the body an assembled view is all exploded; pushed away

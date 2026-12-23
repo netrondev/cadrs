@@ -88,7 +88,8 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
 
 1. **Sketch**, then point at a plane or a flat face and pull the trigger (or choose Top, Front or
    Right on the shelf). A curved face can't be sketched on, and the line says so. The sketch comes up on a **drafting board** in front of you, square on,
-   with the part it is on, and fitted again when it outgrows the board or is too small on it. The thumbstick zooms;
+   standing as it stands on the part before you (turn the part round and its back face comes up
+   upright too), with the part it is on, and fitted again when it outgrows the board or is too small on it. The thumbstick zooms;
    **Fit** brings the sketch alone up close. A hand snaps to corners, lines and guides from about twice
    as far off as a mouse.
 2. Choose a shape and pull the trigger where it starts. Move, and pull it again where it ends, or
@@ -101,9 +102,11 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
    and those already picked stay. **Fillet**: the trigger on a corner, then the radius; the next
    corners get the same. To change a size, pull the trigger on it, also with a shape's or a
    constraint's tool still on (with none, on its line too); **Delete dimension** then takes
-   it away. The line above the tools says what each tool asks for next.
+   it away. The line above the tools says what each tool asks for next, and
+   how many things are selected. With **Construction** on, what you draw is a guide, and a pull on
+   a line makes it one, or solid again.
 4. **Extrude** finishes the sketch and makes it solid. Pull the blue arrow standing on it (the depth
-   shows beside it), or type the depth, then **OK**. Of a sketch with several shapes, the trigger on
+   shows beside it, on a part a hand long in whole millimetres), or type the depth, then **OK**. Of a sketch with several shapes, the trigger on
    one leaves it out, and again takes it back. A depth below 0 goes the other way, as **Other way** does. Turned into
    the part it is drawn on, it cuts (**Remove**), and **Through all** makes a hole, until you choose
    an operation yourself.
@@ -118,7 +121,7 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
 of lines one at a time. In a sketch it goes back as far as choosing its plane; **Redo** there brings the sketch back.
 
 The planes Top, Front and Right stand on the table until there is a part, and again whenever a plane
-is asked for.
+is asked for, with their names.
 
 The model is kept in the middle of the table as it grows or shrinks, until you move it with a grip
 or the thumbstick; **Fit** puts it back there. Push the thumbstick sideways to turn it and reach its

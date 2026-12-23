@@ -14,6 +14,7 @@ pub mod board;
 pub mod feel;
 pub mod comfort;
 pub mod keypad;
+mod plane_names;
 pub mod picker;
 pub mod scrub;
 pub mod shelf;
@@ -434,6 +435,7 @@ impl Plugin for VrPlugin {
         input::build(app);
         board::build(app);
         arrow::build(app);
+        plane_names::build(app);
         feel::build(app);
         keypad::build(app);
         shelf::build(app);
@@ -1113,6 +1115,32 @@ pub fn model_centre(world: &World) -> Option<Vec3> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Nothing else is drawn on a panel's image: each interface has a layer and an order of its
+    /// own. (The depth beside the arrow had the sketch's lines across it.)
+    #[test]
+    fn each_interface_has_a_layer_of_its_own() {
+        let names = plane_names::TAGS.map(|(.., t)| (t.layer, t.order));
+        let panels = [keypad::PAD, shelf::SHELF, arrow::READOUT].map(|p| (p.layer, p.order));
+        let own: Vec<(usize, isize)> = names.into_iter().chain(panels).collect();
+        let mut layers = vec![
+            VR_LAYER,
+            VR_OVERLAY_LAYER,
+            lines::DESK_LAYER,
+            lines::ROOM_LAYER,
+            wrist::WRIST_LAYER,
+            keyboard::KEYBOARD_LAYER,
+        ];
+        layers.extend(own.iter().map(|o| o.0));
+        let all = layers.len();
+        layers.sort_unstable();
+        layers.dedup();
+        assert_eq!(layers.len(), all);
+        let mut orders: Vec<isize> = own.iter().map(|o| o.1).collect();
+        orders.sort_unstable();
+        orders.dedup();
+        assert_eq!(orders.len(), own.len());
+    }
 
     /// A box just put on the table fits it, whatever its size and place and however the user has
     /// turned it; and one that grew off it, or is a speck there, doesn't.

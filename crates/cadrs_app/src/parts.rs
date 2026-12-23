@@ -4883,6 +4883,10 @@ pub struct GhostMesh;
 /// The ghost's opacity: faint enough to read the result through it.
 const GHOST_PART_ALPHA: f32 = 0.18;
 
+/// How far the ghost's faces are drawn over what they share a depth with (depth-buffer units):
+/// past the rounding of two ways to triangulate one plane.
+const GHOST_OVER: i32 = 8;
+
 /// What the ghost's meshes were built from: the ghost's and the parts' generations (a part
 /// hidden or shown), the selected faces, the hovered one, and whether only those are drawn.
 type GhostMeshKey = (u64, u64, Vec<Pick>, Option<Pick>, bool);
@@ -4930,7 +4934,14 @@ fn sync_ghost_meshes(
             })
         })
     } else {
-        mat.get_or_insert_with(|| materials.add(PartShading::new(true, true)))
+        mat.get_or_insert_with(|| {
+            materials.add(PartShading {
+                // (A face the feature only cut lies on the result's own, in other triangles:
+                // its tint is over that one, not torn by it.)
+                depth_offset: GHOST_OVER,
+                ..PartShading::new(true, true)
+            })
+        })
     }
     .clone();
     for part in cache.ghost_shown() {

@@ -1,6 +1,6 @@
 //! The open extrude's arrow in the room: the trigger on it takes hold of it, and while it is
 //! held its end follows the ray, as the desktop's follows the mouse. The depth snaps as finely
-//! as a hand is placed, previews as it goes, and is one step when the arrow is let go. The
+//! as a ray is held, previews as it goes, and is one step when the arrow is let go. The
 //! dialog stays open, for the rest of what it asks.
 
 use bevy::camera::visibility::RenderLayers;
@@ -24,11 +24,11 @@ pub const LENGTH: f32 = 90.0;
 pub const ALONG: f32 = 0.175;
 
 /// The depth beside the arrow while it is pulled, where the eyes are.
-const READOUT: SideInterface = SideInterface {
+pub(super) const READOUT: SideInterface = SideInterface {
     name: "vr-depth",
     pixels: UVec2::new(260, 84),
     width: READOUT_ANGLE,
-    layer: 18,
+    layer: 20,
     order: super::EYE_ORDER - 5,
     station: Station {
         ahead: 0.0,
@@ -259,7 +259,8 @@ fn pull(world: &mut World) {
     };
     let (o, d) = (stage.to_world(o), stage.dir_to_world(d));
     if let Some(moved) = nearest_along(hold.from, hold.axis, o, d) {
-        let (depth, flip) = super::tools::pulled_depth(hold.start, moved, stage.scale);
+        let finest = super::tools::RAY_RESOLUTION;
+        let (depth, flip) = super::tools::pulled_depth(hold.start, moved, stage.scale, finest);
         super::tools::preview_depth(world, depth, flip);
     }
 }

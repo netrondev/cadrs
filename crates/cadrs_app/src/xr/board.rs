@@ -152,7 +152,10 @@ fn show(
     };
     if board.before.is_none() {
         board.before = Some(stage.stage);
-        commands.queue(|world: &mut World| frame(world, FILL));
+        commands.queue(|world: &mut World| {
+            stand(world);
+            frame(world, FILL);
+        });
     }
     let shows = Rect {
         min: plane.rect.min * plane.px,
@@ -199,6 +202,55 @@ fn away(
     if draw.hand != hand.is_some() {
         draw.hand = hand.is_some();
     }
+}
+
+/// Turns the board's view so that the sketch stands on the board as its plane stands before the
+/// user: what is up on the part is up on the board, and the far edge of a face that lies flat is
+/// at the top. The desktop's own view, which the headset's user doesn't turn, says nothing of
+/// that: a back face came up with its foot at the top.
+fn stand(world: &mut World) {
+    let Some((plane, face)) = world
+        .get_resource::<crate::sketch::SketchSession>()
+        .and_then(|s| {
+            let doc = world.get_resource::<crate::ActiveDocument>()?;
+            doc.doc.element(s.element)?.feature(s.feature)?.sketch()?.plane
+        })
+        .map(|p| (p.frame(), matches!(p, cadrs_sketch::PlaneRef::Face(_))))
+    else {
+        return;
+    };
+    let head = super::head(world);
+    let Some(stage) = world.resource::<Board>().before else {
+        return;
+    };
+    let v3 = |a: [f64; 3]| Vec3::from_array(a.map(|x| x as f32));
+    let middle = super::shown_box(world).map_or(v3(plane.origin), |(lo, hi)| (lo + hi) / 2.0);
+    let level = |d: Vec3| d.with_z(0.0).try_normalize();
+    // (With the head right over it, the way it faces.)
+    let away = level(middle - stage.to_world(head.translation))
+        .or_else(|| level(stage.dir_to_world(head.rotation * Vec3::NEG_Z)))
+        .unwrap_or(Vec3::Y);
+    let mut view = world.resource_mut::<ViewportView>();
+    let to = standing(view.target(), (v3(plane.u), v3(plane.v)), face, away);
+    view.animate_to(to);
+}
+
+/// `view` square to the plane along `u` and `v`, one of the two (either way) up on it: for a
+/// plane that lies rather than stands the one nearest `away` from the user, else the one nearest
+/// the vertical. A part's face is seen from outside it, any other plane from the side its normal
+/// points to unless the user looks at its back.
+fn standing(view: ViewState, (u, v): (Vec3, Vec3), face: bool, away: Vec3) -> ViewState {
+    use std::f32::consts::FRAC_1_SQRT_2;
+    let n = u.cross(v).normalize();
+    let from_behind = !face && n.dot(away) > FRAC_1_SQRT_2;
+    let back = if from_behind { -n } else { n };
+    let wish = if n.z.abs() > FRAC_1_SQRT_2 { away } else { Vec3::Z };
+    let up = [v, u, -v, -u]
+        .map(Vec3::normalize)
+        .into_iter()
+        .max_by(|a, b| a.dot(wish).total_cmp(&b.dot(wish)))
+        .unwrap_or(v);
+    view.with_rotation(Quat::from_mat3(&Mat3::from_cols(up.cross(back), up, back)))
 }
 
 /// Fits the sketch in the board, with the parts it is drawn on, or (a new one with none) the
@@ -497,6 +549,32 @@ mod tests {
         .unwrap();
         let want = Rect::from_center_half_size(Vec2::new(10.0, -5.0), Vec2::splat(30.0));
         assert_eq!(extent(&s), Some(want));
+    }
+
+    /// Every face of a box stands on the board as it does before the user, whichever way round
+    /// the box is and whichever way its face's own axes run.
+    #[test]
+    fn a_face_stands_on_the_board_as_on_the_part() {
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+        let near = |a: Vec3, b: Vec3| assert!(a.distance(b) < 1e-5, "{a} for {b}");
+        for away in [Vec3::Y, Vec3::X, -Vec3::Y, -Vec3::X] {
+            for n in axes.into_iter().flat_map(|a| [a, -a]) {
+                for u in axes.into_iter().flat_map(|a| [a, -a]) {
+                    if u.dot(n) != 0.0 {
+                        continue;
+                    }
+                    let to = standing(ViewState::default(), (u, n.cross(u)), true, away);
+                    let q = to.rotation();
+                    near(q * Vec3::Z, n);
+                    near(q * Vec3::Y, if n.z == 0.0 { Vec3::Z } else { away });
+                }
+            }
+        }
+        // A plane is seen from the user's side of it; from the end, from its own.
+        let front = |away| standing(ViewState::default(), (Vec3::X, Vec3::Z), false, away).back();
+        near(front(Vec3::Y), -Vec3::Y);
+        near(front(-Vec3::Y), Vec3::Y);
+        near(front(Vec3::X), -Vec3::Y);
     }
 
     /// A point of the sketch is, in the room, at the place on the board where the desktop's

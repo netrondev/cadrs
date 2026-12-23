@@ -127,3 +127,12 @@ panel, `input::point` puts the mouse back where the hand last stood still (slow 
 slower than the way it then went). `SketchDraw::hand` turns off what a mouse says by where it goes:
 a polygon's sides, a tangent arc. The simulated hand sweeps between its aims (`SWEEP_FRAMES`)
 instead of jumping, so every `vr_*` scenario crosses what lies between.
+
+### ✓ The part turned and enlarged
+A face the desktop's view doesn't show is picked as itself: `Desk::shows` gives the click to the
+monitor only if the pixels round it pick the same (`vr_back_face`). `board::stand` turns the board's
+view so the sketch stands as its plane stands before the user (a unit test goes round a box). The
+hand's own panels win over a part that reaches through them (`vr_large_model`). A pull on a size
+and the line that tells of it follow one rule, `SketchDraw::on_size`. Each `SideInterface` has a
+render layer of its own, tested. Others of this round: `vr_face_beside_round` (the kernel passes
+over a picked edge that is smooth already), `vr_guides`, `vr_line_under_size`.

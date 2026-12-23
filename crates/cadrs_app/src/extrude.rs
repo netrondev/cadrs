@@ -224,9 +224,22 @@ pub fn begin_extrude(world: &mut World) {
     let Some(element) = doc.active_element().filter(|e| e.is_studio()).map(|e| e.id) else {
         return;
     };
-    let picks = world.resource::<Selection>().0.clone();
+    let mut picks = world.resource::<Selection>().0.clone();
+    // (In VR, with nothing selected, the sketch just drawn is what is meant: a pull beside it, or
+    // a cancelled extrude of it, had let go of it.)
+    if picks.is_empty() && crate::in_vr(world) {
+        picks.extend(sketch_to_use(world, element).map(Pick::Feature));
+    }
     let pre = preselected(world, &picks);
     begin_extrude_of(world, element, pre);
+}
+
+/// The last feature of `element`, if it is a sketch with a closed shape.
+fn sketch_to_use(world: &World, element: ElementId) -> Option<FeatureId> {
+    let doc = &world.get_resource::<ActiveDocument>()?.doc;
+    let last = doc.element(element)?.active_features().last()?.clone();
+    let shapes = cadrs_sketch::region::regions_shared(&last.sketch()?.geometry);
+    (!shapes.is_empty()).then_some(last.id)
 }
 
 /// Starts a new extrude of `pre` ([`preselected`], worked out by the caller) in `element`.
@@ -432,17 +445,35 @@ fn cuts_by_itself(world: &mut World) -> bool {
         world.resource_mut::<ExtrudeSession>().cuts = None;
         return false;
     }
-    if !matches!(e.op, BooleanOp::New | BooleanOp::Add)
-        || e.body != cadrs_core::BodyType::Solid
-        || e.symmetric
-        || e.second.is_some()
-        || e.is_empty()
-        || !solid_right_ahead(world, &e)
-    {
+    if !pushed_in(world, &e) {
         return false;
     }
     cut_by_itself(world, e);
     true
+}
+
+/// The extrude `e`, which adds, goes straight into the part it is drawn on.
+fn pushed_in(world: &World, e: &ExtrudeFeature) -> bool {
+    matches!(e.op, BooleanOp::New | BooleanOp::Add)
+        && e.body == cadrs_core::BodyType::Solid
+        && !e.symmetric
+        && e.second.is_none()
+        && !e.is_empty()
+        && solid_right_ahead(world, e)
+}
+
+/// What the open extrude does once a hand lets go of it as `e` ([`cuts_by_itself`]): shown so
+/// while it is held.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn op_when_kept(world: &World, e: &ExtrudeFeature) -> BooleanOp {
+    match world.get_resource::<ExtrudeSession>() {
+        Some(s) if s.op_auto => match s.cuts {
+            Some(way) if way != e.flip => BooleanOp::Add,
+            None if crate::in_vr(world) && pushed_in(world, e) => BooleanOp::Remove,
+            _ => e.op,
+        },
+        _ => e.op,
+    }
 }
 
 /// Makes the open extrude `e` a Remove, chosen by itself.
@@ -454,6 +485,7 @@ fn cut_by_itself(world: &mut World, mut e: ExtrudeFeature) {
 
 /// Through all, chosen for the open extrude or not any more (VR). To go through is to cut: as
 /// long as the operation is chosen by itself it is Remove then, towards the part.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn toggle_through(world: &mut World) {
     let Some(mut e) = params(world) else { return };
     e.up_to = None;
@@ -771,6 +803,13 @@ pub fn cancel_extrude(world: &mut World) {
         }
     }
     end_session(world);
+    // (In VR its sketch is selected again, as it was after it was drawn.)
+    if s.is_new
+        && crate::in_vr(world)
+        && let Some(sketch) = sketch_to_use(world, s.element)
+    {
+        world.resource_mut::<Selection>().0 = vec![Pick::Feature(sketch)];
+    }
 }
 
 /// Accepts the extrude if it is valid, otherwise cancels it.
@@ -2217,8 +2256,7 @@ fn place_arrow(
     session: Option<Res<ExtrudeSession>>,
     cache: Res<PartCache>,
     doc: Option<Res<ActiveDocument>>,
-    view: Res<ViewportView>,
-    rect: Res<ViewportRect>,
+    (view, rect, over): (Res<ViewportView>, Res<ViewportRect>, Res<PartOverride>),
     mut arrow: ResMut<ArrowState>,
     q_area: Query<Entity, With<ViewportArea>>,
     mut q: Query<(
@@ -2232,7 +2270,10 @@ fn place_arrow(
     mut commands: Commands,
 ) {
     let target = session.as_ref().and_then(|s| {
-        let e = arrow.drag.as_ref().map(|d| d.extrude.clone()).or_else(|| {
+        // (Pulled by a hand in the room it is what is previewed.)
+        let pulled = over.extrude.as_ref().filter(|(f, _)| *f == s.feature);
+        let live = arrow.drag.as_ref().map(|d| &d.extrude).or(pulled.map(|(_, e)| e));
+        let e = live.cloned().or_else(|| {
             doc.as_ref()?
                 .doc
                 .element(s.element)?

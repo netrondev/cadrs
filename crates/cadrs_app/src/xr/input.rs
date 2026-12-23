@@ -345,12 +345,15 @@ fn aim(
         }
         let (o, d) = ray_of(&in_room(&root, g));
         let (o, d) = steady.follow(o, d, time.delta_secs());
-        let mut a = on_panel(&root, (o, d), &panels);
+        let mut a = on_panel(&root, (o, d), &panels, &side);
+        // The hand's own panels are drawn over all else, and are what is meant where they are
+        // seen, also where a part drawn large reaches through them.
+        let own = matches!(a, Aim::Panel { panel, .. } if side.contains(panel));
         let near = match a {
             Aim::Panel { at, .. } => o.distance(at),
             _ => f32::INFINITY,
         };
-        if let Some(plane) = &plane {
+        if let Some(plane) = plane.as_ref().filter(|_| !own) {
             // Only a panel in front hides the plane: the parts don't, as the desktop sketches
             // on a plane through them.
             if let Some(s) = plane.aim(stage, o, d)
@@ -359,7 +362,8 @@ fn aim(
             {
                 a = s;
             }
-        } else if !room.board.shown()
+        } else if !own
+            && !room.board.shown()
             // A dialog that wants an answer has everything, as on the desktop.
             && room.dialogs.is_empty()
             && let Some(cache) = &room.cache
@@ -373,15 +377,10 @@ fn aim(
             } else if let Some((dist, m)) = room.on_model(cache, ray)
                 && dist < near
                 // What is seen through (a default plane, a sketch's region) lets a ray through
-                // to a panel behind it, unless one is asked for: then only to the hand's own
-                // panels, whose buttons are what is meant by pointing at them.
+                // to a panel behind it, unless one is asked for.
                 && (matches!(m, Aim::Model { .. })
-                    || match a {
-                        Aim::Panel { panel, .. } => {
-                            room.picker.asked() && !side.contains(panel)
-                        }
-                        _ => true,
-                    })
+                    || !matches!(a, Aim::Panel { .. })
+                    || room.picker.asked())
             {
                 a = m;
             }
@@ -395,23 +394,25 @@ fn aim(
     }
 }
 
-/// The nearest panel a ray in the room meets.
+/// The panel a ray in the room meets: the nearest, but one of the hand's own (`side`), which are
+/// drawn over the others, before any other.
 fn on_panel(
     root: &GlobalTransform,
     (o, d): (Vec3, Vec3),
     panels: &Query<(Entity, &VrPanel, &GlobalTransform, &InheritedVisibility)>,
+    side: &Query<(), With<super::keyboard::SidePanel>>,
 ) -> Aim {
-    let mut best: Option<(f32, Aim)> = None;
+    let mut best: Option<((bool, f32), Aim)> = None;
     for (e, panel, g, shown) in panels {
         if !shown.get() {
             continue;
         }
         let q = quad_of(&in_room(root, g), panel);
         if let Some((t, uv)) = ray_quad(o, d, &q)
-            && best.is_none_or(|(bt, _)| t < bt)
+            && best.is_none_or(|(b, _)| (!side.contains(e), t) < b)
         {
             let pixel = panel.pixel(uv);
-            best = Some((t, Aim::Panel { panel: e, pixel, at: o + d * t }));
+            best = Some(((!side.contains(e), t), Aim::Panel { panel: e, pixel, at: o + d * t }));
         }
     }
     best.map_or(Aim::Nothing, |(_, a)| a)
@@ -607,7 +608,8 @@ pub(super) fn point(
         if !dragging && !on_side {
             leave(SIDE_POINTER, &mut pointer.side);
         }
-        if !dragging && !on_mouse && !on_side && sketch.is_none() {
+        // (On a side panel too: the face pointed at on the way there stayed lit after OK.)
+        if !dragging && !on_mouse && sketch.is_none() {
             leave(PointerId::Mouse, &mut pointer.at);
         }
         // The way to a button leads over the board. A shape being drawn followed the hand there,

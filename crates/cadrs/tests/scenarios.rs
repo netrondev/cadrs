@@ -3957,6 +3957,49 @@ fn scenario_vr_through_first() {
     run_scenario("vr_through_first");
 }
 
+/// VR by hand alone: the block turned round, the back face that lights up is the one drawn on, though
+/// the desktop's view doesn't show it: a boss of 8 by 6 stands on it, where it was drawn.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_back_face() {
+    run_scenario("vr_back_face");
+}
+
+/// VR by hand alone: a plate of 200 by 150 brought so close that it reaches behind the number pad. A
+/// hole's rim is rounded by 1, and OK on the pad is pressed, not the plate behind it: the round
+/// takes (1 − π/4) all round its centroid's circle.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_large_model() {
+    run_scenario("vr_large_model");
+}
+
+/// VR by hand alone: a block's front edge rounded by 5, then its whole top face by 5 as well: the edge
+/// that is round already has nothing left to round. The sides' rounds go on over the front one and
+/// down; at the back two cross, r³·(5/3 − π/2) shared at each corner.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_face_beside_round() {
+    run_scenario("vr_face_beside_round");
+}
+
+/// VR by hand alone: a rectangle drawn as a guide with Construction on, whose sides a pull each makes
+/// solid again. What is selected is counted, and an extrude cancelled and chosen again takes the same
+/// sketch, 5 deep.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_guides() {
+    run_scenario("vr_guides");
+}
+
+/// VR by hand alone: with Parallel on, a pull on a line that runs under a written size takes the line,
+/// not the size.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_line_under_size() {
+    run_scenario("vr_line_under_size");
+}
+
 /// VR by hand alone, simulated: the extrude's arrow pulled, a hole cut through a face, the depth
 /// changed afterwards.
 #[test]
