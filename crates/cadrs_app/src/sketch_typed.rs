@@ -7,7 +7,10 @@
 //!   is held where the shape has that size, on the side the mouse is), and the box moves on to
 //!   the next value (the rectangle's height), focused, so Enter or Tab there takes the value it
 //!   shows. Taking the last value places the shape, as a click there would.
-//! - A **click** places the shape with the values taken so far and the mouse for the rest.
+//! - What is **being typed** holds the shape too, as soon as it is a size it can have: the shape
+//!   shows it, and a click, or going on to something else ([`end_shape`]), keeps it. A size the
+//!   shape can't have is told, not dropped.
+//! - A **click** places the shape with the values typed so far and the mouse for the rest.
 //! - **Esc** in a box forgets the values typed for the shape; the mouse sets them again.
 //!
 //! Values typed become the shape's driving dimensions (the same edit the quick-dimension boxes
@@ -56,6 +59,9 @@ pub struct Typed {
     done: Vec<Option<f64>>,
     /// The values typed in the stage being drawn, in [`fields`] order.
     pub current: Vec<f64>,
+    /// What stands in the box of the next one, typed but not taken yet: the value, or why it
+    /// can't be one.
+    pub draft: Option<Result<f64, &'static str>>,
     /// Counts the stages and shapes, so a box belongs to one ([`TypedBox`]).
     generation: u32,
 }
@@ -66,12 +72,25 @@ impl Typed {
         self.current.is_empty() && self.done.iter().all(Option::is_none)
     }
 
+    /// The values that hold the stage being drawn: those taken, and the one being typed.
+    pub fn held(&self) -> Vec<f64> {
+        let draft = self.draft.and_then(Result::ok);
+        self.current.iter().copied().chain(draft).collect()
+    }
+
+    /// Something was typed for this shape, taken or not.
+    pub fn any(&self) -> bool {
+        !self.is_empty() || self.draft.is_some()
+    }
+
     /// The stage being drawn, with `fields` values, was placed.
     pub fn finish_stage(&mut self, fields: usize) {
+        let held = self.held();
         for i in 0..fields {
-            self.done.push(self.current.get(i).copied());
+            self.done.push(held.get(i).copied());
         }
         self.current.clear();
+        self.draft = None;
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -446,7 +465,7 @@ pub(crate) fn sync_typed_box(world: &mut World) {
         let draw = world.resource::<SketchDraw>();
         (draw.state, draw.square, draw.cursor)
     };
-    if !state.is_drawing() && !world.resource::<SketchDraw>().typed.is_empty() {
+    if !state.is_drawing() && world.resource::<SketchDraw>().typed.any() {
         world.resource_mut::<SketchDraw>().typed.clear();
     }
     let draw = world.resource::<SketchDraw>();
@@ -576,6 +595,58 @@ fn consume_keys(world: &mut World) {
     world.resource_mut::<QuickDimFlow>().consumed_frame = Some(frame);
 }
 
+/// The value `text` gives the open box, or why it can't be one.
+fn read(world: &World, open: &OpenTyped, text: &str) -> Result<f64, &'static str> {
+    let units = world.resource::<crate::WorkspaceUnits>().0;
+    if open.measure == Measure::Sides {
+        let sides = cadrs_sketch::entity::MIN_SIDES..=cadrs_sketch::entity::MAX_SIDES;
+        return text
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|n| sides.contains(n))
+            .map(f64::from)
+            .ok_or("sketch-typed-sides");
+    }
+    let value = units.parse_length(text).ok_or("sketch-typed-not-a-number")?;
+    if value <= 0.0 {
+        return Err("sketch-typed-not-a-size");
+    }
+    // (A 3-point arc's radius must reach across its ends.)
+    let d = world.resource::<SketchDraw>();
+    let vals: Vec<f64> = d.typed.current.iter().copied().chain([value]).collect();
+    if d.cursor
+        .is_some_and(|c| typed_point(d.state, c, &vals, d.square).is_none())
+    {
+        return Err("sketch-typed-no-reach");
+    }
+    Ok(value)
+}
+
+/// What stands typed in the open box holds the shape as it will when it is taken.
+pub(crate) fn read_draft(world: &mut World) {
+    let draft = world.resource::<TypedBox>().open.and_then(|open| {
+        let text = cadrs_ui::quick_dim_typed_text(world, open.entity)?;
+        // (All of it erased, to type another.)
+        (!text.trim().is_empty()).then(|| read(world, &open, &text))
+    });
+    if world.resource::<SketchDraw>().typed.draft != draft {
+        world.resource_mut::<SketchDraw>().typed.draft = draft;
+    }
+}
+
+/// Takes `value` for the open box, which closes. True when the stage has all of its values.
+fn take(world: &mut World, open: &OpenTyped, value: f64) -> bool {
+    close(world, open.entity);
+    let mut draw = world.resource_mut::<SketchDraw>();
+    draw.typed.draft = None;
+    draw.typed.current.push(value);
+    if let (DrawState::Polygon { sides, .. }, Measure::Sides) = (&mut draw.state, open.measure) {
+        *sides = value as u32;
+    }
+    draw.typed.current.len() >= fields(draw.state, draw.square).len()
+}
+
 /// Enter or Tab: takes the value, and places the shape when it was the last.
 pub(crate) fn on_typed_commit(ev: On<QuickDimCommit>, mut commands: Commands) {
     let (field, text) = (ev.entity, ev.value.clone());
@@ -583,56 +654,81 @@ pub(crate) fn on_typed_commit(ev: On<QuickDimCommit>, mut commands: Commands) {
         let Some(open) = typed_box_of(world, field) else {
             return;
         };
-        let units = world.resource::<crate::WorkspaceUnits>().0;
-        let value = if open.measure == Measure::Sides {
-            text.trim()
-                .parse::<u32>()
-                .ok()
-                .filter(|n| {
-                    (cadrs_sketch::entity::MIN_SIDES..=cadrs_sketch::entity::MAX_SIDES).contains(n)
-                })
-                .map(f64::from)
-        } else {
-            units.parse_length(&text).filter(|v| *v > 0.0)
-        };
-        // Not a value the shape can take: the box stays open.
-        let Some(value) = value else {
-            let why = match open.measure {
-                Measure::Sides => "sketch-typed-sides",
-                _ if units.parse_length(&text).is_none() => "sketch-typed-not-a-number",
-                _ => "sketch-typed-not-a-size",
-            };
-            crate::refusal::refuse(world, tr(why));
-            return;
-        };
-        let (state, square, cursor, mut vals) = {
-            let d = world.resource::<SketchDraw>();
-            (d.state, d.square, d.cursor, d.typed.current.clone())
-        };
-        vals.push(value);
-        // (A 3-point arc's radius must reach across its ends.)
-        if open.measure != Measure::Sides
-            && cursor.is_some_and(|c| typed_point(state, c, &vals, square).is_none())
-        {
-            crate::refusal::refuse(world, tr("sketch-typed-no-reach"));
-            return;
-        }
-        consume_keys(world);
-        close(world, open.entity);
-        let done = vals.len() >= fields(state, square).len();
-        {
-            let mut draw = world.resource_mut::<SketchDraw>();
-            draw.typed.current = vals;
-            if let (DrawState::Polygon { sides, .. }, Measure::Sides) =
-                (&mut draw.state, open.measure)
-            {
-                *sides = value as u32;
+        match read(world, &open, &text) {
+            Ok(value) => {
+                consume_keys(world);
+                if take(world, &open, value) {
+                    crate::sketch_tools::place_typed(world);
+                }
             }
-        }
-        if done {
-            crate::sketch_tools::place_typed(world);
+            // Not a value the shape can take: the box stays open.
+            Err(why) => crate::refusal::refuse(world, tr(why)),
         }
     });
+}
+
+/// What became of the shape being drawn when the user went on to something else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ended {
+    /// Nothing typed or placed was at stake.
+    Nothing,
+    /// It is in the sketch, as typed.
+    Placed,
+    /// It can't be as it stands; the user has been told why.
+    Refused,
+}
+
+/// The user goes on to something else while a shape is drawn (another tool, Extrude, the
+/// sketch's end). Sizes typed for it are never dropped: the shape is placed as it shows, or it
+/// is said what is wrong with them. A spline keeps the points placed. A shape nothing was typed
+/// for is only following the pointer, and goes.
+pub(crate) fn end_shape(world: &mut World) -> Ended {
+    if !world.contains_resource::<SketchDraw>() || !world.contains_resource::<TypedBox>() {
+        return Ended::Nothing;
+    }
+    read_draft(world);
+    let (state, typed) = {
+        let d = world.resource::<SketchDraw>();
+        (d.state, d.typed.clone())
+    };
+    if matches!(state, DrawState::Spline { .. } | DrawState::Bezier { .. }) {
+        crate::sketch_tools::finish_spline_world(world);
+        return Ended::Placed;
+    }
+    if !state.is_drawing() || !typed.any() {
+        return Ended::Nothing;
+    }
+    match (world.resource::<TypedBox>().open, typed.draft) {
+        (_, Some(Err(why))) => {
+            crate::refusal::refuse(world, tr(why));
+            return Ended::Refused;
+        }
+        (Some(open), Some(Ok(value))) => {
+            take(world, &open, value);
+        }
+        (Some(open), None) => close(world, open.entity),
+        (None, _) => {}
+    }
+    // (A shape has at most two stages that take values: an ellipse's axes.)
+    for _ in 0..2 {
+        crate::sketch_tools::place_typed(world);
+        let d = world.resource::<SketchDraw>();
+        // (After a line the chain goes on, with nothing typed for its next one.)
+        if !d.state.is_drawing() || !d.typed.any() {
+            return Ended::Placed;
+        }
+    }
+    crate::refusal::refuse(world, tr("sketch-typed-unfinished"));
+    Ended::Refused
+}
+
+/// Empties the open box: it shows the pointer's size again. The values taken before it stay.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn clear_box(world: &mut World) {
+    if let Some(open) = world.resource::<TypedBox>().open {
+        close(world, open.entity);
+        world.resource_mut::<SketchDraw>().typed.draft = None;
+    }
 }
 
 /// Esc: forgets the values typed for the shape (the mouse sets them again).
@@ -777,5 +873,21 @@ mod tests {
         assert!(!t.is_empty());
         assert_eq!(t.take(1), vec![None, Some(12.0)]);
         assert!(t.is_empty());
+    }
+
+    /// What is being typed holds the shape as a value taken does, and goes with its stage; what
+    /// can't be a size holds nothing but is known to be there.
+    #[test]
+    fn a_draft_holds_the_shape() {
+        let mut t = Typed::default();
+        t.current.push(80.0);
+        t.draft = Some(Ok(50.0));
+        assert_eq!(t.held(), vec![80.0, 50.0]);
+        assert_eq!(t.take(2), vec![Some(80.0), Some(50.0)]);
+        assert!(!t.any());
+        t.draft = Some(Err("sketch-typed-not-a-size"));
+        assert!(t.held().is_empty() && t.any());
+        t.clear();
+        assert!(!t.any());
     }
 }

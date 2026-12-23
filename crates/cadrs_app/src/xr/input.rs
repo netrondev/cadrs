@@ -197,6 +197,11 @@ impl VrPointer {
     pub fn by_hand(&self) -> bool {
         self.hand.is_some() && self.desk.is_none()
     }
+
+    /// Where on a side panel the hand points.
+    pub(super) fn on_side(&self) -> Option<Vec2> {
+        self.side.as_ref().map(|(_, at)| *at)
+    }
 }
 
 /// How far (radians) a hand swings to take the pointer back from the desk's mouse: 5°, which a

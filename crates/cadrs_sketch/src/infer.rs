@@ -425,11 +425,26 @@ impl ActiveGuide {
 
 /// The snap candidates for `cursor` (sketch mm), best first. Empty when nothing is in reach or
 /// inference is suppressed; the tool then uses the cursor as it is.
+///
+/// A finger's or a hand's cursor snaps from as much further off as it picks
+/// ([`crate::hit::coarse_pointer`]).
 pub fn infer(cursor: Vec2, px_per_mm: f64, s: &Sketch, ctx: &ToolContext) -> Vec<Candidate> {
+    infer_from(cursor, px_per_mm, s, ctx, crate::hit::coarse_scale())
+}
+
+/// [`infer`] with every reach `reach` times a mouse's.
+fn infer_from(
+    cursor: Vec2,
+    px_per_mm: f64,
+    s: &Sketch,
+    ctx: &ToolContext,
+    reach: f64,
+) -> Vec<Candidate> {
     if ctx.suppress || !px_per_mm.is_finite() || px_per_mm <= 0.0 {
         return Vec::new();
     }
     let px = |d: f64| d * px_per_mm;
+    let (point_px, curve_px, guide_px) = (POINT_PX * reach, CURVE_PX * reach, GUIDE_PX * reach);
     // The anchor itself is not a target (the piece would have no length).
     let away_from_anchor = |p: Vec2| ctx.anchor.is_none_or(|a| px(a.distance(p)) >= 1.0);
     let by_distance = |v: &mut Vec<Candidate>| {
@@ -442,7 +457,7 @@ pub fn infer(cursor: Vec2, px_per_mm: f64, s: &Sketch, ctx: &ToolContext) -> Vec
             && ctx.anchor.is_some_and(|a| {
                 shape
                     .tangent_at(pos)
-                    .is_some_and(|t| px((a - pos).cross(t).abs()) < GUIDE_PX)
+                    .is_some_and(|t| px((a - pos).cross(t).abs()) < guide_px)
             })
     };
     let mut out = Vec::new();
@@ -461,7 +476,7 @@ pub fn infer(cursor: Vec2, px_per_mm: f64, s: &Sketch, ctx: &ToolContext) -> Vec
         .filter(|(_, _, pos)| away_from_anchor(*pos))
         .filter_map(|(r, kind, pos)| {
             let d = px(pos.distance(cursor));
-            (d <= POINT_PX).then(|| Candidate {
+            (d <= point_px).then(|| Candidate {
                 pos,
                 kind,
                 constraints: vec![Placed::Coincident(r)],
@@ -481,7 +496,7 @@ pub fn infer(cursor: Vec2, px_per_mm: f64, s: &Sketch, ctx: &ToolContext) -> Vec
         .filter(|(_, m)| away_from_anchor(*m))
         .filter_map(|(k, m)| {
             let d = px(m.distance(cursor));
-            (d <= POINT_PX).then(|| Candidate {
+            (d <= point_px).then(|| Candidate {
                 pos: m,
                 kind: Kind::Midpoint(k),
                 constraints: vec![Placed::Midpoint(k)],
@@ -506,7 +521,7 @@ pub fn infer(cursor: Vec2, px_per_mm: f64, s: &Sketch, ctx: &ToolContext) -> Vec
             let tangent = s
                 .ellipse_geom(k)
                 .is_some_and(|g| tangent_end(&Shape::Ellipse(g), p));
-            (d <= POINT_PX).then(|| Candidate {
+            (d <= point_px).then(|| Candidate {
                 pos: p,
                 kind: Kind::OnCurve(r),
                 constraints: if tangent {
@@ -534,13 +549,13 @@ pub fn infer(cursor: Vec2, px_per_mm: f64, s: &Sketch, ctx: &ToolContext) -> Vec
     // Only curves near the cursor can cross there.
     let near: Vec<&(CurveRef, Shape)> = shapes
         .iter()
-        .filter(|(_, a)| px(a.closest(cursor).distance(cursor)) <= POINT_PX)
+        .filter(|(_, a)| px(a.closest(cursor).distance(cursor)) <= point_px)
         .collect();
     for (i, (ra, a)) in near.iter().map(|x| (&x.0, &x.1)).enumerate() {
         for (rb, b) in near[i + 1..].iter().map(|x| (&x.0, &x.1)) {
             for p in intersect(a, b) {
                 let d = px(p.distance(cursor));
-                if d <= POINT_PX && away_from_anchor(p) && !is_existing_point(p) {
+                if d <= point_px && away_from_anchor(p) && !is_existing_point(p) {
                     crossings.push(Candidate {
                         pos: p,
                         kind: Kind::Intersection(*ra, *rb),
@@ -559,7 +574,7 @@ pub fn infer(cursor: Vec2, px_per_mm: f64, s: &Sketch, ctx: &ToolContext) -> Vec
     let mut add_guide = |through: Vec2, dir: Vec2, placed: Placed| {
         let d = cursor - through;
         let off = px(d.cross(dir).abs());
-        if off < GUIDE_PX && px(d.dot(dir).abs()) > GUIDE_PX {
+        if off < guide_px && px(d.dot(dir).abs()) > guide_px {
             guides.push(ActiveGuide {
                 through,
                 dir,
@@ -657,14 +672,14 @@ pub fn infer(cursor: Vec2, px_per_mm: f64, s: &Sketch, ctx: &ToolContext) -> Vec
         .filter_map(|(r, shape)| {
             let q = shape.closest(cursor);
             let d = px(q.distance(cursor));
-            if d > CURVE_PX || !away_from_anchor(q) {
+            if d > curve_px || !away_from_anchor(q) {
                 return None;
             }
             let crossing = guides.iter().find_map(|g| {
                 intersect(&g.shape(), shape)
                     .into_iter()
                     .map(|p| (p, px(p.distance(cursor))))
-                    .filter(|(p, dp)| *dp <= POINT_PX && away_from_anchor(*p))
+                    .filter(|(p, dp)| *dp <= point_px && away_from_anchor(*p))
                     .min_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|(p, dp)| (p, dp, g.placed))
             });
@@ -692,7 +707,7 @@ pub fn infer(cursor: Vec2, px_per_mm: f64, s: &Sketch, ctx: &ToolContext) -> Vec
     if let Some(g1) = guides.first() {
         let second = guides[1..].iter().find_map(|g2| {
             let p = line_line(g1.through, g1.dir, g2.through, g2.dir)?;
-            (px(p.distance(cursor)) < GUIDE_PX * 1.5).then_some((g2, p))
+            (px(p.distance(cursor)) < guide_px * 1.5).then_some((g2, p))
         });
         let (pos, constraints, distance_px) = match second {
             Some((g2, p)) => (
@@ -900,6 +915,38 @@ mod tests {
     use super::*;
     use crate::SketchOp;
     use proptest::prelude::*;
+
+    /// A hand's cursor snaps to a point, a curve and a guide from as much further off as it
+    /// picks, and to nothing a mouse's would not beside that reach.
+    #[test]
+    fn a_hand_snaps_from_further_off() {
+        let mut s = Sketch::default();
+        line(&mut s, Vec2::new(0.0, 40.0), Vec2::new(100.0, 40.0));
+        let ctx = ToolContext::default();
+        let reach = 2.0;
+        // (1 px to the mm: off the line's end by one and a half times a mouse's reach, and by
+        // more than a hand's.)
+        for (off, mouse, hand) in [
+            (0.9 * POINT_PX, true, true),
+            (1.5 * POINT_PX, false, true),
+            (1.1 * reach * POINT_PX, false, false),
+        ] {
+            let at = Vec2::new(100.0 + off, 40.0);
+            let on_end = |r| {
+                infer_from(at, 1.0, &s, &ctx, r)
+                    .iter()
+                    .any(|c| matches!(c.kind, Kind::Point(_)))
+            };
+            assert_eq!((on_end(1.0), on_end(reach)), (mouse, hand), "{off} px off");
+        }
+        let at = Vec2::new(30.0, 40.0 + 1.5 * CURVE_PX);
+        let on_line = |r| {
+            infer_from(at, 1.0, &s, &ctx, r)
+                .iter()
+                .any(|c| matches!(c.kind, Kind::OnCurve(_)))
+        };
+        assert!(!on_line(1.0) && on_line(reach));
+    }
 
     #[test]
     fn a_free_point_rounds_to_the_grid() {

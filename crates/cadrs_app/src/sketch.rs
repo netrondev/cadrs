@@ -724,6 +724,9 @@ fn feature_name(world: &World, s: &SketchSession) -> String {
 
 /// ✓ / Enter: keeps the sketch. Does nothing while it has no plane.
 pub fn accept_sketch(world: &mut World) {
+    if !keep_typed(world) {
+        return;
+    }
     let Some(s) = world.get_resource::<SketchSession>().cloned() else {
         return;
     };
@@ -754,6 +757,16 @@ pub fn accept_sketch(world: &mut World) {
     if let Some(mut selection) = world.get_resource_mut::<Selection>() {
         selection.0 = vec![Pick::Feature(s.feature)];
     }
+}
+
+/// Whatever is typed in the sketch and not taken yet is taken: a dimension's open value and the
+/// sizes of the shape being drawn. False when one can't be: it has been said why, and the user
+/// stays with it.
+pub(crate) fn keep_typed(world: &mut World) -> bool {
+    use crate::sketch_typed::{Ended, end_shape};
+    !world.contains_resource::<SketchSession>()
+        || (crate::sketch_dimension::keep_open_value(world)
+            && end_shape(world) != Ended::Refused)
 }
 
 /// ✕ / Esc: removes a new sketch or reverts an edit, as an undoable step.
@@ -830,6 +843,11 @@ pub fn cancel_sketch(world: &mut World) {
 /// Accepts the sketch if it is valid, otherwise cancels it (switching tabs, leaving the
 /// document, editing another sketch).
 pub fn finish_session(world: &mut World) {
+    // (What can't be kept doesn't hold the sketch: it was left by going elsewhere.)
+    if !keep_typed(world) {
+        crate::sketch_tools::drop_shape(world);
+        crate::sketch_dimension::drop_open_value(world);
+    }
     accept_sketch(world);
     if world.contains_resource::<SketchSession>() {
         cancel_sketch(world);
@@ -1082,6 +1100,12 @@ pub fn accept_and_extrude(world: &mut World) {
     let Some(s) = world.get_resource::<SketchSession>().cloned() else {
         return;
     };
+    let shapes = crate::sketch_tools::shape_count(world);
+    if !keep_typed(world) {
+        return;
+    }
+    // (The regions selected are those of the sketch before the shape just placed.)
+    let added = crate::sketch_tools::shape_count(world) != shapes;
     let mut picks: Vec<Pick> = world
         .get_resource::<crate::region_select::SelectedRegions>()
         .map(|r| {
@@ -1091,6 +1115,9 @@ pub fn accept_and_extrude(world: &mut World) {
                 .collect()
         })
         .unwrap_or_default();
+    if added {
+        picks.clear();
+    }
     if picks.is_empty() {
         picks.push(Pick::Feature(s.feature));
     }

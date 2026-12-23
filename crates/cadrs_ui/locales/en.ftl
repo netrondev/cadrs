@@ -2397,6 +2397,7 @@ sketch-dim-fillet-too-large = Too large for this corner: it must be less than { 
 sketch-dim-fillet-no-room = The sketch's fillets have no room at this size
 # A dimension of what the sketch's other dimensions and constraints already settle.
 sketch-dim-only-measures = The sketch already fixes this size, so the dimension only shows it
+sketch-dim-measure-to = Nothing to measure there. Pull the trigger on a line, a circle or two points
 
 ## crates/cadrs_app/src/sketch_typed.rs
 # A size typed while a shape is drawn that it can't have.
@@ -2404,6 +2405,7 @@ sketch-typed-not-a-size = A size must be more than 0
 sketch-typed-not-a-number = That isn't a size. Type a number, or a sum like 10+5
 sketch-typed-sides = A polygon has 3 to 50 sides
 sketch-typed-follows = That size already follows from what the shape is joined to, so the dimension only shows it.
+sketch-typed-unfinished = Its other size is missing: type it, or pull the trigger where the shape ends
 sketch-typed-no-reach = That radius is too small to reach both ends
 
 ## crates/cadrs_app/src/sketch_dxf.rs
@@ -8717,7 +8719,7 @@ vr-shelf-hint-extrude-more = Pull the blue arrow or type the depth, then OK. Pul
 vr-shelf-hint-extrude-none = There is no shape to extrude yet. Cancel, then choose Sketch to draw one.
 vr-shelf-hint-extrude-regions = Pull the trigger on the shapes to extrude.
 vr-shelf-hint-no-part = There is no part yet for this. Cancel, then choose Sketch to draw a shape and Extrude to make it a part.
-vr-shelf-hint-edges = Pull the trigger on the edges, type the size, then OK.
+vr-shelf-hint-edges = Pull the trigger on the edges, or on a face for all of its edges. Type the size, then OK.
 vr-shelf-asks = { $what }, with the trigger.
 vr-shelf-hint-revolve = Pull the trigger on a closed shape to turn.
 vr-shelf-hint-revolve-axis = Pull the trigger on the line to turn it about, then OK.

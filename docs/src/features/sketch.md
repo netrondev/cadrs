@@ -104,10 +104,11 @@ of everything in it, also what has no button of its own: polygons, the Bézier c
 
 While a shape is being drawn, you can type its size instead of clicking it. After the first
 click, its next value (a rectangle's width, a circle's diameter, a line's length) shows in a box
-by the shape: type a number and press <kbd>Enter</kbd> or <kbd>Tab</kbd>, and the shape keeps
-that size while you move the mouse to pick its side. The box moves on to the next value (the
+by the shape: type a number, which the shape shows as you type, and press <kbd>Enter</kbd> or
+<kbd>Tab</kbd>, and the shape keeps that size while you move the mouse to pick its side. The box moves on to the next value (the
 rectangle's height); <kbd>Enter</kbd> or <kbd>Tab</kbd> on the last value places the shape. A
-click places it at once, with the values typed so far and the mouse for the rest, and
+click places it at once, with the values typed so far (the one still in its box too) and the mouse
+for the rest; accepting the sketch keeps a shape you have typed a size for; and
 <kbd>Esc</kbd> in the box forgets the values typed. Each value you type becomes a dimension;
 a shape placed with clicks alone gets none.
 

@@ -77,6 +77,8 @@ pub struct QuickDimBox {
     unit: String,
     /// True once the user has typed.
     pub editing: bool,
+    /// A character was typed in it (`editing` alone: it was only taken up to be typed in).
+    typed: bool,
     /// It opened without the keyboard's focus ([`QuickDim::passive`]).
     passive: bool,
     /// Tab commits ([`QuickDim::tab_commits`]).
@@ -161,6 +163,7 @@ impl QuickDim {
                 initial: self.value,
                 unit: self.unit,
                 editing: false,
+                typed: false,
                 passive,
                 tab_commits,
                 colors,
@@ -232,10 +235,21 @@ pub fn start_typing(world: &mut World, quick_dim: Entity, text: &str) {
     }
     if let Some(mut b) = world.get_mut::<QuickDimBox>(quick_dim) {
         b.editing = true;
+        b.typed = true;
     }
     if let Some(mut focus) = world.get_resource_mut::<InputFocus>() {
         focus.set(field, FocusCause::Pressed);
     }
+}
+
+/// What has been typed in the box; `None` while it only shows what it measures.
+pub fn typed_text(world: &World, quick_dim: Entity) -> Option<String> {
+    world.get::<QuickDimBox>(quick_dim).filter(|b| b.typed)?;
+    let field = world
+        .get::<Children>(quick_dim)?
+        .iter()
+        .find(|c| world.get::<QuickDimField>(*c).is_some())?;
+    Some(world.get::<EditableText>(field)?.value().to_string())
 }
 
 /// Shows `text` in a box at rest (one not typed in yet): the value it would commit, which
@@ -401,7 +415,15 @@ fn on_key(
             text.queue_edit(TextEdit::SelectAll);
             b.editing = true;
         }
-        _ => {}
+        code => {
+            if (ev.input.text.is_some() || matches!(code, KeyCode::Backspace | KeyCode::Delete))
+                && let Ok(mut b) = q_box.get_mut(parent.parent())
+            {
+                // (Before the text changes: the value it measures must not overwrite it.)
+                b.editing = true;
+                b.typed = true;
+            }
+        }
     }
 }
 

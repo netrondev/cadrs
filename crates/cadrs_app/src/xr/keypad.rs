@@ -78,10 +78,14 @@ struct Pad {
     title: Entity,
     value: Entity,
     ok: Entity,
+    next: Entity,
     /// The field being typed in, with what it held before.
     was: Option<(Entity, String)>,
     /// What is in it now and since when (s), until the model has been shown it.
     typed: Option<(String, f32)>,
+    /// The undo step the number being typed has made: showing it further along goes into it, so
+    /// that one Undo takes back the number and not its last digit.
+    step: Option<u64>,
 }
 
 /// How far (m) the panel's inner edge is to the side of the middle.
@@ -97,7 +101,8 @@ pub(super) fn build(app: &mut App) {
             show.run_if(resource_exists::<Pad>)
                 .after(super::input::Systems),
         )
-        .add_observer(on_key);
+        .add_observer(on_key)
+        .add_observer(on_refused_ok);
 }
 
 fn spawn(world: &mut World) {
@@ -134,7 +139,7 @@ fn spawn(world: &mut World) {
             n.flex_shrink = 0.0;
         }
     }
-    let mut ok = ui;
+    let (mut ok, mut next) = (ui, ui);
     for row in ROWS {
         let r = world
             .spawn((
@@ -166,8 +171,10 @@ fn spawn(world: &mut World) {
                 _ => key,
             };
             let e = world.spawn((key.build(&theme), ChildOf(r))).id();
-            if id == "ok" {
-                ok = e;
+            match id {
+                "ok" => ok = e,
+                "next" => next = e,
+                _ => {}
             }
             if let Some(mut n) = world.get_mut::<Node>(e) {
                 n.height = Val::Px(KEY);
@@ -185,8 +192,10 @@ fn spawn(world: &mut World) {
         title,
         value,
         ok,
+        next,
         was: None,
         typed: None,
+        step: None,
     });
 }
 
@@ -232,25 +241,48 @@ fn field_of(world: &World, editor: Entity) -> Option<Entity> {
 
 /// The first number shown in a dialog that can be typed in.
 fn first_number(world: &World, dialog: Entity) -> Option<Entity> {
-    let mut stack = vec![dialog];
-    while let Some(e) = stack.pop() {
-        let shown = world
-            .get::<InheritedVisibility>(e)
-            .is_none_or(|v| v.get())
-            && world.get::<Node>(e).is_none_or(|n| n.display != Display::None);
-        if !shown {
-            continue;
-        }
-        if world.get::<NumberFieldEdit>(e).is_some()
-            && world.get::<InteractionDisabled>(e).is_none()
-        {
-            return Some(e);
-        }
-        if let Some(c) = world.get::<Children>(e) {
-            stack.extend(c.iter().rev());
-        }
+    numbers(world, dialog).next()
+}
+
+/// There is another value after this one: the shape's next size, or another number in the
+/// dialog. (With one alone, "Next" would be a second OK.)
+fn has_next(world: &mut World, value: Value) -> bool {
+    if let Some(open) = world.resource::<TypedBox>().open {
+        let d = world.resource::<crate::sketch_tools::SketchDraw>();
+        return open.field() + 1 < crate::sketch_typed::fields(d.state, d.square).len();
     }
-    None
+    match value {
+        Value::Dialog(d, _) => numbers(world, d).nth(1).is_some(),
+        Value::Focused(_) => {
+            super::shelf::dialog(world).is_some_and(|d| numbers(world, d).nth(1).is_some())
+        }
+        Value::Open(_) | Value::Size(_) => false,
+    }
+}
+
+/// The numbers shown in a dialog that can be typed in, from the top.
+fn numbers(world: &World, dialog: Entity) -> impl Iterator<Item = Entity> {
+    let mut stack = vec![dialog];
+    std::iter::from_fn(move || {
+        while let Some(e) = stack.pop() {
+            let shown = world
+                .get::<InheritedVisibility>(e)
+                .is_none_or(|v| v.get())
+                && world.get::<Node>(e).is_none_or(|n| n.display != Display::None);
+            if !shown {
+                continue;
+            }
+            if world.get::<NumberFieldEdit>(e).is_some()
+                && world.get::<InteractionDisabled>(e).is_none()
+            {
+                return Some(e);
+            }
+            if let Some(c) = world.get::<Children>(e) {
+                stack.extend(c.iter().rev());
+            }
+        }
+        None
+    })
 }
 
 /// The field whose text the pad shows.
@@ -407,13 +439,16 @@ fn show(world: &mut World) {
         }
         _ => true,
     };
-    let button = world.resource::<Pad>().ok;
-    if world.get::<InteractionDisabled>(button).is_some() == ok {
-        let mut b = world.entity_mut(button);
-        if ok {
-            b.remove::<InteractionDisabled>();
-        } else {
-            b.insert(InteractionDisabled);
+    let next = ok && has_next(world, value);
+    let p = world.resource::<Pad>();
+    for (button, on) in [(p.ok, ok), (p.next, next)] {
+        if world.get::<InteractionDisabled>(button).is_some() == on {
+            let mut b = world.entity_mut(button);
+            if on {
+                b.remove::<InteractionDisabled>();
+            } else {
+                b.insert(InteractionDisabled);
+            }
         }
     }
     let name = title(world, on);
@@ -441,6 +476,7 @@ fn remember(world: &mut World, value: Value, on: Entity, text: &str) {
     if !typing || !known {
         pad.was = Some((on, text.to_string()));
         pad.typed = None;
+        pad.step = None;
         if typing {
             crate::extrude_dialog::typing_begins(world);
         }
@@ -461,14 +497,52 @@ fn remember(world: &mut World, value: Value, on: Entity, text: &str) {
             // (Shown: not again until it changes.)
             pad.typed = Some((text.to_string(), f32::INFINITY));
             if let Some(&NumberFieldEdit(entity)) = world.get::<NumberFieldEdit>(on) {
+                let step = |world: &World| {
+                    world
+                        .get_resource::<crate::ActiveDocument>()
+                        .and_then(|d| d.history.last_step())
+                };
+                let before = step(world);
                 world.trigger(cadrs_ui::NumberFieldCommit {
                     entity,
                     text: text.to_string(),
                     enter: false,
                 });
+                world.flush();
+                let after = step(world);
+                if after != before {
+                    let onto = world.resource::<Pad>().step.filter(|s| Some(*s) == before);
+                    let joined = onto.is_some_and(|s| {
+                        world
+                            .resource_mut::<crate::ActiveDocument>()
+                            .join_last(s)
+                    });
+                    if !joined {
+                        world.resource_mut::<Pad>().step = after;
+                    }
+                }
             }
         }
         _ => pad.typed = Some((text.to_string(), now)),
+    }
+}
+
+/// A pull on an OK that can't be: the number was refused, and the next digit begins another.
+/// (After a refused 30, a 5 made 305.)
+fn on_refused_ok(
+    click: On<bevy::picking::events::PointerClick>,
+    pad: Option<Res<Pad>>,
+    disabled: Query<(), With<InteractionDisabled>>,
+    mut commands: Commands,
+) {
+    if pad.is_some_and(|p| p.ok == click.entity && disabled.contains(p.ok)) {
+        commands.queue(|world: &mut World| {
+            if let Some(Value::Focused(f)) = value(world)
+                && let Some(mut t) = world.get_mut::<EditableText>(f)
+            {
+                t.queue_edit(TextEdit::SelectAll);
+            }
+        });
     }
 }
 
@@ -581,6 +655,11 @@ fn in_unit(text: &str, unit: &str) -> String {
 /// Empties the value, to type another. What was typed for a shape being drawn, or for a size
 /// just drawn, goes: it is what the hand gives again.
 fn clear(world: &mut World, value: Value) {
+    // (This size alone: Esc forgets the shape's others too.)
+    if world.resource::<TypedBox>().open.is_some() {
+        crate::sketch_typed::clear_box(world);
+        return;
+    }
     // (A dialog's number has let the focus go once OK was refused.)
     let (Value::Focused(f) | Value::Open(f) | Value::Dialog(_, f)) = value else {
         return;

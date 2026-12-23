@@ -116,6 +116,26 @@ struct Shelf {
     hint: String,
     wrong: bool,
     items: Vec<Item>,
+    /// The last button pressed: when (s), where the hand pointed, and which.
+    pressed: Option<(f32, Option<Vec2>, String)>,
+}
+
+/// A second pull on the same spot, too soon after the first to have read what took its button's
+/// place ("Sketch", where OK was): it is not for that. Notes the press.
+fn doubled(world: &mut World, id: &str) -> bool {
+    let now = world.resource::<Time>().elapsed_secs();
+    let at = world.resource::<super::input::VrPointer>().on_side();
+    let last = world
+        .resource_mut::<Shelf>()
+        .pressed
+        .replace((now, at, id.to_string()));
+    last.is_some_and(|(then, spot, was)| {
+        was != id
+            && now - then <= cadrs_ui::inline_edit::DOUBLE_CLICK_TIME
+            && spot
+                .zip(at)
+                .is_some_and(|(a, b)| a.distance(b) <= crate::sketch_tools::DRAG_THRESHOLD)
+    })
 }
 
 /// How far (m) the panel's inner edge is to the side of the middle.
@@ -163,6 +183,7 @@ fn spawn(world: &mut World) {
             hint: String::new(),
             wrong: false,
             items: Vec::new(),
+            pressed: None,
         });
     }
 }
@@ -689,11 +710,12 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
         }
         Doing::Dialog(d) => {
             let valid = acceptable(world, d);
+            let (undo, redo) = crate::document::can_undo_redo(world);
             let mut out = vec![
                 plain("accept", "common-ok", "check-bold", valid, true),
                 plain("cancel", "common-cancel", "x-bold", true, false),
-                plain("undo", "common-undo", "undo", true, false),
-                plain("redo", "common-redo", "redo", true, false),
+                plain("undo", "common-undo", "undo", undo, false),
+                plain("redo", "common-redo", "redo", redo, false),
                 plain("fit", "vr-shelf-fit", "zoom-fit", true, false),
             ];
             if let Some((_, name)) = open_outline(world) {
@@ -1041,6 +1063,9 @@ fn change_extrude(
 }
 
 fn press(world: &mut World, id: &str) {
+    if doubled(world, id) {
+        return;
+    }
     crate::refusal::clear(world);
     super::intro::close(world);
     let key = |code: KeyCode, logical: Key| KeySpec {
@@ -1122,6 +1147,8 @@ fn press(world: &mut World, id: &str) {
             .resource_mut::<VrKeys>()
             .tap(key(KeyCode::Delete, Key::Delete)),
         ("stop", _) => {
+            // (Told what is wrong with a size that can't be, and out of the tool all the same.)
+            crate::sketch::keep_typed(world);
             let_go(world);
             crate::sketch_tools::stop_tool(world)
         }
@@ -1148,7 +1175,9 @@ fn press(world: &mut World, id: &str) {
         }
         _ => {
             let tool = tools(world).into_iter().find(|t| t.id == id && t.enabled);
-            if let Some(t) = tool {
+            if let Some(t) = tool
+                && crate::sketch::keep_typed(world)
+            {
                 let_go(world);
                 launch_tool(world, t.launch);
             }

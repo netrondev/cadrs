@@ -417,8 +417,17 @@ fn dimension_pointer(
                 }
                 // A click elsewhere closes the editor (keeping a valid typed value).
                 if editor.open.is_some_and(|o| state.editing == Some(o.entity)) {
-                    commands.queue(|world: &mut World| close_editor(world, true));
-                    if active {
+                    let edited = editor.open.map(|o| o.id);
+                    commands.queue(move |world: &mut World| {
+                        close_editor(world, true);
+                        if let Some(id) = edited {
+                            deselect_edited(world, id);
+                        }
+                    });
+                    // (A hand's pull on another value is for that value.)
+                    let another = cadrs_sketch::hit::coarse_pointer()
+                        && dim_meant(&overlay, sketch, &map, pos).is_some_and(|d| Some(d) != edited);
+                    if active && !another {
                         continue;
                     }
                 }
@@ -480,6 +489,12 @@ fn dimension_pointer(
                     dim.clicks.clear();
                     commands.queue(move |world: &mut World| place(world, d));
                 } else {
+                    // (An axis alone has no size, and nothing said why the pull did nothing.)
+                    if cadrs_sketch::hit::coarse_pointer() && !dim.picks.is_empty() {
+                        commands.queue(|world: &mut World| {
+                            crate::refusal::refuse(world, tr("sketch-dim-measure-to"))
+                        });
+                    }
                     dim.picks.clear();
                     dim.clicks.clear();
                     if let Some(e) = hit
@@ -1155,18 +1170,62 @@ fn on_commit(ev: On<DimEditCommit>, mut commands: Commands) {
                 set_value(world, open.id, v, &typed);
                 finish_preview(world, true);
                 close_editor(world, false);
+                deselect_edited(world, open.id);
                 open_next_editor(world);
             }
-            Err(msg) => {
-                if let Some(mut b) = world.get_mut::<DimEditBox>(open.entity) {
-                    b.set_error(msg, text.clone());
-                }
-                let frame = world.resource::<bevy::diagnostic::FrameCount>().0;
-                world.resource_mut::<QuickDimFlow>().consumed_frame = Some(frame);
-                note_config_problem(world, open.id, &text);
-            }
+            Err(msg) => refuse_value(world, open, &text, msg),
         }
     });
+}
+
+/// The editor stays open and says what is wrong with `text`.
+fn refuse_value(world: &mut World, open: OpenEdit, text: &str, msg: String) {
+    if let Some(mut b) = world.get_mut::<DimEditBox>(open.entity) {
+        b.set_error(msg, text.to_string());
+    }
+    let frame = world.resource::<bevy::diagnostic::FrameCount>().0;
+    world.resource_mut::<QuickDimFlow>().consumed_frame = Some(frame);
+    note_config_problem(world, open.id, text);
+}
+
+/// A hand's pull opened the value, and with the value set that is done. (Left selected, the
+/// dimension was deleted with whatever was picked next.)
+fn deselect_edited(world: &mut World, id: DimensionId) {
+    if cadrs_sketch::hit::coarse_pointer() {
+        world
+            .resource_mut::<crate::sketch_tools::SketchSelection>()
+            .0
+            .retain(|e| *e != SketchEntity::Dimension(id));
+    }
+}
+
+/// Closes the open value as it was.
+pub(crate) fn drop_open_value(world: &mut World) {
+    world.resource_mut::<DimensionEditor>().next.clear();
+    close_editor(world, false);
+}
+
+/// The user goes on to something else with a dimension's value open: what is typed is set, as a
+/// click elsewhere sets it. False when it can't be: the editor stays open and says why.
+pub(crate) fn keep_open_value(world: &mut World) -> bool {
+    let Some(open) = world
+        .get_resource::<DimensionEditor>()
+        .and_then(|e| e.open)
+    else {
+        return true;
+    };
+    let text = editor_text(world, open.entity).unwrap_or_default();
+    // (Emptied: nothing typed in its place, so it stays what it was.)
+    if !text.trim().is_empty()
+        && let Err(msg) = value_for(world, open.id, &value_text(&text))
+    {
+        refuse_value(world, open, &text, msg);
+        return false;
+    }
+    world.resource_mut::<DimensionEditor>().next.clear();
+    close_editor(world, true);
+    deselect_edited(world, open.id);
+    true
 }
 
 /// The configuration's variable to blame when `text` is a value dimension `id` can't take: one

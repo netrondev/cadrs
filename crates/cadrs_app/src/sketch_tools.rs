@@ -90,6 +90,7 @@ impl Plugin for SketchToolsPlugin {
                     reset_on_tool_change,
                     sync_external_snap,
                     sync_grid_snap,
+                    crate::sketch_typed::read_draft,
                     (sketch_pointer, sketch_edit_keys).run_if(in_state(PartStudioMode::Sketching)),
                     prune_selection,
                     sync_quick_dim,
@@ -1674,6 +1675,13 @@ pub(crate) fn sketch_pointer(
                 let Some((p, snap)) = snap_at(snap_sketch, &map, pos, &ctx) else {
                     continue;
                 };
+                // (What is typed for it can't be: that is told, and the shape waits.)
+                if let Some(Err(why)) = draw.typed.draft {
+                    commands.queue(move |world: &mut World| {
+                        crate::refusal::refuse(world, cadrs_ui::i18n::tr(why))
+                    });
+                    continue;
+                }
                 let drag = press.began && moved;
                 let placed = snap.map(|c| c.constraints).unwrap_or_default();
                 draw.square = alt && matches!(draw.state, DrawState::Rect { .. });
@@ -1685,7 +1693,7 @@ pub(crate) fn sketch_pointer(
                 let (p, placed) = match crate::sketch_typed::typed_point(
                     draw.state,
                     p,
-                    &draw.typed.current,
+                    &draw.typed.held(),
                     draw.square,
                 ) {
                     Some(q) => (q, still_placed(snap_sketch, draw.state, placed, p, q)),
@@ -1944,15 +1952,29 @@ pub(crate) fn sketch_pointer(
         draw.cursor = Some(q);
         draw.inference = None;
     }
-    // Values typed for the shape hold the cursor where the shape has those sizes (nor does it
-    // infer anything there).
+    // Values typed for the shape hold the cursor where the shape has those sizes; of what it
+    // snapped to it keeps what is so there too (a line drawn level stays level at its length).
     if over
-        && let Some(q) = draw.cursor.and_then(|c| {
-            crate::sketch_typed::typed_point(draw.state, c, &draw.typed.current, draw.square)
-        })
+        && let Some(c) = draw.cursor
+        && let Some(q) = crate::sketch_typed::typed_point(
+            draw.state,
+            c,
+            &draw.typed.held(),
+            draw.square,
+        )
     {
         draw.cursor = Some(q);
-        draw.inference = None;
+        let was = draw.inference.take().filter(|i| i.pos == c);
+        draw.inference = was.and_then(|i| {
+            let constraints = still_placed(snap_sketch, draw.state, i.constraints, c, q);
+            let there = c.distance(q) <= cadrs_sketch::MERGE_EPS;
+            (!constraints.is_empty()).then_some(Candidate {
+                pos: q,
+                kind: if there { i.kind } else { Kind::Guide },
+                constraints,
+                ..i
+            })
+        });
     }
     // Woken points that were deleted (undo) go.
     // Part edges' points and lines stay woken too (alignment and parallel guides from them).
@@ -1967,7 +1989,7 @@ pub(crate) fn sketch_pointer(
     track_sweep(&mut draw);
     track_sides(&mut draw);
     // A typed side count stays.
-    if let Some(n) = draw.typed.current.first().copied()
+    if let Some(n) = draw.typed.held().first().copied()
         && let DrawState::Polygon {
             size: Some(_),
             sides,
@@ -2292,6 +2314,9 @@ fn closes_by_hand(sketch: &Sketch, start: SVec2, p: SVec2) -> bool {
             .is_some_and(|(a, b)| sketch.joined(a, b))
 }
 
+/// The shortest piece (mm) a typed size makes: below it a sketch's points are one.
+const TYPED_LEAST: f64 = 1e-9;
+
 /// Finishes the current piece at `p` (a click, or the release of a drag), adding the
 /// constraints inferred for its points (`placed` for `p`).
 #[allow(clippy::too_many_arguments)]
@@ -2305,8 +2330,12 @@ fn complete(
     drag: bool,
     construction: bool,
 ) {
-    // Ignore pieces shorter than 2 px.
-    let tiny = 2.0 / map.px_per_mm() as f64;
+    // Ignore pieces shorter than 2 px: a click that hardly moved. A size typed is meant, however
+    // small it shows (a 10 mm hole on a plate three metres across).
+    let clicked = 2.0 / map.px_per_mm() as f64;
+    let held = draw.typed.held().len();
+    let least = |value: usize| if value < held { TYPED_LEAST } else { clicked };
+    let tiny = least(0);
     // How many values the stage being placed takes (`sketch_typed`): what was typed for them
     // becomes the shape's dimensions once it is placed.
     let stage_fields = crate::sketch_typed::fields(draw.state, draw.square).len();
@@ -2395,7 +2424,7 @@ fn complete(
         DrawState::Rect { first, centered } => {
             let corners = rect_corners(first, p, centered);
             let size = corners[2] - corners[0];
-            if size.x.abs() < tiny || size.y.abs() < tiny {
+            if size.x.abs() < tiny || size.y.abs() < least(usize::from(!draw.square)) {
                 return;
             }
             draw.state = DrawState::Idle;
@@ -3581,6 +3610,19 @@ pub(crate) fn chain_after_undo(world: &mut World) {
         }
     });
     close_passive_quick_dim(world);
+}
+
+/// How many curves the open sketch has.
+pub(crate) fn shape_count(world: &World) -> usize {
+    world_sketch(world).map_or(0, |s| s.curves.len())
+}
+
+/// Drops the shape being drawn, with what was typed for it.
+pub(crate) fn drop_shape(world: &mut World) {
+    let mut draw = world.resource_mut::<SketchDraw>();
+    draw.state = DrawState::Idle;
+    draw.pending.clear();
+    draw.typed.clear();
 }
 
 /// Leaves the tool, whatever it was in the middle of: the lines of a chain, a spline's points so

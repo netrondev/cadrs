@@ -3859,6 +3859,55 @@ fn scenario_vr_last_face() {
     run_scenario("vr_last_face");
 }
 
+/// VR: sizes typed and not taken are kept whatever is pressed next.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_typed_kept() {
+    run_scenario("vr_typed_kept");
+}
+
+/// VR: a size typed and not taken holds when a pull ends the shape.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_typed_then_pulled() {
+    run_scenario("vr_typed_then_pulled");
+}
+
+/// VR: Clear empties one size, and a refused one is typed anew.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_typed_again() {
+    run_scenario("vr_typed_again");
+}
+
+/// VR: a changed dimension isn't deleted with what is picked next.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_delete_picked() {
+    run_scenario("vr_delete_picked");
+}
+
+/// VR: a small typed hole on a large plate.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_small_on_large() {
+    run_scenario("vr_small_on_large");
+}
+
+/// VR: an outline closes from beside its first corner.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_closes_beside() {
+    run_scenario("vr_closes_beside");
+}
+
+/// VR: a typed number is one Undo.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_one_undo() {
+    run_scenario("vr_one_undo");
+}
+
 /// VR by hand alone, simulated: the extrude's arrow pulled, a hole cut through a face, the depth
 /// changed afterwards.
 #[test]

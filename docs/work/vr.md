@@ -105,7 +105,11 @@ one of its shapes is picked (`extrude::one_by_one`); on the desktop a click ther
 `vr_delete_dimension`, `vr_erased_minus`, `vr_refused_pick`, `vr_curved_face`, `vr_tiny`,
 `vr_angle`, `vr_revolve`, `vr_shell`, `vr_typed_lines`, `vr_leave_out`, `vr_leave_ring`,
 `vr_wrong_pick`, `vr_dimension_selected`, `vr_guides_only`, `vr_rounds_meet`, `vr_beside_value`,
-`vr_undo_plane`, `vr_negative_size`, `vr_near_misses`, `vr_last_face`. A hand takes what its tool
+`vr_undo_plane`, `vr_negative_size`, `vr_near_misses`, `vr_last_face`, `vr_typed_kept`,
+`vr_typed_then_pulled`, `vr_typed_again`, `vr_delete_picked`, `vr_small_on_large`,
+`vr_closes_beside`, `vr_one_undo`. What is typed is never dropped silently: the draft in the open box
+holds the shape (`Typed::draft`), and every way out of a tool goes through `sketch::keep_typed`
+(`sketch_typed::end_shape`, `sketch_dimension::keep_open_value`), which places it or says why not. A hand takes what its tool
 takes from `sketch_tools::BESIDE` times as far off as anything else, where there is nothing nearer.
 
 ### ✓ The room's own lines

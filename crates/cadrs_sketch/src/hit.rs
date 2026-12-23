@@ -72,7 +72,7 @@ pub fn coarse_pointer() -> bool {
     COARSE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-fn coarse_scale() -> f64 {
+pub(crate) fn coarse_scale() -> f64 {
     if coarse_pointer() { COARSE_SCALE } else { 1.0 }
 }
 
