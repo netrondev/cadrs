@@ -84,16 +84,18 @@ number. In a feature's dialog the part shows a number as soon as you stop typing
    with the part it is on, and fitted again when it outgrows the board or is too small on it. The thumbstick zooms;
    **Fit** brings the sketch alone up close.
 2. Choose a shape and pull the trigger where it starts. Move, and pull it again where it ends, or
-   type its size. **Line** goes on from each end to the next until the outline is closed, or
-   **Stop tool**. A slot goes from one end to the other, then takes its width, typed or
+   type its size. A line drawn level or upright stays so when its length is typed. **Line** goes on
+   from each end to the next until the outline is closed, or **Stop tool**. A slot goes from one end to the other, then takes its width, typed or
    pulled to.
 3. **Dimension**: the trigger on a line, a circle or two things, then where the dimension goes;
    type its value. **Horizontal**, **Parallel**, **Tangent** and the other constraints: the
-   trigger on each line or point. **Fillet**: the trigger on a corner, then the radius; the next
+   trigger on each line or point; one that doesn't fit is refused with what the constraint takes,
+   and those already picked stay. **Fillet**: the trigger on a corner, then the radius; the next
    corners get the same. To change a size, pull the trigger on it; **Delete dimension** then takes
    it away. The line above the tools says what each tool asks for next.
 4. **Extrude** finishes the sketch and makes it solid. Pull the blue arrow standing on it (the depth
-   shows beside it), or type the depth, then **OK**. A depth below 0 goes the other way, as **Other way** does.
+   shows beside it), or type the depth, then **OK**. Of a sketch with several shapes, the trigger on
+   one leaves it out, and again takes it back. A depth below 0 goes the other way, as **Other way** does.
 5. **Fillet**, **Chamfer** and the rest: choose the tool, pull the trigger on the edges on the
    table, type the size, **OK**.
 6. To change something, pull the trigger on it: the shelf has a button to edit the feature that

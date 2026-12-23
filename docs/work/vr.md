@@ -96,12 +96,15 @@ docked to it, `cadrs_sketch::hit::coarse_pointer()` is on), `xr::arrow` (the ext
 room). The shelf, the pad, the keyboard and the wrist have a pointer of their own (`SIDE_POINTER`)
 and don't take the focus. Whatever refuses an input says so with `refusal::refuse`, and the shelf
 shows it until the next pull of the trigger. `xr::keep_on_table` puts the model back on the table
-when an edit makes it outgrow, shrink on or leave it (`fits_table`), unless a hand has moved it. Hand-only scenarios: `vr_constrain`, `vr_fillet`,
+when an edit makes it outgrow, shrink on or leave it (`fits_table`), unless a hand has moved it; a sketch's shapes count while an extrude or
+revolve is chosen, so leaving one out moves nothing. In VR a sketch taken whole is taken apart when
+one of its shapes is picked (`extrude::one_by_one`); on the desktop a click there only names it. Hand-only scenarios: `vr_constrain`, `vr_fillet`,
 `vr_fillet_refused`, `vr_hole`, `vr_shapes`, `vr_corners`, `vr_slot`, `vr_open_outline`,
 `vr_sizes`, `vr_conflict`, `vr_copies`, `vr_left_handed`, `vr_slot_width`, `vr_table_fit`,
 `vr_delete_feature`, `vr_edit_hole`, `vr_polygon_side`, `vr_face_size`, `vr_bracket`,
 `vr_delete_dimension`, `vr_erased_minus`, `vr_refused_pick`, `vr_curved_face`, `vr_tiny`,
-`vr_angle`, `vr_revolve`, `vr_shell`.
+`vr_angle`, `vr_revolve`, `vr_shell`, `vr_typed_lines`, `vr_leave_out`, `vr_leave_ring`,
+`vr_wrong_pick`, `vr_dimension_selected`, `vr_guides_only`, `vr_rounds_meet`.
 
 ### ✓ The room's own lines
 `xr::lines`: the desktop's part edges are sized and biased for its own camera, so they stay on its
