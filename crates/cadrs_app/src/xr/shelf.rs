@@ -230,6 +230,10 @@ fn doing(world: &mut World) -> Option<Doing> {
 fn trouble(world: &World, doing: Doing) -> Option<String> {
     match doing {
         Doing::Dialog(d) => {
+            // (Nothing is wrong with nothing, or with half a name.)
+            if super::keypad::waits(world) || super::keypad::names_variable(world) {
+                return None;
+            }
             if number_refused(world, d) {
                 let zero = super::keypad::is_zero(world);
                 return Some(tr(if zero { "vr-why-zero" } else { "vr-why-value" }));
@@ -246,10 +250,7 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
             }
             let (_, feature) = crate::variables_ui::edited_feature(world)?;
             // (Nothing is wrong while it waits for what it is to be made of, or for its size.)
-            if awaits_pick(world, feature)
-                || super::keypad::waits(world)
-                || super::keypad::unshown(world)
-            {
+            if awaits_pick(world, feature) || super::keypad::unshown(world) {
                 return None;
             }
             let why = failed(world, feature).filter(|why| !asks(why))?;
@@ -332,6 +333,11 @@ fn awaits_pick(world: &World, feature: FeatureId) -> bool {
         Some(FeatureKind::Chamfer(c)) => c.entities.is_empty(),
         _ => false,
     }
+}
+
+/// Whether the open dialog's feature still waits for a pick: no number makes it.
+pub(super) fn lacks_pick(world: &World) -> bool {
+    crate::variables_ui::edited_feature(world).is_some_and(|(_, f)| awaits_pick(world, f))
 }
 
 /// Whether the open dialog's feature can be made as it is: its OK is lit.
@@ -488,6 +494,32 @@ fn has_part(world: &World) -> bool {
         .is_some_and(|c| c.shown_bounds().is_some())
 }
 
+/// Something was extruded or turned into a part, and what came after took all of it away.
+fn nothing_left(world: &World) -> bool {
+    let (Some(cache), Some(el)) = (
+        world.get_resource::<crate::parts::PartCache>(),
+        world
+            .get_resource::<crate::ActiveDocument>()
+            .and_then(|d| d.active_element()),
+    ) else {
+        return false;
+    };
+    !cache.rebuilding
+        && cache.parts.is_empty()
+        && el.active_features().iter().any(|f| {
+            let solid = match &f.kind {
+                cadrs_core::FeatureKind::Extrude(e) => {
+                    e.body == BodyType::Solid && e.op != cadrs_core::BooleanOp::Remove
+                }
+                cadrs_core::FeatureKind::Revolve(r) => {
+                    r.body == BodyType::Solid && r.op != cadrs_core::BooleanOp::Remove
+                }
+                _ => false,
+            };
+            solid && f.is_valid() && !cache.errors.contains_key(&f.id)
+        })
+}
+
 /// The default plane pointed at.
 fn plane_pointed_at(world: &World) -> Option<crate::viewport::PlaneKind> {
     match world.get_resource::<crate::viewport::HoverOverride>()?.0? {
@@ -532,19 +564,29 @@ fn changes_a_part(world: &World, dialog: &str) -> bool {
 
 /// A hand points at a face that is not flat.
 fn on_curved(world: &World) -> bool {
+    on_face(world) == Some(false)
+}
+
+/// A flat face is pointed at.
+fn on_flat(world: &World) -> bool {
+    on_face(world) == Some(true)
+}
+
+/// Whether the face pointed at, if there is one, is flat.
+fn on_face(world: &World) -> Option<bool> {
     /// It is noted each frame while a hand points at it.
     const NOW: f64 = 0.1;
     let (Some(at), Some(cache)) = (
         world.get_resource::<super::input::PointedAt>(),
         world.get_resource::<crate::parts::PartCache>(),
     ) else {
-        return false;
+        return None;
     };
     let now = world.resource::<Time>().elapsed_secs_f64();
     at.hit
         .as_ref()
         .filter(|_| now - at.secs < NOW)
-        .is_some_and(|(part, face, _)| !crate::parts::is_flat(cache, *part, face))
+        .map(|(part, face, _)| crate::parts::is_flat(cache, *part, face))
 }
 
 /// What to pick for a constraint: the first thing, or the other once that is `picked`.
@@ -627,15 +669,21 @@ fn hint(world: &World, doing: Doing) -> &'static str {
         Doing::Modelling if sketch_to_use(world) && in_conflict(world) => "vr-shelf-hint-sketch-conflict",
         Doing::Modelling if sketch_to_use(world) => "vr-shelf-hint-sketch-done",
         Doing::Modelling if !made_by(world).is_empty() => "vr-shelf-hint-selected",
+        Doing::Modelling if nothing_left(world) => "vr-shelf-hint-nothing-left",
         Doing::Modelling => "vr-shelf-hint-model",
         Doing::Assembling => "vr-shelf-hint-assembly",
         Doing::ChoosingPlane if on_curved(world) => "vr-shelf-hint-plane-curved",
         Doing::ChoosingPlane if crate::document::can_undo_redo(world).1 => {
             "vr-shelf-hint-plane-undone"
         }
+        Doing::ChoosingPlane if on_flat(world) => "vr-shelf-hint-plane-face",
         Doing::ChoosingPlane => "vr-shelf-hint-plane",
         Doing::Dialog(d) => match world.get::<Name>(d).map(Name::as_str) {
             _ if super::keypad::waits(world) => "vr-shelf-hint-value",
+            _ if super::keypad::names_variable(world) => "vr-shelf-hint-variable",
+            Some("extrude-dialog" | "revolve-dialog") if nothing_left(world) => {
+                "vr-shelf-hint-takes-all"
+            }
             Some("extrude-dialog") => {
                 let shown = world
                     .get_resource::<crate::extrude::ArrowState>()
@@ -648,6 +696,7 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                     .is_some_and(|a| a.end_on);
                 match (shown, shapes) {
                     (true, _) if end_on => "vr-shelf-hint-extrude-end-on",
+                    (true, _) if crate::extrude::adds_inside(world) => "vr-shelf-hint-adds-inside",
                     (true, 0 | 1) => "vr-shelf-hint-extrude",
                     (true, _) => "vr-shelf-hint-extrude-more",
                     (false, 0) if !has_part(world) => "vr-shelf-hint-extrude-none",

@@ -113,7 +113,8 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
 4. **Extrude** finishes the sketch and makes it solid. Pull the blue arrow standing on it (the depth
    shows beside it, on a part a hand long in whole millimetres), or type the depth, then **OK**. When the arrow points at you, hold the trigger on
    it and move your hand nearer or further off. Of a sketch with several shapes, the trigger on
-   one leaves it out, and again takes it back. A depth below 0 goes the other way, as **Other way** does. Turned into
+   one leaves it out, and again takes it back. What you left out is there the next time you choose
+   **Extrude**: pull the trigger on it. A depth below 0 goes the other way, as **Other way** does. Turned into
    the part it is drawn on, it cuts (**Remove**), and **Through all** makes a hole, until you choose
    an operation yourself.
 5. **Fillet**, **Chamfer** and the rest: choose the tool, pull the trigger on the edges on the

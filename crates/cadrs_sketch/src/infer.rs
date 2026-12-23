@@ -20,6 +20,8 @@
 //! screen-space cursor offset gives the same decision at any zoom. Holding Shift
 //! ([`ToolContext::suppress`]) turns inference off: the cursor is used as it is.
 
+use std::collections::HashMap;
+
 use crate::geom::ArcGeom;
 use crate::{
     ConstraintOf, ConstraintSpec, CurveId, CurveKind, CurveRef, CurveSpec, Orient, PointId,
@@ -30,6 +32,8 @@ use crate::{
 pub const POINT_PX: f64 = 7.0;
 /// Snap onto a curve within this many pixels.
 pub const CURVE_PX: f64 = 5.0;
+/// How far from a round curve's middle a finger or a hand is still near it, of the radius.
+const MIDDLE_OF_RADIUS: f64 = 1.0 / 8.0;
 /// Horizontal/vertical guides snap when the cursor is less than this many pixels off them
 /// (Onshape's is tight: 6 px off vertical does not snap, `NOTES.md`).
 pub const GUIDE_PX: f64 = 5.0;
@@ -461,6 +465,26 @@ fn infer_from(
             })
     };
     let mut out = Vec::new();
+    // The middle of a round curve is caught from further off by a finger or a hand, up to twice
+    // as far where that is still near it for its size: there is a circle to look at, and what is
+    // placed about its middle is meant for it.
+    let mut middles: HashMap<PointId, f64> = HashMap::new();
+    if reach > 1.0 {
+        for c in s.curves.values() {
+            let round = match c.kind {
+                CurveKind::Circle { center, radius } => Some((center, radius)),
+                CurveKind::Arc { center, start, .. } => {
+                    Some((center, s.pos(center).distance(s.pos(start))))
+                }
+                _ => None,
+            };
+            if let Some((center, r)) = round {
+                let far = (px(r) * MIDDLE_OF_RADIUS).clamp(point_px, 2.0 * point_px);
+                let most = middles.entry(center).or_insert(far);
+                *most = most.max(far);
+            }
+        }
+    }
 
     // 1. Points.
     let mut points: Vec<Candidate> = s
@@ -476,7 +500,11 @@ fn infer_from(
         .filter(|(_, _, pos)| away_from_anchor(*pos))
         .filter_map(|(r, kind, pos)| {
             let d = px(pos.distance(cursor));
-            (d <= point_px).then(|| Candidate {
+            let within = match r {
+                PointRef::Point(k) => middles.get(&k).copied().unwrap_or(point_px),
+                PointRef::Origin => point_px,
+            };
+            (d <= within).then(|| Candidate {
                 pos,
                 kind,
                 constraints: vec![Placed::Coincident(r)],
@@ -946,6 +974,29 @@ mod tests {
                 .any(|c| matches!(c.kind, Kind::OnCurve(_)))
         };
         assert!(!on_line(1.0) && on_line(reach));
+    }
+
+    /// The middle of a circle is caught by a hand from further off than another point, as far as
+    /// that is near it for the circle's size; by a mouse as any point.
+    #[test]
+    fn a_hand_finds_the_middle_of_a_circle() {
+        let mut s = Sketch::default();
+        let ctx = ToolContext::default();
+        let reach = 2.0;
+        let far = 1.5 * reach * POINT_PX;
+        let circle = |s: &mut Sketch, x: f64, radius: f64| {
+            let center = s.ensure_point(Vec2::new(x, 500.0));
+            let kind = CurveKind::Circle { center, radius };
+            s.curves.insert(crate::Curve { kind, construction: false });
+        };
+        circle(&mut s, 0.0, 2.0 * far / MIDDLE_OF_RADIUS);
+        circle(&mut s, 5000.0, far);
+        for (x, r, caught) in [(0.0, reach, true), (0.0, 1.0, false), (5000.0, reach, false)] {
+            let found = infer_from(Vec2::new(x + far, 500.0), 1.0, &s, &ctx, r)
+                .iter()
+                .any(|c| matches!(c.kind, Kind::Point(_)));
+            assert_eq!(found, caught, "at {x}, a reach of {r}");
+        }
     }
 
     #[test]

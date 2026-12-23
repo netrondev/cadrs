@@ -81,6 +81,7 @@ fn show(
     session: Option<Res<crate::sketch::SketchSession>>,
     planes: Res<PlanesVisible>,
     stage: Res<VrStage>,
+    parts: Res<crate::parts::PartCache>,
     heads: Query<&Transform, (With<VrHead>, Without<PlaneName>)>,
     mut names: Query<(&PlaneName, &mut Transform, &mut Visibility)>,
 ) {
@@ -88,15 +89,48 @@ fn show(
     let Some(head) = heads.iter().next() else {
         return;
     };
+    let part = parts
+        .shown_bounds()
+        .map(|b| <[_; 2]>::from(b).map(|p: [f64; 3]| Vec3::from_array(p.map(|x| x as f32))));
     for (PlaneName(plane), mut at, mut shown) in &mut names {
         let to = (waits && planes.0[*plane as usize])
-            .then(|| stage.stage.to_stage(plane.label_corner()))
-            .and_then(|corner| beside(corner, head.translation));
+            .then(|| clear_corner(*plane, stage.stage.to_world(head.translation), part))
+            .flatten()
+            .and_then(|corner| beside(stage.stage.to_stage(corner), head.translation));
         shown.set_if_neq(if to.is_some() { Visibility::Inherited } else { Visibility::Hidden });
         if let Some(to) = to {
             at.set_if_neq(to);
         }
     }
+}
+
+/// The corner of `plane` its name stands on, seen from `eyes` (mm): its label's, or the next one
+/// round that is not seen against the part (within `part`): there it read as the name of the face
+/// behind it, which is what a pull on it takes.
+fn clear_corner(plane: PlaneKind, eyes: Vec3, part: Option<[Vec3; 2]>) -> Option<Vec3> {
+    let turn = Quat::from_axis_angle(plane.u().cross(plane.v()), std::f32::consts::FRAC_PI_2);
+    std::iter::successors(Some(plane.label_corner()), |c| Some(turn * *c))
+        .take(4)
+        .find(|c| part.is_none_or(|b| !looks_through(eyes, *c, b)))
+}
+
+/// Whether the line from `eyes` through `at` meets the box `lo` to `hi`, before `at` or after.
+fn looks_through(eyes: Vec3, at: Vec3, [lo, hi]: [Vec3; 2]) -> bool {
+    let (mut near, mut far) = (0f32, f32::INFINITY);
+    let way = at - eyes;
+    for i in 0..3 {
+        let (a, b) = ((lo[i] - eyes[i]) / way[i], (hi[i] - eyes[i]) / way[i]);
+        // (Along the box's side: between its planes all the way, or never.)
+        if way[i] == 0.0 {
+            if eyes[i] < lo[i] || eyes[i] > hi[i] {
+                return false;
+            }
+            continue;
+        }
+        near = near.max(a.min(b));
+        far = far.min(a.max(b));
+    }
+    near <= far
 }
 
 /// A name standing on `corner`, facing the eyes.
@@ -112,4 +146,26 @@ fn beside(corner: Vec3, eyes: Vec3) -> Option<Transform> {
             .with_translation(corner + facing.rotation * Vec3::Y * half)
             .with_scale(Vec3::splat(off)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A plane's name stands on a corner of it that is not seen against the part.
+    #[test]
+    fn a_name_is_not_written_on_the_part() {
+        let eyes = Vec3::new(0.0, -300.0, 300.0);
+        let plate = [Vec3::new(-40.0, -25.0, 0.0), Vec3::new(40.0, 25.0, 10.0)];
+        for plane in [PlaneKind::Top, PlaneKind::Front, PlaneKind::Right] {
+            let label = plane.label_corner();
+            assert_eq!(clear_corner(plane, eyes, None), Some(label));
+            let at = clear_corner(plane, eyes, Some(plate)).unwrap();
+            assert!(!looks_through(eyes, at, plate));
+            // (A corner of the same square.)
+            assert!((at.length() - label.length()).abs() < 1e-3);
+            assert!(at.dot(plane.u().cross(plane.v())).abs() < 1e-3);
+        }
+        assert!(looks_through(eyes, Vec3::new(0.0, -150.0, 152.5), plate));
+    }
 }

@@ -270,6 +270,10 @@ pub struct PartOverride {
     /// Leaves out this feature and the ones after it while set: the dialog's before/after
     /// slider is on "before" (P3.9, PS13.2).
     pub before: Option<FeatureId>,
+    /// VR: a sketch other features use is shown and picked from all the same while it has shapes
+    /// that none of them takes, or the one being edited takes one of it: there is no list of
+    /// features at hand to show it with.
+    pub shapes_left: bool,
 }
 
 /// Parts a dialog shows ghosted (faint, in their own colour) and faces it marks in the accent
@@ -3052,6 +3056,17 @@ fn update_part_cache(
         moved
     };
     let mut hidden = hidden_sketches(el, &effective, over.editing);
+    if over.shapes_left {
+        let (own, others): (Vec<Feature>, Vec<Feature>) =
+            effective.iter().cloned().partition(|f| Some(f.id) == over.editing);
+        hidden.retain(|id| {
+            let sketch = effective.iter().find(|f| f.id == *id).and_then(|f| f.sketch());
+            // (Hidden by hand it stays so.)
+            let (Some(s), None) = (sketch, el.sketch_visibility(*id)) else { return true };
+            let taken = own.iter().any(|f| f.input_sketches().contains(id));
+            !taken && cadrs_core::rebuild::shapes_left(*id, &s.geometry, &others).is_empty()
+        });
+    }
     // Sketches that aren't built (below the rollback bar, suppressed) aren't shown either.
     if active
         .0

@@ -8667,6 +8667,11 @@ vr-shelf-flip = Other way
 # One line over the tools: what to do next.
 vr-shelf-hint-model = Choose Sketch to draw a shape, or point at the model and pull the trigger to select.
 vr-shelf-hint-assembly = Point at a part and pull the trigger to select it, or choose a tool.
+vr-shelf-hint-plane-face = This flat face: pull the trigger to draw on it.
+vr-shelf-hint-nothing-left = No part is left: the last step cut all of it away. Undo brings it back.
+vr-shelf-hint-adds-inside = This starts inside the part, and adds only where it comes out. Choose Remove to cut, or Other way.
+vr-shelf-hint-takes-all = This takes all of the part away. Push the arrow less deep, or choose Add.
+vr-shelf-hint-variable = Now the name of the variable, or take the # away again.
 vr-shelf-hint-plane-curved = That face is curved. Point at a flat face, or choose a plane here.
 vr-shelf-hint-plane = Point at a plane or a flat face and pull the trigger to draw on it.
 # $name: Top, Front or Right
@@ -8742,6 +8747,8 @@ vr-shelf-hint-hole = Pull the trigger on the points of a sketch, where the holes
 vr-shelf-undone = Undone. Redo brings it back.
 # $constraint: "Perpendicular"
 vr-shelf-set = { $constraint } is set. Pull the trigger on the next ones, or choose another tool.
+vr-shelf-only-shape = That is the only shape, and it is taken. Pull the blue arrow or type the depth, or pull the trigger on it again to leave it out.
+vr-shelf-cuts-now = Pushed into the part, it cuts now: Remove. Pull the arrow out again to add.
 vr-shelf-set-already = { $constraint } holds there already. Pull the trigger on the next ones, or choose another tool.
 # A button: removes the constraint or size that conflicts. $name: "Equal", "40"
 vr-shelf-settle = Remove { $name }

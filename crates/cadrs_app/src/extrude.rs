@@ -106,6 +106,9 @@ pub struct ExtrudeSession {
     /// Which way (after its flip) it cuts, while Remove was chosen by itself ([`cuts_by_itself`]):
     /// turned round, it adds again.
     pub cuts: Option<bool>,
+    /// Which way (its flip) it went when its shapes were last chosen: Remove is chosen by itself
+    /// once it is turned from that, not by what the shapes left over lie under.
+    pub way: bool,
     /// The Direction option is on (its field may still be empty).
     pub direction_on: bool,
     /// The dialog's Final button (P3.7): show the features after this one too.
@@ -395,7 +398,24 @@ pub(crate) fn preselected(world: &World, picks: &[Pick]) -> Option<Preselected> 
                     .and_then(|d| d.active_element()?.feature(f)?.sketch())
                     .is_some() =>
             {
-                out.sketches.push(f)
+                match shapes_left(world, f) {
+                    // (Gone back to for the shapes left in it, which nothing takes yet.)
+                    Some(left) => {
+                        for r in left {
+                            if let Some(frame) = doc
+                                .and_then(|d| d.active_element()?.feature(f)?.sketch()?.plane)
+                                .map(|p| p.frame())
+                            {
+                                probes.push((
+                                    v(frame.to_world(r.seed)),
+                                    v(frame.normal()).normalize_or_zero(),
+                                ));
+                            }
+                            out.regions.push(r);
+                        }
+                    }
+                    None => out.sketches.push(f),
+                }
             }
             _ => {}
         }
@@ -429,6 +449,23 @@ pub(crate) fn preselected(world: &World, picks: &[Pick]) -> Option<Preselected> 
     Some(out)
 }
 
+/// In VR, the shapes of a sketch that features use already which none of them takes, those in the
+/// holes of one that is taken left out: a hole is not a shape forgotten. `None` for a sketch no
+/// feature uses: it is taken whole.
+fn shapes_left(world: &World, sketch: FeatureId) -> Option<Vec<RegionRef>> {
+    if !crate::in_vr(world) {
+        return None;
+    }
+    let el = world.get_resource::<ActiveDocument>()?.active_element()?;
+    let features = el.active_features();
+    if !features.iter().any(|f| f.input_sketches().contains(&sketch)) {
+        return None;
+    }
+    let g = &el.feature(sketch)?.sketch()?.geometry;
+    let left = cadrs_core::rebuild::shapes_left(sketch, g, &features);
+    Some(left.into_iter().filter(|(_, hole)| !hole).map(|(r, _)| r).collect())
+}
+
 /// Whether switching the open extrude to `to` should flip its direction (#72): a Remove cuts
 /// into material and an Add or New grows away from it. Switching to Remove flips when there is
 /// no material ahead of the profiles but some behind them (the parts on screen are the ones
@@ -444,17 +481,36 @@ pub(crate) fn op_flips(world: &World, e: &ExtrudeFeature, to: BooleanOp) -> bool
     let Some((behind, ahead)) = material_sides(world, e) else {
         return false;
     };
-    if cuts_next { behind && !ahead } else { !behind }
+    // (What takes nothing away was not turned to cut, and is not turned back.)
+    let cuts = || {
+        let cache = world.resource::<PartCache>();
+        world.get_resource::<ExtrudeSession>().is_none_or(|s| {
+            !cache.errors.contains_key(&s.feature)
+                && cache.contacts.get(&s.feature).is_none_or(|c| !c.overlaps.is_empty())
+        })
+    };
+    if cuts_next { behind && !ahead } else { !behind && cuts() }
 }
 
 /// Turns a Remove that got its first profile toward the material: flipped when there is none
-/// ahead of the profiles but some behind them. `was_empty`: it had no profile before.
-fn aim_cut(world: &World, was_empty: bool, e: &mut ExtrudeFeature) {
-    if !was_empty || e.op != BooleanOp::Remove || e.is_empty() {
-        return;
+/// ahead of the profiles but some behind them. `was_empty`: it had no profile before. In VR one
+/// that adds is turned out of the part, as one begun with its shapes chosen is.
+fn aim_first(world: &mut World, was_empty: bool, e: &mut ExtrudeFeature) {
+    if was_empty && !e.is_empty() {
+        let turned = match e.op {
+            BooleanOp::Remove => {
+                material_sides(world, e).is_some_and(|(behind, ahead)| behind && !ahead)
+            }
+            BooleanOp::New | BooleanOp::Add if crate::in_vr(world) && solid_right_ahead(world, e) => {
+                let back = ExtrudeFeature { flip: !e.flip, ..e.clone() };
+                !solid_right_ahead(world, &back)
+            }
+            _ => false,
+        };
+        e.flip ^= turned;
     }
-    if material_sides(world, e).is_some_and(|(behind, ahead)| behind && !ahead) {
-        e.flip = !e.flip;
+    if let Some(mut s) = world.get_resource_mut::<ExtrudeSession>() {
+        s.way = e.flip;
     }
 }
 
@@ -489,14 +545,31 @@ fn cuts_by_itself(world: &mut World) -> bool {
     true
 }
 
-/// The extrude `e`, which adds, goes straight into the part it is drawn on.
+/// The extrude `e`, which adds, was turned to go straight into the part it is drawn on.
 fn pushed_in(world: &World, e: &ExtrudeFeature) -> bool {
-    matches!(e.op, BooleanOp::New | BooleanOp::Add)
+    let turned = world
+        .get_resource::<ExtrudeSession>()
+        .is_some_and(|s| s.way != e.flip);
+    turned
+        && matches!(e.op, BooleanOp::New | BooleanOp::Add)
         && e.body == cadrs_core::BodyType::Solid
         && !e.symmetric
         && e.second.is_none()
         && !e.is_empty()
         && solid_right_ahead(world, e)
+}
+
+/// The open extrude adds, and starts inside a part: it shows only where it comes out of it.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn adds_inside(world: &World) -> bool {
+    params(world).is_some_and(|e| {
+        e.op == BooleanOp::Add
+            && e.body == cadrs_core::BodyType::Solid
+            && !e.symmetric
+            && e.second.is_none()
+            && !e.is_empty()
+            && solid_right_ahead(world, &e)
+    })
 }
 
 /// What the open extrude does once a hand lets go of it as `e` ([`cuts_by_itself`]): shown so
@@ -518,6 +591,7 @@ fn cut_by_itself(world: &mut World, mut e: ExtrudeFeature) {
     e.op = BooleanOp::Remove;
     world.resource_mut::<ExtrudeSession>().cuts = Some(e.flip);
     set_params(world, e, BooleanOp::Remove.label());
+    crate::refusal::note(world, cadrs_ui::i18n::tr("vr-shelf-cuts-now"));
 }
 
 /// Through all, chosen for the open extrude or not any more (VR). To go through is to cut: as
@@ -701,6 +775,10 @@ pub(crate) fn start_session(
         .as_ref()
         .and_then(|f| f.extrude())
         .is_some_and(|e| e.direction.is_some());
+    let way = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| Some(d.doc.element(element)?.feature(feature)?.extrude()?.flip))
+        .unwrap_or_default();
     world.insert_resource(ExtrudeSession {
         element,
         feature,
@@ -710,16 +788,19 @@ pub(crate) fn start_session(
         field: ExtrudeField::Input,
         op_auto: is_new,
         cuts: None,
+        way,
         direction_on,
         show_final: false,
         flip_check: None,
     });
     *world.resource_mut::<ArrowState>() = ArrowState::default();
     *world.resource_mut::<crate::revolve::AngleArrow>() = Default::default();
+    let in_vr = crate::in_vr(world);
     let mut o = world.resource_mut::<PartOverride>();
     o.editing = Some(feature);
     o.extrude = None;
     o.revolve = None;
+    o.shapes_left = in_vr;
     cadrs_ui::close_toasts(world);
 }
 
@@ -943,6 +1024,7 @@ pub(crate) fn one_by_one(
         return;
     };
     sketches.remove(i);
+    let only = shown.regions.len() == 1;
     // (A face's own edges may cut what is shown finer than the whole sketch is.)
     let each = each_but_an_only(
         shown
@@ -951,16 +1033,16 @@ pub(crate) fn one_by_one(
             .map(|r| RegionRef::new(sketch, r))
             .filter(|r| whole.iter().any(|w| w.contains(r.seed)))
             .collect(),
-        picked,
+        only.then_some(picked),
     );
     regions.retain(|r| !each.contains(r));
     regions.extend(each);
 }
 
-/// `each` of a sketch's regions, but for `picked` where it is the only one.
-fn each_but_an_only(each: Vec<RegionRef>, picked: &RegionRef) -> Vec<RegionRef> {
+/// `each` of a sketch's regions, but for `only`, the one it has, if that is picked.
+fn each_but_an_only(each: Vec<RegionRef>, only: Option<&RegionRef>) -> Vec<RegionRef> {
     match &each[..] {
-        [only] if only == picked => Vec::new(),
+        [one] if Some(one) == only => Vec::new(),
         _ => each,
     }
 }
@@ -988,7 +1070,13 @@ fn toggle_region(world: &mut World, sketch: FeatureId, index: u32) {
     let same =
         |x: &RegionRef| x.sketch == sketch && x.curves == r.curves && region.contains(x.seed);
     let was_empty = e.is_empty();
+    let whole = e.sketches.contains(&sketch);
     one_by_one(world, sketch, &r, &mut e.sketches, &mut e.regions);
+    let taken = e.regions.iter().any(same);
+    if whole && !taken && crate::in_vr(world) {
+        // (Nothing changes to be seen.)
+        crate::refusal::note(world, cadrs_ui::i18n::tr("vr-shelf-only-shape"));
+    }
     let label = if let Some(i) = e.regions.iter().position(same) {
         e.regions.remove(i);
         format!("Deselect Face of {name}")
@@ -996,7 +1084,7 @@ fn toggle_region(world: &mut World, sketch: FeatureId, index: u32) {
         e.regions.push(r);
         format!("Select Face of {name}")
     };
-    aim_cut(world, was_empty, &mut e);
+    aim_first(world, was_empty, &mut e);
     set_params(world, e, label);
 }
 
@@ -1111,7 +1199,7 @@ fn take_pick_inner(world: &mut World, field: ExtrudeField, pick: Pick) -> Option
                 e.faces.push(r);
                 "Select face"
             };
-            aim_cut(world, was_empty, &mut e);
+            aim_first(world, was_empty, &mut e);
             set_params(world, e, label);
         }
         (ExtrudeField::UpTo | ExtrudeField::SecondUpTo, pick) => {
@@ -1235,7 +1323,7 @@ fn toggle_sketch(world: &mut World, sketch: FeatureId) {
         e.sketches.push(sketch);
         format!("Select {name}")
     };
-    aim_cut(world, was_empty, &mut e);
+    aim_first(world, was_empty, &mut e);
     set_params(world, e, label);
 }
 
@@ -2613,10 +2701,11 @@ mod tests {
             seed: cadrs_sketch::Vec2::new(x, 0.0),
         };
         let (a, b) = (at(0.0), at(50.0));
-        assert_eq!(each_but_an_only(vec![a.clone()], &a), vec![]);
-        assert_eq!(each_but_an_only(vec![a.clone(), b.clone()], &a), vec![a.clone(), b.clone()]);
-        // The disc in a plate, which the sketch taken whole leaves as a hole: the plate stays.
-        assert_eq!(each_but_an_only(vec![a.clone()], &b), vec![a]);
+        assert_eq!(each_but_an_only(vec![a.clone()], Some(&a)), vec![]);
+        assert_eq!(each_but_an_only(vec![a.clone(), b.clone()], None), vec![a.clone(), b.clone()]);
+        // The plate about a disc, which the sketch taken whole leaves as a hole: there is the
+        // disc to take, so a pull on the plate leaves the plate out.
+        assert_eq!(each_but_an_only(vec![a.clone()], None), vec![a]);
     }
 
     #[test]

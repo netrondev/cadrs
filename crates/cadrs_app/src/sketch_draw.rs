@@ -1078,6 +1078,27 @@ fn draw_sketches(
             };
             unnudged(|| lines.line(world(&frame, a), world(&frame, b), selected()));
         }
+        // The middles of the part's round edges, for a hand to aim at: a point there is caught
+        // from near by, and nothing showed where it is.
+        if cadrs_sketch::hit::coarse_pointer()
+            && let Some((_, ext)) = session.as_ref().and_then(|s| external.get(s.feature))
+        {
+            let arm = CENTRE_MARK * crate::sketch_glyphs::mark_scale() as f64 / ppm;
+            let round = ext.sketch.curves.iter().filter(|(k, _)| ext.is_edge(*k));
+            let middles = round.filter_map(|(_, c)| match c.kind {
+                cadrs_sketch::CurveKind::Circle { center, .. } | cadrs_sketch::CurveKind::Arc { center, .. } => {
+                    Some(ext.sketch.pos(center))
+                }
+                _ => None,
+            });
+            for c in middles {
+                for to in [SVec2::new(arm, 0.0), SVec2::new(0.0, arm)] {
+                    unnudged(|| {
+                        lines.line(world(&frame, c - to), world(&frame, c + to), corner_mark());
+                    });
+                }
+            }
+        }
         // Snapped part edges in the sketch plane (they aren't sketch curves), and the ones the
         // Dimension tool hovers or picked, and their ends.
         if let Some((_, ext)) = session.as_ref().and_then(|s| external.get(s.feature)) {
@@ -2883,6 +2904,9 @@ const DIM_TEXT_SIZE: f32 = 15.0;
 /// Half a digit's height and the room round it at that size (px).
 const DIM_TEXT_HALF: f64 = 6.5;
 
+/// The cross on the middle of a round edge of the part: how far (px) its arms reach.
+const CENTRE_MARK: f64 = 5.0;
+
 /// How much larger the values are written under a finger or a hand, as the sketch's other marks
 /// are: they are read from further off and pointed at to be changed.
 fn dim_scale() -> f64 {
@@ -2999,7 +3023,76 @@ pub(crate) fn clear_of_arrows(
         }
     }
     d.along += (t_new - t) / len;
-    d
+    if cadrs_sketch::hit::coarse_pointer() { clear_of_sizes(s, map, d, half_w) } else { d }
+}
+
+/// `d`, its value `half_w` px to a side, moved across its line by the least that takes the value
+/// off those of the sketch's other sizes: a hand puts a size down roughly, and one written over
+/// another can't be read.
+fn clear_of_sizes(
+    s: &Sketch,
+    map: &ScreenMap,
+    d: cadrs_sketch::Dimension,
+    half_w: f64,
+) -> cadrs_sketch::Dimension {
+    use cadrs_sketch::dimension::{LayoutStyle, layout};
+    let half_h = DIM_TEXT_HALF * dim_scale();
+    let at = |d: &cadrs_sketch::Dimension, half_w: f64| {
+        let st = LayoutStyle::new(map.px_per_mm() as f64, (half_w, half_h));
+        layout(s, d, st).map(|l| {
+            // (One written along its leader takes up more height and less width.)
+            let along = l.label_dir.unwrap_or(SVec2::new(1.0, 0.0));
+            let (x, y) = (along.x.abs(), along.y.abs());
+            let half = SVec2::new(half_w * x + half_h * y, half_w * y + half_h * x);
+            (map.to_screen64(l.label), half)
+        })
+    };
+    // (As wide as one of three figures.)
+    let other_w = dim_text_width("Ø000") / 2.0;
+    let others: Vec<_> = s
+        .dimensions
+        .values()
+        .filter(|o| !o.kind.same(&d.kind))
+        .filter_map(|o| at(o, other_w))
+        .collect();
+    let moved = |t: f64| cadrs_sketch::Dimension { offset: d.offset + t, ..d };
+    let (Some((p, half)), Some((q, _))) = (at(&d, half_w), at(&moved(1.0), half_w)) else {
+        return d;
+    };
+    by_the_least((p, half), q - p, &others).map_or(d, moved)
+}
+
+/// How many `step`s to move a value, by the least, for it to be clear of each of `others`: the
+/// middle of each and its half size. `None` when it is so where it is.
+fn by_the_least(
+    (p, half): (SVec2, SVec2),
+    step: SVec2,
+    others: &[(SVec2, SVec2)],
+) -> Option<f64> {
+    let clear = |t: f64| {
+        others.iter().all(|(o, h)| {
+            // (What rounding leaves of a value moved just clear.)
+            let near = (half + *h) * (1.0 - 1e-6);
+            let off = p + step * t - *o;
+            off.x.abs() >= near.x || off.y.abs() >= near.y
+        })
+    };
+    if clear(0.0) {
+        return None;
+    }
+    others
+        .iter()
+        .flat_map(|(o, h)| {
+            let (off, apart) = (*o - p, half + *h);
+            [
+                (off.x - apart.x) / step.x,
+                (off.x + apart.x) / step.x,
+                (off.y - apart.y) / step.y,
+                (off.y + apart.y) / step.y,
+            ]
+        })
+        .filter(|t| t.is_finite() && clear(*t))
+        .min_by(|a, b| a.abs().total_cmp(&b.abs()))
 }
 
 /// Adds a sketch pattern's curves (seed and copies) and its lone points to the sets, for the
@@ -4233,6 +4326,20 @@ fn sync_box_select(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A value over another moves by the least that takes it off, and past a third one there.
+    #[test]
+    fn a_value_moves_clear_of_the_others() {
+        let v = SVec2::new;
+        let (up, half) = (v(0.0, 2.0), v(20.0, 10.0));
+        let at = |x: f64, y: f64| (v(x, y), half);
+        assert_eq!(by_the_least(at(0.0, 0.0), up, &[at(50.0, 0.0)]), None);
+        // 5 px above its middle: 15 px on, which is 7.5 steps.
+        assert_eq!(by_the_least(at(0.0, 5.0), up, &[at(0.0, 0.0)]), Some(7.5));
+        // (One stands there: back the other way, 25 px.)
+        let two = [at(0.0, 0.0), at(10.0, 25.0)];
+        assert_eq!(by_the_least(at(0.0, 5.0), up, &two), Some(-12.5));
+    }
 
     /// #797: with Show points off a point is drawn only while highlighted (hovered, selected
     /// or picked) or kept by what it belongs to; outside geometry's points show only while

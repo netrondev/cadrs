@@ -447,6 +447,7 @@ fn show(world: &mut World) {
     };
     let ok = match value {
         Value::Dialog(d, _) => super::shelf::acceptable(world, d),
+        _ if super::shelf::lacks_pick(world) || names_variable(world) => false,
         _ if text.trim().is_empty() => false,
         Value::Focused(_) if seen(&text) => {
             super::shelf::dialog(world).is_none_or(|d| super::shelf::acceptable(world, d))
@@ -511,7 +512,9 @@ fn remember(world: &mut World, value: Value, on: Entity, text: &str) {
     match &pad.typed {
         None if held => {}
         Some((t, since)) if t == text => {
-            if now - since < REST {
+            // (Nothing more follows a unit: what is no length is said at once.)
+            let ends = UNITS.iter().any(|u| text.trim_end().ends_with(u));
+            if !ends && now - since < REST {
                 return;
             }
             // (Shown: not again until it changes.)
@@ -726,8 +729,26 @@ pub(super) fn waits(world: &World) -> bool {
         .get_resource::<InputFocus>()
         .and_then(InputFocus::get)
         .filter(|f| world.get::<NumberFieldEdit>(*f).is_some());
-    on.and_then(|f| world.get::<EditableText>(f))
-        .is_some_and(|t| t.value().to_string().trim().is_empty())
+    let blank = |f: Entity| {
+        world
+            .get::<EditableText>(f)
+            .is_some_and(|t| t.value().to_string().trim().is_empty())
+    };
+    // (Emptied, then left for a pick on the part: it is still to be typed.)
+    let left = || {
+        let was = world.get_resource::<Pad>()?.was.as_ref()?.0;
+        let NumberFieldEdit(row) = *world.get::<NumberFieldEdit>(was)?;
+        world.get::<cadrs_ui::NumberFieldState>(row)?.error.then_some(was)
+    };
+    on.or_else(left).is_some_and(blank)
+}
+
+/// What is typed ends in the # of a variable whose name is to follow.
+pub(super) fn names_variable(world: &World) -> bool {
+    let on = world.get_resource::<InputFocus>().and_then(InputFocus::get);
+    on.filter(|f| world.get::<NumberFieldEdit>(*f).is_some())
+        .and_then(|f| world.get::<EditableText>(f))
+        .is_some_and(|t| t.value().to_string().trim_end().ends_with('#'))
 }
 
 /// Speech goes into the value the pad is for (its field ready for it), if there is one.

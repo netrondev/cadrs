@@ -4114,6 +4114,57 @@ fn scenario_vr_arrow_end_on() {
     run_scenario("vr_arrow_end_on");
 }
 
+/// VR by hand alone: a square and a circle in one sketch, the square extruded without the circle. The
+/// next Extrude shows the circle that was left, and takes it; so does Extrude from the sketch opened
+/// again, which leaves the square, a part already, alone.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_shapes_left() {
+    run_scenario("vr_shapes_left");
+}
+
+/// VR by hand alone: two circles under a plate, one beside it. Leaving that one out leaves the operation
+/// as it was: the other, inside the plate, adds nothing and takes nothing away. The light on a face
+/// goes when the ray does.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_left_out_adds() {
+    run_scenario("vr_left_out_adds");
+}
+
+/// VR by hand alone: a pull on the only shape of an extrude says that it is taken. Remove, with no part
+/// to remove from, and New again leave the way it goes as it was: a sketch on its top at 10 mm is
+/// found there.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_only_shape() {
+    run_scenario("vr_only_shape");
+}
+
+/// VR by hand alone: a cut through all of a plate's face takes the whole part. The shelf says so before
+/// OK and after it, and Undo brings the plate back.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_nothing_left() {
+    run_scenario("vr_nothing_left");
+}
+
+/// VR by hand alone: the middle of a round face has a mark, and a circle begun 1.6 mm beside it is
+/// round it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_middle_of_round() {
+    run_scenario("vr_middle_of_round");
+}
+
+/// VR by hand alone: the pad emptied, and another edge taken: nothing is wrong with a number not typed
+/// yet. Degrees for a radius are said to be wrong at once, and after # a variable's name is asked for.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_pad_words() {
+    run_scenario("vr_pad_words");
+}
+
 /// VR by hand alone, simulated: the extrude's arrow pulled, a hole cut through a face, the depth
 /// changed afterwards.
 #[test]

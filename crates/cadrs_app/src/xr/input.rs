@@ -504,6 +504,8 @@ pub(super) fn point(
     picker: super::picker::Picker,
     mut missed: ResMut<Missed>,
 ) {
+    // (Until its plane is chosen a sketch has no board, and the light goes with the ray.)
+    let sketch = sketch.filter(|s| !s.waiting_for_plane);
     let now = time.elapsed_secs();
     // The hand that clicks takes the pointer; the right one has it to begin with.
     for (e, hand, _, steady) in &hands {

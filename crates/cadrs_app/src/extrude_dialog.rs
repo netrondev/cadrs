@@ -719,6 +719,7 @@ pub(crate) fn static_card(
         field: ExtrudeField::Axis,
         op_auto: false,
         cuts: None,
+        way: false,
         direction_on: e.direction.is_some(),
         show_final: false,
         flip_check: None,

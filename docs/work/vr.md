@@ -164,3 +164,15 @@ user's own view from the one it was fitted to (`Board::looked_at`) and leaves it
 `follow_sketch` stands aside while the board is up, and an edge of the part that a dimension refers to
 isn't growth (`drawn_extent`, `vr_zoom_kept`). An arrow seen end on follows the hand, not the ray
 (`arrow::END_ON`, `vr_arrow_end_on`). Others of this round: `vr_already_so`, `vr_labels_apart`.
+
+### ✓ What a sketch has left
+`rebuild::shapes_left` tells which shapes of a sketch no feature takes. While an extrude is open in
+VR such a sketch is shown again (`PartOverride::shapes_left`), and an Extrude that begins on a used
+sketch takes only those (`vr_shapes_left`). Remove is chosen by itself when the extrude is turned
+into the part, never because of which shapes are left in it (`ExtrudeSession::way`,
+`vr_left_out_adds`). A cut that leaves no part says so before and after OK (`vr_nothing_left`). A
+sketch still waiting for its plane has no board, so the light leaves a plane with the ray. A round
+curve's middle is caught from an eighth of its radius and has a mark on the board
+(`infer::MIDDLE_OF_RADIUS`, `vr_middle_of_round`). A size put over another moves across its line
+(`sketch_draw::clear_of_sizes`), and a plane's name stands on a corner not seen against the part
+(`plane_names::clear_corner`). Others of this round: `vr_only_shape`, `vr_pad_words`.
