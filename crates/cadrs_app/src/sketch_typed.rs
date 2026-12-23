@@ -594,6 +594,7 @@ pub(crate) fn on_typed_commit(ev: On<QuickDimCommit>, mut commands: Commands) {
         let Some(value) = value else {
             let why = match open.measure {
                 Measure::Sides => "sketch-typed-sides",
+                _ if units.parse_length(&text).is_none() => "sketch-typed-not-a-number",
                 _ => "sketch-typed-not-a-size",
             };
             crate::refusal::refuse(world, tr(why));

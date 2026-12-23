@@ -86,5 +86,17 @@ swaps the buttons and the wrist; Measure and Section (a knife cut along the palm
 ### ✓ Picks the desktop view doesn't see
 Where the desktop view doesn't see the spot, the hand picks a corner, else an edge, of the face
 the ray meets, within the vertex and edge picks' reach in headset pixels
-(`parts::vertex_of_face_near`, `parts::edge_of_face_near`; `vr_hidden_edge`): a ray beside a
-vertex or an edge meets a face that it bounds.
+(`xr::picker`; `vr_hidden_edge`), and of the part's outline from just outside it
+(`vr_fillet_refused`).
+
+### ✓ A part with one hand
+`xr::shelf` (the tools for what is being done, a line that says the next step), `xr::keypad`,
+`xr::board` (the monitor's 3D view on a slanted board while a sketch has its plane; the stage is
+docked to it, `cadrs_sketch::hit::coarse_pointer()` is on), `xr::arrow` (the extrude's arrow in the
+room). The shelf, the pad, the keyboard and the wrist have a pointer of their own (`SIDE_POINTER`)
+and don't take the focus. Whatever refuses an input says so with `refusal::refuse`, and the shelf
+shows it until the next pull of the trigger. `xr::keep_on_table` puts the model back on the table
+when an edit makes it outgrow, shrink on or leave it (`fits_table`), unless a hand has moved it. Hand-only scenarios: `vr_constrain`, `vr_fillet`,
+`vr_fillet_refused`, `vr_hole`, `vr_shapes`, `vr_corners`, `vr_slot`, `vr_open_outline`,
+`vr_sizes`, `vr_conflict`, `vr_copies`, `vr_left_handed`, `vr_slot_width`, `vr_table_fit`,
+`vr_delete_feature`, `vr_edit_hole`, `vr_polygon_side`.

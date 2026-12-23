@@ -90,12 +90,24 @@ pub struct EntityTools {
     pub handle: Option<Handle>,
     /// Its arrow being dragged.
     pub handle_drag: Option<HandleDrag>,
+    /// The width of the slot just made and the line or arc it is round.
+    slot_width: Option<(DimensionId, CurveId)>,
 }
 
 impl EntityTools {
     /// The tool made one already in this use of it, whose size the next ones take.
     pub fn has_first(&self) -> bool {
         self.first.is_some() || self.first_chamfer.is_some() || !self.chamfer_dims.is_empty()
+    }
+
+    /// The slot just made waits for its width: a hand may show it where a side goes
+    /// ([`slot_width_at`]) instead of typing it.
+    pub fn width_open(&self, editor: Option<&crate::sketch_dimension::DimensionEditor>) -> bool {
+        let open = editor.and_then(|e| e.open).map(|o| o.id);
+        cadrs_sketch::hit::coarse_pointer()
+            && self.last_tool == SketchTool::Slot
+            && open.is_some()
+            && self.slot_width.map(|(d, _)| d) == open
     }
 }
 
@@ -370,6 +382,22 @@ pub(crate) fn draw_slot(
     }
 }
 
+/// The width of a slot round `source` whose side goes through `at`: twice as far as that is from
+/// the line or arc in its middle.
+fn slot_width_at(s: &Sketch, source: CurveId, at: SVec2) -> Option<f64> {
+    let half = match s.curves.get(source)?.kind {
+        CurveKind::Line { a, b } => cadrs_sketch::dimension::foot(at, s.pos(a), s.pos(b)).distance(at),
+        CurveKind::Arc { .. } => {
+            let g = s.arc_geom(source)?;
+            let half = (at.distance(g.center) - g.radius).abs();
+            // (A slot as wide as its arc's radius would have no inner side.)
+            (half < g.radius).then_some(half)?
+        }
+        _ => return None,
+    };
+    (half > cadrs_sketch::MERGE_EPS).then_some(2.0 * half)
+}
+
 /// Makes a slot round `source` (equal to the first of this use, if any).
 fn make_slot(world: &mut World, source: CurveId) {
     let Some(sk) = world_sketch(world) else {
@@ -412,6 +440,7 @@ fn make_slot(world: &mut World, source: CurveId) {
     }
     // Its width, to type; the slots made after it share it.
     if first.is_none() {
+        t.slot_width = dims.first().map(|d| (*d, source));
         crate::sketch_dimension::edit_in_turn(world, &dims);
     }
 }
@@ -797,6 +826,7 @@ fn entity_tools_pointer(
     tool: Res<ActiveSketchTool>,
     mut selection: ResMut<SketchSelection>,
     mut t: ResMut<EntityTools>,
+    editor: Option<Res<crate::sketch_dimension::DimensionEditor>>,
     mut commands: Commands,
 ) {
     let (Some(map), Some(sketch)) = (
@@ -819,6 +849,7 @@ fn entity_tools_pointer(
         t.chamfer_dims.clear();
         t.handle = None;
         t.handle_drag = None;
+        t.slot_width = None;
         if active && !selection.0.is_empty() {
             let picks = std::mem::take(&mut selection.0);
             let kind = tool.tool;
@@ -903,6 +934,20 @@ fn entity_tools_pointer(
                     continue;
                 }
                 match tool.tool {
+                    SketchTool::Slot if t.width_open(editor.as_deref()) => {
+                        if let (Some((id, source)), Some(at)) = (t.slot_width, map.to_sketch(pos)) {
+                            let step = crate::extrude::snap_step(map.x.length());
+                            commands.queue(move |world: &mut World| {
+                                let width = world_sketch(world)
+                                    .and_then(|s| slot_width_at(s, source, at));
+                                // (To the step a hand can place it to.)
+                                let width = width.map(|w| ((w / step).round() * step).max(step));
+                                if let Some(w) = width {
+                                    crate::sketch_dimension::set_to(world, id, w);
+                                }
+                            });
+                        }
+                    }
                     SketchTool::Slot => {
                         if let Some(c) = slot_source(sketch, &map, pos) {
                             commands.queue(move |world: &mut World| make_slot(world, c));
@@ -1007,6 +1052,32 @@ mod tests {
         assert_eq!(t.first_line, Some(first));
         let at = corner_pick(s, &mut t, hit(second), kind);
         (at, t)
+    }
+
+    /// A slot's side goes through the point shown: along its middle and past its ends, on either
+    /// side of an arc.
+    #[test]
+    fn a_slots_width_is_shown_by_its_side() {
+        let v = SVec2::new;
+        let mut s = Sketch::new();
+        SketchOp::AddPolyline {
+            points: vec![v(0.0, 0.0), v(30.0, 40.0)],
+            closed: false,
+            construction: true,
+            label: "Add line",
+        }
+        .apply(&mut s)
+        .unwrap();
+        let line = s.curves.keys().next().unwrap();
+        // 10 mm off (3, 4)/5, on either side, on the line and beyond its end.
+        for along in [0.0, 25.0, 80.0] {
+            for off in [10.0, -10.0] {
+                let at = v(0.6 * along - 0.8 * off, 0.8 * along + 0.6 * off);
+                let w = slot_width_at(&s, line, at).unwrap();
+                assert!((w - 20.0).abs() < 1e-9, "{w}");
+            }
+        }
+        assert_eq!(slot_width_at(&s, line, v(3.0, 4.0)), None);
     }
 
     #[test]

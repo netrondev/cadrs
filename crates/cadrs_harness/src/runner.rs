@@ -896,14 +896,16 @@ fn expand(world: &mut World, step: &Step) -> Result<Vec<Vec<Op>>, String> {
             }
             vec![vec![]]
         }
-        Step::AssertEnabled(name) => {
+        Step::AssertEnabled(name) | Step::AssertDisabled(name) => {
             resolve(world, &Target::Ui(name.clone()))?;
+            let want = matches!(step, Step::AssertDisabled(_));
             let mut q =
                 world.query::<(&Name, bevy::ecs::query::Has<bevy::ui::InteractionDisabled>)>();
             if q.iter(world)
-                .any(|(n, disabled)| n.as_str() == name && disabled)
+                .any(|(n, disabled)| n.as_str() == name && disabled != want)
             {
-                return Err(format!("{name} is disabled"));
+                let is = if want { "enabled" } else { "disabled" };
+                return Err(format!("{name} is {is}"));
             }
             vec![vec![]]
         }

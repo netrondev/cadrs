@@ -29,10 +29,19 @@ pub struct Picker<'w> {
     selection: Option<Res<'w, Selection>>,
 }
 
+/// How much further off a hand takes an edge while a fillet or a chamfer asks for edges: as a
+/// finger does. An edge is a thin thing to point at, and the face beside it, taken by a near
+/// miss, is all of its edges.
+const EDGES_ASKED: f32 = 2.2;
+
 /// The view from a hand at `o` along the unit `d` (world), its focus `dist` mm ahead: the ray
 /// through its middle is the hand's.
 pub fn hand_view(o: Vec3, d: Vec3, dist: f32) -> ViewState {
-    let scale = dist * HAND_PIXEL.tan();
+    view_of(o, d, dist, HAND_PIXEL)
+}
+
+fn view_of(o: Vec3, d: Vec3, dist: f32, pixel: f32) -> ViewState {
+    let scale = dist * pixel.tan();
     let up = if d.z.abs() > 0.99 { Vec3::Y } else { Vec3::Z };
     ViewState {
         focus: o + d * dist,
@@ -72,6 +81,28 @@ impl Picker<'_> {
             || self.applied.is_some()
             || self.create.is_some()
             || self.forced.as_deref().is_some_and(|f| f.0.is_some())
+    }
+
+    /// The edge a hand at `o` along `d` takes for the fillet or chamfer that is open, and where on
+    /// it, from further off than anything else; `dist` as for [`hand_view`].
+    pub fn asked_edge(
+        &self,
+        cache: &PartCache,
+        (o, d): (Vec3, Vec3),
+        dist: f32,
+    ) -> Option<(Pick, Vec3)> {
+        use crate::applied::{AppliedField, AppliedKind};
+        let s = self.applied.as_deref()?;
+        let edges = matches!(s.kind, AppliedKind::Fillet | AppliedKind::Chamfer)
+            && s.field == AppliedField::Entities;
+        if !edges {
+            return None;
+        }
+        let view = view_of(o, d, dist, HAND_PIXEL * EDGES_ASKED);
+        let skip = Some(s.feature.0);
+        let (part, edge, _) = crate::parts::pick_edge_skipping(cache, &view, Vec2::ZERO, skip)?;
+        let pick = Pick::Edge(part, edge);
+        snapped(cache, pick, &view).map(|at| (pick, at))
     }
 
     /// What `view` picks at `offset` from its middle.

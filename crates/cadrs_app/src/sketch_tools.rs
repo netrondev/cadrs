@@ -1172,7 +1172,7 @@ pub(crate) fn sketch_pointer(
         units,
         time,
         external,
-        (cache, view, rect),
+        (cache, view, rect, entity_tools, editor),
     ): (
         Res<crate::sketch_glyphs::SketchOverlay>,
         Res<crate::sketch_constrain::SketchAnalysis>,
@@ -1185,6 +1185,8 @@ pub(crate) fn sketch_pointer(
             Res<crate::parts::PartCache>,
             Res<crate::viewport::ViewportView>,
             Res<ViewportRect>,
+            Option<Res<crate::sketch_entity_tools::EntityTools>>,
+            Option<Res<crate::sketch_dimension::DimensionEditor>>,
         ),
     ),
     mut commands: Commands,
@@ -1273,9 +1275,22 @@ pub(crate) fn sketch_pointer(
                 } else {
                     sketch
                 };
-                let hit = hit_test(on, SVec2::new(pos.x as f64, pos.y as f64), |p| {
-                    map.to_screen64(p)
-                })
+                let at = SVec2::new(pos.x as f64, pos.y as f64);
+                let screen = |p| map.to_screen64(p);
+                // (A hand takes the shape; a mouse, and a constraint that holds a point, the
+                // point marked on it.)
+                let holds_point = matches!(
+                    constraint_tool,
+                    Some(
+                        cadrs_sketch::ConstraintKind::Coincident
+                            | cadrs_sketch::ConstraintKind::Midpoint
+                    )
+                );
+                let hit = if cadrs_sketch::hit::coarse_pointer() && !holds_point {
+                    cadrs_sketch::hit::hit_side(on, at, screen)
+                } else {
+                    hit_test(on, at, screen)
+                }
                 .map(|h| h.entity);
                 match hit {
                     Some(SketchEntity::Point(_) | SketchEntity::Origin) => hit,
@@ -1412,7 +1427,12 @@ pub(crate) fn sketch_pointer(
                 let hit = pick_at(pos);
                 let mut began = false;
                 let ctx = tool_context(draw.state, &draw, suppress);
+                // (The slot just made: this press shows its width.)
+                let widens = entity_tools
+                    .as_ref()
+                    .is_some_and(|t| t.width_open(editor.as_deref()));
                 if infers
+                    && !widens
                     && draw.state == DrawState::Idle
                     && !(tool.tool == SketchTool::Slot
                         && crate::sketch_entity_tools::slot_source(sketch, &map, pos).is_some())

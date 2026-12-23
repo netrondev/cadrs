@@ -29,7 +29,7 @@ use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInp
 use bevy::prelude::*;
 use cadrs_core::commands::EditSketch;
 use cadrs_sketch::dimension::{accepts, propose_at};
-use cadrs_sketch::hit::hit_test;
+use cadrs_sketch::hit::hit_side;
 use cadrs_sketch::units;
 use cadrs_sketch::{Dimension, DimensionId, DimensionKind, SketchEntity, SketchOp};
 use cadrs_ui::i18n::{tr, tr_with};
@@ -223,9 +223,21 @@ pub fn dimension_name(sketch: &cadrs_sketch::Sketch, id: DimensionId) -> Option<
         .map(|k| format!("D{}", k + 1))
 }
 
+/// Whether the last of `picks`, one of the sketch's axes, would make an angle of what can be
+/// measured without it. An axis runs right across the sketch, where a hand puts the length of a
+/// line down; the angle to it is had by picking the axis first.
+fn turns_into_angle(s: &cadrs_sketch::Sketch, picks: &[SketchEntity], at: SVec2) -> bool {
+    matches!(picks.last(), Some(SketchEntity::XAxis | SketchEntity::YAxis))
+        && cadrs_sketch::dimension::propose(s, picks, at)
+            .is_some_and(|d| matches!(d.kind, DimensionKind::Angle { .. }))
+}
+
 #[derive(Default)]
 struct PointerState {
     press: Option<Vec2>,
+    /// The value editor open when it was pressed. (One the click itself opened, the width of the
+    /// slot it finished, stays open.)
+    editing: Option<Entity>,
     cursor: Option<Vec2>,
     /// The last click on a dimension label, for double-clicks.
     last_label_click: Option<(DimensionId, f32)>,
@@ -322,6 +334,7 @@ fn dimension_pointer(
             PointerAction::Press(PointerButton::Primary) => {
                 state.cursor = Some(pos);
                 state.press = (over && !on_editor(pos)).then_some(pos);
+                state.editing = editor.open.map(|o| o.entity);
             }
             PointerAction::Release(PointerButton::Primary) => {
                 let Some(press) = state.press.take() else {
@@ -331,7 +344,7 @@ fn dimension_pointer(
                     continue;
                 }
                 // A click elsewhere closes the editor (keeping a valid typed value).
-                if editor.open.is_some() {
+                if editor.open.is_some_and(|o| state.editing == Some(o.entity)) {
                     commands.queue(|world: &mut World| close_editor(world, true));
                     if active {
                         continue;
@@ -364,7 +377,7 @@ fn dimension_pointer(
                 if !active {
                     continue;
                 }
-                let hit = hit_test(sketch, SVec2::new(pos.x as f64, pos.y as f64), |p| {
+                let hit = hit_side(sketch, SVec2::new(pos.x as f64, pos.y as f64), |p| {
                     map.to_screen64(p)
                 })
                 .map(|h| h.entity)
@@ -375,6 +388,9 @@ fn dimension_pointer(
                     !dim.picks.contains(&e) && dim.picks.len() < 2 && {
                         with.push(e);
                         accepts(sketch, &with)
+                            && !(cadrs_sketch::hit::coarse_pointer()
+                                && dim.preview.is_some()
+                                && turns_into_angle(sketch, &with, click))
                     }
                 });
                 if fits {
@@ -510,7 +526,7 @@ fn place(world: &mut World, mut d: Dimension) {
             .map(|(k, _)| k)
     });
     if d.driven {
-        crate::refusal::refuse(world, tr("sketch-dim-only-measures"));
+        crate::refusal::note(world, tr("sketch-dim-only-measures"));
     }
     if let Some(id) = id
         && !d.driven
@@ -918,6 +934,12 @@ fn on_new_variable(ev: On<NewVariable>, mut commands: Commands) {
         let expr = u.with_unit(d.value, q);
         crate::variables_ui::begin_new_variable(world, (element, feature), &ev, var_type, &expr);
     });
+}
+
+/// Sets a dimension to a value shown by pointing, not typed.
+pub(crate) fn set_to(world: &mut World, id: DimensionId, value: f64) {
+    close_editor(world, false);
+    set_value(world, id, value, "");
 }
 
 fn set_value(world: &mut World, id: DimensionId, value: f64, text: &str) {

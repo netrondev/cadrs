@@ -37,7 +37,7 @@ use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInp
 use bevy::prelude::*;
 use cadrs_sketch::edit::{OffsetOptions, OffsetShape, chain_of, offset_geometry};
 use cadrs_sketch::geom::dist_point_segment;
-use cadrs_sketch::hit::hit_test;
+use cadrs_sketch::hit::hit_side;
 use cadrs_sketch::{
     CurveId, CurveKind, CurveRef, DimensionKind, PlaneFrame, Sketch, SketchEntity, SketchOp,
 };
@@ -722,7 +722,7 @@ fn edit_tools_pointer(
     let active = matches!(tool.tool, SketchTool::Mirror | SketchTool::Offset);
     let over = over_viewport(&hover_map, &q_area);
     let hit_at = |pos: Vec2| {
-        hit_test(sketch, SVec2::new(pos.x as f64, pos.y as f64), |p| {
+        hit_side(sketch, SVec2::new(pos.x as f64, pos.y as f64), |p| {
             map.to_screen64(p)
         })
         .map(|h| h.entity)

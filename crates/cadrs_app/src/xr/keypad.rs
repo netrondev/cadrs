@@ -10,6 +10,7 @@ use bevy::input::keyboard::Key;
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::prelude::*;
 use bevy::text::{EditableText, TextEdit};
+use bevy::ui::InteractionDisabled;
 use cadrs_harness::keys::KeySpec;
 use cadrs_sketch::DimensionKind;
 use cadrs_ui::i18n::tr;
@@ -72,10 +73,17 @@ struct Pad {
     panel: Entity,
     title: Entity,
     value: Entity,
+    ok: Entity,
     /// The field being typed in, with what it held before.
     was: Option<(Entity, String)>,
     /// What is in it now and since when (s), until the model has been shown it.
     typed: Option<(String, f32)>,
+}
+
+/// How far (m) the panel's inner edge is to the side of the middle.
+#[cfg(test)]
+pub(super) fn inner_edge() -> f32 {
+    PAD.inner_edge()
 }
 
 pub(super) fn build(app: &mut App) {
@@ -115,6 +123,7 @@ fn spawn(world: &mut World) {
     };
     let title = line("vr-pad-title", TITLE_FONT, theme.muted_foreground);
     let value = line("vr-pad-value", VALUE_FONT, theme.foreground);
+    let mut ok = ui;
     for row in ROWS {
         let r = world
             .spawn((
@@ -146,6 +155,9 @@ fn spawn(world: &mut World) {
                 _ => key,
             };
             let e = world.spawn((key.build(&theme), ChildOf(r))).id();
+            if id == "ok" {
+                ok = e;
+            }
             if let Some(mut n) = world.get_mut::<Node>(e) {
                 n.height = Val::Px(KEY);
             }
@@ -161,6 +173,7 @@ fn spawn(world: &mut World) {
         panel,
         title,
         value,
+        ok,
         was: None,
         typed: None,
     });
@@ -198,7 +211,7 @@ fn first_number(world: &World, dialog: Entity) -> Option<Entity> {
             continue;
         }
         if world.get::<NumberFieldEdit>(e).is_some()
-            && world.get::<bevy::ui::InteractionDisabled>(e).is_none()
+            && world.get::<InteractionDisabled>(e).is_none()
         {
             return Some(e);
         }
@@ -220,8 +233,26 @@ fn field(world: &World, value: Value) -> Option<Entity> {
     }
 }
 
+/// The words beside a dialog's number: "Depth".
+fn label(world: &World, field: Entity) -> Option<String> {
+    let &NumberFieldEdit(row) = world.get::<NumberFieldEdit>(field)?;
+    let mut stack = vec![row];
+    while let Some(e) = stack.pop() {
+        if e == field {
+            return None;
+        }
+        if let Some(t) = world.get::<Text>(e).filter(|t| !t.0.trim().is_empty()) {
+            return Some(t.0.clone());
+        }
+        if let Some(c) = world.get::<Children>(e) {
+            stack.extend(c.iter().rev());
+        }
+    }
+    None
+}
+
 /// What the value is called: the size being drawn, a dimension, or the dialog it is in.
-fn title(world: &mut World) -> String {
+fn title(world: &mut World, on: Option<Entity>) -> String {
     if let Some(open) = world.resource::<TypedBox>().open {
         return tr(match open.measure() {
             Measure::Length => "model-length",
@@ -233,6 +264,10 @@ fn title(world: &mut World) -> String {
             Measure::MinorAxis => "vr-pad-minor-axis",
             Measure::Sides => "vr-pad-sides",
         });
+    }
+    // A dialog's number goes by its label there.
+    if let Some(label) = on.and_then(|f| label(world, f)) {
+        return label;
     }
     let edited = world
         .get_resource::<crate::sketch_dimension::DimensionEditor>()
@@ -268,10 +303,15 @@ fn title(world: &mut World) -> String {
 /// A measured number to the micrometre: "4.99999" is 5 to a hand.
 fn rounded(text: String) -> String {
     const PER_MM: f64 = 1000.0;
-    match text.parse::<f64>() {
-        Ok(v) => ((v * PER_MM).round() / PER_MM).to_string(),
-        Err(_) => text,
-    }
+    let (number, unit) = match text.split_once(' ') {
+        Some((n, u)) if u.chars().all(char::is_alphabetic) => (n, Some(u)),
+        _ => (text.as_str(), None),
+    };
+    let Ok(v) = number.parse::<f64>() else {
+        return text;
+    };
+    let v = (v * PER_MM).round() / PER_MM;
+    unit.map_or(v.to_string(), |u| format!("{v} {u}"))
 }
 
 /// Shown while there is a value to type, with what it is and what is typed so far.
@@ -314,7 +354,21 @@ fn show(world: &mut World) {
         }
         _ => text,
     };
-    let name = title(world);
+    // OK takes a dialog as it is when nothing is being typed: it is lit when that can be done.
+    let ok = match value {
+        Value::Dialog(d, _) => super::shelf::acceptable(world, d),
+        _ => true,
+    };
+    let button = world.resource::<Pad>().ok;
+    if world.get::<InteractionDisabled>(button).is_some() == ok {
+        let mut b = world.entity_mut(button);
+        if ok {
+            b.remove::<InteractionDisabled>();
+        } else {
+            b.insert(InteractionDisabled);
+        }
+    }
+    let name = title(world, on);
     for (line, want) in [(title_line, name), (value_line, text)] {
         if let Some(mut t) = world.get_mut::<Text>(line)
             && t.0 != want
@@ -526,6 +580,8 @@ mod tests {
     fn a_measured_size_is_shown_to_the_micrometre() {
         assert_eq!(rounded("4.99999".into()), "5");
         assert_eq!(rounded("12.3456".into()), "12.346");
+        assert_eq!(rounded("23.09401 mm".into()), "23.094 mm");
         assert_eq!(rounded("#width".into()), "#width");
+        assert_eq!(rounded("10.12345 + 5".into()), "10.12345 + 5");
     }
 }

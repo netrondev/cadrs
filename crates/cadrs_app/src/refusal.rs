@@ -5,16 +5,25 @@
 use bevy::prelude::*;
 
 #[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
-pub struct Refusal(pub Option<String>);
+pub struct Refusal {
+    pub why: Option<String>,
+    /// It was done, only not as may be expected: a note, nothing wrong.
+    pub note: bool,
+}
 
 /// Says why; the last one stands.
 pub fn refuse(world: &mut World, why: impl Into<String>) {
-    world.insert_resource(Refusal(Some(why.into())));
+    world.insert_resource(Refusal { why: Some(why.into()), note: false });
+}
+
+/// Says what came of it.
+pub fn note(world: &mut World, what: impl Into<String>) {
+    world.insert_resource(Refusal { why: Some(what.into()), note: true });
 }
 
 /// Nothing is refused any more.
 pub fn clear(world: &mut World) {
-    if world.get_resource::<Refusal>().is_some_and(|r| r.0.is_some()) {
-        world.insert_resource(Refusal(None));
+    if world.get_resource::<Refusal>().is_some_and(|r| r.why.is_some()) {
+        world.insert_resource(Refusal::default());
     }
 }

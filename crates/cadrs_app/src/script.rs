@@ -312,6 +312,18 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         });
     }
     #[cfg(not(target_arch = "wasm32"))]
+    if let "vr-model-size" | "vr-model-aside" | "vr-model-turn" = what {
+        // The model in the room: how large it looks (m, its largest extent), how far its middle
+        // is (m, level) from the table's, and how far it was turned there (degrees).
+        return crate::xr::on_the_table(world)
+            .map(|(size, aside, turn)| match what {
+                "vr-model-size" => f64::from(size),
+                "vr-model-aside" => f64::from(aside),
+                _ => f64::from(turn.to_degrees()),
+            })
+            .ok_or_else(|| "no model is shown".into());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     if what == "vr-spindle-reach" {
         // How far (m, level) the active machine's spindle at home stands from the head.
         let tool = crate::xr::machine_tool_at_home(world).ok_or("not a machine")?;

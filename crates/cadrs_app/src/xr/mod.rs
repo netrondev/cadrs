@@ -103,6 +103,40 @@ pub struct VrStage {
     pub placed: bool,
     /// Placed standing at life size, not on the table.
     pub life: bool,
+    /// How the model was last put on the table.
+    pub table: Option<OnTable>,
+}
+
+/// A model put on the table: it is kept there as it grows and shrinks, until a hand moves it
+/// ([`keep_on_table`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OnTable {
+    /// The stage that shows it there.
+    pub stage: Stage,
+    /// The head the table was put in front of.
+    pub seat: Transform,
+    /// How far the model has been turned on it (radians, as [`Stage::turned`]).
+    pub turn: f32,
+}
+
+impl VrStage {
+    /// The model is on the table as it was put there: no hand has moved it.
+    fn untouched(&self) -> Option<OnTable> {
+        self.table.filter(|t| !self.life && t.stage == self.stage)
+    }
+
+    /// Turns the model on the table about its middle (`pivot`, stage m).
+    pub(super) fn turn_model(&mut self, angle: f32, pivot: Vec3) {
+        let on = self.untouched();
+        self.stage = self.stage.turned(angle, pivot);
+        if let Some(t) = on {
+            self.table = Some(OnTable {
+                stage: self.stage,
+                turn: t.turn + angle,
+                ..t
+            });
+        }
+    }
 }
 
 /// The stage root: the room's frame (`XrTrackingRoot` with a headset).
@@ -226,6 +260,14 @@ pub struct SideInterface {
 }
 
 impl SideInterface {
+    /// How far (m) its inner edge is to the side of the middle: it faces the eyes, so its width
+    /// lies square to the way it is off.
+    #[cfg(test)]
+    fn inner_edge(&self) -> f32 {
+        let Station { ahead, beside, .. } = self.station;
+        beside.abs() - self.width / 2.0 * ahead / ahead.hypot(beside)
+    }
+
     /// Spawns the camera, the interface's root (named `name`, laid out by `node`) and the
     /// panel (named `name-panel`, hidden); the root and the panel.
     pub fn spawn(
@@ -369,6 +411,13 @@ impl Plugin for VrPlugin {
             .add_systems(
                 Update,
                 (place_for_model, follow_head_until_placed, tell_opened, headset_pixel)
+                    .run_if(vr_on),
+            )
+            .add_systems(
+                Update,
+                keep_on_table
+                    .after(place_for_model)
+                    .after(input::Systems)
                     .run_if(vr_on),
             )
             .add_systems(
@@ -612,8 +661,9 @@ pub fn table_height(eyes: f32) -> f32 {
 pub const TABLE_REACH: f32 = 0.5;
 /// The least and the most (m) a model is across on the table. A smaller one is shown larger
 /// than it is, big enough to point at its edges with a hand's ray (a 5 mm fillet on an 80 mm
-/// part is 2 cm); a larger one smaller, to what two arms span.
-pub const TABLE_SIZES: (f32, f32) = (0.32, 0.6);
+/// part is 1.6 cm); a larger one smaller, to stand clear of the tool shelf and the number pad on
+/// either side of it (their inner edges are some 33 cm from the middle).
+pub const TABLE_SIZES: (f32, f32) = (0.32, 0.4);
 /// How far in front a model shown life size stands (m): a step or two away.
 pub const LIFE_DISTANCE: f32 = 1.5;
 /// How far ahead (m) a machine's spindle is put at life size: an arm's length, so a hand can
@@ -630,6 +680,134 @@ fn place_for_model(world: &mut World) {
     }
 }
 
+/// Which model was last kept on the table: the tab, and how many edits its document had.
+type Kept = Option<(cadrs_core::ElementId, usize)>;
+/// How long after an edit (s) an assembly still changes for it: its parts are built meanwhile.
+const EDIT_SHOWN: f32 = 1.0;
+
+/// Keeps the model on the table: put there once, it grows, shrinks and moves off the middle as it
+/// is built, and is put back when it no longer fits. Not from under a hand: not once it was
+/// moved by one, nor while one holds something or a sketch is on the board. Another tab's model
+/// is another model, and is placed anew.
+fn keep_on_table(world: &mut World, mut kept: Local<Kept>, mut edited: Local<f32>) {
+    let Some(now) = world
+        .get_resource::<crate::ActiveDocument>()
+        .and_then(|d| Some((d.active_element()?.id, d.history.undo_len())))
+    else {
+        return;
+    };
+    let vr = *world.resource::<VrStage>();
+    let busy = world.resource::<board::Board>().shown()
+        || arrow::pulled_to(world).is_some()
+        || world
+            .query::<&input::VrHand>()
+            .iter(world)
+            .any(|h| h.buttons.squeeze)
+        || world
+            .get_resource::<crate::parts::PartCache>()
+            .is_none_or(|c| c.rebuilding);
+    if !vr.placed || vr.life || busy {
+        return;
+    }
+    let secs = world.resource::<Time>().elapsed_secs();
+    if *kept != Some(now) {
+        // (Until it is built, there is nothing of the other tab to place.)
+        if kept.is_some_and(|(e, _)| e != now.0) && !fit_on_table(world) {
+            return;
+        }
+        *kept = Some(now);
+        *edited = secs;
+    }
+    let Some(on) = vr.untouched() else { return };
+    // A machine or a mate moves its parts without changing the model: only an edit counts there.
+    let studio = world.get_resource::<crate::viewport::ActiveKind>()
+        == Some(&crate::viewport::ActiveKind::PartStudio);
+    if !studio && secs - *edited > EDIT_SHOWN {
+        return;
+    }
+    let Some(shown) = shown_box(world) else { return };
+    if !fits_table(&on, shown) {
+        put_on_table(world, on.seat, on.turn);
+    }
+}
+
+/// Puts the model in front of the user's place, where the board and the panels are: they may be
+/// looking aside, at the button that asked for it.
+pub fn fit_on_table(world: &mut World) -> bool {
+    let seat = world.resource::<Workplace>().0;
+    put_on_table(world, seat, 0.0)
+}
+
+/// How large the shown model looks (m, its largest extent), how far its middle is (m, level)
+/// from the table's before the user's place, and how far it was turned on it (radians).
+pub fn on_the_table(world: &World) -> Option<(f32, f32, f32)> {
+    let (lo, hi) = shown_box(world)?;
+    let vr = world.resource::<VrStage>();
+    let aside = vr.stage.to_stage((lo + hi) / 2.0) - table_top(&world.resource::<Workplace>().0);
+    Some((
+        (hi - lo).max_element() / vr.stage.scale,
+        Vec2::new(aside.x, aside.z).length(),
+        vr.table.map_or(0.0, |t| t.turn),
+    ))
+}
+
+/// The middle of the table's top (stage m) for a head at `seat`.
+fn table_top(seat: &Transform) -> Vec3 {
+    let floor = Vec3::new(seat.translation.x, 0.0, seat.translation.z);
+    floor
+        + level_forward(seat.rotation) * TABLE_REACH
+        + Vec3::Y * table_height(seat.translation.y)
+}
+
+/// The stage that shows the box `lo` to `hi` (mm) on the table in front of `seat`, its front
+/// (−Y, as the Front view shows it) to the user but for `turn`.
+fn on_table((lo, hi): (Vec3, Vec3), seat: Transform, turn: f32) -> OnTable {
+    let size = (hi - lo).max_element();
+    let scale = stage::table_scale(size, TABLE_SIZES);
+    // The box sits on the table: its middle half its height above.
+    let at = table_top(&seat) + Vec3::Y * ((hi.z - lo.z) / 2.0 / scale);
+    let yaw = facing_yaw(level_forward(seat.rotation));
+    let stage = Stage::fit((lo + hi) / 2.0, size, at, TABLE_SIZES, yaw).turned(turn, at);
+    OnTable { stage, seat, turn }
+}
+
+/// Whether the box `lo` to `hi` (mm), on the table as `on`, is still well shown there: on it,
+/// not over its edges (however it is turned) or under it, and as large as it would be put there.
+fn fits_table(on: &OnTable, (lo, hi): (Vec3, Vec3)) -> bool {
+    let (stage, top) = (on.stage, table_top(&on.seat));
+    let size = (hi - lo) / stage.scale;
+    let middle = stage.to_stage((lo + hi) / 2.0) - top;
+    let aside = Vec2::new(middle.x, middle.z).length() + size.x.max(size.y) / 2.0;
+    let (below, above) = (middle.y - size.z / 2.0, middle.y + size.z / 2.0);
+    let least = (hi - lo).max_element() / stage::table_scale((hi - lo).max_element(), TABLE_SIZES);
+    // (What rounding leaves of a box just put there.)
+    let slack = TABLE_SIZES.1 * 1e-3;
+    aside <= TABLE_SIZES.1 / 2.0 + slack
+        && below >= -slack
+        && above <= TABLE_SIZES.1 + slack
+        && size.max_element() >= least.min(TABLE_SIZES.0) - slack
+}
+
+fn put_on_table(world: &mut World, seat: Transform, turn: f32) -> bool {
+    let Some(shown) = shown_box(world) else {
+        return false;
+    };
+    let on = on_table(shown, seat, turn);
+    put_stage(world, on.stage, false);
+    world.resource_mut::<VrStage>().table = Some(on);
+    true
+}
+
+/// The room is where `stage` says, now or once the board is down.
+fn put_stage(world: &mut World, stage: Stage, life: bool) {
+    let boarded = world.resource_mut::<board::Board>().put(stage);
+    let mut vr = world.resource_mut::<VrStage>();
+    if !boarded {
+        vr.stage = stage;
+    }
+    vr.life = life;
+}
+
 /// The head's pose in the room.
 pub fn head(world: &mut World) -> Transform {
     let mut q = world.query_filtered::<&Transform, With<VrHead>>();
@@ -642,44 +820,31 @@ pub fn head(world: &mut World) -> Transform {
 /// Places the stage so the shown model is in front of the user: on the table (larger models
 /// made smaller to fit), or `life` size standing ahead. False when there is nothing shown.
 pub fn place(world: &mut World, life: bool) -> bool {
+    let head = head(world);
+    if !life {
+        return put_on_table(world, head, 0.0);
+    }
     let Some((lo, hi)) = shown_box(world) else {
         return false;
     };
-    let head = head(world);
     let forward = level_forward(head.rotation);
     // The stage turned so the model's front (−Y, as the Front view shows it) faces the user.
     let yaw = facing_yaw(forward);
     let floor = Vec3::new(head.translation.x, 0.0, head.translation.z);
-    let stage = if life {
-        match machine_tool_at_home(world) {
-            // A machine: on the floor, its spindle at home an arm's length ahead, in reach of
-            // the grip that jogs it (`jog`).
-            Some(tool) => Stage::life_size(
-                Vec3::new(tool.x, tool.y, lo.z),
-                floor + forward * OPERATOR_REACH,
-                yaw,
-            ),
-            None => {
-                let base = Vec3::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0, lo.z);
-                Stage::life_size(base, floor + forward * LIFE_DISTANCE, yaw)
-            }
+    let stage = match machine_tool_at_home(world) {
+        // A machine: on the floor, its spindle at home an arm's length ahead, in reach of the
+        // grip that jogs it (`jog`).
+        Some(tool) => Stage::life_size(
+            Vec3::new(tool.x, tool.y, lo.z),
+            floor + forward * OPERATOR_REACH,
+            yaw,
+        ),
+        None => {
+            let base = Vec3::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0, lo.z);
+            Stage::life_size(base, floor + forward * LIFE_DISTANCE, yaw)
         }
-    } else {
-        let centre = (lo + hi) / 2.0;
-        let size = (hi - lo).max_element();
-        // The model's box sits on the table: its centre half its height above.
-        let scale = stage::table_scale(size, TABLE_SIZES);
-        let lift = (hi.z - lo.z) / 2.0 / scale;
-        let table = table_height(head.translation.y);
-        let at = floor + forward * TABLE_REACH + Vec3::Y * (table + lift);
-        Stage::fit(centre, size, at, TABLE_SIZES, yaw)
     };
-    let boarded = world.resource_mut::<board::Board>().put(stage);
-    let mut vr = world.resource_mut::<VrStage>();
-    if !boarded {
-        vr.stage = stage;
-    }
-    vr.life = life;
+    put_stage(world, stage, true);
     true
 }
 
@@ -916,6 +1081,81 @@ pub fn model_centre(world: &World) -> Option<Vec3> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A box just put on the table fits it, whatever its size and place and however the user has
+    /// turned it; and one that grew off it, or is a speck there, doesn't.
+    #[test]
+    fn a_model_is_kept_on_the_table_until_it_outgrows_it() {
+        let seat = Transform::from_xyz(0.2, 1.1, -0.4).with_rotation(Quat::from_rotation_y(0.6));
+        let boxes = [
+            (Vec3::splat(-50.0), Vec3::splat(50.0)),
+            (Vec3::ZERO, Vec3::new(150.0, 80.0, 10.0)),
+            (Vec3::new(-200.0, -125.0, -100.0), Vec3::new(200.0, 125.0, 0.0)),
+            (Vec3::new(900.0, 0.0, 30.0), Vec3::new(906.0, 4.0, 33.0)),
+            (Vec3::splat(3.0), Vec3::splat(3.01)),
+            (Vec3::ZERO, Vec3::new(4000.0, 1800.0, 9000.0)),
+        ];
+        for (lo, hi) in boxes {
+            for turn in [0.0, 0.8, 2.5] {
+                let on = on_table((lo, hi), seat, turn);
+                assert!(fits_table(&on, (lo, hi)), "{lo} {hi} turned {turn}");
+                // Its foot is on the table's top, in the middle.
+                let foot = on.stage.to_stage(((lo + hi) / 2.0).with_z(lo.z));
+                assert!(foot.distance(table_top(&seat)) < 1e-3, "{foot}");
+                // Twice as long, one end where it was, it is over the edge.
+                let long = lo + (hi - lo) * Vec3::new(2.0, 1.0, 1.0);
+                // (A speck is as large as it can be shown, and there is room for two.)
+                let size = hi - lo;
+                let fills = size.max_element() == size.x
+                    && size.x / on.stage.scale > TABLE_SIZES.0 * 0.99;
+                assert!(!fills || !fits_table(&on, (lo, long)));
+            }
+        }
+        // A new document's planes, then a plate drawn from the origin, or a small part.
+        let new = on_table(boxes[0], seat, 0.0);
+        for other in [boxes[1], boxes[2], (Vec3::ZERO, Vec3::new(6.0, 4.0, 3.0))] {
+            assert!(!fits_table(&new, other), "{other:?}");
+        }
+    }
+
+    /// The model on the table is clear of the panels on either side of it.
+    #[test]
+    fn the_table_is_clear_of_the_panels() {
+        let inner = shelf::inner_edge().min(keypad::inner_edge());
+        assert!(TABLE_SIZES.1 / 2.0 < inner, "{inner}");
+    }
+
+    /// The thumbstick turns the model about its middle, and it is still kept on the table; made
+    /// larger by it, the point aimed at stays put, and it is left as the user has it.
+    #[test]
+    fn the_stick_turns_and_zooms_the_model_on_the_table() {
+        let seat = Transform::from_xyz(0.0, 1.2, 0.0);
+        let (lo, hi) = (Vec3::ZERO, Vec3::new(150.0, 80.0, 10.0));
+        let model = ((lo + hi) / 2.0, 150.0);
+        let on = on_table((lo, hi), seat, 0.0);
+        let mut vr = VrStage {
+            stage: on.stage,
+            placed: true,
+            life: false,
+            table: Some(on),
+        };
+        let front = Vec3::new(75.0, 0.0, 5.0);
+        let (middle, was) = (on.stage.to_stage(model.0), on.stage.to_stage(front));
+        input::table_stick(&mut vr, Vec2::X, 0.1, None, model);
+        assert!(vr.stage.to_stage(model.0).distance(middle) < 1e-4);
+        assert!(vr.stage.to_stage(front).x > was.x, "the near side goes with the thumb");
+        assert!(vr.untouched().is_some_and(|t| t.turn != 0.0));
+        let at = vr.stage.to_stage(hi);
+        let scale = vr.stage.scale;
+        input::table_stick(&mut vr, Vec2::Y, 0.1, Some(hi), model);
+        assert!(vr.stage.scale < scale && vr.stage.to_stage(hi).distance(at) < 1e-4);
+        assert!(vr.untouched().is_none());
+        // Pulled back for long, it stays large enough to find.
+        for _ in 0..1000 {
+            input::table_stick(&mut vr, Vec2::NEG_Y, 0.1, None, model);
+        }
+        assert!(150.0 / vr.stage.scale >= input::STICK_LEAST);
+    }
 
     #[test]
     fn the_monitor_faces_the_head() {

@@ -411,7 +411,10 @@ impl Room<'_, '_> {
             |(.., t)| t,
         );
         let view = hand_view(o, d, reach);
-        let pick = self.picker.pick(cache, &view, Vec2::ZERO);
+        let edge = self.picker.asked_edge(cache, (o, d), reach);
+        let pick = edge
+            .map(|(p, _)| p)
+            .or_else(|| self.picker.pick(cache, &view, Vec2::ZERO));
         if let Some(pick) = pick
             && let Some(t) = flat_distance(cache, pick, o, d)
         {
@@ -420,7 +423,9 @@ impl Room<'_, '_> {
             let dist = t / scale;
             return Some((dist, Aim::Flat { at, dist, pick, desk }));
         }
-        let on = pick.and_then(|p| snapped(cache, p, &view));
+        let on = edge
+            .map(|(_, at)| at)
+            .or_else(|| pick.and_then(|p| snapped(cache, p, &view)));
         let Some((part, face, t)) = face else {
             // Past the outline of the part, near enough to its edge or corner to take it.
             let (pick, at) = pick.zip(on)?;
@@ -719,13 +724,47 @@ pub(super) fn grab(
     }
 }
 
-/// The stick, on a hand not pointing at a panel: left or right turns, forward aims a teleport
-/// that happens when it is let go.
+/// How fast the thumbstick turns the model on the table (radians a second, all the way over)
+/// and how fast it makes it larger (by a factor e to this a second).
+pub const STICK_TURN_PER_SEC: f32 = 1.5;
+pub const STICK_ZOOM_PER_SEC: f32 = 1.2;
+/// The smallest (m) the thumbstick makes a model.
+pub const STICK_LEAST: f32 = 0.05;
+
+/// The stick over a model on the table: sideways turns it about its middle, its near side going
+/// the way of the thumb, to see and reach its other sides; forward makes it larger about the
+/// point aimed at, back smaller, as on the drafting board. One or the other: the way the stick
+/// is pushed most. `middle` and `size` are the model's (mm).
+pub fn table_stick(
+    vr: &mut VrStage,
+    stick: Vec2,
+    dt: f32,
+    aimed: Option<Vec3>,
+    (middle, size): (Vec3, f32),
+) {
+    let Vec2 { x, y } = stick;
+    if x.abs() > STICK_OFF && x.abs() > y.abs() {
+        let pivot = vr.stage.to_stage(middle);
+        vr.turn_model(-x * STICK_TURN_PER_SEC * dt, pivot);
+    } else if y.abs() > STICK_OFF {
+        let about = vr.stage.to_stage(aimed.unwrap_or(middle));
+        let k = (y * STICK_ZOOM_PER_SEC * dt).exp();
+        // (No smaller than a hand can still point at.)
+        if k > 1.0 || size / (vr.stage.scale / k) > STICK_LEAST {
+            vr.stage = vr.stage.zoomed(k, about);
+        }
+    }
+}
+
+/// The stick at life size, on a hand not pointing at a panel: left or right turns the user,
+/// forward aims a teleport that happens when it is let go. (On the table: [`table_stick`].)
 fn stick(
     mut hands: Query<(&VrHand, &Transform, &Aiming, &mut Stick)>,
     heads: Query<&Transform, (With<VrHead>, Without<VrHand>)>,
     mut stage: ResMut<VrStage>,
     board: Res<super::board::Board>,
+    cache: Option<Res<PartCache>>,
+    time: Res<Time>,
 ) {
     // On the board the sketch's plane is held to it: the room neither turns nor moves.
     if board.shown() {
@@ -735,6 +774,23 @@ fn stick(
     for (hand, pose, aiming, mut s) in &mut hands {
         if matches!(aiming.0, Aim::Panel { .. }) {
             s.teleport = None;
+            continue;
+        }
+        if !stage.life {
+            s.teleport = None;
+            if hand.stick.abs().max_element() > STICK_OFF {
+                let v = |p: [f64; 3]| Vec3::from_array(p.map(|x| x as f32));
+                let bounds = cache.as_ref().and_then(|c| c.shown_bounds());
+                // (Nothing built yet: the default planes.)
+                let half = Vec3::splat(crate::viewport::PLANE_HALF);
+                let (lo, hi) = bounds.map_or((-half, half), |(lo, hi)| (v(lo), v(hi)));
+                let model = ((lo + hi) / 2.0, (hi - lo).max_element());
+                let aimed = match aiming.0 {
+                    Aim::Model { at, .. } | Aim::Flat { at, .. } => Some(at),
+                    _ => None,
+                };
+                table_stick(&mut stage, hand.stick, time.delta_secs(), aimed, model);
+            }
             continue;
         }
         if !s.turned

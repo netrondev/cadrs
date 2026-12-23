@@ -68,7 +68,7 @@ Scenario(
         Custom("xr-button right select off"),
         Wait(8),
         Wait(10),
-        ExpectText("vr-shelf-hint", "Type the value on the number pad, then OK."),
+        ExpectText("vr-shelf-hint", "Type how wide the slot is, or pull the trigger where its side goes."),
         WaitFor("vr-pad-1"),
         Custom("xr-aim-ui vr-pad-1"),
         Wait(8),

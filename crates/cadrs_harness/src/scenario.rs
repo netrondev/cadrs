@@ -236,6 +236,9 @@ pub enum Step {
     /// Fails unless the UI node with this name exists and is enabled (a dialog's ✓ that
     /// should be ready before it is clicked).
     AssertEnabled(String),
+    /// Fails unless the UI node with this name exists and is disabled (an OK with nothing to
+    /// accept yet).
+    AssertDisabled(String),
     /// Save the frame as `NN-label.png` (the label should carry its own number).
     Screenshot(String),
     /// Save the frame as it is now, without waiting for the app to settle or for animations to

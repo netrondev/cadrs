@@ -297,6 +297,8 @@ impl ViewportView {
             self.drop_framed_pivot();
         }
         if self.view.approx_eq(&to) {
+            // (Already there: nothing begun before this takes it away again.)
+            self.animation = None;
             return;
         }
         let turn = Turn::between(self.view.rotation(), to.rotation());
@@ -3962,6 +3964,23 @@ mod tests {
             prev = q;
         }
         panic!("the view never stopped");
+    }
+
+    /// Sent somewhere and at once back to where it is, the view stays.
+    #[test]
+    fn a_view_sent_back_to_where_it_is_stays() {
+        let at = ViewState::default();
+        let mut v = ViewportView {
+            view: at,
+            ..default()
+        };
+        v.animate_to(ViewState {
+            scale: at.scale / 10.0,
+            ..at
+        });
+        v.animate_to(at);
+        v.advance(10.0, true);
+        assert!(v.view.approx_eq(&at));
     }
 
     /// #91: a turn by the arrows (a tap, the view ball's) is animated about the screen axis it

@@ -24,19 +24,19 @@ The desktop window shows what the headset shows, for anyone watching.
   does on the desktop.
 - **Grip** to grab the model and move it; grip with **both hands** to turn it and to make it
   larger or smaller (pull your hands apart or together). Grip a panel to move the panel.
-- **Thumbstick** left or right (pointing away from the panels) turns you 30°; push it forward
-  to aim a teleport and let go to go there.
+- **Thumbstick**, pointing away from the panels: sideways turns the model on the table, forward and
+  back make it larger and smaller. At life size it turns you 30°, and forward aims a teleport: let
+  go to go there.
 - Left hand: hold **X** to talk to the assistant, **Y** switches between the table and life
   size, **Menu** puts the monitor back in front of you.
 - Right hand: **A** shows or hides the keyboard, **B** undoes.
 
-The first time in VR the controls show on the monitor (again from the app menu's **VR
-controls**). Tick **I point with my left hand** to swap the hands: the right hand then talks
+The first time in VR a card on the monitor says how to begin; it goes when you choose something on
+the tool shelf, or with **Got it**. The app menu's **VR controls** lists every button. Tick **I point with my left hand** to swap the hands: the right hand then talks
 and carries the wrist panel, and the left hand's buttons show the keyboard and undo.
 
 The keyboard also comes up by itself when a text field takes the focus (a number takes the number
-pad). A keyboard and mouse on
-your desk still work: the mouse moves the pointer on the monitor.
+pad). A keyboard and mouse on your desk still work: the mouse moves the pointer on the monitor.
 
 ## Tools on the wrist
 
@@ -65,24 +65,41 @@ Everything from an empty document to a finished part can be done with one hand o
 **The tool shelf** stands at your other hand's side, with the tools for what you are doing as
 large buttons, and above them one line that says what to do next. It changes as you go: features
 in a Part Studio; shapes, constraints and dimensions in a sketch; **OK** and **Cancel** in a
-dialog (and New, Add, Remove and Intersect in an extrude's). What isn't on it is on the monitor.
+dialog (and New, Add, Remove and Intersect, **Through all**, **Symmetric** and **Other way** in an
+extrude's). What isn't on it is on the monitor.
+
+The line turns red when something can't be done, and says why: a radius too large for its corner,
+a size of 0, an outline that isn't closed, constraints that conflict. A feature that can't be made
+keeps its dialog open after **OK**, so you can change the value; an outline left open has a button
+that leads back to it.
 
 **The number pad** comes up at your pointing hand's side whenever there is a size to type, with
 the size's name and value over the keys. **Next** goes to the next value and **OK** takes it;
-**abc** brings the keyboard, for a variable or a unit. Or hold X and say the number.
+**mm**, **in** and **°** say what the number is in, and **Clear** puts back the value that was
+there. **#** and **abc** bring the keyboard, for a variable or a formula. Or hold X and say the
+number. In a feature's dialog the part shows a number as soon as you stop typing, before OK.
 
 1. **Sketch**, then point at a plane or a flat face and pull the trigger (or choose Top, Front or
    Right on the shelf). The sketch comes up on a **drafting board** in front of you, square on,
-   fitted to what is there. The thumbstick zooms.
+   with the part it is on, and fitted again when it outgrows the board. The thumbstick zooms;
+   **Fit** brings the sketch alone up close.
 2. Choose a shape and pull the trigger where it starts. Move, and pull it again where it ends, or
-   type its size.
+   type its size. A slot goes from one end to the other, then takes its width, typed or
+   pulled to.
 3. **Dimension**: the trigger on a line, a circle or two things, then where the dimension goes;
    type its value. **Horizontal**, **Parallel**, **Tangent** and the other constraints: the
-   trigger on each line or point. **Fillet**: the trigger on a corner, then the radius.
-4. **Extrude** finishes the sketch and makes it solid. Pull the blue arrow standing on it, or type
-   the depth, then **OK**.
+   trigger on each line or point. **Fillet**: the trigger on a corner, then the radius; the next
+   corners get the same. To change a size, pull the trigger on it.
+4. **Extrude** finishes the sketch and makes it solid. Pull the blue arrow standing on it (the depth
+   shows beside it), or type the depth, then **OK**. A depth below 0 goes the other way.
 5. **Fillet**, **Chamfer** and the rest: choose the tool, pull the trigger on the edges on the
    table, type the size, **OK**.
+6. To change something, pull the trigger on it: the shelf has a button to edit the feature that
+   made it, one for its sketch, and one to delete it, each with its name.
+
+The model is kept in the middle of the table as it grows or shrinks, until you move it with a grip
+or the thumbstick; **Fit** puts it back there. Push the thumbstick sideways to turn it and reach its
+other sides, forward to bring what you point at closer, back to make it smaller.
 
 To change something, select it: the shelf then has **Edit** for the feature that made it, and for
 that feature's sketch.

@@ -169,8 +169,10 @@ fn show(
     }
 }
 
-/// Fits the sketch in the board, or (a new one) the parts it is drawn on, or the default planes:
-/// at the desk's zoom, which may be any, it could be a speck or run off the board.
+/// Fits the sketch in the board, with the parts it is drawn on, or (a new one with none) the
+/// default planes: at the desk's zoom, which may be any, it could be a speck or run off the
+/// board, and a hole alone doesn't show where on its plate it is. (The shelf's Fit brings the
+/// sketch alone up close.)
 fn frame(world: &mut World) {
     use crate::viewport;
     let Some(feature) = world
@@ -180,16 +182,24 @@ fn frame(world: &mut World) {
         return;
     };
     viewport::frame_sketch(world, feature);
-    let empty = world
+    let sketch = world
         .get_resource::<crate::ActiveDocument>()
         .and_then(|d| d.active_element()?.feature(feature)?.sketch())
-        .is_some_and(|s| s.geometry.points.is_empty());
-    let Some((lo, hi)) = super::shown_box(world).filter(|_| empty) else {
+        .and_then(|s| Some((s.plane?.frame(), extent(&s.geometry))));
+    let Some((plane, drawn)) = sketch else { return };
+    let parts = world
+        .get_resource::<crate::parts::PartCache>()
+        .is_some_and(|c| c.shown_bounds().is_some());
+    let Some((lo, hi)) = super::shown_box(world).filter(|_| parts || drawn.is_none()) else {
         return;
     };
-    let corners: Vec<Vec3> = (0..8)
+    let mut corners: Vec<Vec3> = (0..8)
         .map(|i| Vec3::select(BVec3::new(i & 1 > 0, i & 2 > 0, i & 4 > 0), hi, lo))
         .collect();
+    corners.extend(drawn.into_iter().flat_map(corners_of).map(|p| {
+        let q = plane.to_world(cadrs_sketch::Vec2::new(f64::from(p.x), f64::from(p.y)));
+        Vec3::from_array(q.map(|x| x as f32))
+    }));
     let size = world.resource::<viewport::ViewportRect>().0.size();
     let mut view = world.resource_mut::<ViewportView>();
     let to = view.target().fitted_beside(&corners, size, FILL, 0.0);
@@ -233,7 +243,7 @@ fn refit(world: &mut World, mut had: Local<Option<(cadrs_core::FeatureId, Rect)>
     }
     let view = world.resource::<ViewportView>().target();
     let half = world.resource::<viewport::ViewportRect>().0.size() / 2.0;
-    let outside = [now.min, Vec2::new(now.max.x, now.min.y), now.max, Vec2::new(now.min.x, now.max.y)]
+    let outside = corners_of(now)
         .into_iter()
         .map(|p| {
             let q = frame.to_world(cadrs_sketch::Vec2::new(f64::from(p.x), f64::from(p.y)));
@@ -243,6 +253,10 @@ fn refit(world: &mut World, mut had: Local<Option<(cadrs_core::FeatureId, Rect)>
     if outside {
         viewport::frame_sketch(world, feature);
     }
+}
+
+fn corners_of(r: Rect) -> [Vec2; 4] {
+    [r.min, Vec2::new(r.max.x, r.min.y), r.max, Vec2::new(r.min.x, r.max.y)]
 }
 
 /// The box round a sketch's points and round curves (mm, in its plane).

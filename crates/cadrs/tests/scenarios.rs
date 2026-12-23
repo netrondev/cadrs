@@ -3670,6 +3670,41 @@ fn scenario_vr_left_handed() {
     run_scenario("vr_left_handed");
 }
 
+/// VR: a model is kept on the table as it grows, and the thumbstick and Fit move it there.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_table_fit() {
+    run_scenario("vr_table_fit");
+}
+
+/// VR: a slot's width is shown by a third pull of the trigger, where its side goes.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_slot_width() {
+    run_scenario("vr_slot_width");
+}
+
+/// VR: Delete names and deletes the feature that made the face selected.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_delete_feature() {
+    run_scenario("vr_delete_feature");
+}
+
+/// VR: a small sketch opened again is shown with the plate it is on.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_edit_hole() {
+    run_scenario("vr_edit_hole");
+}
+
+/// VR: a polygon's side is offset and measured by its middle.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_polygon_side() {
+    run_scenario("vr_polygon_side");
+}
+
 /// VR by hand alone, simulated: the extrude's arrow pulled, a hole cut through a face, the depth
 /// changed afterwards.
 #[test]
