@@ -75,27 +75,32 @@ that leads back to it.
 
 **The number pad** comes up at your pointing hand's side whenever there is a size to type, with
 the size's name and value over the keys. **Next** goes to the next value and **OK** takes it;
-**mm**, **in** and **°** say what the number is in, and **Clear** puts back the value that was
-there. **#** and **abc** bring the keyboard, for a variable or a formula. Or hold X and say the
+**mm**, **in** and **°** say what the number is in, and **Clear** empties the value for you to
+type another (**Cancel** leaves a dialog's feature as it was). **#** and **abc** bring the keyboard, for a variable or a formula. Or hold X and say the
 number. In a feature's dialog the part shows a number as soon as you stop typing, before OK.
 
 1. **Sketch**, then point at a plane or a flat face and pull the trigger (or choose Top, Front or
-   Right on the shelf). The sketch comes up on a **drafting board** in front of you, square on,
-   with the part it is on, and fitted again when it outgrows the board. The thumbstick zooms;
+   Right on the shelf). A curved face can't be sketched on, and the line says so. The sketch comes up on a **drafting board** in front of you, square on,
+   with the part it is on, and fitted again when it outgrows the board or is too small on it. The thumbstick zooms;
    **Fit** brings the sketch alone up close.
 2. Choose a shape and pull the trigger where it starts. Move, and pull it again where it ends, or
-   type its size. A slot goes from one end to the other, then takes its width, typed or
+   type its size. **Line** goes on from each end to the next until the outline is closed, or
+   **Stop tool**. A slot goes from one end to the other, then takes its width, typed or
    pulled to.
 3. **Dimension**: the trigger on a line, a circle or two things, then where the dimension goes;
    type its value. **Horizontal**, **Parallel**, **Tangent** and the other constraints: the
    trigger on each line or point. **Fillet**: the trigger on a corner, then the radius; the next
-   corners get the same. To change a size, pull the trigger on it.
+   corners get the same. To change a size, pull the trigger on it; **Delete dimension** then takes
+   it away. The line above the tools says what each tool asks for next.
 4. **Extrude** finishes the sketch and makes it solid. Pull the blue arrow standing on it (the depth
-   shows beside it), or type the depth, then **OK**. A depth below 0 goes the other way.
+   shows beside it), or type the depth, then **OK**. A depth below 0 goes the other way, as **Other way** does.
 5. **Fillet**, **Chamfer** and the rest: choose the tool, pull the trigger on the edges on the
    table, type the size, **OK**.
 6. To change something, pull the trigger on it: the shelf has a button to edit the feature that
    made it, one for its sketch, and one to delete it, each with its name.
+
+The planes Top, Front and Right stand on the table until there is a part, and again whenever a plane
+is asked for.
 
 The model is kept in the middle of the table as it grows or shrinks, until you move it with a grip
 or the thumbstick; **Fit** puts it back there. Push the thumbstick sideways to turn it and reach its

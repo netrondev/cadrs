@@ -99,4 +99,14 @@ shows it until the next pull of the trigger. `xr::keep_on_table` puts the model 
 when an edit makes it outgrow, shrink on or leave it (`fits_table`), unless a hand has moved it. Hand-only scenarios: `vr_constrain`, `vr_fillet`,
 `vr_fillet_refused`, `vr_hole`, `vr_shapes`, `vr_corners`, `vr_slot`, `vr_open_outline`,
 `vr_sizes`, `vr_conflict`, `vr_copies`, `vr_left_handed`, `vr_slot_width`, `vr_table_fit`,
-`vr_delete_feature`, `vr_edit_hole`, `vr_polygon_side`.
+`vr_delete_feature`, `vr_edit_hole`, `vr_polygon_side`, `vr_face_size`, `vr_bracket`,
+`vr_delete_dimension`, `vr_erased_minus`, `vr_refused_pick`, `vr_curved_face`, `vr_tiny`,
+`vr_angle`, `vr_revolve`, `vr_shell`.
+
+### ✓ The room's own lines
+`xr::lines`: the desktop's part edges are sized and biased for its own camera, so they stay on its
+layer (`DESK_LAYER`) and the room draws its own (`ROOM_LAYER`): edges, highlights and round
+faces' outlines, as wide as they need to be in headset pixels and drawn nearer than the faces they
+lie between. The room's cameras are children of the scaled `VrRoot`: a shader that takes axes from
+`world_from_view` must normalize them. The default planes leave the room while there is a part and
+nothing asks for a plane (`Picker::planes_rest`).
