@@ -321,7 +321,7 @@ struct Room<'w, 's> {
     desk: super::sketch_ray::Desk<'w, 's>,
     picker: Picker<'w>,
     board: Res<'w, super::board::Board>,
-    arrow: super::arrow::Handle<'w>,
+    arrow: super::arrow::Handle<'w, 's>,
     dialogs: Query<'w, 's, (), With<cadrs_ui::DialogRoot>>,
 }
 

@@ -176,3 +176,13 @@ curve's middle is caught from an eighth of its radius and has a mark on the boar
 (`infer::MIDDLE_OF_RADIUS`, `vr_middle_of_round`). A size put over another moves across its line
 (`sketch_draw::clear_of_sizes`), and a plane's name stands on a corner not seen against the part
 (`plane_names::clear_corner`). Others of this round: `vr_only_shape`, `vr_pad_words`.
+
+### ✓ What is lit is what is made
+Pieces that overlapping shapes make of each other can be bounded by the same curves (the lens and
+the crescents of two circles), so they have one `RegionRef::key`; a sketch taken whole kept only the
+first of them. `rebuild::sweep_groups_of` now asks whether it is the same region
+(`a_whole_sketch_of_overlapping_shapes_is_all_of_it` in cadrs_core, `vr_link`), on the desktop too.
+A hand's pull inside a shape with Offset takes its outline (`vr_offset_outline`). For a fillet an
+edge is taken from the quarter of the face beside it, up to twice as far off as before
+(`picker::FACE_TO_SPARE`, `vr_edge_from_beside`). The outlines of small round parts lie on them
+(`parts::EYE_PIXEL`).

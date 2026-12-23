@@ -34,6 +34,11 @@ pub struct Picker<'w> {
 /// miss, is all of its edges.
 const EDGES_ASKED: f32 = 2.2;
 
+/// ... and how many times further off again where the face is wide: the edge is taken from the
+/// quarter of the face beside it, and what is left of the face takes the face. A thin face is not
+/// all edge.
+const FACE_TO_SPARE: f32 = 2.0;
+
 /// The view from a hand at `o` along the unit `d` (world), its focus `dist` mm ahead: the ray
 /// through its middle is the hand's.
 pub fn hand_view(o: Vec3, d: Vec3, dist: f32) -> ViewState {
@@ -106,11 +111,27 @@ impl Picker<'_> {
         if !edges {
             return None;
         }
-        let view = view_of(o, d, dist, HAND_PIXEL * EDGES_ASKED);
         let skip = Some(s.feature.0);
-        let (part, edge, _) = crate::parts::pick_edge_skipping(cache, &view, Vec2::ZERO, skip)?;
-        let pick = Pick::Edge(part, edge);
-        snapped(cache, pick, &view).map(|at| (pick, at))
+        let near = |reach: f32| {
+            let view = view_of(o, d, dist, HAND_PIXEL * reach);
+            let (part, edge, _) =
+                crate::parts::pick_edge_skipping(cache, &view, Vec2::ZERO, skip)?;
+            let pick = Pick::Edge(part, edge);
+            snapped(cache, pick, &view).map(|at| (pick, at))
+        };
+        near(EDGES_ASKED).or_else(|| {
+            near(EDGES_ASKED * FACE_TO_SPARE).filter(|(_, at)| {
+                // The ray as far on over the face, away from the edge, as leaves the edge within
+                // a quarter of the way across.
+                let view = hand_view(o, d, dist);
+                let face = |offset| match self.pick(cache, &view, offset) {
+                    Some(Pick::Face(p, f)) => Some((p, f)),
+                    _ => None,
+                };
+                let here = face(Vec2::ZERO);
+                here.is_none() || here == face(view.project(*at) * -3.0)
+            })
+        })
     }
 
     /// What `view` picks at `offset` from its middle.

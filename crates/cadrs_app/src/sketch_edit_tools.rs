@@ -758,7 +758,9 @@ fn edit_tools_pointer(
                 }
                 let moved = down.distance(pos) > crate::sketch_tools::DRAG_THRESHOLD;
                 if tool.tool == SketchTool::Mirror {
-                    if !moved {
+                    if !moved && hit.is_none() {
+                        crate::sketch_tools::nothing_there(&mut commands);
+                    } else if !moved {
                         mirror_pick(sketch, hit, &mut selection, &mut commands, target);
                     }
                     continue;
@@ -788,6 +790,25 @@ fn edit_tools_pointer(
                 }
                 if off.chain.is_empty() {
                     let at = map.to_sketch(pos).unwrap_or_default();
+                    // A hand's pull inside a shape takes its outline, as one on a line takes the
+                    // line: it has no other way to say the whole of it but a drag along it.
+                    let inside = || {
+                        let regions = cadrs_sketch::region::regions_shared(sketch);
+                        let i = cadrs_sketch::region::region_at(&regions, at)?;
+                        Some(regions[i].curves.clone())
+                    };
+                    if cadrs_sketch::hit::coarse_pointer()
+                        && let Some(outline) = hit.is_none().then(inside).flatten()
+                    {
+                        if let Err(e) = off.pick(sketch, &outline, false, at) {
+                            offset_selection_error(&mut commands, e);
+                        }
+                        selection.0 = off
+                            .groups()
+                            .flat_map(|(c, _)| c.iter().map(|(c, _)| SketchEntity::Curve(*c)))
+                            .collect();
+                        continue;
+                    }
                     if !moved
                         && hit.is_none()
                         && let Some(items) = face_loop_items(doc.as_deref(), s, &cache)
@@ -803,6 +824,8 @@ fn edit_tools_pointer(
                             });
                             selection.0.clear();
                         }
+                    } else if hit.is_none() {
+                        crate::sketch_tools::nothing_there(&mut commands);
                     }
                     continue;
                 }

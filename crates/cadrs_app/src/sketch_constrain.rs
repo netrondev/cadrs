@@ -1151,6 +1151,7 @@ fn sync_conflict_banner(
     settings: Res<SketchViewSettings>,
     theme: Res<Theme>,
     q: Query<Entity, With<ConflictBanner>>,
+    #[cfg(not(target_arch = "wasm32"))] board: Option<Res<crate::xr::board::Board>>,
     mut last: Local<Vec<Source>>,
     mut opened_broken: Local<Option<(FeatureId, bool)>>,
     mut commands: Commands,
@@ -1170,7 +1171,13 @@ fn sync_conflict_banner(
     } else if session.is_none() {
         *opened_broken = None;
     }
-    let mut key: Vec<Source> = if session.is_some() && settings.show_errors {
+    // (On VR's board the shelf names the one to remove, and the banner would lie over the board's
+    // own row.)
+    #[cfg(not(target_arch = "wasm32"))]
+    let told = board.is_some_and(|b| b.shown());
+    #[cfg(target_arch = "wasm32")]
+    let told = false;
+    let mut key: Vec<Source> = if session.is_some() && settings.show_errors && !told {
         analysis.conflicting_sources().into_iter().collect()
     } else {
         Vec::new()

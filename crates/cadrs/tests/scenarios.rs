@@ -4165,6 +4165,39 @@ fn scenario_vr_pad_words() {
     run_scenario("vr_pad_words");
 }
 
+/// VR by hand alone: a bar with a circle over each end, extruded whole: a link, |a ∪ b| = |a| + |b| −
+/// |a ∩ b|, with both its round ends.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_link() {
+    run_scenario("vr_link");
+}
+
+/// VR by hand alone: a pull inside a rectangle with Offset takes its outline, 4 in from it all round:
+/// extruded, a wall of 60·40 − 52·32. Fillet and Mirror say when a pull hits nothing, and the
+/// inside of a shape that is selected is told from a line.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_offset_outline() {
+    run_scenario("vr_offset_outline");
+}
+
+/// VR by hand alone: a pull 3 mm beside a plate's edge takes the edge for a fillet: R1 takes (1 − π/4)·80
+/// off.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_edge_from_beside() {
+    run_scenario("vr_edge_from_beside");
+}
+
+/// VR by hand alone: the middle of a bar only 8 wide is its face, not one of the edges beside it: R1
+/// rounds all four, 176·(1 − π/4) − 4·(5/3 − π/2) off.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_thin_face() {
+    run_scenario("vr_thin_face");
+}
+
 /// VR by hand alone, simulated: the extrude's arrow pulled, a hole cut through a face, the depth
 /// changed afterwards.
 #[test]

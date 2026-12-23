@@ -969,8 +969,11 @@ fn entity_tools_pointer(
                     SketchTool::Slot => {
                         if let Some(c) = slot_source(sketch, &map, pos) {
                             commands.queue(move |world: &mut World| make_slot(world, c));
+                        } else {
+                            crate::sketch_tools::nothing_there(&mut commands);
                         }
                     }
+                    _ if hit.is_none() => crate::sketch_tools::nothing_there(&mut commands),
                     _ => {
                         let corner = corner_pick(sketch, &mut t, hit, kind);
                         selection.0 = t.first_line.map(SketchEntity::Curve).into_iter().collect();

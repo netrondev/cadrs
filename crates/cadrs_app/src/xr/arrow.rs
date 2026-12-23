@@ -203,16 +203,21 @@ fn show(
 
 /// The arrow as a hand can take it.
 #[derive(SystemParam)]
-pub struct Handle<'w> {
+pub struct Handle<'w, 's> {
     session: Option<Res<'w, ExtrudeSession>>,
     state: Option<Res<'w, ArrowState>>,
     view: Res<'w, ViewportView>,
+    keyboards: Query<'w, 's, &'static Visibility, With<super::keyboard::KeyboardPanel>>,
 }
 
-impl Handle<'_> {
+impl Handle<'_, '_> {
     /// Where the shown arrow stands and which way it points (world).
     fn at(&self) -> Option<(Vec3, Vec3)> {
         self.session.as_ref()?;
+        // (Drawn over everything, it would lie across the keyboard's keys, which stand before it.)
+        if self.keyboards.iter().any(|v| *v != Visibility::Hidden) {
+            return None;
+        }
         let (foot, axis, signed) = self.state.as_ref()?.handle()?;
         Some((foot, if signed < 0.0 { -axis } else { axis }))
     }

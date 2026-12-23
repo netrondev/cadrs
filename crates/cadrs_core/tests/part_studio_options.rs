@@ -2476,3 +2476,68 @@ fn a_remove_about_a_bulging_sweeps_base_circle() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// The area two circles share, their middles `d` apart.
+fn lens(r: f64, s: f64, d: f64) -> f64 {
+    // The circular segment of a circle of radius `r` beyond a chord `h` from its middle.
+    let segment = |r: f64, h: f64| r * r * (h / r).acos() - h * (r * r - h * h).sqrt();
+    let h = (d * d + r * r - s * s) / (2.0 * d);
+    segment(r, h) + segment(s, d - h)
+}
+
+/// A sketch taken whole gives all of what is drawn where shapes overlap, |a ∪ b| = |a| + |b| −
+/// |a ∩ b|: the pieces two circles make of each other are each bounded by the same two curves,
+/// and only one of them was made.
+#[test]
+fn a_whole_sketch_of_overlapping_shapes_is_all_of_it() {
+    use std::f64::consts::PI;
+    let v = Vec2::new;
+    let circle = |x: f64, radius: f64| SketchOp::AddCircle {
+        center: v(x, 0.0),
+        radius,
+        construction: false,
+    };
+    let whole = |ops: Vec<SketchOp>| {
+        let mut d = Doc::new();
+        let s = d.sketch(PlaneRef::Top, ops);
+        d.extrude(s, &[], 5.0, |e| e.sketches = vec![s]);
+        (d, s)
+    };
+    let (r, s, apart) = (18.0, 15.0, 20.0);
+    let (d, _) = whole(vec![circle(0.0, r), circle(apart, s)]);
+    let all = PI * (r * r + s * s) - lens(r, s, apart);
+    close(d.volume(), 5.0 * all, 1e-6 * all);
+    // One part, and no two of its faces have one name.
+    let parts = d.parts();
+    assert_eq!(parts.len(), 1);
+    let mut names: Vec<_> = parts[0].solid.faces.iter().map(|f| format!("{:?}", f.name)).collect();
+    names.sort();
+    let count = names.len();
+    names.dedup();
+    assert_eq!(names.len(), count);
+    // The shapes taken one by one are the same, and one of them taken by itself too isn't twice
+    // there.
+    let seeds = [v(-10.0, 0.0), v(10.0, 0.0), v(30.0, 0.0)];
+    for (picked, with_sketch) in [(&seeds[..], false), (&seeds[..1], true)] {
+        let mut d = Doc::new();
+        let sk = d.sketch(PlaneRef::Top, vec![circle(0.0, r), circle(apart, s)]);
+        d.extrude(sk, picked, 5.0, |e| {
+            if with_sketch {
+                e.sketches = vec![sk];
+            }
+        });
+        close(d.volume(), 5.0 * all, 1e-6 * all);
+    }
+    // A link: a bar with a round end over each of its short sides. Half of each circle lies in
+    // the bar's length, all of it but what its corners reach out (r > half the bar's width).
+    let (long, half, r) = (40.0, 10.0, 15.0);
+    let (d, _) = whole(vec![
+        rect(-long / 2.0, -half, long / 2.0, half),
+        circle(-long / 2.0, r),
+        circle(long / 2.0, r),
+    ]);
+    // Of half a circle, the strip as wide as the bar.
+    let shared = half * (r * r - half * half as f64).sqrt() + r * r * (half / r as f64).asin();
+    let all = 2.0 * long * half + 2.0 * PI * r * r - 2.0 * shared;
+    close(d.volume(), 5.0 * all, 1e-6 * all);
+}

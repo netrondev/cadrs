@@ -744,12 +744,23 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                 .get_resource::<crate::sketch_dimension::DimensionTool>()
                 .is_some_and(|d| d.pointed.is_some())
                 && world.get_resource::<SketchDraw>().is_some_and(|d| !d.away);
+            // (A line that lights up is what a pull takes, however near a size it is.)
+            let lit = world
+                .get_resource::<crate::sketch_tools::SketchHover>()
+                .and_then(|h| h.0);
             let on_size = world
                 .get_resource::<SketchDraw>()
                 .is_some_and(|d| d.on_size.is_some() && !d.away);
             match tool {
                 SketchTool::Select if world.resource::<ActiveSketchTool>().construction => {
                     "vr-shelf-hint-construction"
+                }
+                SketchTool::Select
+                    if world
+                        .get_resource::<crate::region_select::SketchRegionSelection>()
+                        .is_some_and(|r| !r.0.is_empty()) =>
+                {
+                    "vr-shelf-hint-inside"
                 }
                 SketchTool::Select => "vr-shelf-hint-sketch",
                 t if world.resource::<ActiveSketchTool>().construction
@@ -764,6 +775,7 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                 t if on_value
                     && !drawing
                     && t != SketchTool::Dimension
+                    && lit.is_none()
                     && !matches!(t, SketchTool::Constrain(_))
                     && !crate::sketch_tools::places_points(t) =>
                 {

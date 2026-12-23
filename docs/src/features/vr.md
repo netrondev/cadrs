@@ -118,7 +118,7 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
    the part it is drawn on, it cuts (**Remove**), and **Through all** makes a hole, until you choose
    an operation yourself.
 5. **Fillet**, **Chamfer** and the rest: choose the tool, pull the trigger on the edges on the
-   table, or on a face for all of its edges (on the face again to let it go), type the size, **OK**. A pull that
+   table, or on a face, away from its edges, for all of them (on the face again to let it go), type the size, **OK**. A pull that
    hits nothing says so. **Hole** goes on the points of a sketch: make one on the face first, with
    **Point**.
 6. To change something, pull the trigger on it: the shelf has a button to edit the feature that

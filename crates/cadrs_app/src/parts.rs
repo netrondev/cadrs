@@ -4380,6 +4380,9 @@ impl RoundPart {
 /// hundreds of round parts) has only its edges.
 const OUTLINE_WORK: usize = 50_000;
 
+/// The angle (radians) a headset's pixel is to the eye: a headset shows some 25 to a degree.
+const EYE_PIXEL: f32 = std::f32::consts::PI / 180.0 / 25.0;
+
 impl RetainedEdges {
     /// The outlines of the drawn parts' curved faces from `eye` (world mm): where the eye is
     /// changes every frame in a headset, and with it where a cylinder's sides are.
@@ -4395,8 +4398,11 @@ impl RetainedEdges {
             let from = p
                 .place
                 .map_or(eye, |m| m.inverse().transform_point3(eye));
-            // (Its largest lift: the room's lines are brought nearer by their own bias.)
-            for line in silhouettes(&p.solid, Seen::From(from), 1.0) {
+            // How large a pixel is there: the nearest it comes to the eye.
+            let near = p.solid.bounds().map_or(0.0, |(lo, hi)| {
+                from.distance(from.clamp(v3(lo), v3(hi)))
+            });
+            for line in silhouettes(&p.solid, Seen::From(from), near * EYE_PIXEL) {
                 let at = |q: &Vec3| p.place.map_or(*q, |m| m.transform_point3(*q));
                 strip(g, p.clip, line.iter().map(at), self.edge_color);
             }

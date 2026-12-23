@@ -6005,7 +6005,10 @@ pub fn sweep_groups_of(
             for r in whole_sketch_regions(&sk.geometry) {
                 let region = RegionRef::new(s, &r);
                 let key = region.key();
-                if !out[i].1.regions.iter().any(|(k, _)| *k == key) {
+                // (Picked by itself too. The same curves alone don't tell: the lens and the two
+                // crescents of circles that overlap are each bounded by both.)
+                let there = |(k, r): &(u64, Region)| *k == key && r.contains(region.seed);
+                if !out[i].1.regions.iter().any(there) {
                     let others = region.other_keys(sk.geometry.curves.keys());
                     out[i]
                         .1
