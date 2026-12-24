@@ -1312,9 +1312,6 @@ mod movement_tests {
         }
     }
 
-    /// A part of a flexible subassembly dragged (a robot posed before) turns about its joints:
-    /// the subassembly's base, fixed in its own tab, stays where it is (its Fix doesn't hold in
-    /// the parent, so the whole of it tipped over).
     /// A hand grabs a free part at a point and moves 30 mm: the point is where the hand took
     /// it, the others stay, and letting go is one undo step.
     #[test]
@@ -1346,6 +1343,9 @@ mod movement_tests {
         assert!(world.resource::<super::super::AssemblyParts>().preview.is_empty());
     }
 
+    /// A part of a flexible subassembly dragged (a robot posed before) turns about its joints:
+    /// the subassembly's base, fixed in its own tab, stays where it is (its Fix doesn't hold in
+    /// the parent, so the whole of it tipped over).
     #[test]
     fn dragging_a_part_of_a_flexible_subassembly_keeps_its_base() {
         use cadrs_core::samples::step_stool as ss;

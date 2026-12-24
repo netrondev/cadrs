@@ -4249,6 +4249,22 @@ fn scenario_vr_close_holes() {
     run_scenario("vr_close_holes");
 }
 
+/// VR by hand alone: an L drawn a little off square, some of its corners square to the last line and on
+/// an axis at once: its last pull closes it, the Line tool is done with it, and it can be extruded.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_off_square() {
+    run_scenario("vr_off_square");
+}
+
+/// VR by hand alone: an outline whose last side stops short of its first corner can't be extruded; back
+/// in the sketch the two ends are ringed, and one dragged onto the other closes it: 60·40·10.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_loose_ends() {
+    run_scenario("vr_loose_ends");
+}
+
 /// VR by hand alone: a pull where the default planes cross, on the origin, takes a plane to draw on.
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]

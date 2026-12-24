@@ -243,6 +243,34 @@ pub fn intersect(a: &Shape, b: &Shape) -> Vec<Vec2> {
         .collect()
 }
 
+/// The ends of the drawing's own curves (no construction ones) that meet no other of them: where
+/// an outline is open.
+pub fn loose_ends(s: &Sketch) -> Vec<PointId> {
+    let drawn = |k: &CurveId| s.curves.get(*k).is_some_and(|c| !c.construction);
+    let shapes = shapes(s);
+    let meets = |own: CurveId, p: Vec2| {
+        let on = shapes.iter().any(|(r, shape)| {
+            matches!(r, CurveRef::Curve(k) if *k != own && drawn(k))
+                && shape.closest(p).distance(p) < crate::MERGE_EPS
+        });
+        // (A spline's body is no shape here; its ends are ends.)
+        on || s.curves.keys().filter(|k| *k != own && drawn(k)).any(|k| {
+            s.curve_ends(k)
+                .is_some_and(|(a, b)| [a, b].iter().any(|q| s.pos(*q).distance(p) < crate::MERGE_EPS))
+        })
+    };
+    let mut out = Vec::new();
+    for k in s.curves.keys().filter(drawn) {
+        let Some((a, b)) = s.curve_ends(k).filter(|(a, b)| a != b) else {
+            continue;
+        };
+        out.extend([a, b].into_iter().filter(|p| !meets(k, s.pos(*p))));
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// Every curve of the sketch as a [`Shape`], plus the two plane axes.
 pub fn shapes(s: &Sketch) -> Vec<(CurveRef, Shape)> {
     let mut out: Vec<(CurveRef, Shape)> = s
@@ -974,6 +1002,25 @@ mod tests {
                 .any(|c| matches!(c.kind, Kind::OnCurve(_)))
         };
         assert!(!on_line(1.0) && on_line(reach));
+    }
+
+    /// The ends of a drawing's lines that meet nothing: not those that meet at a corner, nor
+    /// one that ends on another line or arc.
+    #[test]
+    fn the_loose_ends_of_a_drawing() {
+        let mut s = Sketch::default();
+        let at = [(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0)].map(|(x, y)| Vec2::new(x, y));
+        for w in at.windows(2) {
+            line(&mut s, w[0], w[1]);
+        }
+        let ends = |s: &Sketch| loose_ends(s).into_iter().map(|p| s.pos(p)).collect::<Vec<_>>();
+        assert_eq!(ends(&s), [at[0], at[3]]);
+        // The last side a hair short of the corner it seems to meet.
+        line(&mut s, at[3], Vec2::new(0.0, 1e-3));
+        assert_eq!(ends(&s), [at[0], Vec2::new(0.0, 1e-3)]);
+        // One across, from side to side.
+        line(&mut s, Vec2::new(20.0, 0.0), Vec2::new(20.0, 30.0));
+        assert_eq!(ends(&s).len(), 2);
     }
 
     /// The middle of a circle is caught by a hand from further off than another point, as far as

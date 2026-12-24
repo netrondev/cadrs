@@ -226,3 +226,10 @@ A hand's drag no longer than what it picks a point from is a slip, not a shape
 it (`a_loose_line_comes_to_a_held_circle`, `vr_line_to_circle`), a hand's Offset goes by round steps,
 and Finish says when a sketch has nothing in it. A line pointed at is meant before a size beside it
 (`sketch_dimension::dim_meant`, `vr_close_holes`).
+
+### ✓ An outline that looks closed is closed
+A corner two guides fix, square to the last line and level with a point or on an axis, stays there
+with Snap to grid on (`sketch_tools::candidate_on_grid`, `an_outline_drawn_off_square_closes`,
+`vr_off_square`): rounded, it was off its own guides, solving moved it back, and the next line began
+beside it. This held for the mouse too. An outline that is open has its loose ends ringed when the
+shelf leads back to it (`infer::loose_ends`, `vr_loose_ends`).

@@ -172,6 +172,9 @@ fn regular() -> Color {
 fn defined() -> Color {
     by_scheme(Color::BLACK, Color::srgb_u8(0xe8, 0xea, 0xed))
 }
+/// How large (px) the ring round an end that meets nothing is: clear of the point in it.
+const LOOSE: f32 = 14.0;
+
 /// Geometry of a conflicting constraint, and conflicting dimensions.
 fn conflict() -> Color {
     by_scheme(
@@ -1447,6 +1450,14 @@ fn draw_sketches(
                 }
             } else {
                 dot(&mut dots, &frame, p.pos, r, map.px_per_mm(), color);
+            }
+        }
+        if draw.show_loose && !draw.state.is_drawing() {
+            let n = frame.normal().map(|x| x as f32);
+            let rot = Quat::from_rotation_arc(Vec3::Z, Vec3::from_array(n));
+            for p in cadrs_sketch::infer::loose_ends(sketch) {
+                let at = Isometry3d::new(world(&frame, sketch.pos(p)), rot);
+                rings.circle(at, LOOSE / map.px_per_mm(), conflict()).resolution(32);
             }
         }
         if draw.snapped_origin() && draw.over_viewport {

@@ -679,6 +679,8 @@ pub struct SketchDraw {
     /// says by where it goes (a polygon's sides, a tangent arc) is not taken from it.
     pub hand: bool,
     pub state: DrawState,
+    /// The ends that meet nothing are ringed: the outline was found open.
+    pub show_loose: bool,
     /// The corners of the chain of lines being drawn, before the one it is at.
     corners: Vec<SVec2>,
     /// The dimension whose value a hand's trigger went down on: it is let go to change it.
@@ -939,6 +941,7 @@ fn reset_tools(
     draw.drag_snap = None;
     draw.arc_gesture = ArcGesture::Placed;
     draw.last_click = None;
+    draw.show_loose = false;
     glyph_offsets.0.clear();
     glyph_memory.0.clear();
     draw.over_viewport = false;
@@ -1182,6 +1185,12 @@ fn snap_at(
 /// the other way round. Points, midpoints, intersections, curves and points on two guides stay
 /// where they are.
 fn candidate_on_grid(mut c: Candidate, step: f64) -> Candidate {
+    // (Square to the last line as well as level with a point, or on an axis, leaves neither
+    // coordinate free. Rounded, the corner was off its own guides; it went back to them when the
+    // sketch was solved, and the next line began beside it: the outline never closed.)
+    if c.constraints.len() > 1 {
+        return c;
+    }
     let (level, plumb) = match c.kind {
         Kind::OnCurve(cadrs_sketch::CurveRef::XAxis) => (true, false),
         Kind::OnCurve(cadrs_sketch::CurveRef::YAxis) => (false, true),
@@ -4909,6 +4918,59 @@ mod tests {
         // A point stays where it is.
         let origin = cand(0.4, 0.3, Kind::Origin, vec![]);
         assert_eq!(at(candidate_on_grid(origin, 5.0)), (0.4, 0.3));
+    }
+
+    /// A corner is put where what is inferred for it holds, on a grid too: solving moves none of
+    /// an outline's corners, and its last line ends where its first began. (Outlines of many
+    /// turns and sizes, drawn a little off square.)
+    #[test]
+    fn an_outline_drawn_off_square_closes() {
+        let corners = [(0.0, 0.0), (47.0, 3.0), (44.0, 31.0), (17.0, 27.0), (19.0, 52.0), (-2.0, 49.0)];
+        let mut both = 0;
+        for turn in 0..90 {
+            let dir = SVec2::from_angle(f64::from(turn).to_radians());
+            let from = SVec2::new(-9.14 + f64::from(turn) * 0.37, -4.08);
+            let mut s = Sketch::new();
+            let mut start: Option<SVec2> = None;
+            let mut pending = Vec::new();
+            for (x, y) in corners.into_iter().chain([corners[0]]) {
+                let aim = from + dir * x + dir.perp() * y;
+                let mut ctx = ToolContext {
+                    anchor: start,
+                    hv_from_anchor: start.is_some(),
+                    grid: Some(1.0),
+                    ..ToolContext::default()
+                };
+                let first = start
+                    .and_then(|q| s.point_at(q, cadrs_sketch::MERGE_EPS))
+                    .and_then(|p| s.run_start(p));
+                ctx.woken.extend(first.map(PointRef::Point));
+                // (About as far as a hand snaps from, at the zoom a new sketch has.)
+                let found = infer::infer(aim, 1.6, &s, &ctx).into_iter().next();
+                let found = found.map(|c| candidate_on_grid(c, 1.0));
+                let (p, placed) = found.map_or_else(
+                    || (infer::round_to_grid(aim, 1.0), Vec::new()),
+                    |c| (c.pos, c.constraints),
+                );
+                both += usize::from(placed.len() > 1);
+                let Some(a) = start.replace(p) else {
+                    pending = placed_specs(&s, p, &placed, None, false);
+                    continue;
+                };
+                let mut specs = std::mem::take(&mut pending);
+                specs.extend(placed_specs(&s, p, &placed, Some(a), true));
+                SketchOp::Batch(vec![
+                    SketchOp::AddPolyline { points: vec![a, p], closed: false, construction: false, label: "" },
+                    SketchOp::AddConstraints(specs),
+                ])
+                .apply(&mut s)
+                .unwrap();
+                assert!(s.point_at(p, cadrs_sketch::MERGE_EPS).is_some(), "{turn}: {placed:?}");
+            }
+            assert_eq!(infer::loose_ends(&s), [], "{turn}");
+            assert!(!cadrs_sketch::region::regions_shared(&s).is_empty(), "{turn}");
+        }
+        assert!(both > 0);
     }
 
     fn rect_sketch(first: SVec2, second: SVec2, centered: bool) -> (Sketch, RectRef) {

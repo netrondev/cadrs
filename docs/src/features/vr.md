@@ -95,7 +95,7 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
    as far off as a mouse.
 2. Choose a shape and pull the trigger where it starts. Move, and pull it again where it ends, or
    type its size. A line drawn level or upright stays so when its length is typed. **Line** goes on
-   from each end to the next until the outline is closed, or **Stop tool**; its corners line up with where it began. A slot goes from one end to the other, then takes its width, typed or
+   from each end to the next until the outline is closed, or **Stop tool**; its corners line up with where it began. If Extrude finds an outline open, **Edit** leads back to it with its loose ends ringed in red: drag one onto the other. A slot goes from one end to the other, then takes its width, typed or
    pulled to. A polygon has six sides unless you type another number.
 3. **Dimension**: the trigger on a line, a circle or two things, then where the dimension goes;
    type its value; then **OK**, or go straight on to the next line. The first size of a first sketch scales all of it to match, and says so; with a part on the table only what you measured changes. Between two things a circle counts from its middle. **Horizontal**, **Parallel**, **Tangent** and the other constraints: the

@@ -795,6 +795,7 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                 {
                     "vr-shelf-hint-inside"
                 }
+                SketchTool::Select if shows_loose(world) => "vr-shelf-hint-loose",
                 SketchTool::Select => "vr-shelf-hint-sketch",
                 t if world.resource::<ActiveSketchTool>().construction
                     && !drawing
@@ -1200,24 +1201,32 @@ fn deleted(world: &World) -> Option<(FeatureId, String)> {
     Some((f.id, f.name.clone()))
 }
 
-/// The sketch being drawn, by name, if it has lines and no closed shape.
-fn open_drawing(world: &World) -> Option<String> {
+/// The sketch being drawn, with its name.
+fn sketch_drawn(world: &World) -> Option<(&str, &cadrs_sketch::Sketch)> {
     let s = world.get_resource::<SketchSession>()?;
     let doc = world.get_resource::<crate::ActiveDocument>()?;
     let f = doc.doc.element(s.element)?.feature(s.feature)?;
-    let g = &f.sketch()?.geometry;
+    Some((&f.name, &f.sketch()?.geometry))
+}
+
+/// The sketch being drawn, by name, if it has lines and no closed shape.
+fn open_drawing(world: &World) -> Option<String> {
+    let (name, g) = sketch_drawn(world)?;
     (g.curves.values().any(|c| !c.construction)
         && cadrs_core::rebuild::whole_sketch_regions(g).is_empty())
-    .then(|| f.name.clone())
+    .then(|| name.to_owned())
+}
+
+/// The ends that keep the sketch's outline open are ringed.
+fn shows_loose(world: &World) -> bool {
+    world.get_resource::<SketchDraw>().is_some_and(|d| d.show_loose)
+        && sketch_drawn(world).is_some_and(|(_, g)| !cadrs_sketch::infer::loose_ends(g).is_empty())
 }
 
 /// The sketch being drawn, by name, if nothing is in it.
 fn drawn_nothing(world: &World) -> Option<String> {
-    let s = world.get_resource::<SketchSession>()?;
-    let doc = world.get_resource::<crate::ActiveDocument>()?;
-    let f = doc.doc.element(s.element)?.feature(s.feature)?;
-    let g = &f.sketch()?.geometry;
-    (g.curves.is_empty() && g.points.is_empty()).then(|| f.name.clone())
+    let (name, g) = sketch_drawn(world)?;
+    (g.curves.is_empty() && g.points.is_empty()).then(|| name.to_owned())
 }
 
 /// The features of the Part Studio, by name.
@@ -1456,6 +1465,7 @@ fn press(world: &mut World, id: &str) {
                 crate::extrude::cancel_extrude(world);
                 world.resource_mut::<Selection>().0.clear();
                 crate::document::edit_feature(world, sketch);
+                world.resource_mut::<SketchDraw>().show_loose = true;
             }
         }
         ("edit-failing", Some(Doing::Modelling)) => {

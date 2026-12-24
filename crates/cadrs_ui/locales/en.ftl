@@ -8678,6 +8678,7 @@ vr-shelf-hint-plane-curved = That face is curved. Point at a flat face, or choos
 vr-shelf-hint-plane = Point at a plane or a flat face and pull the trigger to draw on it.
 # $name: Top, Front or Right
 vr-shelf-hint-plane-named = { $name } plane: pull the trigger to draw on it.
+vr-shelf-hint-loose = The red rings are ends that meet nothing. Drag one onto the other, or draw the line that is missing.
 vr-shelf-hint-sketch = Choose a shape and draw it on the board, or pull the trigger on a size to change it. The thumbstick zooms.
 # Construction is on, and no shape is chosen yet.
 vr-shelf-hint-construction = Construction is on: what you draw is a guide, dashed, and not made solid. Pull the trigger on a line to change it.
