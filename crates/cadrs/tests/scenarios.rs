@@ -4190,6 +4190,23 @@ fn scenario_vr_fillet_fits() {
     run_scenario("vr_fillet_fits");
 }
 
+/// VR by hand alone: four holes drawn on a plate, the first given its size: the others stay where they
+/// were put. Equal, with a miss between its two picks, makes a second as large: two of Ø10 and two of
+/// Ø6 through 10.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_first_size_placed() {
+    run_scenario("vr_first_size_placed");
+}
+
+/// VR by hand alone: a chain of lines says how it ends, a sketch finished without a closed shape says
+/// so, and a cut that goes away from the part says which way to turn it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_ways_on() {
+    run_scenario("vr_ways_on");
+}
+
 /// VR by hand alone: a pull where the default planes cross, on the origin, takes a plane to draw on.
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]

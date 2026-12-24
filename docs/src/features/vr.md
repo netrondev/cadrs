@@ -98,9 +98,9 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
    from each end to the next until the outline is closed, or **Stop tool**; its corners line up with where it began. A slot goes from one end to the other, then takes its width, typed or
    pulled to. A polygon has six sides unless you type another number.
 3. **Dimension**: the trigger on a line, a circle or two things, then where the dimension goes;
-   type its value; then **OK**, or go straight on to the next line. Between two things a circle counts from its middle. **Horizontal**, **Parallel**, **Tangent** and the other constraints: the
+   type its value; then **OK**, or go straight on to the next line. The first size of a first sketch scales all of it to match, and says so; with a part on the table only what you measured changes. Between two things a circle counts from its middle. **Horizontal**, **Parallel**, **Tangent** and the other constraints: the
    trigger on each line or point; one that doesn't fit is refused with what the constraint takes,
-   and those already picked stay. **Fillet**: the trigger on a corner, then the radius; the next
+   and those already picked stay (also after a miss); a second pull on one lets it go. **Fillet**: the trigger on a corner, then the radius; the next
    corners get the same. To change a size, pull the trigger on it, also with a shape's or a
    constraint's tool still on (with none, on its line too); **Delete dimension** then takes
    it away. What a point was snapped to (an axis, a line, another point) shows as a mark, a small square beside

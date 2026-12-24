@@ -1659,7 +1659,11 @@ pub(crate) fn sketch_pointer(
                             ),
                             // Pierce's curve is outside the sketch (`sketch_links`).
                             None if kind != cadrs_sketch::ConstraintKind::Pierce => {
-                                selection.0.clear();
+                                // (A hand misses by a little and tries again: what it has
+                                // picked waits for that.)
+                                if !cadrs_sketch::hit::coarse_pointer() {
+                                    selection.0.clear();
+                                }
                                 nothing_there(&mut commands);
                             }
                             None => {}

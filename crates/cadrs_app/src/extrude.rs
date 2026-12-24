@@ -572,6 +572,23 @@ pub(crate) fn adds_inside(world: &World) -> bool {
     })
 }
 
+/// The open extrude adds, and touches none of the parts there are: it makes one of its own.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn adds_apart(world: &World) -> bool {
+    let (Some(s), Some(cache), Some(e)) = (
+        world.get_resource::<ExtrudeSession>(),
+        world.get_resource::<crate::parts::PartCache>(),
+        params(world),
+    ) else {
+        return false;
+    };
+    e.op == BooleanOp::Add
+        && !cache.rebuilding
+        && !cache.errors.contains_key(&s.feature)
+        && cache.contacts.get(&s.feature).is_some_and(|c| c.touches.is_empty())
+        && cache.parts.iter().any(|p| p.id.feature != s.feature)
+}
+
 /// What the open extrude does once a hand lets go of it as `e` ([`cuts_by_itself`]): shown so
 /// while it is held.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]

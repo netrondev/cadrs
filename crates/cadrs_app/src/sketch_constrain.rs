@@ -638,6 +638,10 @@ pub fn pick_for_constraint(
     }
     if !selection.0.contains(&e) {
         selection.0.push(e);
+    } else if cadrs_sketch::hit::coarse_pointer() {
+        // (A miss doesn't let go of it: a second pull on it does.)
+        selection.0.retain(|x| *x != e);
+        return;
     }
     match fit_op(kind, sketch, &selection.0, &at) {
         FitOp::Complete(op) => {

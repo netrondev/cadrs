@@ -205,3 +205,11 @@ too. Equal refuses an axis, which has no length (`an_axis_has_no_length`, `vr_eq
 desktop too. With a dimension's value open, a pull on the next line keeps the value and takes the
 line (`vr_dimension_on`). The sketch tools stand under headings, a plane's name keeps off the
 panels (`plane_names::over`), and Undo outside a sketch says what it took back.
+
+### ✓ What is put on a part stays where it was put
+The first size a hand types scales a sketch only while no part stands: on or about a part each
+place drawn is a real one (`vr_first_size_placed`). A miss with a constraint's tool keeps what was
+picked, and a second pull on that lets it go. Fit stands a board moved by the grip up again. A chain
+of lines says how it ends, Finish says when no shape is closed, and an extrude that misses the part
+which way to turn it (`vr_ways_on`) or, adding, that it makes a part of its own
+(`extrude::adds_apart`).

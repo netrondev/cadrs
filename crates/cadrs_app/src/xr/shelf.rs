@@ -271,6 +271,10 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
                 let says = if takes_a_face(world) { "vr-why-too-large-face" } else { "vr-why-too-large" };
                 return Some(tr_with(says, &[("size", &size), ("fits", &fits)]));
             }
+            // (The kernel's word for it is what the operation found, not what to do.)
+            if ["Nothing to remove", "Nothing to intersect", NO_PART].contains(&why.as_str()) {
+                return Some(tr("vr-why-misses"));
+            }
             // (A pull beside an edge takes the face; the size is not what is wrong then.)
             let face = matches!(world.get::<Name>(d).map(Name::as_str), Some("fillet-dialog" | "chamfer-dialog"))
                 && takes_a_face(world);
@@ -295,6 +299,9 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
         _ => None,
     }
 }
+
+/// What a Through all says that meets no part.
+const NO_PART: &str = "no part lies in the extrude direction";
 
 /// Why `feature` doesn't build, as the parts shown have it.
 fn failed(world: &World, feature: FeatureId) -> Option<String> {
@@ -721,6 +728,7 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                 match (shown, shapes) {
                     (true, _) if end_on => "vr-shelf-hint-extrude-end-on",
                     (true, _) if crate::extrude::adds_inside(world) => "vr-shelf-hint-adds-inside",
+                    (true, _) if crate::extrude::adds_apart(world) => "vr-shelf-hint-adds-apart",
                     (true, 0 | 1) => "vr-shelf-hint-extrude",
                     (true, _) => "vr-shelf-hint-extrude-more",
                     (false, 0) if !has_part(world) => "vr-shelf-hint-extrude-none",
@@ -871,6 +879,9 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                     "vr-shelf-hint-sides"
                 }
                 _ if drawing && world.resource::<SketchDraw>().unaimed => "vr-shelf-hint-aim",
+                _ if matches!(state, Some(DrawState::Line { from: Some(_), .. })) => {
+                    "vr-shelf-hint-line-on"
+                }
                 _ if drawing && typing => "vr-shelf-hint-size",
                 _ if drawing => "vr-shelf-hint-end",
                 SketchTool::CenterRectangle
@@ -1189,6 +1200,17 @@ fn deleted(world: &World) -> Option<(FeatureId, String)> {
     Some((f.id, f.name.clone()))
 }
 
+/// The sketch being drawn, by name, if it has lines and no closed shape.
+fn open_drawing(world: &World) -> Option<String> {
+    let s = world.get_resource::<SketchSession>()?;
+    let doc = world.get_resource::<crate::ActiveDocument>()?;
+    let f = doc.doc.element(s.element)?.feature(s.feature)?;
+    let g = &f.sketch()?.geometry;
+    (g.curves.values().any(|c| !c.construction)
+        && cadrs_core::rebuild::whole_sketch_regions(g).is_empty())
+    .then(|| f.name.clone())
+}
+
 /// The features of the Part Studio, by name.
 fn feature_names(world: &World) -> Vec<(FeatureId, String)> {
     world
@@ -1501,7 +1523,15 @@ fn press(world: &mut World, id: &str) {
             world.resource_mut::<Shelf>().warned = true;
             crate::refusal::refuse(world, tr_with("vr-why-conflict-finish", &[("name", &name)]));
         }
-        ("finish", _) => crate::sketch::accept_sketch(world),
+        ("finish", _) => {
+            let open = open_drawing(world);
+            crate::sketch::accept_sketch(world);
+            if let Some(name) = open
+                && !world.contains_resource::<SketchSession>()
+            {
+                crate::refusal::note(world, tr_with("vr-shelf-finished-open", &[("name", &name)]));
+            }
+        }
         ("leave-sketch", _) => crate::sketch::cancel_sketch(world),
         ("extrude", Some(Doing::Sketching)) => crate::sketch::accept_and_extrude(world),
         ("plane-top" | "plane-front" | "plane-right", _) => {

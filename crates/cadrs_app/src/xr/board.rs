@@ -300,6 +300,9 @@ fn settled(world: &mut World) {
 pub(super) fn fit(world: &mut World) {
     /// As near to it as makes no difference to the eye (of the board's height).
     const THERE: f32 = 0.01;
+    // (Moved by the grip, it goes back to where it stands.)
+    let mut boards = world.query_filtered::<&mut Station, With<BoardPanel>>();
+    boards.iter_mut(world).for_each(|mut s| s.set_changed());
     let Some((to, _)) = fitted(world, FILL) else { return };
     let now = world.resource::<ViewportView>().target();
     let high = to.scale * world.resource::<crate::viewport::ViewportRect>().0.height();

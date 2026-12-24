@@ -2394,9 +2394,9 @@ sketch-dim-variable-below = #{ $variable } is defined below this sketch; move it
 sketch-dim-no-variable = There is no variable #{ $variable }
 # $size: a length with its unit, "20 mm"
 sketch-dim-fillet-too-large = Too large for this corner: it must be less than { $size }
-sketch-dim-fillet-no-room = The sketch's fillets have no room at this size
+sketch-dim-fillet-no-room = The sketch's fillets have no room at this size. Make them smaller first, or type another size.
 # A dimension of what the sketch's other dimensions and constraints already settle.
-sketch-dim-only-measures = The sketch already fixes this size, so the dimension only shows it
+sketch-dim-only-measures = The sketch already fixes this size, so the dimension only shows it. Change the size or constraint that fixes it instead.
 sketch-dim-measure-to = Nothing to measure there. Pull the trigger on a line, a circle or two points
 
 ## crates/cadrs_app/src/sketch_typed.rs
@@ -8670,6 +8670,7 @@ vr-shelf-hint-model = Choose Sketch to draw a shape, or point at the model and p
 vr-shelf-hint-assembly = Point at a part and pull the trigger to select it, or choose a tool.
 vr-shelf-hint-plane-face = This flat face: pull the trigger to draw on it.
 vr-shelf-hint-nothing-left = No part is left: the last step cut all of it away. Undo brings it back.
+vr-shelf-hint-adds-apart = This doesn't touch the part, so it becomes a part of its own. To join them, make it reach the part.
 vr-shelf-hint-adds-inside = This starts inside the part, and adds only where it comes out. Choose Remove to cut, or Other way.
 vr-shelf-hint-takes-all = This takes all of the part away. Push the arrow less deep, or choose Add.
 vr-shelf-hint-variable = Now the name of the variable, or take the # away again.
@@ -8697,6 +8698,8 @@ vr-shelf-hint-draw-next = Pull the trigger where the next shape starts, or choos
 vr-shelf-hint-draw-centre = Pull the trigger on the board where the middle of the shape goes.
 # A button: gives the fillet the size that fits, "2.5 mm"
 vr-shelf-use = Use { $size }
+# $name: the sketch just finished
+vr-shelf-finished-open = { $name } is finished, but its lines don't close a shape: Extrude needs one that is closed.
 # $name: the feature Undo took back, "Sketch 1"
 vr-shelf-taken-back = { $name } is taken back. Redo brings it back.
 # Headings over the sketch tools
@@ -8707,6 +8710,8 @@ vr-shelf-hint-sides = Type how many sides it has, then OK. Or pull the trigger t
 vr-shelf-hint-size = Type its size on the number pad, or pull the trigger where it ends.
 # After a typed line, before the hand has pointed at where the next one goes
 vr-shelf-hint-aim = Point where the next line goes, then type its length or pull the trigger. Stop tool ends the lines.
+# A chain of lines goes on
+vr-shelf-hint-line-on = Pull the trigger where the next line ends, or type its length. Stop tool ends the lines here.
 vr-shelf-hint-end = Pull the trigger where it ends.
 vr-shelf-hint-arc-end = Pull the trigger where the arc ends.
 vr-shelf-hint-arc-through = Pull the trigger on a point the arc passes through, or type its radius.
@@ -8799,6 +8804,7 @@ vr-why-open = This outline isn't closed, so there is nothing to extrude. Edit th
 # A fillet or chamfer of a whole face
 vr-why-face = This can't be made with the whole face taken. Pull the trigger on the face again to let it go, or type a smaller size.
 # $size: the one typed, "5 mm"; $fits: a smaller one that was tried
+vr-why-misses = This doesn't reach the part. Choose Other way, or New for a part of its own.
 vr-why-too-large = { $size } is too large here. { $fits } fits.
 # The same, with a whole face taken
 vr-why-too-large-face = { $size } is too large for all of the face's edges. { $fits } fits. Or pull the trigger on the face again to let it go.

@@ -118,7 +118,7 @@ Scenario(
         Custom("xr-button right select off"),
         Wait(8),
         Wait(10),
-        ExpectText("vr-shelf-hint", "The sketch already fixes this size, so the dimension only shows it"),
+        ExpectText("vr-shelf-hint", "The sketch already fixes this size, so the dimension only shows it. Change the size or constraint that fixes it instead."),
         WaitFor("vr-shelf-undo"),
         Custom("xr-aim-ui vr-shelf-undo"),
         Wait(8),

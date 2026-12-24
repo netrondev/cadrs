@@ -618,9 +618,17 @@ fn place(world: &mut World, mut d: Dimension) {
     let map = world.resource::<crate::sketch_tools::SketchScreen>().active;
     // The first dimension of a sketch scales it (S13.3), when its value is typed.
     let mut first = false;
+    // (Drawn by a hand on or about a part, everything is where it was put: of four holes on a plate
+    // the first one's size moved the other three off it.)
+    let placed = cadrs_sketch::hit::coarse_pointer()
+        && world
+            .get_resource::<crate::parts::PartCache>()
+            .is_some_and(|c| c.shown_bounds().is_some());
     if let Some(sk) = world_sketch(world) {
         // (By a hand, only a size does: a hole put 12 from an edge shrank the plate.)
-        first = sk.dimensions.is_empty() && !(cadrs_sketch::hit::coarse_pointer() && between(sk, &d.kind));
+        first = sk.dimensions.is_empty()
+            && !placed
+            && !(cadrs_sketch::hit::coarse_pointer() && between(sk, &d.kind));
         d.driven = cadrs_sketch::dimension::over_defines(sk, &d);
         // Placed where it was shown while following the cursor.
         if let Some(map) = map {
