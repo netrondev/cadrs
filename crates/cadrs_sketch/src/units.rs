@@ -64,7 +64,7 @@ impl std::fmt::Display for ParseError {
             ParseError::UnknownUnit(u) => write!(f, "Unknown unit \"{u}\""),
             ParseError::Units => write!(f, "Units do not match"),
             ParseError::DivideByZero => write!(f, "Division by zero"),
-            ParseError::Incomplete => write!(f, "Incomplete expression"),
+            ParseError::Incomplete => write!(f, "A number is missing"),
             ParseError::UnknownVariable(n) => {
                 write!(f, "Variable #{n} is not defined before this feature")
             }

@@ -168,7 +168,7 @@ Scenario(
         Custom("xr-button right select off"),
         Wait(8),
         Wait(10),
-        ExpectText("vr-shelf-hint", "That number can't be used here. Type another."),
+        ExpectText("vr-shelf-hint", "This is a length, not an angle. Type it in mm or in."),
         WaitFor("vr-pad-clear"),
         Custom("xr-aim-ui vr-pad-clear"),
         Wait(8),

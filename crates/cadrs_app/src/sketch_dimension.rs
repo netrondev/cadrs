@@ -1307,6 +1307,17 @@ fn deselect_edited(world: &mut World, id: DimensionId) {
     }
 }
 
+/// The value open for a shape a hand has just drawn (a slot's width) is part of drawing it: typed,
+/// it is of the same undo step.
+pub(crate) fn typed_with_the_shape(world: &mut World) {
+    let step = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| d.history.last_step())
+        .filter(|_| cadrs_sketch::hit::coarse_pointer());
+    let mut editor = world.resource_mut::<DimensionEditor>();
+    editor.placed = editor.open.map(|o| o.id).zip(step);
+}
+
 /// The open value of a dimension there already is left as it was.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn leave_as_it_was(world: &mut World, id: DimensionId) {

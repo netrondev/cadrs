@@ -108,15 +108,12 @@ pub(crate) fn let_go(world: &mut World) {
 
 /// What to take away to settle the open sketch's conflict, and its name.
 pub(crate) fn conflict(world: &World) -> Option<(Source, String)> {
-    use cadrs_sketch::diagnostics::{ItemType, constraint_type};
     let s = world_sketch(world)?;
     let source = world
         .get_resource::<crate::sketch_constrain::SketchAnalysis>()?
         .culprit()?;
     let name = match source {
-        Source::Constraint(k) => crate::sketch_diagnostics::item_type_label(
-            constraint_type(s.constraints.get(k)?).unwrap_or(ItemType::Fix),
-        ),
+        Source::Constraint(k) => constraint_name(s, k)?,
         Source::Dimension(k) => {
             let units = world.resource::<crate::WorkspaceUnits>().0;
             crate::sketch_dimension::dimension_text(s.dimensions.get(k)?, &units)
@@ -124,6 +121,16 @@ pub(crate) fn conflict(world: &World) -> Option<(Source, String)> {
         _ => return None,
     };
     Some((source, name))
+}
+
+/// The name of the constraint `k` of `s` in the current language.
+pub(crate) fn constraint_name(
+    s: &cadrs_sketch::Sketch,
+    k: cadrs_sketch::ConstraintId,
+) -> Option<String> {
+    use cadrs_sketch::diagnostics::{ItemType, constraint_type};
+    let kind = constraint_type(s.constraints.get(k)?).unwrap_or(ItemType::Fix);
+    Some(crate::sketch_diagnostics::item_type_label(kind))
 }
 
 /// Takes it away.

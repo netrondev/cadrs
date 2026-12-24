@@ -8685,6 +8685,7 @@ vr-shelf-hint-sketch = Choose a shape and draw it on the board, or pull the trig
 vr-shelf-hint-construction = Construction is on: what you draw is a guide, dashed, and not made solid. Pull the trigger on a line to change it.
 vr-shelf-hint-draw-guide = Pull the trigger where the guide starts. (Choose Construction again to draw solid shapes.)
 # $count: how many lines, points and so on are selected in the sketch
+vr-shelf-hint-picked-mark = { $constraint } is selected. Delete lets go of it, or pull the trigger beside it.
 vr-shelf-hint-picked = { $count } selected. Choose what to do with it, or pull the trigger beside it to let go.
 # $count: how many faces, edges and so on are selected on the model
 vr-shelf-hint-picked-model = { $count } selected. A tool takes them all; Edit and Delete the last. Pull the trigger beside the model to let go.
@@ -8719,7 +8720,7 @@ vr-shelf-hint-line-on = Pull the trigger where the next line ends, or type its l
 vr-shelf-hint-end = Pull the trigger where it ends.
 vr-shelf-hint-arc-end = Pull the trigger where the arc ends.
 vr-shelf-hint-arc-through = Pull the trigger on a point the arc passes through, or type its radius.
-vr-shelf-hint-dimension = Pull the trigger on what to measure, then where its dimension goes. Between two things, circles count from their middle.
+vr-shelf-hint-dimension = Pull the trigger on what to measure, then where its dimension goes. Between two, circles count from their middle.
 vr-shelf-hint-dimension-between = Now pull the trigger where the dimension goes.
 vr-shelf-hint-dimension-place = Pull the trigger where the dimension goes, or on a second line, circle or point to measure between the two.
 vr-shelf-hint-value = Type the value on the number pad, then OK.
@@ -8769,6 +8770,11 @@ vr-shelf-hint-no-part = There is no part yet for this. Cancel, then choose Sketc
 vr-shelf-hint-edges = Pull the trigger on the edges, or on a face for all of its edges. Type the size, then OK.
 vr-shelf-hint-hole = Pull the trigger on the points of a sketch, where the holes go. To add some, Cancel, choose Sketch and use Point.
 # The controller's own button undid a step
+vr-undone-shape = The last shape is taken back.
+vr-undone-delete = What was deleted is back.
+vr-undone-value = The size is { $size } again.
+vr-undone-named = { $name } is taken back.
+vr-undone-other = Undone.
 vr-shelf-undone = Undone. Redo brings it back.
 # $constraint: "Perpendicular"
 vr-shelf-drawn-as-typed = The shape is drawn with the size typed for it. Undo takes it away.
@@ -8809,6 +8815,9 @@ vr-shelf-hint-revolve = Pull the trigger on a closed shape to turn.
 vr-shelf-hint-revolve-axis = Pull the trigger on the line to turn it about, then OK.
 vr-shelf-hint-dialog = Point at what the dialog asks for, then OK.
 # Why something wasn't done, or can't be: in place of the line above the tools in VR, in red.
+vr-why-corner-fits = { $reason }. { $fits } fits.
+vr-why-not-angle = This is a length, not an angle. Type it in mm or in.
+vr-why-not-length = This is an angle, not a length. Type it in degrees.
 vr-why-value = That number can't be used here. Type another.
 vr-why-zero = The size can't be 0. Type another.
 vr-why-construction = This sketch has only construction lines, which are guides. Edit the sketch and draw a closed shape.

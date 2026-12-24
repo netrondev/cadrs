@@ -360,6 +360,40 @@ pub fn glyph_at(overlay: &SketchOverlay, p: Vec2) -> Option<ConstraintId> {
         })
 }
 
+/// The constraint a pointer at `p` means: the one whose mark is there ([`glyph_at`]). For a finger
+/// or a hand, which takes a line or a corner from further off than their marks are, what is drawn
+/// comes first where it is as near as the mark's middle: a line's mark was dragged and deleted in
+/// place of the line.
+pub fn glyph_meant(
+    overlay: &SketchOverlay,
+    s: &Sketch,
+    map: &ScreenMap,
+    p: Vec2,
+) -> Option<ConstraintId> {
+    use cadrs_sketch::{SketchEntity, hit};
+    let id = glyph_at(overlay, p)?;
+    if !hit::coarse_pointer() {
+        return Some(id);
+    }
+    // (A corner's mark is large enough to have some of it further off than that.)
+    let glyphs = overlay.glyphs.iter().filter(|g| g.constraint == Some(id) && g.contains(p));
+    let off = glyphs.map(|g| g.center.distance(p)).min_by(f32::total_cmp).unwrap_or(f32::INFINITY);
+    let at = SVec2::new(p.x as f64, p.y as f64);
+    let screen = |q| map.to_screen64(q);
+    // (Within the hand's reach, and no further off than the mark's middle is.)
+    let nearer = |tolerance: f64| (f64::from(off) / tolerance).min(1.0);
+    let on = |reach: f64, point: bool| {
+        hit::hit_where(s, at, screen, reach, |e| {
+            matches!(e, SketchEntity::Point(_)) == point
+                && matches!(e, SketchEntity::Point(_) | SketchEntity::Curve(_))
+        })
+        .is_some()
+    };
+    let drawn = on(nearer(hit::point_tolerance_px()), true)
+        || on(nearer(hit::curve_tolerance_px()), false);
+    (!drawn).then_some(id)
+}
+
 /// Screen-space overlays for this frame (filled by `sketch_draw`).
 #[derive(Resource, Debug, Default, PartialEq)]
 pub struct SketchOverlay {
@@ -393,6 +427,15 @@ impl CornerSpec {
         let [u, v] = self.dirs.map(|d| d * self.size);
         let c = self.corner;
         [c, c + u, c + u + v, c + v]
+    }
+
+    /// How large (px) a corner's mark is where its shorter line is `line` px long: for a finger or
+    /// a hand as much larger as what it takes the corner and its lines from, or none of the mark
+    /// would be left to point at.
+    pub fn size_by(line: f32) -> f32 {
+        use cadrs_sketch::hit;
+        let coarser = hit::curve_tolerance_px() / hit::CURVE_TOLERANCE_PX;
+        (CORNER_MARK * coarser as f32).min(0.35 * line)
     }
 
     /// True if the screen point picks the mark: on it (or 3 px round it), but not on the corner

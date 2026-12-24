@@ -4404,6 +4404,30 @@ fn scenario_vr_between_keys() {
     run_scenario("vr_between_keys");
 }
 
+/// VR by hand alone: beside the mark of a line's constraint the line is taken, and beside a corner's
+/// mark the corner, to drag it. The mark itself says what it is, and Delete lets go of that alone.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_marks_give_way() {
+    run_scenario("vr_marks_give_way");
+}
+
+/// VR by hand alone: a second pull on the round of an edge just picked takes that round off, also where
+/// the edge behind the part showed in the gap the round had left.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_round_taken_off() {
+    run_scenario("vr_round_taken_off");
+}
+
+/// VR by hand alone: a slot typed 40 by 12 is one Undo. A depth typed in degrees is told that it is a
+/// length.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_slot_one_undo() {
+    run_scenario("vr_slot_one_undo");
+}
+
 /// VR by hand alone: a pull where the default planes cross, on the origin, takes a plane to draw on.
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]

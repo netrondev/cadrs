@@ -1021,7 +1021,12 @@ fn draw_sketches(
                 .collect();
             (curves, points)
         };
-        if let Some(SketchEntity::Constraint(id)) = hover.0 {
+        // (A hand takes what lights up: a mark by itself, not the lines it is of.)
+        let marks_alone =
+            cadrs_sketch::hit::coarse_pointer() && tool.tool == crate::sketch::SketchTool::Select;
+        if let Some(SketchEntity::Constraint(id)) = hover.0
+            && !marks_alone
+        {
             let (curves, points) = constraint_refs(id);
             for c in curves {
                 if !hot.contains(&c) {
@@ -1031,7 +1036,9 @@ fn draw_sketches(
             hot_points.extend(points);
         }
         for e in &selection.0 {
-            if let SketchEntity::Constraint(id) = *e {
+            if let SketchEntity::Constraint(id) = *e
+                && !marks_alone
+            {
                 let (curves, points) = constraint_refs(id);
                 sel_curves.extend(curves.into_iter().filter_map(|c| match c {
                     CurveRef::Curve(k) => Some(k),
@@ -1672,7 +1679,7 @@ fn draw_sketches(
             let corner = map.to_screen(m.corner);
             let far = m.far.map(|p| map.to_screen(p) - corner);
             let size =
-                crate::sketch_glyphs::CORNER_MARK.min(0.35 * far[0].length().min(far[1].length()));
+                crate::sketch_glyphs::CornerSpec::size_by(far[0].length().min(far[1].length()));
             if size < 3.0 || !rect.0.contains(corner) {
                 continue;
             }

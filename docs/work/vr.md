@@ -272,3 +272,17 @@ Turn over, beside Fit, turns the model half round about the level line from side
 shape out while another sketch's is taken (`vr_one_of_two_sketches`), a pull between two keys is the
 nearer one's (`input::Keys`, `vr_between_keys`), and an angle or a diameter put down over another
 size moves clear of it (`an_angle_stands_clear_of_a_length`).
+
+### ✓ Marks give way to what is drawn
+For a hand (or a finger) a line or a corner within its reach comes before the constraint mark beside
+it, except nearer the mark's middle (`sketch_glyphs::glyph_meant`); a corner's mark is as much larger
+as the hand's reach is. A mark lights alone, and the shelf names it: "Horizontal is selected", Delete
+Horizontal (`vr_marks_give_way`).
+
+### ✓ A round is taken off by pulling on it
+While a feature's dialog picks from the part before it, an edge behind that part is not picked
+through the gap the round has left (`parts::behind_its_ghost`, for the mouse too), and a pull on the
+round itself means the edge it was made from (`parts::edge_of_round`, `vr_round_taken_off`). A slot's
+width is part of drawing it: one Undo (`vr_slot_one_undo`; joined steps of one element are one plain
+step, `a_joined_step_squashes_with_the_next`). A sketch's Undo says what it took back, and degrees
+for a length are called that.

@@ -248,7 +248,12 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
             }
             if number_refused(world, d) {
                 let zero = super::keypad::is_zero(world);
-                return Some(tr(if zero { "vr-why-zero" } else { "vr-why-value" }));
+                return Some(tr(match super::keypad::wrong_unit(world) {
+                    _ if zero => "vr-why-zero",
+                    Some(true) => "vr-why-not-angle",
+                    Some(false) => "vr-why-not-length",
+                    None => "vr-why-value",
+                }));
             }
             if let Some((sketch, _)) = open_outline(world) {
                 if no_shapes(world) {
@@ -287,7 +292,13 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
                 .and_then(|o| world.get::<cadrs_ui::DimEditBox>(o.entity))
                 .and_then(|b| b.error.clone())
             {
-                return Some(why);
+                // (Less than 40 mm, and a button that says 30: both are true, so say both.)
+                let Some((_, mm)) = corner_fits(world) else {
+                    return Some(why);
+                };
+                let units = world.resource::<crate::WorkspaceUnits>().0;
+                let size = units.with_unit(mm, cadrs_sketch::units::Quantity::Length);
+                return Some(tr_with("vr-why-corner-fits", &[("reason", &why), ("fits", &size)]));
             }
             let (_, name) = crate::sketch_release::conflict(world)?;
             Some(tr_with("vr-why-conflict", &[("name", &name)]))
@@ -506,6 +517,15 @@ pub(super) fn scales_all(world: &World) -> bool {
         .is_some_and(|e| e.first.is_some() && e.first == e.open.map(|o| o.id))
 }
 
+/// The constraint whose mark is all that is selected.
+fn mark_picked(world: &World) -> Option<String> {
+    let [cadrs_sketch::SketchEntity::Constraint(id)] = world.resource::<SketchSelection>().0[..]
+    else {
+        return None;
+    };
+    crate::sketch_release::constraint_name(crate::sketch_tools::world_sketch(world)?, id)
+}
+
 /// How many things are selected (in the sketch, or of the model) with nothing yet done with
 /// them, and the words for it.
 fn picked(world: &World, doing: Doing) -> Option<String> {
@@ -523,6 +543,12 @@ fn picked(world: &World, doing: Doing) -> Option<String> {
         }
         _ => return None,
     };
+    if count == 1
+        && doing == Doing::Sketching
+        && let Some(name) = mark_picked(world)
+    {
+        return Some(tr_with("vr-shelf-hint-picked-mark", &[("constraint", &name)]));
+    }
     let least = if doing == Doing::Sketching { 1 } else { 2 };
     (count >= least && !edits_dimension(world))
         .then(|| tr_with(words, &[("count", &count.to_string())]))
@@ -1095,6 +1121,13 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
                     ),
                     ..plain(id, "common-delete", "delete", true, false)
                 },
+                None if doing == Doing::Sketching && mark_picked(world).is_some() => Item {
+                    label: tr_with(
+                        "vr-shelf-delete-named",
+                        &[("name", &mark_picked(world).unwrap_or_default())],
+                    ),
+                    ..plain(id, "common-delete", "delete", true, false)
+                },
                 None if doing == Doing::Sketching
                     && world.resource::<SketchSelection>().0.len() > 1 =>
                 {
@@ -1334,6 +1367,49 @@ fn drawn_nothing(world: &World) -> Option<String> {
     (g.curves.is_empty() && g.points.is_empty()).then(|| name.to_owned())
 }
 
+/// What an Undo that left the sketch `after` of `before` did, in a sentence; none when it took
+/// back only the start of a shape, which is no step.
+fn undone(
+    world: &World,
+    before: &cadrs_sketch::Sketch,
+    after: &cadrs_sketch::Sketch,
+) -> Option<String> {
+    use crate::sketch_dimension::dimension_text;
+    if before == after {
+        return None;
+    }
+    let units = world.resource::<crate::WorkspaceUnits>().0;
+    let drawn = |a: &cadrs_sketch::Sketch, b: &cadrs_sketch::Sketch| {
+        a.curves.keys().any(|k| !b.curves.contains_key(k))
+            || a.points.keys().any(|k| !b.points.contains_key(k))
+    };
+    if drawn(before, after) {
+        return Some(tr("vr-undone-shape"));
+    }
+    if drawn(after, before) {
+        return Some(tr("vr-undone-delete"));
+    }
+    if let Some((_, d)) = before.dimensions.iter().find(|(k, _)| !after.dimensions.contains_key(*k)) {
+        return Some(tr_with("vr-undone-named", &[("name", &dimension_text(d, &units))]));
+    }
+    let again = after
+        .dimensions
+        .iter()
+        .find(|(k, d)| before.dimensions.get(*k).is_some_and(|b| b.value != d.value && !d.driven));
+    if let Some((_, d)) = again {
+        return Some(tr_with("vr-undone-value", &[("size", &dimension_text(d, &units))]));
+    }
+    let gone = before.constraints.keys().find(|k| !after.constraints.contains_key(*k));
+    let name = gone.and_then(|k| crate::sketch_release::constraint_name(before, k));
+    let back = after.constraints.keys().any(|k| !before.constraints.contains_key(k))
+        || after.dimensions.keys().any(|k| !before.dimensions.contains_key(k));
+    Some(match name {
+        Some(name) => tr_with("vr-undone-named", &[("name", &name)]),
+        None if back => tr("vr-undone-delete"),
+        None => tr("vr-undone-other"),
+    })
+}
+
 /// The features of the Part Studio, by name.
 fn feature_names(world: &World) -> Vec<(FeatureId, String)> {
     world
@@ -1408,11 +1484,17 @@ fn show(world: &mut World) {
         true => (tr("vr-shelf-cut-made"), wrong),
         false => (what, wrong),
     });
+    let goes_on = doing == Doing::Sketching
+        && world.get_resource::<crate::refusal::Refusal>().is_some_and(|r| r.goes_on)
+        && world.resource::<ActiveSketchTool>().tool != SketchTool::Select;
     // (What is wrong comes before a note of what was done.)
     let (hint, wrong) = if let Some(said) = said.clone().filter(|(_, wrong)| *wrong) {
         said
     } else if let Some(why) = trouble(world, doing) {
         (why, true)
+    } else if let Some((what, _)) = said.clone().filter(|_| goes_on) {
+        let next = asked_for(world, doing).unwrap_or_else(|| tr(hint(world, doing)));
+        (format!("{what} {next}"), false)
     } else if let Some(said) = said {
         said
     } else if let (Doing::ChoosingPlane, Some(k)) = (doing, plane_pointed_at(world)) {
@@ -1438,6 +1520,14 @@ fn show(world: &mut World) {
     shelf.items.clone_from(&items);
     let theme = world.resource::<Theme>().clone();
     world.entity_mut(ui).despawn_related::<Children>();
+    // (It may take another line, and the buttons make room. The least height is its parent's: a
+    // text that has one itself is not measured.)
+    let line = Node {
+        width: Val::Percent(100.0),
+        min_height: Val::Px(HINT_HEIGHT),
+        ..default()
+    };
+    let line = world.spawn((line, ChildOf(ui))).id();
     world.spawn((
         Name::new("vr-shelf-hint"),
         Text::new(hint),
@@ -1445,11 +1535,9 @@ fn show(world: &mut World) {
         TextColor(if wrong { theme.danger } else { theme.foreground }),
         Node {
             width: Val::Percent(100.0),
-            // (What is wrong may take another line: the buttons make room.)
-            min_height: Val::Px(HINT_HEIGHT),
             ..default()
         },
-        ChildOf(ui),
+        ChildOf(line),
     ));
     let wide = matches!(doing, Doing::Dialog(_) | Doing::ChoosingPlane);
     let grouped = doing == Doing::Sketching;
@@ -1634,7 +1722,15 @@ fn press(world: &mut World, id: &str) {
             );
             crate::refusal::note(world, says);
         }
-        ("undo", _) => crate::document::undo_step(world),
+        ("undo", _) => {
+            let before = crate::sketch_tools::world_sketch(world).cloned();
+            crate::document::undo_step(world);
+            let after = crate::sketch_tools::world_sketch(world);
+            let says = before.zip(after).and_then(|(b, a)| undone(world, &b, a));
+            if let Some(says) = says {
+                crate::refusal::note_and_go_on(world, says);
+            }
+        }
         ("redo", _) => crate::document::redo_step(world),
         ("delete", Some(Doing::Modelling)) => {
             if let Some((f, _)) = deleted(world) {

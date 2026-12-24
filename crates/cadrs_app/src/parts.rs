@@ -6997,6 +6997,51 @@ fn visible_skipping(
     pick_opaque_face(cache, view, view.project(p), skip).is_none_or(|(_, _, t)| depth <= t + slack)
 }
 
+/// While a feature's dialog picks from the part before it (the ghost): the point `p` of that part
+/// is behind the part itself. What the feature has taken off is no window on the edges at its
+/// back: beside a corner just rounded the one behind it was taken.
+fn behind_its_ghost(cache: &PartCache, view: &ViewState, part: PartId, p: Vec3) -> bool {
+    let Some(ghost) = cache.ghost.iter().find(|g| g.id == part) else {
+        return false;
+    };
+    if cache.section.is_some() {
+        return false;
+    }
+    let (o, d) = view.ray(view.project(p));
+    let slack = 2.0 * view.scale + 1e-4 * p.length().max(1.0);
+    ghost
+        .solid
+        .pick_where_from(to64(o), to64(d), f64::NEG_INFINITY, |_| true)
+        .is_some_and(|(_, t)| (p - o).dot(d) > t as f32 + slack)
+}
+
+/// The edge a face of the edited feature `op` was made from (a fillet's round, a chamfer's
+/// face), on the part before it, with where the ray `o`, `d` meets that face: what the ray sees
+/// first of the parts shown.
+pub fn edge_of_round(
+    cache: &PartCache,
+    view: &ViewState,
+    op: cadrs_sketch::OpId,
+) -> Option<(PartId, EdgeName, Vec3)> {
+    let (part, face, t) = pick_opaque_face(cache, view, Vec2::ZERO, None)?;
+    let cadrs_sketch::FaceOrigin::FromEdge { edge } = face.origin else {
+        return None;
+    };
+    let ghost = cache.ghost.iter().find(|g| g.id == part).filter(|_| face.op == op)?;
+    let made = ghost
+        .solid
+        .edges
+        .iter()
+        .find(|e| cadrs_sketch::edge_hash(&e.name) == edge)?;
+    let (o, d) = view.ray(Vec2::ZERO);
+    Some((part, made.name, o + d * t))
+}
+
+/// The part before the feature being edited, by its id.
+pub fn before(cache: &PartCache, part: PartId) -> Option<&Part> {
+    cache.ghost.iter().find(|g| g.id == part)
+}
+
 /// How far along the pick ray the nearest face of an opaque part is: an edge seen through a
 /// clear part (the Pneumatic Cylinder's barrel, a part made transparent) stays pickable, as the
 /// eye sees it (`ex3-step14.png` picks the Rear Cap's rod holes through the barrel).
@@ -7128,6 +7173,7 @@ fn edge_under(
     }
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     near.into_iter()
+        .filter(|(_, f, _, p, _)| !behind_its_ghost(cache, view, *f, *p))
         .find(|(_, f, _, p, c)| {
             visible_skipping(cache, view, *p, skip)
                 || c.is_some_and(|c| hidden_by_its_shaft(cache, view, *f, *p, &c))

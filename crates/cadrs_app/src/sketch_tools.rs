@@ -1318,7 +1318,7 @@ pub(crate) fn sketch_pointer(
     let in_air = draw.hand;
     let pick_at = |pos: Vec2| {
         select
-            .then(|| crate::sketch_glyphs::glyph_at(&overlay, pos))
+            .then(|| crate::sketch_glyphs::glyph_meant(&overlay, sketch, &map, pos))
             .flatten()
             .map(SketchEntity::Constraint)
             // A sketch pattern: its marker, or one of its numbers (`sketch_pattern_labels`).

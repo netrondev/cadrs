@@ -385,6 +385,7 @@ pub(crate) fn draw_slot(
     if let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() {
         doc.history.squash_since(mark, "Slot");
     }
+    crate::sketch_dimension::typed_with_the_shape(world);
 }
 
 /// The width of a slot round `source` whose side goes through `at`: twice as far as that is from

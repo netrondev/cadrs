@@ -900,6 +900,20 @@ pub(super) fn is_zero(world: &World) -> bool {
     })
 }
 
+/// What is refused has a unit of the other kind: degrees for a length (true), or a length for an
+/// angle (false).
+pub(super) fn wrong_unit(world: &World) -> Option<bool> {
+    let shown = world.get::<Text>(world.resource::<Pad>().value)?;
+    let units = &world.get_resource::<crate::WorkspaceUnits>()?.0;
+    use cadrs_sketch::units::Quantity;
+    let reads = |as_a| units.eval(&shown.0, as_a).is_ok();
+    match (reads(Quantity::Length), reads(Quantity::Angle)) {
+        (false, true) => Some(true),
+        (true, false) => Some(false),
+        _ => None,
+    }
+}
+
 /// A number is being typed that the model doesn't show yet: what is wrong with the one before is
 /// not wrong with it.
 pub(super) fn unshown(world: &World) -> bool {

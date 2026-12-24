@@ -157,7 +157,7 @@ impl std::hash::Hash for FeaturePlane {
     }
 }
 
-pub use cadrs_kernel::naming::{EdgeName, FaceName, FaceOrigin, OpId, VertexName};
+pub use cadrs_kernel::naming::{EdgeName, FaceName, FaceOrigin, OpId, VertexName, edge_hash};
 
 /// Which face of an extruded solid, as schema v3 documents (and the prism mesh of
 /// `cadrs_core::solid`) name it. Documents now store [`FaceName`]s; [`FaceTag::to_name`] maps

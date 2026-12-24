@@ -107,7 +107,8 @@ the next digit starts another. **Undo** also closes a size you opened in a sketc
    it away. What a point was snapped to (an axis, a line, another point) shows as a mark, a small square beside
    it. If that keeps a size from being typed the shelf says so, and **Free the point** lets go, to
    type the size; it does the same for a point you select. The line above the tools says what each tool asks for next, and
-   how many things are selected. With **Construction** on, what you draw is a guide, and a pull on
+   how many things are selected. The trigger on a constraint's mark selects that, by name; **Delete** then
+   lets go of it and keeps the lines. With **Construction** on, what you draw is a guide, and a pull on
    a line makes it one, or solid again. When a size or a constraint can't hold together with the others,
    the shelf names it and has a button to **remove** it, also when you come back to the sketch later;
    **Finish sketch** tells you first, and pressed again leaves it so.
@@ -119,7 +120,7 @@ the next digit starts another. **Undo** also closes a size you opened in a sketc
    the part it is drawn on, it cuts (**Remove**), and **Through all** makes a hole, until you choose
    an operation yourself.
 5. **Fillet**, **Chamfer** and the rest: choose the tool, pull the trigger on the edges on the
-   table, or on a face, away from its edges, for all of them (on the face again to let it go), type the size, **OK**. Where a size is too large, the
+   table, or on a face, away from its edges, for all of them (on the face again to let it go). A pull on a round just made takes it off again. Then type the size, **OK**. Where a size is too large, the
    shelf says which one fits and has a button to **use** it. A pull that
    hits nothing says so. **Hole** goes on the points of a sketch: make one on the face first, with
    **Point**.

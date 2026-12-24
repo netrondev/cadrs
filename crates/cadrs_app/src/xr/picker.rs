@@ -123,7 +123,22 @@ impl Picker<'_> {
             let pick = Pick::Edge(part, edge);
             snapped(cache, pick, &view).map(|at| (pick, at))
         };
-        near(EDGES_ASKED).or_else(|| {
+        // A pull on a round there is takes it off: it is its edge that is meant, the one of them
+        // that is selected where the round runs on over several.
+        let round = || {
+            let view = hand_view(o, d, dist);
+            let (part, edge, at) = crate::parts::edge_of_round(cache, &view, s.feature.0)?;
+            let solid = &crate::parts::before(cache, part)?.solid;
+            let chosen = self.selection.as_deref()?.0.iter().find(|p| match p {
+                Pick::Edge(q, e) => {
+                    *q == part
+                        && (*e == edge || crate::applied::tangent_chain(solid, e).contains(&edge))
+                }
+                _ => false,
+            })?;
+            Some((*chosen, at))
+        };
+        near(1.0).or_else(round).or_else(|| near(EDGES_ASKED)).or_else(|| {
             near(EDGES_ASKED * FACE_TO_SPARE).filter(|(_, at)| {
                 // The ray as far on over the face, away from the edge, as leaves the edge within
                 // a quarter of the way across.
