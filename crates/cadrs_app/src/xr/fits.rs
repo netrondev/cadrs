@@ -32,7 +32,51 @@ struct Fits {
 
 pub(super) fn build(app: &mut App) {
     app.init_resource::<Fits>()
-        .add_systems(Update, look.run_if(vr_on));
+        .init_resource::<Given>()
+        .add_systems(Update, (look, give_way).chain().run_if(vr_on));
+}
+
+/// The new feature whose size nobody has typed yet, and that size (mm): the one it began with.
+#[derive(Resource, Default)]
+struct Given(Option<(FeatureId, f64)>);
+
+/// The size the edited feature has, while it is the one the program gave it.
+fn given(world: &World) -> Option<(FeatureId, f64)> {
+    let s = world.get_resource::<crate::applied::AppliedSession>().filter(|s| s.is_new)?;
+    let doc = world.get_resource::<crate::ActiveDocument>()?;
+    let mm = size(&doc.active_element()?.feature(s.feature)?.kind)?;
+    match world.resource::<Given>().0 {
+        Some((f, was)) if f == s.feature && was != mm => None,
+        _ => Some((s.feature, mm)),
+    }
+}
+
+/// A size nobody chose gives way to one that fits: a thin face taken for a fillet was told that
+/// 5 mm is too large before anything was typed.
+fn give_way(world: &mut World) {
+    let now = given(world);
+    if world.contains_resource::<crate::applied::AppliedSession>() {
+        if now.is_some() && world.resource::<Given>().0 != now {
+            world.insert_resource(Given(now));
+        }
+    } else if world.resource::<Given>().0.is_some() {
+        world.insert_resource(Given(None));
+    }
+    let Some((feature, _)) = now else { return };
+    let fits = world.resource::<Fits>();
+    let done = fits.sizes.is_empty() && fits.job.is_none();
+    if let Some(mm) = fits.found.filter(|_| done && fits.of.is_some_and(|(f, _)| f == feature)) {
+        // (Found once: the rebuild it starts begins the search again if it must.)
+        world.resource_mut::<Fits>().found = None;
+        world.insert_resource(Given(Some((feature, mm))));
+        crate::extrude::with_the_last_step(world, |world| set(world, mm));
+    }
+}
+
+/// A size that fits is still looked for in place of one nobody chose: nothing is wrong yet.
+pub(super) fn settling(world: &World) -> bool {
+    let fits = world.resource::<Fits>();
+    given(world).is_some() && (fits.job.is_some() || !fits.sizes.is_empty())
 }
 
 /// The largest round number under `mm`, in the workspace's unit (mm).
@@ -168,11 +212,15 @@ pub(super) fn instead(world: &World) -> Option<(String, String)> {
 
 /// Gives the feature being edited the size that fits.
 pub(super) fn take(world: &mut World) {
-    let units = world.resource::<crate::WorkspaceUnits>().0;
     if let Some(mm) = world.resource::<Fits>().found {
-        crate::applied::change_kind(world, "Size", |k| set_size(k, mm, units));
-        super::keypad::follow(world, &units.with_unit(mm, Quantity::Length));
+        set(world, mm);
     }
+}
+
+fn set(world: &mut World, mm: f64) {
+    let units = world.resource::<crate::WorkspaceUnits>().0;
+    crate::applied::change_kind(world, "Size", |k| set_size(k, mm, units));
+    super::keypad::follow(world, &units.with_unit(mm, Quantity::Length));
 }
 
 #[cfg(test)]

@@ -60,7 +60,9 @@ enum Doing {
 const MODELLING: &[&str] = &[
     "sketch", "extrude", "revolve", "sweep", "fillet", "chamfer", "hole", "shell",
     "draft", "rib", "linear-pattern", "circular-pattern", "mirror", "boolean", "split",
-    "transform", "plane", "move-face", "fit", "turn-over", "undo", "redo", "delete",
+    // (Turn over goes with the last part: after Undo and Redo, which stay where they are when an
+    // Undo takes it. Redo came to stand in Undo's place, and the next pull undid the Undo.)
+    "transform", "plane", "move-face", "fit", "undo", "redo", "turn-over", "delete",
 ];
 const ASSEMBLING: &[&str] = &[
     "insert", "mate-fastened", "mate-revolute", "mate-slider", "fit", "undo", "redo", "delete",
@@ -270,7 +272,10 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
             }
             let (_, feature) = crate::variables_ui::edited_feature(world)?;
             // (Nothing is wrong while it waits for what it is to be made of, or for its size.)
-            if awaits_pick(world, feature) || super::keypad::unshown(world) {
+            if awaits_pick(world, feature)
+                || super::keypad::unshown(world)
+                || super::fits::settling(world)
+            {
                 return None;
             }
             let why = failed(world, feature).filter(|why| !asks(why))?;

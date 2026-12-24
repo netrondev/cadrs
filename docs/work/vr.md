@@ -297,3 +297,17 @@ is asked for says "Nothing there" as well.
 A size kept by choosing another tool is told (`vr_size_kept_is_told`), so is an open outline that
 Extrude leaves out (`vr_open_left_out`) and a curved face Sketch can't use; abc takes the letters
 away again (`vr_curved_and_letters`). A conflict told once is short, before what the tool asks for.
+
+### ✓ Undo stays where it is, small things are within reach
+Undo and Redo come before Turn over on the shelf, which goes when the last part does: pulled again
+with the hand held still, Undo stays Undo (`vr_undo_stays_put`). While a rectangle's second size is
+open it takes back that, then goes to the first, then drops the shape (`keypad::take_back`,
+`vr_undo_second_size`). The rim of a small circle is taken before its middle where it is nearer, for
+the mouse too (`hit::rim_before_middle`, `vr_small_circle_sized`,
+`a_small_circle_is_hit_on_its_rim`). With nothing asking, the origin gives way to the face it lies on
+(`vr_middle_of_the_underside`).
+
+Whether a cut reaches a part is weighed against the smaller of the two bodies: a bolt hole in a
+machine's bed was told that it doesn't reach (`kernel::shares`, `a_small_cut_reaches_a_large_part`,
+`vr_small_hole_in_a_bed`). A new fillet, chamfer or shell whose first size doesn't fit takes one that
+does, as long as nobody has typed one (`fits::give_way`, `vr_first_size_fits`).

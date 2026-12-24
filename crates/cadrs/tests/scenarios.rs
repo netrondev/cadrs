@@ -4460,6 +4460,54 @@ fn scenario_vr_curved_and_letters() {
     run_scenario("vr_curved_and_letters");
 }
 
+/// VR by hand alone: Undo is pulled again and again with the hand held still. It goes on taking back:
+/// Redo came to stand in its place once the last part was gone, and brought that back.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_undo_stays_put() {
+    run_scenario("vr_undo_stays_put");
+}
+
+/// VR by hand alone: Undo while a rectangle's height is typed takes back that, then goes to its width,
+/// then takes back the width, then the start of the shape. It did nothing after Next.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_undo_second_size() {
+    run_scenario("vr_undo_second_size");
+}
+
+/// VR by hand alone: Dimension takes a circle 6 mm across by its rim in a sketch 80 mm wide, where its
+/// middle is within the hand's reach too, and was taken and could not be measured.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_small_circle_sized() {
+    run_scenario("vr_small_circle_sized");
+}
+
+/// VR by hand alone: a hole 12 across and 5 deep in a bed 2 m long is cut: it is under a millionth of
+/// the bed, and was told not to reach it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_small_hole_in_a_bed() {
+    run_scenario("vr_small_hole_in_a_bed");
+}
+
+/// VR by hand alone: Fillet on a top face with a hole near each corner begins with a radius that fits
+/// between them. It began with 5 mm, and in red, before anything was typed.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_first_size_fits() {
+    run_scenario("vr_first_size_fits");
+}
+
+/// VR by hand alone: a pull on the middle of the underside, where the origin is, selects the face. The
+/// origin was taken, which nothing showed.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_middle_of_the_underside() {
+    run_scenario("vr_middle_of_the_underside");
+}
+
 /// VR by hand alone: a pull where the default planes cross, on the origin, takes a plane to draw on.
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]

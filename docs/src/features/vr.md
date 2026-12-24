@@ -85,7 +85,8 @@ you pull the trigger where the shape ends, choose another tool, or go on to **Ex
 how it was when your hand last stood still, so a line you drew upright stays upright. A size that can't be is told instead, on the
 pad too, and the next digit after a refused **OK**
 starts a new number. A number is one **Undo**, however slowly it was typed: the pad goes back to what the model has, and
-the next digit starts another. **Undo** also closes a size you opened in a sketch and leaves it as it was.
+the next digit starts another. **Undo** also closes a size you opened in a sketch and leaves it as it was,
+and from a rectangle's second size it goes back to the first.
 
 1. **Sketch**, then point at a plane or a flat face and pull the trigger (or choose Top, Front or
    Right on the shelf). A curved face can't be sketched on, and the line says so. The sketch comes up on a **drafting board** in front of you, square on,
@@ -120,7 +121,8 @@ the next digit starts another. **Undo** also closes a size you opened in a sketc
    the part it is drawn on, it cuts (**Remove**), and **Through all** makes a hole, until you choose
    an operation yourself.
 5. **Fillet**, **Chamfer** and the rest: choose the tool, pull the trigger on the edges on the
-   table, or on a face, away from its edges, for all of them (on the face again to let it go). A pull on a round just made takes it off again. Then type the size, **OK**. Where a size is too large, the
+   table, or on a face, away from its edges, for all of them (on the face again to let it go). A pull on a round just made takes it off again. Then type the size, **OK**. A new one begins with a size
+   that fits. Where the size you type is too large, the
    shelf says which one fits and has a button to **use** it. A pull that
    hits nothing says so. **Hole** goes on the points of a sketch: make one on the face first, with
    **Point**.

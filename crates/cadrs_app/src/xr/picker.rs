@@ -178,9 +178,12 @@ impl Picker<'_> {
     pub fn by_hand(&self, cache: &PartCache, view: &ViewState, offset: Vec2) -> Option<Pick> {
         let (eye, _) = view.ray(Vec2::ZERO);
         let to = -eye;
+        // (With nothing asking, a face it lies on is what a pull there means, too: nothing is seen
+        // of the origin, and nothing seemed to happen.)
+        let on_face = if self.asked() { -ON_FACE } else { ON_FACE };
         let hidden = || {
             crate::parts::pick_face_on_ray(cache, eye, to.normalize())
-                .is_some_and(|(.., t)| t < to.length() - ON_FACE)
+                .is_some_and(|(.., t)| t < to.length() + on_face)
         };
         // (Nothing is drawn on the origin: a pull there is on a plane, in its middle.)
         let for_plane = self.sketch.as_ref().is_some_and(|s| s.waiting_for_plane);

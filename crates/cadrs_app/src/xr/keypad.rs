@@ -656,10 +656,17 @@ pub(super) fn take_back(world: &mut World) -> bool {
     };
     let text = world.get::<EditableText>(f).map(|t| t.value().to_string());
     let typed = begun.filter(|(of, was)| *of == f && Some(was) != text.as_ref());
-    if world.resource::<TypedBox>().open.is_some() {
-        // (The size typed for a shape before the shape itself.)
-        crate::sketch_typed::clear_box(world);
-        return true;
+    if let Some(open) = world.resource::<TypedBox>().open {
+        // (The size typed for a shape before the shape itself, the last one first.)
+        if cadrs_ui::quick_dim_typed_text(world, open.entity).is_some() {
+            crate::sketch_typed::clear_box(world);
+            return true;
+        }
+        if open.field() > 0 {
+            crate::sketch_typed::go_back(world);
+            return true;
+        }
+        return false;
     }
     if world.get::<QuickDimField>(f).is_some() {
         if typed.is_some() {
@@ -704,6 +711,7 @@ pub(super) fn can_take_back(world: &mut World) -> bool {
     let Some(Value::Focused(f)) = value(world) else {
         return false;
     };
+    // (With nothing typed, Undo takes back the start of the shape.)
     if world.resource::<TypedBox>().open.is_some() {
         return true;
     }
