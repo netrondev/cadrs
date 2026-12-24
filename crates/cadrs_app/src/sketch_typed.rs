@@ -62,6 +62,9 @@ pub struct Typed {
     /// What stands in the box of the next one, typed but not taken yet: the value, or why it
     /// can't be one.
     pub draft: Option<Result<f64, &'static str>>,
+    /// What was typed for the stage's values from the open box's on, by [`fields`] index, when
+    /// an earlier one was gone back to ([`go_back`]): each is in its box again when that opens.
+    kept: Vec<Option<f64>>,
     /// Counts the stages and shapes, so a box belongs to one ([`TypedBox`]).
     generation: u32,
 }
@@ -75,7 +78,13 @@ impl Typed {
     /// The values that hold the stage being drawn: those taken, and the one being typed.
     pub fn held(&self) -> Vec<f64> {
         let draft = self.draft.and_then(Result::ok);
-        self.current.iter().copied().chain(draft).collect()
+        let mut held: Vec<f64> = self.current.iter().copied().chain(draft).collect();
+        // (What comes after one still to be typed has nothing to stand on.)
+        if draft.is_some() {
+            let after = self.kept.iter().skip(held.len()).map_while(|v| *v);
+            held.extend(after);
+        }
+        held
     }
 
     /// Something was typed for this shape, taken or not.
@@ -90,6 +99,7 @@ impl Typed {
             self.done.push(held.get(i).copied());
         }
         self.current.clear();
+        self.kept.clear();
         self.draft = None;
         self.generation = self.generation.wrapping_add(1);
     }
@@ -531,6 +541,14 @@ pub(crate) fn sync_typed_box(world: &mut World) {
                 measure,
                 passive,
             });
+            // (Typed before, and gone back to: as it was, all selected for another.)
+            let mut typed = world.resource_mut::<SketchDraw>();
+            let kept = typed.typed.kept.get_mut(idx).and_then(Option::take);
+            if let Some(v) = kept {
+                typed.typed.draft = Some(Ok(v));
+                cadrs_ui::quick_dim_start_typing(world, entity, &value_text(measure, v, &units));
+                cadrs_ui::quick_dim_start_editing(world, entity);
+            }
             entity
         }
     };
@@ -635,12 +653,18 @@ pub(crate) fn read_draft(world: &mut World) {
     }
 }
 
-/// Takes `value` for the open box, which closes. True when the stage has all of its values.
-fn take(world: &mut World, open: &OpenTyped, value: f64) -> bool {
+/// Takes `value` for the open box, which closes, and if `all` what was typed for those after it
+/// before it was gone back to. True when the stage has all of its values.
+fn take(world: &mut World, open: &OpenTyped, value: f64, all: bool) -> bool {
     close(world, open.entity);
     let mut draw = world.resource_mut::<SketchDraw>();
     draw.typed.draft = None;
     draw.typed.current.push(value);
+    if all {
+        let typed = &mut draw.typed;
+        let from = typed.current.len();
+        typed.current.extend(typed.kept.iter().skip(from).map_while(|v| *v));
+    }
     if let (DrawState::Polygon { sides, .. }, Measure::Sides) = (&mut draw.state, open.measure) {
         *sides = value as u32;
     }
@@ -649,7 +673,7 @@ fn take(world: &mut World, open: &OpenTyped, value: f64) -> bool {
 
 /// Enter or Tab: takes the value, and places the shape when it was the last.
 pub(crate) fn on_typed_commit(ev: On<QuickDimCommit>, mut commands: Commands) {
-    let (field, text) = (ev.entity, ev.value.clone());
+    let (field, text, done) = (ev.entity, ev.value.clone(), !ev.tab);
     commands.queue(move |world: &mut World| {
         let Some(open) = typed_box_of(world, field) else {
             return;
@@ -662,7 +686,7 @@ pub(crate) fn on_typed_commit(ev: On<QuickDimCommit>, mut commands: Commands) {
         match read(world, &open, &text) {
             Ok(value) => {
                 consume_keys(world);
-                if take(world, &open, value) {
+                if take(world, &open, value, done) {
                     crate::sketch_tools::place_typed(world);
                 }
             }
@@ -721,7 +745,7 @@ pub(crate) fn end_shape(world: &mut World) -> Ended {
             return Ended::Refused;
         }
         (Some(open), Some(Ok(value))) => {
-            take(world, &open, value);
+            take(world, &open, value, true);
         }
         (Some(open), None) => close(world, open.entity),
         (None, _) => {}
@@ -737,6 +761,21 @@ pub(crate) fn end_shape(world: &mut World) -> Ended {
     }
     crate::refusal::refuse(world, tr("sketch-typed-unfinished"));
     Ended::Refused
+}
+
+/// Goes back to the stage's first value, to change it; what was typed for the others waits.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn go_back(world: &mut World) {
+    let Some(open) = world.resource::<TypedBox>().open.filter(|o| o.field() > 0) else {
+        return;
+    };
+    read_draft(world);
+    close(world, open.entity);
+    let mut draw = world.resource_mut::<SketchDraw>();
+    let typed = &mut draw.typed;
+    let mut kept: Vec<Option<f64>> = typed.current.drain(..).map(Some).collect();
+    kept.push(typed.draft.take().and_then(Result::ok));
+    typed.kept = kept;
 }
 
 /// Empties the open box: it shows the pointer's size again. The values taken before it stay.

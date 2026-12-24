@@ -159,10 +159,19 @@ pub fn dim_meant(
     use crate::sketch_tools::BESIDE;
     use cadrs_sketch::hit;
     let on = dim_at(overlay, p);
-    if on.is_some() || !hit::coarse_pointer() {
+    let at = SVec2::new(p.x as f64, p.y as f64);
+    // (Beside a value, on a line as a mouse would be: that is meant. The top of a small hole
+    // was the size of the hole next to it.)
+    let on_line = || {
+        let text = |l: &DimLabel| Some(l.id) == on && l.beside(p) == 0.0;
+        let reach = hit::CURVE_TOLERANCE_PX / hit::curve_tolerance_px();
+        hit::coarse_pointer()
+            && !overlay.dims.iter().any(text)
+            && hit::hit_where(s, at, |q| map.to_screen64(q), reach, |_| true).is_some()
+    };
+    if on.is_some() && !on_line() || !hit::coarse_pointer() {
         return on;
     }
-    let at = SVec2::new(p.x as f64, p.y as f64);
     if hit::hit_test(s, at, |q| map.to_screen64(q)).is_some()
         || crate::sketch_glyphs::glyph_at(overlay, p).is_some()
     {

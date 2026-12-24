@@ -1211,6 +1211,15 @@ fn open_drawing(world: &World) -> Option<String> {
     .then(|| f.name.clone())
 }
 
+/// The sketch being drawn, by name, if nothing is in it.
+fn drawn_nothing(world: &World) -> Option<String> {
+    let s = world.get_resource::<SketchSession>()?;
+    let doc = world.get_resource::<crate::ActiveDocument>()?;
+    let f = doc.doc.element(s.element)?.feature(s.feature)?;
+    let g = &f.sketch()?.geometry;
+    (g.curves.is_empty() && g.points.is_empty()).then(|| f.name.clone())
+}
+
 /// The features of the Part Studio, by name.
 fn feature_names(world: &World) -> Vec<(FeatureId, String)> {
     world
@@ -1525,11 +1534,16 @@ fn press(world: &mut World, id: &str) {
         }
         ("finish", _) => {
             let open = open_drawing(world);
+            let empty = drawn_nothing(world);
             crate::sketch::accept_sketch(world);
             if let Some(name) = open
                 && !world.contains_resource::<SketchSession>()
             {
                 crate::refusal::note(world, tr_with("vr-shelf-finished-open", &[("name", &name)]));
+            } else if let Some(name) = empty
+                && !world.contains_resource::<SketchSession>()
+            {
+                crate::refusal::note(world, tr_with("vr-shelf-finished-empty", &[("name", &name)]));
             }
         }
         ("leave-sketch", _) => crate::sketch::cancel_sketch(world),

@@ -213,3 +213,16 @@ picked, and a second pull on that lets it go. Fit stands a board moved by the gr
 of lines says how it ends, Finish says when no shape is closed, and an extrude that misses the part
 which way to turn it (`vr_ways_on`) or, adding, that it makes a part of its own
 (`extrude::adds_apart`).
+
+### ✓ The board shows what it did before a mistake
+A sketch's sizes are all on the board in the view it is fitted to, also those written well off its
+shape (`board::fitted`, `vr_sizes_in_view`). Undoing a sketch's first shape, or putting right the
+size that made it outgrow the board, brings back the view from before it (`board::refit`,
+`vr_wrong_size`). A distance made much smaller leaves the point its drawing was begun from in its
+place (`ops::solve_from_beginning`, `a_rectangle_made_much_smaller_stays_put`), on the desktop too.
+A hand's drag no longer than what it picks a point from is a slip, not a shape
+(`sketch_tools::shape_drag`), and Next after a shape's last size goes back to its first
+(`sketch_typed::go_back`, `vr_slip_and_back`). A line made tangent to a circle that is held comes to
+it (`a_loose_line_comes_to_a_held_circle`, `vr_line_to_circle`), a hand's Offset goes by round steps,
+and Finish says when a sketch has nothing in it. A line pointed at is meant before a size beside it
+(`sketch_dimension::dim_meant`, `vr_close_holes`).

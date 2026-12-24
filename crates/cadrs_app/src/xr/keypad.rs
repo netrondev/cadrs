@@ -248,12 +248,12 @@ fn first_number(world: &World, dialog: Entity) -> Option<Entity> {
     numbers(world, dialog).next()
 }
 
-/// There is another value after this one: the shape's next size, or another number in the
-/// dialog. (With one alone, "Next" would be a second OK.)
+/// There is another value than this one: the shape's next size (after the last, the first
+/// again), or another number in the dialog. (With one alone, "Next" would be a second OK.)
 fn has_next(world: &mut World, value: Value) -> bool {
     if let Some(open) = world.resource::<TypedBox>().open {
         let d = world.resource::<crate::sketch_tools::SketchDraw>();
-        return open.field() + 1 < crate::sketch_typed::fields(d.state, d.square).len();
+        return open.field() > 0 || crate::sketch_typed::fields(d.state, d.square).len() > 1;
     }
     match value {
         Value::Dialog(d, _) => numbers(world, d).nth(1).is_some(),
@@ -262,6 +262,14 @@ fn has_next(world: &mut World, value: Value) -> bool {
         }
         Value::Open(_) | Value::Size(_) => false,
     }
+}
+
+/// The size open is the last of its shape's, and not the only one.
+fn returns(world: &World) -> bool {
+    let d = world.resource::<crate::sketch_tools::SketchDraw>();
+    let sizes = crate::sketch_typed::fields(d.state, d.square).len();
+    let open = world.resource::<TypedBox>().open;
+    open.is_some_and(|o| o.field() > 0 && o.field() + 1 == sizes)
 }
 
 /// The numbers shown in a dialog that can be typed in, from the top.
@@ -634,6 +642,11 @@ fn press(world: &mut World, id: &str) {
             if let Value::Dialog(entity, _) = value {
                 world.trigger(FeatureDialogAccept { entity });
             }
+            return;
+        }
+        // After a shape's last size comes its first again: a width was typed wrong.
+        "next" if returns(world) => {
+            crate::sketch_typed::go_back(world);
             return;
         }
         "ok" => named(KeyCode::Enter, Key::Enter),

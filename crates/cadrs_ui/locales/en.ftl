@@ -8700,6 +8700,8 @@ vr-shelf-hint-draw-centre = Pull the trigger on the board where the middle of th
 vr-shelf-use = Use { $size }
 # $name: the sketch just finished
 vr-shelf-finished-open = { $name } is finished, but its lines don't close a shape: Extrude needs one that is closed.
+# $name: the sketch just finished
+vr-shelf-finished-empty = { $name } is finished with nothing in it. Undo takes it away.
 # $name: the feature Undo took back, "Sketch 1"
 vr-shelf-taken-back = { $name } is taken back. Redo brings it back.
 # Headings over the sketch tools

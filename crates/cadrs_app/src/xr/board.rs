@@ -360,10 +360,22 @@ fn fitted(world: &World, fill: f32) -> Option<(crate::camera::ViewState, f32)> {
     // shapes alone would get, near enough.)
     let alone = view.fitted_beside(&corners, size, fill, 0.0);
     let ppm = f64::from(alone.scale).recip();
-    corners.extend(crate::viewport::dimension_points(&sketch.geometry, &plane, ppm));
-    let all = view.fitted_beside(&corners, size, 1.0, 0.0);
+    let labels = crate::viewport::dimension_points(&sketch.geometry, &plane, ppm);
     // The shapes fill what they do of the board, unless a dimension would be off it.
-    Some((if all.scale > alone.scale { all } else { alone }, longest))
+    if !off_board(&alone, size, &labels) {
+        return Some((alone, longest));
+    }
+    corners.extend(labels);
+    // (Sizes to one side alone are brought in by looking a little that way.)
+    let all = view.fitted_beside(&corners, size, 1.0, 0.0);
+    let scale = all.scale.max(alone.scale);
+    Some((crate::camera::ViewState { scale, ..all }, longest))
+}
+
+/// Whether any of `points` is off a board of `size` (px) seen in `view`.
+fn off_board(view: &crate::camera::ViewState, size: Vec2, points: &[Vec3]) -> bool {
+    let half = size / 2.0;
+    points.iter().map(|p| view.project(*p).abs()).any(|p| p.x > half.x || p.y > half.y)
 }
 
 /// How many times larger the board is about to show the sketch: 1, unless all there is on it is
@@ -394,7 +406,7 @@ pub(crate) fn closer(world: &World) -> f64 {
 fn refit(
     world: &mut World,
     mut had: Local<Option<(cadrs_core::FeatureId, Option<Rect>)>>,
-    mut before: Local<Option<(Rect, crate::camera::ViewState)>>,
+    mut before: Local<Vec<(Option<Rect>, crate::camera::ViewState)>>,
 ) {
     use crate::viewport;
     let sketch = world
@@ -406,7 +418,7 @@ fn refit(
         .is_some_and(|d| d.state.is_drawing() || d.drag.is_some());
     let Some(feature) = sketch.filter(|_| world.resource::<Board>().shown()) else {
         *had = None;
-        *before = None;
+        before.clear();
         return;
     };
     // (A shape is not turned from under the hand drawing it.)
@@ -417,53 +429,63 @@ fn refit(
         return;
     };
     let seen_before = had.replace((feature, now)).filter(|(f, _)| *f == feature);
-    let Some(now) = now else { return };
     let was = seen_before.and_then(|(_, r)| r);
-    // (The first shape in an empty sketch grew from nothing.)
-    let grew = seen_before.is_some() && was.is_none_or(|was| was.union(now) != was);
-    let changed = was != Some(now);
-    // (The size that made it so is undone: it is seen as it was before.)
-    if changed && let Some((_, view)) = before.take_if(|(r, _)| *r == now) {
+    let changed = was != now;
+    // (The size, or the first shape, that made it so is undone: it is seen as it was before.)
+    // So it is if a size typed wrong is put right, and all of it has room there again.
+    let seen = world.resource::<ViewportView>().target();
+    let size = world.resource::<viewport::ViewportRect>().0.size();
+    let on_plane = |r: Rect| {
+        corners_of(r).map(|p| {
+            let q = plane.to_world(cadrs_sketch::Vec2::new(f64::from(p.x), f64::from(p.y)));
+            Vec3::from_array(q.map(|x| x as f32))
+        })
+    };
+    let labels_off = |view: &crate::camera::ViewState| {
+        let ppm = f64::from(view.scale).recip();
+        geometry(world, feature).is_some_and(|(plane, g)| {
+            off_board(view, size, &viewport::dimension_points(g, &plane, ppm))
+        })
+    };
+    let looked = world.resource::<Board>().looked_at(&seen);
+    let fits_again = |view: &crate::camera::ViewState| {
+        let (Some(was), Some(now)) = (was, now) else { return false };
+        was.union(now) == was
+            && view.scale < seen.scale
+            && !looked
+            && now.size().max_element() / view.scale >= TOO_SMALL * FILL * size.min_element()
+            && !off_board(view, size, &on_plane(now))
+            && !labels_off(view)
+    };
+    let back = before.iter().rposition(|(r, v)| *r == now || fits_again(v));
+    if changed && let Some(i) = back {
+        let (_, view) = before[i];
+        before.truncate(i);
         let mut v = world.resource_mut::<ViewportView>();
         v.drop_framed_pivot();
         v.animate_to(view);
         settled(world);
         return;
     }
-    let seen = world.resource::<ViewportView>().target();
+    let Some(now) = now else { return };
+    // (The first shape in an empty sketch grew from nothing.)
+    let grew = seen_before.is_some() && was.is_none_or(|was| was.union(now) != was);
     if changed && closer(world) > 1.0 {
-        *before = was.map(|r| (r, seen));
+        before.push((was, seen));
         frame(world, FILL_SMALL);
         return;
     }
-    let (view, half) = (seen, world.resource::<viewport::ViewportRect>().0.size() / 2.0);
-    let off = |r: Rect| {
-        corners_of(r)
-            .into_iter()
-            .map(|p| {
-                let q = plane.to_world(cadrs_sketch::Vec2::new(f64::from(p.x), f64::from(p.y)));
-                view.project(Vec3::from_array(q.map(|x| x as f32))).abs()
-            })
-            .any(|p| p.x > half.x || p.y > half.y)
-    };
-    let refit = if world.resource::<Board>().looked_at(&view) {
+    let off = |r: Rect| off_board(&seen, size, &on_plane(r));
+    let refit = if looked {
         // (Zoomed in on a corner of a plate, it stays there: only what was all in view and grew out
         // of it is followed.)
         grew && off(now) && !was.is_some_and(off)
     } else {
         // What the board was fitted to, or a size written beside it, is off it.
-        let labels = || {
-            let ppm = f64::from(view.scale).recip();
-            geometry(world, feature)
-                .into_iter()
-                .flat_map(|(plane, g)| crate::viewport::dimension_points(g, &plane, ppm))
-                .map(|p| view.project(p).abs())
-                .any(|p| p.x > half.x || p.y > half.y)
-        };
-        grew && off(now) || changed && was.is_some() && labels()
+        grew && off(now) || changed && was.is_some() && labels_off(&seen)
     };
     if refit {
-        *before = was.map(|r| (r, seen));
+        before.push((was, seen));
         frame(world, FILL);
     }
 }

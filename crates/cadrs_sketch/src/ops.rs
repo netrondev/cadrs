@@ -4,7 +4,7 @@
 //! Every edit ends by solving the sketch ([`crate::solve::solve`]), so geometry always satisfies
 //! its constraints and dimensions (conflicting ones are left unsolved, and drawn red).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -1584,7 +1584,7 @@ fn pre_place(s: &mut Sketch, c: &Constraint) {
         }
         ConstraintOf::Tangent(a, b) => {
             // The circle picked second moves to the first shape, or the first to it.
-            [(b, a), (a, b)].into_iter().find_map(|(round, to)| {
+            let circle = [(b, a), (a, b)].into_iter().find_map(|(round, to)| {
                 let (k, CurveKind::Circle { center, radius }) = curve(round)? else {
                     return None;
                 };
@@ -1611,6 +1611,32 @@ fn pre_place(s: &mut Sketch, c: &Constraint) {
                 let way = at - from;
                 (way.length() > crate::MERGE_EPS)
                     .then(|| vec![(center, from + way.normalize() * far)])
+            });
+            // A circle that is held stays: a loose line moves up to it, as it lies. (Left to
+            // the solve, the circle grew to meet it, and with it those of its size.)
+            circle.or_else(|| {
+                [(b, a), (a, b)].into_iter().find_map(|(line, round)| {
+                    let (k, CurveKind::Line { a, b }) = curve(line)? else {
+                        return None;
+                    };
+                    let (center, radius) = match curve(round)?.1 {
+                        CurveKind::Circle { center, radius } => (center, radius),
+                        CurveKind::Arc { center, start, .. } => {
+                            (center, s.pos(center).distance(s.pos(start)))
+                        }
+                        _ => return None,
+                    };
+                    if held(s, k) || !loose(s, k, a) || !loose(s, k, b) {
+                        return None;
+                    }
+                    let dir = along(line)?;
+                    let (pa, pb, at) = (s.pos(a), s.pos(b), s.pos(center));
+                    let way = pa + dir * dir.dot(at - pa) - at;
+                    (way.length() > crate::MERGE_EPS).then(|| {
+                        let by = way.normalize() * (radius - way.length());
+                        vec![(a, pa + by), (b, pb + by)]
+                    })
+                })
             })
         }
         _ => None,
@@ -1649,8 +1675,8 @@ fn solve_holding(s: &mut Sketch, held: &[Constraint]) {
 }
 
 /// Solves moving only the first of `order`'s points if that is enough, else the first two,
-/// else everything with `order`'s weights (the rest heavier), else leaves it to the normal
-/// solve.
+/// else what must with the drawing's beginning in its place ([`solve_from_beginning`]), else
+/// everything with `order`'s weights (the rest heavier), else leaves it to the normal solve.
 ///
 /// One that lays a corner of the drawing flat, or turns it inside out, gives way to everything
 /// moving evenly, if that keeps them all; so does the weighted one if it all but does: a triangle's side made as short as its corner is far from
@@ -1678,6 +1704,13 @@ fn solve_moving_first(s: &mut Sketch, order: &[(PointId, f64)]) {
             flat.get_or_insert(trial);
         }
     }
+    if flat.is_none()
+        && let [(a, _), (b, _)] = *order
+        && let Some(there) = solve_from_beginning(s, a, b, &corners)
+    {
+        take_places(s, &there);
+        return;
+    }
     let reached = flat.is_some();
     let first = flat.unwrap_or_else(|| {
         let mut all = s.clone();
@@ -1692,6 +1725,65 @@ fn solve_moving_first(s: &mut Sketch, order: &[(PointId, f64)]) {
         take_places(s, &even);
     } else {
         take_places(s, &first);
+    }
+}
+
+/// Solves the new distance of `a` and `b` with the point its drawing was begun from left where it
+/// was put, and of the two the one drawn before the other, as far as both can: a rectangle grows
+/// from its first corner, or about its middle if it was drawn from there. (With nothing held each
+/// side takes a share: a width of 800 put right to 80 left the rectangle 380 off.)
+fn solve_from_beginning(s: &Sketch, a: PointId, b: PointId, corners: &[Corner]) -> Option<Sketch> {
+    let linked = linked(s, a);
+    let begun = s.points.keys().find(|p| linked.contains(p))?;
+    let (older, newer) = match s.points.keys().find(|p| *p == a || *p == b)? {
+        p if p == a => (a, b),
+        _ => (b, a),
+    };
+    [vec![begun, older], vec![begun, newer], vec![begun], vec![older], vec![newer]]
+        .into_iter()
+        .find_map(|held| {
+            let mut trial = s.clone();
+            for p in held {
+                trial.constraints.insert(ConstraintOf::FixPoint(PointRef::Point(p)));
+            }
+            let done = solve::solve(&mut trial).conflicting.is_empty();
+            (done && keeps_corners(&trial, corners)).then_some(trial)
+        })
+}
+
+/// The points that hang together with `from`, by curves, constraints or dimensions.
+fn linked(s: &Sketch, from: PointId) -> HashSet<PointId> {
+    let mut sets: Vec<Vec<PointId>> = Vec::new();
+    let of = |c: CurveRef| match c {
+        CurveRef::Curve(k) => s.curves.get(k).map(|c| s.kind_points(k, &c.kind)),
+        _ => None,
+    };
+    let points = |p: PointRef| match p {
+        PointRef::Point(p) => Some(p),
+        _ => None,
+    };
+    sets.extend(s.curves.iter().map(|(k, c)| s.kind_points(k, &c.kind)));
+    for c in s.constraints.values() {
+        let mut set: Vec<PointId> = c.points().into_iter().filter_map(points).collect();
+        set.extend(c.curves().into_iter().filter_map(of).flatten());
+        sets.push(set);
+    }
+    for d in s.dimensions.values().filter(|d| !d.driven) {
+        let mut set = d.kind.points();
+        set.extend(s.curves.iter().filter(|(k, _)| d.kind.uses_curve(*k)).flat_map(|(k, c)| s.kind_points(k, &c.kind)));
+        sets.push(set);
+    }
+    let mut out = HashSet::from([from]);
+    loop {
+        let before = out.len();
+        for set in &sets {
+            if set.iter().any(|p| out.contains(p)) {
+                out.extend(set);
+            }
+        }
+        if out.len() == before {
+            return out;
+        }
     }
 }
 
@@ -2181,6 +2273,70 @@ mod tests {
             // (No side of it lies along another.)
             assert!(height > value / 4.0, "{value} {first}: a height of {height}");
             assert!((height * height + pb.x * pb.x - value * value).abs() < 1e-6);
+        }
+    }
+
+    /// A rectangle's size changed by any factor leaves the corner it was drawn from where it is,
+    /// and its other size.
+    #[test]
+    fn a_rectangle_made_much_smaller_stays_put() {
+        use crate::constraint::rectangle_constraints;
+        for (wide, now) in [(800.0, 80.0), (8000.0, 80.0), (60.0, 100.0), (80.0, 8000.0)] {
+            for flip in [false, true] {
+                let c = [(-30.0, -20.0), (wide - 30.0, -20.0), (wide - 30.0, 30.0), (-30.0, 30.0)]
+                    .map(|(x, y)| Vec2::new(x, y));
+                let mut s = Sketch::new();
+                SketchOp::Batch(vec![
+                    SketchOp::AddPolyline { points: c.to_vec(), closed: true, construction: false, label: "" },
+                    SketchOp::AddConstraints(rectangle_constraints(c)),
+                ])
+                .apply(&mut s)
+                .unwrap();
+                let [p, q, _, r] = c.map(|p| s.point_at(p, 1e-6).unwrap());
+                let (a, b) = if flip { (q, p) } else { (p, q) };
+                let id = s.dimensions.insert(Dimension::new(DimensionKind::Aligned { a, b }, wide, -10.0));
+                s.dimensions.insert(Dimension::new(DimensionKind::Aligned { a: r, b: p }, 50.0, -10.0));
+                SketchOp::SetDimensionValue { id, value: now }.apply(&mut s).unwrap();
+                assert!(crate::solve::conflicts(&s).is_empty());
+                let to = |p, x: f64, y: f64| s.pos(p).distance(Vec2::new(x, y)) < 1e-6;
+                assert!(to(p, -30.0, -20.0) && to(q, now - 30.0, -20.0), "{wide} to {now}");
+                assert!(to(r, -30.0, 30.0), "{wide} to {now}: {:?}", s.pos(r));
+            }
+        }
+    }
+
+    /// A loose line comes to a circle that is held where it is, as it lies: neither the circle nor
+    /// the ones of its size change.
+    #[test]
+    fn a_loose_line_comes_to_a_held_circle() {
+        for first in [true, false] {
+            let mut s = Sketch::new();
+            let circle = |s: &mut Sketch, x: f64, y: f64, r: f64| {
+                let center = s.add_point(Vec2::new(x, y));
+                let kind = CurveKind::Circle { center, radius: r };
+                (center, s.curves.insert(crate::Curve { kind, construction: false }))
+            };
+            let (c1, k1) = circle(&mut s, -20.0, 0.0, 8.0);
+            let (_, k2) = circle(&mut s, 18.0, 10.0, 8.0);
+            let (k1, k2) = (CurveRef::Curve(k1), CurveRef::Curve(k2));
+            s.add_constraint(ConstraintOf::PointOnCurve(PointRef::Point(c1), CurveRef::XAxis));
+            s.add_constraint(ConstraintOf::Equal(k1, k2));
+            let line = s.add_line(Vec2::new(-30.0, -25.0), Vec2::new(30.0, -22.0));
+            let l = CurveRef::Curve(line);
+            let (p, q) = s.curve_ends(line).unwrap();
+            let was = s.pos(q) - s.pos(p);
+            let c = if first { ConstraintOf::Tangent(l, k1) } else { ConstraintOf::Tangent(k1, l) };
+            SketchOp::AddConstraint { constraints: vec![c], label: "" }.apply(&mut s).unwrap();
+            assert!(crate::solve::conflicts(&s).is_empty());
+            for (_, k) in &s.curves {
+                if let CurveKind::Circle { radius, .. } = k.kind {
+                    assert!((radius - 8.0).abs() < 1e-9, "{radius}");
+                }
+            }
+            assert!(s.pos(c1).distance(Vec2::new(-20.0, 0.0)) < 1e-9);
+            assert!((s.pos(q) - s.pos(p)).distance(was) < 1e-9);
+            let off = (s.pos(q) - s.pos(p)).normalize().cross(s.pos(c1) - s.pos(p)).abs();
+            assert!((off - 8.0).abs() < 1e-9, "{off}");
         }
     }
 

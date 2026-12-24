@@ -887,7 +887,17 @@ fn update_cursor_preview(sketch: &Sketch, map: &ScreenMap, off: &mut OffsetTool,
         .reference(sketch)
         .and_then(|id| sketch.dimensions.get(id))
         .map(|d| d.value)
-        .unwrap_or_else(|| distance_to_chain(sketch_for_chain, active, cursor).max(0.01));
+        .unwrap_or_else(|| {
+            let d = distance_to_chain(sketch_for_chain, active, cursor);
+            // (A hand sets no thousandths: by the step the extrude's arrow goes by, and not past
+            // where it points, for in the middle of a shape there is no room for the copy.)
+            let step = crate::extrude::snap_step(map.px_per_mm());
+            let d = match (d / step).floor() {
+                n if n > 0.0 && cadrs_sketch::hit::coarse_pointer() => (n * step * 1e6).round() / 1e6,
+                _ => d,
+            };
+            d.max(0.01)
+        });
     let sides: Vec<_> = groups
         .iter()
         .map(|(chain, left)| {

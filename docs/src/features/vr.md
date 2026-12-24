@@ -74,7 +74,7 @@ keeps its dialog open after **OK**, so you can change the value; an outline left
 that leads back to it.
 
 **The number pad** comes up at your pointing hand's side whenever there is a size to type, with
-the size's name and value over the keys. **Next** goes to the next value and **OK** takes it;
+the size's name and value over the keys. **Next** goes to the next value (after a shape's last one, back to its first) and **OK** takes it;
 **mm**, **in** and **°** say what the number is in, and **Clear** empties the value for you to
 type another, and leaves the shape's others (**Cancel** leaves a dialog's feature as it was). **#** and **abc** bring the keyboard, for a variable or a formula. Or hold X and say the
 number. In a feature's dialog the part shows a number as soon as you stop typing, before OK.
@@ -89,7 +89,7 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
 1. **Sketch**, then point at a plane or a flat face and pull the trigger (or choose Top, Front or
    Right on the shelf). A curved face can't be sketched on, and the line says so. The sketch comes up on a **drafting board** in front of you, square on,
    standing as it stands on the part before you (turn the part round and its back face comes up
-   upright too), with the part it is on, and fitted again when it outgrows the board or is too small on it. The thumbstick zooms, and
+   upright too), with the part it is on, and fitted again when it outgrows the board or is too small on it; once that is undone or put right, it is seen as before. The thumbstick zooms, and
    where you zoomed to stays while you work there;
    **Fit** shows the sketch with its part, and from there the sketch alone up close. A hand snaps to corners, lines and guides from about twice
    as far off as a mouse.

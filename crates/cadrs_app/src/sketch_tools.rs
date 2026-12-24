@@ -903,6 +903,17 @@ impl SketchSelection {
     }
 }
 
+/// How far (px) the pointer goes, the button held, before the shape begun there is drawn by a
+/// drag. A hand points no closer than it picks a point from: an end within that of the beginning
+/// is the hand slipping as it pulls the trigger, not a shape (it left one of 3 mm, and the board
+/// came twenty times closer to it).
+fn shape_drag() -> f32 {
+    match cadrs_sketch::hit::coarse_pointer() {
+        true => 2.0 * cadrs_sketch::hit::point_tolerance_px() as f32,
+        false => DRAG_THRESHOLD,
+    }
+}
+
 /// A click that moves less than this (px) is a click, not a drag.
 pub(crate) const DRAG_THRESHOLD: f32 = 4.0;
 
@@ -1583,7 +1594,8 @@ pub(crate) fn sketch_pointer(
                 let Some(press) = draw.press.take() else {
                     continue;
                 };
-                let moved = press.screen.distance(pos) > DRAG_THRESHOLD;
+                let least = if press.began { shape_drag() } else { DRAG_THRESHOLD };
+                let moved = press.screen.distance(pos) > least;
                 if draw.glyph_drag.take().is_some() {
                     // The end of a glyph drag (only the view changes).
                     continue;

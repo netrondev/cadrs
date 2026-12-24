@@ -4207,6 +4207,48 @@ fn scenario_vr_ways_on() {
     run_scenario("vr_ways_on");
 }
 
+/// VR by hand alone: a sketch opened again shows the sizes written well off its shape too: both are
+/// pulled on where they were put, and changed. 70·50·10.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_sizes_in_view() {
+    run_scenario("vr_sizes_in_view");
+}
+
+/// VR by hand alone: a width of 8000 undone leaves the board as it was before it, with the same points
+/// in reach; one of 800 put right to 80 leaves the rectangle's first corner where it was put, and with
+/// both undone the board is again as it was.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_wrong_size() {
+    run_scenario("vr_wrong_size");
+}
+
+/// VR by hand alone: a hand that slips 4 mm as it pulls the trigger on a rectangle's first corner has
+/// drawn nothing yet. Next after the height goes back to the width, 8, which becomes 80; the height
+/// typed before it stays 50.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_slip_and_back() {
+    run_scenario("vr_slip_and_back");
+}
+
+/// VR by hand alone: a line made tangent to a circle on the axis comes to it as it lies. A sketch
+/// finished with nothing in it says so, and Undo takes it away.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_line_to_circle() {
+    run_scenario("vr_line_to_circle");
+}
+
+/// VR by hand alone: three holes of Ø6, 10 apart: the top of the middle one, by the size of the one
+/// beside it, is the hole, and Delete takes it away.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_close_holes() {
+    run_scenario("vr_close_holes");
+}
+
 /// VR by hand alone: a pull where the default planes cross, on the origin, takes a plane to draw on.
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
