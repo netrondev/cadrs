@@ -41,6 +41,8 @@ const HINT_HEIGHT: f32 = 84.0;
 /// A label may take two lines.
 const LABEL_FONT: f32 = 19.0;
 const ICON: f32 = 26.0;
+const HEADING_FONT: f32 = 16.0;
+const HEADING_HEIGHT: f32 = 18.0;
 
 /// What is being done: which tools the shelf holds, and what it says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +65,16 @@ const MODELLING: &[&str] = &[
 const ASSEMBLING: &[&str] = &[
     "insert", "mate-fastened", "mate-revolute", "mate-slider", "fit", "undo", "redo", "delete",
 ];
+/// The heading over a sketch tool: the first of its group, each of which fills its rows.
+fn heading(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "sketch-variant-line" => "vr-shelf-group-draw",
+        "sketch-dimension" => "vr-shelf-group-change",
+        "sketch-constraint-horizontal" => "vr-shelf-group-constrain",
+        _ => return None,
+    })
+}
+
 const SKETCHING: &[&str] = &[
     "sketch-variant-line",
     "sketch-variant-corner-rectangle",
@@ -72,11 +84,13 @@ const SKETCHING: &[&str] = &[
     "sketch-variant-inscribed-polygon",
     "sketch-variant-slot",
     "sketch-point",
+    "sketch-construction",
+    "sketch-dimension",
     "sketch-variant-fillet",
     "sketch-variant-trim",
     "sketch-variant-offset",
     "sketch-mirror",
-    "sketch-dimension",
+    "delete",
     "sketch-constraint-horizontal",
     "sketch-constraint-vertical",
     "sketch-constraint-coincident",
@@ -86,12 +100,10 @@ const SKETCHING: &[&str] = &[
     "sketch-constraint-tangent",
     "sketch-constraint-concentric",
     "sketch-constraint-midpoint",
-    "sketch-construction",
     "stop",
     "fit",
     "undo",
     "redo",
-    "delete",
     "finish",
 ];
 
@@ -254,6 +266,11 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
                 return None;
             }
             let why = failed(world, feature).filter(|why| !asks(why))?;
+            if let Some((size, fits)) = super::fits::instead(world) {
+                // (The size may be wrong only for the rest of the face's edges.)
+                let says = if takes_a_face(world) { "vr-why-too-large-face" } else { "vr-why-too-large" };
+                return Some(tr_with(says, &[("size", &size), ("fits", &fits)]));
+            }
             // (A pull beside an edge takes the face; the size is not what is wrong then.)
             let face = matches!(world.get::<Name>(d).map(Name::as_str), Some("fillet-dialog" | "chamfer-dialog"))
                 && takes_a_face(world);
@@ -348,6 +365,7 @@ pub(super) fn acceptable(world: &World, dialog: Entity) -> bool {
         && !edited_fails(world)
         && !number_refused(world, dialog)
         && !super::keypad::waits(world)
+        && !super::keypad::names_variable(world)
 }
 
 /// Whether the feature being edited doesn't build as it is.
@@ -932,6 +950,19 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
                 plain("redo", "common-redo", "redo", redo, false),
                 plain("fit", "vr-shelf-fit", "zoom-fit", true, false),
             ];
+            if !valid
+                && trouble(world, doing).is_some()
+                && let Some((_, fits)) = super::fits::instead(world)
+            {
+                out.push(Item {
+                    id: "use-fits".into(),
+                    label: tr_with("vr-shelf-use", &[("size", &fits.replace(' ', "\u{a0}"))]),
+                    icon: String::new(),
+                    enabled: true,
+                    chosen: false,
+                    main: true,
+                });
+            }
             if let Some((_, name)) = open_outline(world) {
                 out.push(Item {
                     id: "edit-outline".into(),
@@ -1043,6 +1074,9 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
                     label: match *id {
                         // (Its button is a menu of tools, and named for all of them.)
                         "move-face" => tr("shell-tool-move-face"),
+                        // (Inscribed is the circle, in the polygon: drawn, it reads the other
+                        // way round.)
+                        "sketch-variant-inscribed-polygon" => tr("sketch-label-polygon"),
                         _ => short(&t.label),
                     },
                     icon: t.icon.clone(),
@@ -1155,6 +1189,15 @@ fn deleted(world: &World) -> Option<(FeatureId, String)> {
     Some((f.id, f.name.clone()))
 }
 
+/// The features of the Part Studio, by name.
+fn feature_names(world: &World) -> Vec<(FeatureId, String)> {
+    world
+        .get_resource::<crate::ActiveDocument>()
+        .and_then(|d| d.active_element())
+        .map(|el| el.features().iter().map(|f| (f.id, f.name.clone())).collect())
+        .unwrap_or_default()
+}
+
 /// A dimension's value is open to be typed: Delete is for the dimension, not for the digits.
 fn edits_dimension(world: &World) -> bool {
     world
@@ -1251,7 +1294,22 @@ fn show(world: &mut World) {
         ChildOf(ui),
     ));
     let wide = matches!(doing, Doing::Dialog(_) | Doing::ChoosingPlane);
+    let grouped = doing == Doing::Sketching;
     for i in items {
+        if let Some(words) = heading(&i.id).filter(|_| grouped) {
+            world.spawn((
+                Name::new("vr-shelf-heading"),
+                Text::new(tr(words)),
+                TextFont::from_font_size(HEADING_FONT),
+                TextColor(theme.muted_foreground),
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Px(HEADING_HEIGHT),
+                    ..default()
+                },
+                ChildOf(ui),
+            ));
+        }
         let mut b = Button::new(format!("vr-shelf-{}", i.id))
             .label(i.label)
             .icon_size(ICON)
@@ -1273,6 +1331,9 @@ fn show(world: &mut World) {
             // (A few buttons are larger, two to a row.)
             let size = if wide {
                 Vec2::new(BUTTON.x * 1.5 + GAP / 2.0, BUTTON.y * 1.4)
+            } else if grouped {
+                // (The headings take their room from the rows.)
+                BUTTON - Vec2::Y * HEADING_HEIGHT / 2.0
             } else {
                 BUTTON
             };
@@ -1386,6 +1447,19 @@ fn press(world: &mut World, id: &str) {
                 world.resource_mut::<Selection>().0.clear();
                 crate::document::edit_feature(world, f);
             }
+        }
+        ("use-fits", Some(Doing::Dialog(_))) => super::fits::take(world),
+        ("undo", Some(Doing::Modelling)) => {
+            let before = feature_names(world);
+            crate::document::undo_step(world);
+            // (A sketch goes whole, with all that was drawn in it.)
+            let after = feature_names(world);
+            let gone = before.iter().find(|f| !after.contains(f));
+            let says = gone.map_or_else(
+                || tr("vr-shelf-undone"),
+                |(_, name)| tr_with("vr-shelf-taken-back", &[("name", name)]),
+            );
+            crate::refusal::note(world, says);
         }
         ("undo", _) => crate::document::undo_step(world),
         ("redo", _) => crate::document::redo_step(world),

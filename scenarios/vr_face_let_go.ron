@@ -156,7 +156,7 @@ Scenario(
         Custom("xr-button right select off"),
         Wait(8),
         Wait(40),
-        ExpectText("vr-shelf-hint", "This can't be made with the whole face taken. Pull the trigger on the face again to let it go, or type a smaller size."),
+        ExpectText("vr-shelf-hint", "25 mm is too large for all of the face's edges. 12 mm fits. Or pull the trigger on the face again to let it go."),
         Screenshot("face"),
         Custom("xr-aim-world 5 0 12"),
         Wait(10),

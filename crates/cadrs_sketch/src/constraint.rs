@@ -952,7 +952,8 @@ pub fn fit(kind: ConstraintKind, s: &Sketch, sel: &[crate::SketchEntity]) -> Fit
             _ => None,
         }),
         ConstraintKind::Equal => pairwise(&|a, b| match (a, b) {
-            (Pick::Line(a), Pick::Line(b))
+            // (An axis goes on for ever: it has no length.)
+            (Pick::Line(a @ CurveRef::Curve(_)), Pick::Line(b @ CurveRef::Curve(_)))
             | (Pick::Round(a), Pick::Round(b))
             | (Pick::Ellipse(a), Pick::Ellipse(b)) => Some(vec![C::Equal(a, b)]),
             _ => None,
@@ -1041,7 +1042,11 @@ fn can_begin(kind: ConstraintKind, s: &Sketch, p: Pick) -> bool {
         K::Parallel | K::Perpendicular => matches!(p, Pick::Line(_)),
         K::Tangent => !matches!(p, Pick::Point(_)),
         K::Curvature => !matches!(p, Pick::Point(_) | Pick::Ellipse(_)),
-        K::Equal => !matches!(p, Pick::Point(_) | Pick::Bezier(_)),
+        // (Not an axis, as [`fit`] has it.)
+        K::Equal => !matches!(
+            p,
+            Pick::Point(_) | Pick::Bezier(_) | Pick::Line(CurveRef::XAxis | CurveRef::YAxis)
+        ),
         K::Midpoint => match p {
             // (Not an axis, as [`fit`] has it.)
             Pick::Point(_) | Pick::Line(CurveRef::Curve(_)) => true,
@@ -1258,6 +1263,23 @@ mod tests {
         assert_eq!(fits(&[SketchEntity::YAxis, p]), Fit::Invalid);
         assert_eq!(fits(&[SketchEntity::XAxis]), Fit::Invalid);
         assert!(matches!(fits(&[p, SketchEntity::Curve(line)]), Fit::Complete(_)));
+    }
+
+    /// An axis has no length for a line to be equal to, whichever is picked first: the line was
+    /// drawn together to a point.
+    #[test]
+    fn an_axis_has_no_length() {
+        let mut s = Sketch::new();
+        let line = SketchEntity::Curve(s.add_line(Vec2::ZERO, Vec2::new(10.0, 4.0)));
+        let other = SketchEntity::Curve(s.add_line(Vec2::ZERO, Vec2::new(0.0, 7.0)));
+        let fits = |picks: &[SketchEntity]| fit(ConstraintKind::Equal, &s, picks);
+        for axis in [SketchEntity::XAxis, SketchEntity::YAxis] {
+            assert_eq!(fits(&[axis]), Fit::Invalid);
+            assert_eq!(fits(&[line, axis]), Fit::Invalid);
+            assert_eq!(fits(&[axis, line]), Fit::Invalid);
+        }
+        assert_eq!(fits(&[line]), Fit::Partial);
+        assert!(matches!(fits(&[line, other]), Fit::Complete(_)));
     }
 
     /// A pick a constraint can't be made of is refused at once, not taken to wait for another

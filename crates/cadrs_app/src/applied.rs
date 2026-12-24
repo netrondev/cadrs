@@ -2081,7 +2081,16 @@ fn show_references(
         }
         _ => Vec::new(),
     };
-    let want_failed = crate::parts::FailedReferences(fails, parts, ops, refs);
+    let body = match &f.kind {
+        FeatureKind::Fillet(x) if fails => {
+            crate::parts::FailedReferences::body(&cache, &ops, &x.entities)
+        }
+        FeatureKind::Chamfer(x) if fails => {
+            crate::parts::FailedReferences::body(&cache, &ops, &x.entities)
+        }
+        _ => Vec::new(),
+    };
+    let want_failed = crate::parts::FailedReferences(fails, parts, ops, refs, body);
     if *failed != want_failed {
         *failed = want_failed;
     }

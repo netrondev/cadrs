@@ -287,6 +287,8 @@ fn spawn_hands(
     let mesh = meshes.add(Cuboid::new(HAND_SIZE.x, HAND_SIZE.y, HAND_SIZE.z));
     let material = materials.add(StandardMaterial {
         base_color: Color::srgb(0.85, 0.87, 0.9),
+        // (Held before a panel, it is seen before it.)
+        depth_bias: super::SIDE_DEPTH_BIAS,
         ..default()
     });
     for (side, path, name) in [

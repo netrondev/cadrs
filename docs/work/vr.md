@@ -196,3 +196,12 @@ circles round one middle go different ways (`beside_concentric`, `vr_washer_size
 A changed size that would lay a corner of the drawing flat moves everything evenly instead
 (`ops::solve_moving_first`, `a_shorter_side_leaves_a_triangle`, `vr_short_side`), on the desktop too.
 Fit turns the part back to its front on purpose (`vr_table_fit`).
+
+### ✓ Too large says what fits
+A fillet, chamfer or shell that fails is built with smaller round sizes in the background until the
+largest that works is found (`xr/fits.rs`, `vr_fillet_fits`); the shelf says it and has a button
+for it. Only the body whose edges were picked turns red (`FailedReferences::body`), on the desktop
+too. Equal refuses an axis, which has no length (`an_axis_has_no_length`, `vr_equal_axis`), on the
+desktop too. With a dimension's value open, a pull on the next line keeps the value and takes the
+line (`vr_dimension_on`). The sketch tools stand under headings, a plane's name keeps off the
+panels (`plane_names::over`), and Undo outside a sketch says what it took back.

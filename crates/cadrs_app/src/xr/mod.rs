@@ -15,6 +15,7 @@ pub mod feel;
 pub mod comfort;
 pub mod keypad;
 mod plane_names;
+mod fits;
 pub mod picker;
 pub mod scrub;
 pub mod shelf;
@@ -439,6 +440,7 @@ impl Plugin for VrPlugin {
         feel::build(app);
         keypad::build(app);
         shelf::build(app);
+        fits::build(app);
         lines::build(app);
         sim::build(app);
         wrist::build(app);
@@ -612,10 +614,11 @@ fn setup(
 }
 
 /// How much nearer than it is a side panel is drawn, in steps of a 32-bit depth: 2²³ of them add
-/// the depth's own power of two, so twice that draws it at less than half its distance. The
-/// ground's grid, at the table's height, would else be drawn over the foot of the panels that
-/// reach below it. (Nothing stands between them and the eyes.)
-const SIDE_DEPTH_BIAS: f32 = (1u32 << 24) as f32;
+/// the depth's own power of two, so four times that draws it at a third of its distance or less.
+/// The ground's grid, at the table's height, would else be drawn over the foot of the panels that
+/// reach below it, and a plane whose corner comes by the eyes over their words. (Only the
+/// controllers stand between them and the eyes, and are drawn as much nearer.)
+pub(super) const SIDE_DEPTH_BIAS: f32 = (1u32 << 25) as f32;
 
 /// A panel's look: the image as it is, unlit.
 pub fn panel_material(image: Handle<Image>) -> StandardMaterial {

@@ -8646,6 +8646,7 @@ vr-opened-on-desktop = Opened on the desktop: { $url }
 ## The number pad in VR (what it is typing, over the value) and the tool shelf.
 vr-pad-major-axis = Major axis
 vr-pad-minor-axis = Minor axis
+vr-pad-inner-circle = Diameter of the circle inside
 vr-pad-sides = Number of sides
 # Over the number pad, while the sketch's first size is typed.
 vr-pad-first = First size: the whole sketch is scaled to match
@@ -8694,6 +8695,14 @@ vr-shelf-hint-draw-point = Pull the trigger on the board where the point goes.
 vr-shelf-hint-draw = Pull the trigger on the board where the shape starts.
 vr-shelf-hint-draw-next = Pull the trigger where the next shape starts, or choose Dimension to give this one its sizes.
 vr-shelf-hint-draw-centre = Pull the trigger on the board where the middle of the shape goes.
+# A button: gives the fillet the size that fits, "2.5 mm"
+vr-shelf-use = Use { $size }
+# $name: the feature Undo took back, "Sketch 1"
+vr-shelf-taken-back = { $name } is taken back. Redo brings it back.
+# Headings over the sketch tools
+vr-shelf-group-draw = Draw
+vr-shelf-group-change = Size and change
+vr-shelf-group-constrain = Constraints
 vr-shelf-hint-sides = Type how many sides it has, then OK. Or pull the trigger to keep the number shown.
 vr-shelf-hint-size = Type its size on the number pad, or pull the trigger where it ends.
 # After a typed line, before the hand has pointed at where the next one goes
@@ -8789,6 +8798,10 @@ vr-why-open = This outline isn't closed, so there is nothing to extrude. Edit th
 # $reason: the kernel's, in English ("the fillet radius is too large")
 # A fillet or chamfer of a whole face
 vr-why-face = This can't be made with the whole face taken. Pull the trigger on the face again to let it go, or type a smaller size.
+# $size: the one typed, "5 mm"; $fits: a smaller one that was tried
+vr-why-too-large = { $size } is too large here. { $fits } fits.
+# The same, with a whole face taken
+vr-why-too-large-face = { $size } is too large for all of the face's edges. { $fits } fits. Or pull the trigger on the face again to let it go.
 vr-why-failed = This can't be made: { $reason }
 # $name: the feature's, "Fillet 1"
 vr-why-feature = { $name } can't be made: { $reason }

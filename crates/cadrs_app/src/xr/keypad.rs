@@ -325,7 +325,12 @@ fn title(world: &mut World, on: Option<Entity>) -> String {
         return tr("sheet-measure-width");
     }
     if let Some(open) = world.resource::<TypedBox>().open {
+        // (Drawn round the circle, a polygon is wider than its diameter.)
+        let inside = world
+            .get_resource::<crate::sketch::ActiveSketchTool>()
+            .is_some_and(|t| t.tool == crate::sketch::SketchTool::Polygon);
         return tr(match open.measure() {
+            Measure::Diameter if inside => "vr-pad-inner-circle",
             Measure::Length => "model-length",
             Measure::Width => "sheet-measure-width",
             Measure::Height => "model-height",
@@ -666,6 +671,14 @@ fn retype(world: &mut World, field: Entity, text: &str, selected: bool) {
         if selected {
             t.queue_edit(TextEdit::SelectAll);
         }
+    }
+}
+
+/// The number being typed was set another way: the pad has `text` for it, all of it selected.
+/// (A field not being typed in follows the model by itself.)
+pub(super) fn follow(world: &mut World, text: &str) {
+    if let Some(Value::Focused(f)) = value(world) {
+        retype(world, f, text, true);
     }
 }
 

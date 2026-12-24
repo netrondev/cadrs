@@ -237,7 +237,7 @@ Scenario(
         Custom("xr-button right select off"),
         Wait(8),
         Wait(40),
-        ExpectText("vr-pad-title", "This can't be made: the R90 fillet is too large for the face"),
+        ExpectText("vr-pad-title", "90 mm is too large here. 20 mm fits."),
         Screenshot("on-the-pad"),
         WaitFor("vr-shelf-cancel"),
         Custom("xr-aim-ui vr-shelf-cancel"),

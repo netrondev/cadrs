@@ -6484,19 +6484,56 @@ pub const FAILED: Color = Color::srgb(0.80, 0.16, 0.20);
 /// The second field holds the parts the failing feature's references are on; the third, when
 /// not empty, the operations whose faces of those parts are the body tinted red (P3.8: a failing
 /// shell tints the loft it shells, not the handle joined to it, `ex4-step10.png`); the fourth, the
-/// faces it refers to (a shell's faces to remove), which keep the selection tint.
+/// faces it refers to (a shell's faces to remove), which keep the selection tint; the fifth, when
+/// not empty, the only faces tinted (of the two bosses one extrude made, the one that is filleted).
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
 pub struct FailedReferences(
     pub bool,
     pub Vec<PartId>,
     pub Vec<cadrs_sketch::OpId>,
     pub Vec<Pick>,
+    pub Vec<(PartId, FaceName)>,
 );
 
 impl FailedReferences {
     /// Whether this face of this part is in the failing body.
     pub fn tints(&self, part: PartId, face: &FaceName) -> bool {
-        self.0 && self.1.contains(&part) && (self.2.is_empty() || self.2.contains(&face.op))
+        self.0
+            && self.1.contains(&part)
+            && (self.2.is_empty() || self.2.contains(&face.op))
+            && (self.4.is_empty() || self.4.contains(&(part, *face)))
+    }
+
+    /// The faces made by `ops` that hang together with those of the edges and faces `of`.
+    pub fn body(
+        cache: &PartCache,
+        ops: &[cadrs_sketch::OpId],
+        of: &[cadrs_core::applied::EdgeOrFace],
+    ) -> Vec<(PartId, FaceName)> {
+        use cadrs_core::applied::EdgeOrFace;
+        let mut out: Vec<(PartId, FaceName)> = Vec::new();
+        let add = |out: &mut Vec<_>, p, f: FaceName| {
+            if ops.contains(&f.op) && !out.contains(&(p, f)) {
+                out.push((p, f));
+            }
+        };
+        for e in of {
+            match e {
+                EdgeOrFace::Edge(e) => e.edge.faces.iter().for_each(|f| add(&mut out, e.part, *f)),
+                EdgeOrFace::Face(f) => add(&mut out, f.part, f.face),
+            }
+        }
+        let mut i = 0;
+        while let Some(&(part, face)) = out.get(i) {
+            i += 1;
+            let Some(p) = cache.parts.iter().find(|p| p.id == part) else {
+                continue;
+            };
+            for e in p.solid.edges.iter().filter(|e| e.name.faces.contains(&face)) {
+                e.name.faces.iter().for_each(|f| add(&mut out, part, *f));
+            }
+        }
+        out
     }
 }
 

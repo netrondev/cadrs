@@ -4165,6 +4165,31 @@ fn scenario_vr_pad_words() {
     run_scenario("vr_pad_words");
 }
 
+/// VR by hand alone: Equal of a line and the axis of the sketch: an axis has no length, so nothing is
+/// set and the line stays as long as it was.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_equal_axis() {
+    run_scenario("vr_equal_axis");
+}
+
+/// VR by hand alone: with Dimension a size is typed and, with no OK, the next line pulled on: the size
+/// is kept and the line taken by that one pull. 60·30·10.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_dimension_on() {
+    run_scenario("vr_dimension_on");
+}
+
+/// VR by hand alone: R5 on the rim of a pin of Ø6 is too large. The shelf says which size fits and has a
+/// button for it: R3, which leaves half a ball on the pin. Only the pin is red, not the boss made with it.
+/// Undo says what it took back.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_fillet_fits() {
+    run_scenario("vr_fillet_fits");
+}
+
 /// VR by hand alone: a pull where the default planes cross, on the origin, takes a plane to draw on.
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]

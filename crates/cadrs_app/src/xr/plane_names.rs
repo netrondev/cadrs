@@ -3,7 +3,10 @@
 
 use bevy::prelude::*;
 
-use super::{vr_on, SideInterface, Station, VrHead, VrStage};
+use super::input::quad_of;
+use super::keyboard::SidePanel;
+use super::panel::{ray_quad, Quad};
+use super::{vr_on, SideInterface, Station, VrHead, VrPanel, VrStage};
 use crate::viewport::{PlaneKind, PlanesVisible};
 
 /// How wide a name looks (radians, 4°: its letters nearly a degree high), however far off its
@@ -77,12 +80,17 @@ fn spawn(world: &mut World) {
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn show(
     session: Option<Res<crate::sketch::SketchSession>>,
     planes: Res<PlanesVisible>,
     stage: Res<VrStage>,
     parts: Res<crate::parts::PartCache>,
     heads: Query<&Transform, (With<VrHead>, Without<PlaneName>)>,
+    panels: Query<
+        (&Transform, &VrPanel, &InheritedVisibility),
+        (With<SidePanel>, Without<PlaneName>),
+    >,
     mut names: Query<(&PlaneName, &mut Transform, &mut Visibility)>,
 ) {
     let waits = session.is_some_and(|s| s.waiting_for_plane);
@@ -92,11 +100,21 @@ fn show(
     let part = parts
         .shown_bounds()
         .map(|b| <[_; 2]>::from(b).map(|p: [f64; 3]| Vec3::from_array(p.map(|x| x as f32))));
+    let panels: Vec<Quad> = panels
+        .iter()
+        .filter(|(.., v)| v.get())
+        .map(|(at, p, _)| quad_of(at, p))
+        .collect();
+    let eyes = stage.stage.to_world(head.translation);
     for (PlaneName(plane), mut at, mut shown) in &mut names {
-        let to = (waits && planes.0[*plane as usize])
-            .then(|| clear_corner(*plane, stage.stage.to_world(head.translation), part))
-            .flatten()
-            .and_then(|corner| beside(stage.stage.to_stage(corner), head.translation));
+        let to = if waits && planes.0[*plane as usize] {
+            corners(*plane)
+                .filter(|c| part.is_none_or(|b| !looks_through(eyes, *c, b)))
+                .filter_map(|c| beside(stage.stage.to_stage(c), head.translation))
+                .find(|t| !panels.iter().any(|p| over(t, head.translation, p)))
+        } else {
+            None
+        };
         shown.set_if_neq(if to.is_some() { Visibility::Inherited } else { Visibility::Hidden });
         if let Some(to) = to {
             at.set_if_neq(to);
@@ -104,14 +122,22 @@ fn show(
     }
 }
 
-/// The corner of `plane` its name stands on, seen from `eyes` (mm): its label's, or the next one
-/// round that is not seen against the part (within `part`): there it read as the name of the face
-/// behind it, which is what a pull on it takes.
-fn clear_corner(plane: PlaneKind, eyes: Vec3, part: Option<[Vec3; 2]>) -> Option<Vec3> {
+/// The corners of `plane` its name may stand on (mm), its label's first. It takes the first that
+/// is not seen against the part (there it read as the name of the face behind it, which is what a
+/// pull on it takes) nor against a panel, whose words it covered.
+fn corners(plane: PlaneKind) -> impl Iterator<Item = Vec3> {
     let turn = Quat::from_axis_angle(plane.u().cross(plane.v()), std::f32::consts::FRAC_PI_2);
-    std::iter::successors(Some(plane.label_corner()), |c| Some(turn * *c))
-        .take(4)
-        .find(|c| part.is_none_or(|b| !looks_through(eyes, *c, b)))
+    std::iter::successors(Some(plane.label_corner()), move |c| Some(turn * *c)).take(4)
+}
+
+/// Whether a name standing at `name` is seen from `eyes` against `panel`, in any part of it.
+fn over(name: &Transform, eyes: Vec3, panel: &Quad) -> bool {
+    let half = name.rotation * Vec3::X * name.scale.x * ANGLE / 2.0;
+    let tall = name.rotation * Vec3::Y * name.scale.y * ANGLE / 2.0 * PIXELS.y as f32
+        / PIXELS.x as f32;
+    [half + tall, half - tall, -half + tall, -half - tall, Vec3::ZERO]
+        .iter()
+        .any(|to| ray_quad(eyes, name.translation + *to - eyes, panel).is_some())
 }
 
 /// Whether the line from `eyes` through `at` meets the box `lo` to `hi`, before `at` or after.
@@ -159,13 +185,31 @@ mod tests {
         let plate = [Vec3::new(-40.0, -25.0, 0.0), Vec3::new(40.0, 25.0, 10.0)];
         for plane in [PlaneKind::Top, PlaneKind::Front, PlaneKind::Right] {
             let label = plane.label_corner();
-            assert_eq!(clear_corner(plane, eyes, None), Some(label));
-            let at = clear_corner(plane, eyes, Some(plate)).unwrap();
+            assert_eq!(corners(plane).next(), Some(label));
+            let at = corners(plane).find(|c| !looks_through(eyes, *c, plate)).unwrap();
             assert!(!looks_through(eyes, at, plate));
             // (A corner of the same square.)
             assert!((at.length() - label.length()).abs() < 1e-3);
             assert!(at.dot(plane.u().cross(plane.v())).abs() < 1e-3);
         }
         assert!(looks_through(eyes, Vec3::new(0.0, -150.0, 152.5), plate));
+    }
+
+    /// A name is over a panel when any part of it is seen against it, before it or behind.
+    #[test]
+    fn a_name_is_not_written_on_a_panel() {
+        let eyes = Vec3::ZERO;
+        let panel = Quad {
+            centre: Vec3::new(-0.4, 0.0, -0.5),
+            right: Vec3::X,
+            up: Vec3::Y,
+            size: Vec2::splat(0.2),
+        };
+        let at = |x: f32, z: f32| beside(Vec3::new(x, 0.0, z), eyes).unwrap();
+        assert!(over(&at(-0.2, -0.25), eyes, &panel));
+        assert!(over(&at(-0.8, -1.0), eyes, &panel));
+        // (Its middle is past the edge, and its first letters are not.)
+        assert!(over(&at(-0.29, -0.5), eyes, &panel));
+        assert!(!over(&at(0.0, -0.5), eyes, &panel));
     }
 }

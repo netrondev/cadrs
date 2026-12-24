@@ -1,5 +1,5 @@
 // VR by hand alone: an edge seen against the table is picked from just outside it. A typed radius
-// of 60 on a block 20 high can't be made: the shelf says why before OK, and OK leaves the dialog
+// of 60 on a block 20 high can't be made: the shelf says so, and what fits, before OK, and OK leaves the dialog
 // open. Clear empties the radius, with no OK until there is one, and 5 takes (1 − π/4)·5²·80 off.
 Scenario(
     start: Some("document"),
@@ -152,7 +152,7 @@ Scenario(
         Custom("xr-button right select off"),
         Wait(8),
         Wait(60),
-        ExpectText("vr-shelf-hint", "This can't be made: the R60 fillet is too large for the face"),
+        ExpectText("vr-shelf-hint", "60 mm is too large here. 20 mm fits."),
         WaitFor("vr-pad-ok"),
         Custom("xr-aim-ui vr-pad-ok"),
         Wait(8),

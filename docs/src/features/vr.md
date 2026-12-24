@@ -64,7 +64,7 @@ Everything from an empty document to a finished part can be done with one hand o
 
 **The tool shelf** stands at your other hand's side, with the tools for what you are doing as
 large buttons, and above them one line that says what to do next. It changes as you go: features
-in a Part Studio; shapes, constraints and dimensions in a sketch; **OK** and **Cancel** in a
+in a Part Studio; what draws, what sizes and changes, and constraints in a sketch, each under its heading; **OK** and **Cancel** in a
 dialog (and New, Add, Remove and Intersect, **Through all**, **Symmetric** and **Other way** in an
 extrude's). What isn't on it is on the monitor.
 
@@ -98,7 +98,7 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
    from each end to the next until the outline is closed, or **Stop tool**; its corners line up with where it began. A slot goes from one end to the other, then takes its width, typed or
    pulled to. A polygon has six sides unless you type another number.
 3. **Dimension**: the trigger on a line, a circle or two things, then where the dimension goes;
-   type its value. Between two things a circle counts from its middle. **Horizontal**, **Parallel**, **Tangent** and the other constraints: the
+   type its value; then **OK**, or go straight on to the next line. Between two things a circle counts from its middle. **Horizontal**, **Parallel**, **Tangent** and the other constraints: the
    trigger on each line or point; one that doesn't fit is refused with what the constraint takes,
    and those already picked stay. **Fillet**: the trigger on a corner, then the radius; the next
    corners get the same. To change a size, pull the trigger on it, also with a shape's or a
@@ -118,7 +118,8 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
    the part it is drawn on, it cuts (**Remove**), and **Through all** makes a hole, until you choose
    an operation yourself.
 5. **Fillet**, **Chamfer** and the rest: choose the tool, pull the trigger on the edges on the
-   table, or on a face, away from its edges, for all of them (on the face again to let it go), type the size, **OK**. A pull that
+   table, or on a face, away from its edges, for all of them (on the face again to let it go), type the size, **OK**. Where a size is too large, the
+   shelf says which one fits and has a button to **use** it. A pull that
    hits nothing says so. **Hole** goes on the points of a sketch: make one on the face first, with
    **Point**.
 6. To change something, pull the trigger on it: the shelf has a button to edit the feature that
@@ -126,6 +127,7 @@ starts a new number. A number is one **Undo**, however slowly it was typed.
 
 **Undo** first drops a shape you have started and not finished, then takes back what is done, a chain
 of lines one at a time. In a sketch it goes back as far as choosing its plane; **Redo** there brings the sketch back.
+Outside a sketch it takes back a whole feature, and says which.
 
 The planes Top, Front and Right stand on the table until there is a part, and again whenever a plane
 is asked for, with their names.

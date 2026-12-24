@@ -427,6 +427,11 @@ fn dimension_pointer(
                 if press.distance(pos) > crate::sketch_tools::DRAG_THRESHOLD {
                     continue;
                 }
+                let hit = hit_side(sketch, SVec2::new(pos.x as f64, pos.y as f64), |p| {
+                    map.to_screen64(p)
+                })
+                .map(|h| h.entity)
+                .or_else(|| map.axis_at(pos));
                 // A click elsewhere closes the editor (keeping a valid typed value).
                 if editor.open.is_some_and(|o| state.editing == Some(o.entity)) {
                     let edited = editor.open.map(|o| o.id);
@@ -444,7 +449,14 @@ fn dimension_pointer(
                     // (A hand's pull on another value is for that value.)
                     let another = cadrs_sketch::hit::coarse_pointer()
                         && dim_meant(&overlay, sketch, &map, pos).is_some_and(|d| Some(d) != edited);
-                    if active && !another {
+                    // (And one on something to measure goes on to measure it: it lit up as what
+                    // the pull would take, and was only let go of the value for.)
+                    let measures = cadrs_sketch::hit::coarse_pointer()
+                        && hit.is_some_and(|e| {
+                            matches!(e, SketchEntity::Curve(_) | SketchEntity::Point(_))
+                                && accepts(sketch, &[e])
+                        });
+                    if active && !another && !measures {
                         continue;
                     }
                 }
@@ -481,11 +493,6 @@ fn dimension_pointer(
                 if !active {
                     continue;
                 }
-                let hit = hit_side(sketch, SVec2::new(pos.x as f64, pos.y as f64), |p| {
-                    map.to_screen64(p)
-                })
-                .map(|h| h.entity)
-                .or_else(|| map.axis_at(pos));
                 let click = map.to_sketch(pos).unwrap_or(SVec2::new(f64::NAN, f64::NAN));
                 let mut with = dim.picks.clone();
                 let fits = hit.is_some_and(|e| {
