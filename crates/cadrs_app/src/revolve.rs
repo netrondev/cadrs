@@ -462,7 +462,9 @@ fn automatic_operation(
             .contains_key(&feature);
         if r.op != want && (known || want == BooleanOp::New) && !r.is_empty() {
             r.op = want;
-            set_rparams(world, r, want.label());
+            crate::extrude::with_the_last_step(world, |world| {
+                set_rparams(world, r, want.label());
+            });
         }
     });
 }

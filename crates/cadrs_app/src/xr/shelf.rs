@@ -60,7 +60,7 @@ enum Doing {
 const MODELLING: &[&str] = &[
     "sketch", "extrude", "revolve", "sweep", "fillet", "chamfer", "hole", "shell",
     "draft", "rib", "linear-pattern", "circular-pattern", "mirror", "boolean", "split",
-    "transform", "plane", "move-face", "fit", "undo", "redo", "delete",
+    "transform", "plane", "move-face", "fit", "turn-over", "undo", "redo", "delete",
 ];
 const ASSEMBLING: &[&str] = &[
     "insert", "mate-fastened", "mate-revolute", "mate-slider", "fit", "undo", "redo", "delete",
@@ -490,6 +490,15 @@ pub(super) fn refused_value(world: &mut World) -> Option<String> {
     }
 }
 
+/// The size open is one the sketch had already: it can be left as it is.
+fn opened_again(world: &World) -> bool {
+    world
+        .get_resource::<crate::sketch_dimension::DimensionEditor>()
+        .is_some_and(|e| {
+            e.open.is_some() && e.placed.is_none() && e.next.is_empty() && e.first.is_none()
+        })
+}
+
 /// The size being typed is the sketch's first: all of it is scaled to match.
 pub(super) fn scales_all(world: &World) -> bool {
     world
@@ -787,6 +796,9 @@ fn hint(world: &World, doing: Doing) -> &'static str {
             if asks_slot_width(world) {
                 return "vr-shelf-hint-slot-width";
             }
+            if editing && opened_again(world) {
+                return "vr-shelf-hint-value-again";
+            }
             if editing {
                 return if scales_all(world) { "vr-shelf-hint-value-first" } else { "vr-shelf-hint-value" };
             }
@@ -942,14 +954,6 @@ fn tools(world: &mut World) -> Vec<ToolEntry> {
 }
 
 fn items(world: &mut World, doing: Doing) -> Vec<Item> {
-    let plain = |id: &str, label: &str, icon: &str, enabled: bool, main: bool| Item {
-        id: id.into(),
-        label: tr(label),
-        icon: icon.into(),
-        enabled,
-        chosen: false,
-        main,
-    };
     let ids = match doing {
         Doing::Modelling => MODELLING,
         Doing::Assembling => ASSEMBLING,
@@ -965,7 +969,7 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
                     ..plain(id, label, "plane", true, false)
                 }
             };
-            return vec![
+            let mut out = vec![
                 plane(PlaneKind::Top),
                 plane(PlaneKind::Front),
                 plane(PlaneKind::Right),
@@ -974,6 +978,11 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
                 plain("undo", "common-undo", "undo", undo, false),
                 plain("redo", "common-redo", "redo", redo, redo),
             ];
+            // (A face underneath is as good as one on top.)
+            if has_part(world) {
+                out.push(turn_over());
+            }
+            return out;
         }
         Doing::Dialog(d) => {
             let valid = acceptable(world, d);
@@ -985,6 +994,9 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
                 plain("redo", "common-redo", "redo", redo, false),
                 plain("fit", "vr-shelf-fit", "zoom-fit", true, false),
             ];
+            if has_part(world) {
+                out.push(turn_over());
+            }
             if !valid
                 && trouble(world, doing).is_some()
                 && let Some((_, fits)) = super::fits::instead(world)
@@ -1095,6 +1107,8 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
                 None => plain(id, "common-delete", "delete", selected, false),
             },
             "fit" => plain(id, "vr-shelf-fit", "zoom-fit", true, false),
+            "turn-over" if has_part(world) => turn_over(),
+            "turn-over" => continue,
             "stop" => {
                 let on = drawing || active.tool != SketchTool::Select;
                 plain(id, "vr-shelf-stop", "x-bold", on, false)
@@ -1200,6 +1214,58 @@ fn corner_fits(world: &World) -> Option<(cadrs_sketch::DimensionId, f64)> {
     let (id, limit) = crate::sketch_dimension::past_limit(world)?;
     let units = world.resource::<crate::WorkspaceUnits>().0;
     Some((id, super::fits::round_under(limit, units)?))
+}
+
+/// Whatever is typed is kept, as another tool is chosen: a shape that is drawn for that is told
+/// of. (Half a number made a speck of it, and the board went close up to that.)
+fn keep_shape(world: &mut World) -> bool {
+    let typed = world
+        .get_resource::<SketchDraw>()
+        .is_some_and(|d| d.state.is_drawing() && !matches!(d.state, DrawState::Line { .. }));
+    let shapes = crate::sketch_tools::shape_count(world);
+    let kept = crate::sketch::keep_typed(world);
+    if typed && kept && crate::sketch_tools::shape_count(world) > shapes {
+        crate::refusal::note(world, tr("vr-shelf-drawn-as-typed"));
+    }
+    kept
+}
+
+/// There is nothing in the model that could light up for what is asked.
+pub(super) fn nothing_to_pick(world: &mut World) -> bool {
+    doing(world).is_some_and(|d| hint(world, d) == "vr-shelf-hint-extrude-none")
+}
+
+/// A button: its id, the words and the icon for it, whether it can be pulled, and whether it is
+/// the way on.
+fn plain(id: &str, label: &str, icon: &str, enabled: bool, main: bool) -> Item {
+    Item {
+        id: id.into(),
+        label: tr(label),
+        icon: icon.into(),
+        enabled,
+        chosen: false,
+        main,
+    }
+}
+
+/// What is underneath the part is seen, drawn on and picked with it turned over.
+fn turn_over() -> Item {
+    plain(
+        "turn-over",
+        "vr-shelf-turn-over",
+        "flip-direction-up",
+        true,
+        false,
+    )
+}
+
+/// The upper button's Undo, as the shelf's; false when there is nothing the shelf is for.
+pub(super) fn undo(world: &mut World) -> bool {
+    let doing = doing(world);
+    if doing.is_some() {
+        press(world, "undo");
+    }
+    doing.is_some()
 }
 
 /// The sketch being edited is what a feature is made from.
@@ -1356,7 +1422,13 @@ fn show(world: &mut World) {
         let says = asked_for(world, doing).or_else(|| picked(world, doing));
         (says.unwrap_or_else(|| tr(hint(world, doing))), false)
     };
-    let items = items(world, doing);
+    let mut items = items(world, doing);
+    // (A number half typed is something to take back, whatever else there is.)
+    if super::keypad::can_take_back(world)
+        && let Some(undo) = items.iter_mut().find(|i| i.id == "undo")
+    {
+        undo.enabled = true;
+    }
     let mut shelf = world.resource_mut::<Shelf>();
     if shelf.hint == hint && shelf.wrong == wrong && shelf.items == items {
         return;
@@ -1476,6 +1548,7 @@ fn press(world: &mut World, id: &str) {
     };
     let doing = doing(world);
     match (id, doing) {
+        ("accept", Some(Doing::Dialog(_))) if super::keypad::ok_to_half_a_number(world) => {}
         ("accept", Some(Doing::Dialog(entity))) => world.trigger(FeatureDialogAccept { entity }),
         ("cancel", Some(Doing::Dialog(entity))) => world.trigger(FeatureDialogCancel { entity }),
         (_, Some(Doing::Dialog(_))) if id.starts_with("op-") => {
@@ -1548,6 +1621,7 @@ fn press(world: &mut World, id: &str) {
                 crate::sketch_dimension::set_to(world, id, mm);
             }
         }
+        ("undo", _) if super::keypad::take_back(world) => {}
         ("undo", Some(Doing::Modelling)) => {
             let before = feature_names(world);
             crate::document::undo_step(world);
@@ -1587,6 +1661,7 @@ fn press(world: &mut World, id: &str) {
                 crate::refusal::clear(world);
             }
         }
+        ("turn-over", _) => super::turn_over(world),
         ("fit", _) => {
             if doing == Some(Doing::Sketching) {
                 super::board::fit(world);
@@ -1628,7 +1703,7 @@ fn press(world: &mut World, id: &str) {
         _ => {
             let tool = tools(world).into_iter().find(|t| t.id == id && t.enabled);
             if let Some(t) = tool
-                && crate::sketch::keep_typed(world)
+                && keep_shape(world)
             {
                 let_go(world);
                 launch_tool(world, t.launch);

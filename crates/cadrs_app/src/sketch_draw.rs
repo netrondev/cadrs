@@ -2995,6 +2995,7 @@ pub(crate) fn clear_of_arrows(
 ) -> cadrs_sketch::Dimension {
     use cadrs_sketch::DimensionKind as K;
     use cadrs_sketch::dimension::{LayoutStyle, layout};
+    let half_w = dim_text_width(text) / 2.0 + 3.0;
     if matches!(
         d.kind,
         K::Angle { .. }
@@ -3003,10 +3004,10 @@ pub(crate) fn clear_of_arrows(
             | K::ArcLength { .. }
             | K::ArcAngle { .. }
     ) {
-        return d;
+        // (Its arrowheads; but not over another size.)
+        return if cadrs_sketch::hit::coarse_pointer() { clear_of_sizes(s, map, d, half_w) } else { d };
     }
     let ppm = map.px_per_mm() as f64;
-    let half_w = dim_text_width(text) / 2.0 + 3.0;
     let st = LayoutStyle::new(ppm, (half_w, DIM_TEXT_HALF * dim_scale()));
     let (Some(l0), Some(l1)) = (
         layout(s, &d, st),
@@ -3070,17 +3071,19 @@ pub(crate) fn clear_of_arrows(
     if cadrs_sketch::hit::coarse_pointer() { clear_of_sizes(s, map, d, half_w) } else { d }
 }
 
-/// `d`, its value `half_w` px to a side, moved across its line by the least that takes the value
-/// off those of the sketch's other sizes: a hand puts a size down roughly, and one written over
-/// another can't be read.
+/// `d`, its value `half_w` px to a side, moved across its line (one about a centre: away from it)
+/// by the least that takes the value off those of the sketch's other sizes: a hand puts a size down
+/// roughly, and one written over another can't be read.
 fn clear_of_sizes(
     s: &Sketch,
     map: &ScreenMap,
     d: cadrs_sketch::Dimension,
     half_w: f64,
 ) -> cadrs_sketch::Dimension {
+    use cadrs_sketch::DimensionKind as K;
     use cadrs_sketch::dimension::{LayoutStyle, layout};
-    let half_h = DIM_TEXT_HALF * dim_scale();
+    // (Between two of them as much as beside a value.)
+    let half_h = DIM_TEXT_HALF * dim_scale() + 1.5;
     let at = |d: &cadrs_sketch::Dimension, half_w: f64| {
         let st = LayoutStyle::new(map.px_per_mm() as f64, (half_w, half_h));
         layout(s, d, st).map(|l| {
@@ -3099,19 +3102,28 @@ fn clear_of_sizes(
         .filter(|o| !o.kind.same(&d.kind))
         .filter_map(|o| at(o, other_w))
         .collect();
-    let moved = |t: f64| cadrs_sketch::Dimension { offset: d.offset + t, ..d };
-    let (Some((p, half)), Some((q, _))) = (at(&d, half_w), at(&moved(1.0), half_w)) else {
-        return d;
+    let round = matches!(d.kind, K::Radius { .. } | K::Diameter { .. });
+    let about = round || matches!(d.kind, K::Angle { .. } | K::ArcLength { .. } | K::ArcAngle { .. });
+    let moved = |d: cadrs_sketch::Dimension, t: f64| match round {
+        true => cadrs_sketch::Dimension { along: d.along + t, ..d },
+        false => cadrs_sketch::Dimension { offset: d.offset + t, ..d },
     };
-    by_the_least((p, half), q - p, &others).map_or(d, moved)
+    let clear = |d: cadrs_sketch::Dimension| {
+        let ((p, half), (q, _)) = (at(&d, half_w)?, at(&moved(d, 1.0), half_w)?);
+        by_the_least((p, half), q - p, &others, about).map(|t| moved(d, t))
+    };
+    // (An angle's value stands beside its arc until there is room for it on the arc: where it
+    // comes to stand there it may be over another again.)
+    clear(d).map_or(d, |d| clear(d).unwrap_or(d))
 }
 
 /// How many `step`s to move a value, by the least, for it to be clear of each of `others`: the
-/// middle of each and its half size. `None` when it is so where it is.
+/// middle of each and its half size; `on` only, or back too. `None` when it is so where it is.
 fn by_the_least(
     (p, half): (SVec2, SVec2),
     step: SVec2,
     others: &[(SVec2, SVec2)],
+    on: bool,
 ) -> Option<f64> {
     let clear = |t: f64| {
         others.iter().all(|(o, h)| {
@@ -3135,7 +3147,7 @@ fn by_the_least(
                 (off.y + apart.y) / step.y,
             ]
         })
-        .filter(|t| t.is_finite() && clear(*t))
+        .filter(|t| t.is_finite() && (*t > 0.0 || !on) && clear(*t))
         .min_by(|a, b| a.abs().total_cmp(&b.abs()))
 }
 
@@ -4377,12 +4389,53 @@ mod tests {
         let v = SVec2::new;
         let (up, half) = (v(0.0, 2.0), v(20.0, 10.0));
         let at = |x: f64, y: f64| (v(x, y), half);
-        assert_eq!(by_the_least(at(0.0, 0.0), up, &[at(50.0, 0.0)]), None);
+        assert_eq!(by_the_least(at(0.0, 0.0), up, &[at(50.0, 0.0)], false), None);
         // 5 px above its middle: 15 px on, which is 7.5 steps.
-        assert_eq!(by_the_least(at(0.0, 5.0), up, &[at(0.0, 0.0)]), Some(7.5));
+        assert_eq!(by_the_least(at(0.0, 5.0), up, &[at(0.0, 0.0)], false), Some(7.5));
         // (One stands there: back the other way, 25 px.)
         let two = [at(0.0, 0.0), at(10.0, 25.0)];
-        assert_eq!(by_the_least(at(0.0, 5.0), up, &two), Some(-12.5));
+        assert_eq!(by_the_least(at(0.0, 5.0), up, &two, false), Some(-12.5));
+        // (Only away from its centre: past them both, 40 px.)
+        assert_eq!(by_the_least(at(0.0, 5.0), up, &two, true), Some(20.0));
+    }
+
+    /// An angle put down wherever inside a corner is clear of the length of its side: moved once,
+    /// there is nothing left to move it off, and it has only gone away from the corner.
+    #[test]
+    fn an_angle_stands_clear_of_a_length() {
+        use cadrs_sketch::{Dimension, DimensionKind, SketchEntity, SketchOp};
+        // 5 px a mm.
+        let map = ScreenMap {
+            plane: PlaneRef::Top,
+            origin: Vec2::ZERO,
+            x: Vec2::X * 5.0,
+            y: Vec2::NEG_Y * 5.0,
+            w: Vec2::ZERO,
+        };
+        let v = SVec2::new;
+        let mut s = Sketch::new();
+        let ends = [v(40.0, 0.0), v(25.0, 20.0)];
+        for to in ends {
+            let points = vec![SVec2::ZERO, to];
+            let op = SketchOp::AddPolyline { points, closed: false, construction: false, label: "" };
+            op.apply(&mut s).unwrap();
+        }
+        let lines: Vec<_> = s.curves.keys().collect();
+        let [a, b] = [SVec2::ZERO, ends[0]].map(|p| s.point_at(p, 1e-9).unwrap());
+        let kind = DimensionKind::Horizontal { a, b };
+        s.dimensions.insert(Dimension { kind, value: 40.0, offset: 6.0, along: 0.0, driven: false });
+        let (one, two) = (SketchEntity::Curve(lines[0]), SketchEntity::Curve(lines[1]));
+        let mut moved = 0;
+        for r in 4..60 {
+            let at = SVec2::from_angle(0.3) * f64::from(r);
+            let d = cadrs_sketch::dimension::propose(&s, &[one, two], at).unwrap();
+            let half_w = dim_text_width("38.66°") / 2.0;
+            let put = clear_of_sizes(&s, &map, d, half_w);
+            assert_eq!(clear_of_sizes(&s, &map, put, half_w), put, "put down at {r}");
+            assert!(put.offset >= d.offset);
+            moved += usize::from(put != d);
+        }
+        assert!(moved > 0);
     }
 
     /// #797: with Show points off a point is drawn only while highlighted (hovered, selected

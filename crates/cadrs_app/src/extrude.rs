@@ -1014,6 +1014,18 @@ pub(crate) fn set_params(
     }
 }
 
+/// What was chosen by itself after a step is part of that step: one Undo takes back both, and
+/// doesn't leave the user in between, where they never were.
+pub(crate) fn with_the_last_step<R>(world: &mut World, f: impl FnOnce(&mut World) -> R) -> R {
+    let last = |world: &World| world.get_resource::<ActiveDocument>()?.history.last_step();
+    let onto = last(world);
+    let out = f(world);
+    if let Some(onto) = onto.filter(|o| last(world) != Some(*o)) {
+        world.resource_mut::<ActiveDocument>().join_last(onto);
+    }
+    out
+}
+
 pub(crate) fn params(world: &World) -> Option<ExtrudeFeature> {
     let s = world.get_resource::<ExtrudeSession>()?;
     current(world, s)?.extrude().cloned()
@@ -1092,6 +1104,7 @@ fn toggle_region(world: &mut World, sketch: FeatureId, index: u32) {
         |x: &RegionRef| x.sketch == sketch && x.curves == r.curves && region.contains(x.seed);
     let was_empty = e.is_empty();
     let whole = e.sketches.contains(&sketch);
+    let others = e.sketches.len() + e.regions.len() > 1;
     one_by_one(world, sketch, &r, &mut e.sketches, &mut e.regions);
     let taken = e.regions.iter().any(same);
     let only = world
@@ -1099,6 +1112,12 @@ fn toggle_region(world: &mut World, sketch: FeatureId, index: u32) {
         .sketch_regions(sketch)
         .is_some_and(|r| r.regions.len() == 1);
     if whole && !taken && only && crate::in_vr(world) {
+        // (With shapes of other sketches there is enough left without it.)
+        if others {
+            aim_first(world, was_empty, &mut e);
+            set_params(world, e, format!("Deselect Face of {name}"));
+            return;
+        }
         // (Nothing changes to be seen.)
         crate::refusal::note(world, cadrs_ui::i18n::tr("vr-shelf-only-shape"));
     }
@@ -1528,7 +1547,7 @@ fn automatic_operation(
         .is_some_and(|c| c.touches.iter().any(|p| !cache.is_out_of_sight(*p)));
     let feature = s.feature;
     commands.queue(move |world: &mut World| {
-        if cuts_by_itself(world) {
+        if with_the_last_step(world, cuts_by_itself) {
             return;
         }
         let Some(mut e) = params(world) else { return };
@@ -1549,7 +1568,9 @@ fn automatic_operation(
             .contains_key(&feature);
         if e.op != want && (known || want == BooleanOp::New) && !e.is_empty() {
             e.op = want;
-            set_params(world, e, want.label());
+            with_the_last_step(world, |world| {
+                set_params(world, e, want.label());
+            });
         }
     });
 }

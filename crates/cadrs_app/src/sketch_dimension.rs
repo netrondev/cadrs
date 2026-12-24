@@ -1307,6 +1307,13 @@ fn deselect_edited(world: &mut World, id: DimensionId) {
     }
 }
 
+/// The open value of a dimension there already is left as it was.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn leave_as_it_was(world: &mut World, id: DimensionId) {
+    drop_open_value(world);
+    deselect_edited(world, id);
+}
+
 /// Closes the open value as it was.
 pub(crate) fn drop_open_value(world: &mut World) {
     world.resource_mut::<DimensionEditor>().next.clear();

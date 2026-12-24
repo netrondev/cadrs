@@ -84,7 +84,8 @@ you pull the trigger where the shape ends, choose another tool, or go on to **Ex
 **Finish sketch**. On its way to the number pad your hand crosses the board; the shape goes back to
 how it was when your hand last stood still, so a line you drew upright stays upright. A size that can't be is told instead, on the
 pad too, and the next digit after a refused **OK**
-starts a new number. A number is one **Undo**, however slowly it was typed.
+starts a new number. A number is one **Undo**, however slowly it was typed: the pad goes back to what the model has, and
+the next digit starts another. **Undo** also closes a size you opened in a sketch and leaves it as it was.
 
 1. **Sketch**, then point at a plane or a flat face and pull the trigger (or choose Top, Front or
    Right on the shelf). A curved face can't be sketched on, and the line says so. The sketch comes up on a **drafting board** in front of you, square on,
@@ -133,7 +134,8 @@ The planes Top, Front and Right stand on the table until there is a part, and ag
 is asked for, with their names.
 
 The model is kept in the middle of the table as it grows or shrinks, until you move it with a grip
-or the thumbstick; **Fit** puts it back there. Push the thumbstick sideways to turn it and reach its
+or the thumbstick; **Fit** puts it back there. **Turn over** shows the underside, to draw on it or
+pick there; again, or **Fit**, sets the model upright. Push the thumbstick sideways to turn it and reach its
 other sides, forward to bring what you point at closer, back to make it smaller.
 
 To change something, select it: the shelf then has **Edit** for the feature that made it, and for

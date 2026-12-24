@@ -4355,6 +4355,55 @@ fn scenario_vr_one_undo_a_size() {
     run_scenario("vr_one_undo_a_size");
 }
 
+/// VR by hand alone: a depth of 19 is typed and Undo pulled: the boss and the pad are both at 5 again,
+/// and 7 typed next is 7; so is it with -4, which cuts, and adds again. In the boss edited, 30 is taken back by the button on the hand, a 3 not yet
+/// shown by the shelf's Undo, and the pad's OK leaves it as it is.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_undo_a_number() {
+    run_scenario("vr_undo_a_number");
+}
+
+/// VR by hand alone: 0.5 and 1+1 typed slowly for a fillet: nothing is called wrong while more is to
+/// come. A unit is taken off with one Backspace. 1+ is refused by the shelf's OK, and 0 is refused once OK is pulled.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_half_typed() {
+    run_scenario("vr_half_typed");
+}
+
+/// VR by hand alone: a size opened again and typed over is left as it was by Undo, on the shelf and on
+/// the hand, and the shape stays. In a chain of lines Undo takes a half-typed 3 first, then the line.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_size_left() {
+    run_scenario("vr_size_left");
+}
+
+/// VR by hand alone: a circle and a square of two sketches are taken for an extrude, and one pull on the
+/// circle leaves it out: only the square is made.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_one_of_two_sketches() {
+    run_scenario("vr_one_of_two_sketches");
+}
+
+/// VR by hand alone: the plate is turned over to draw on its underside: a foot of Ø10, 6 high, comes
+/// out of it downwards. Fit stands the part up again.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_turn_over() {
+    run_scenario("vr_turn_over");
+}
+
+/// VR by hand alone: a constraint chosen for a line that is selected says that it is set. A pull that
+/// falls between two keys of the number pad is the nearer one's.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_between_keys() {
+    run_scenario("vr_between_keys");
+}
+
 /// VR by hand alone: a pull where the default planes cross, on the origin, takes a plane to draw on.
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]

@@ -109,6 +109,18 @@ impl Stage {
         Self::showing(self.to_world(pivot), pivot, rotation, self.scale)
     }
 
+    /// The model turned over: half a turn about the level line `across` (a stage direction)
+    /// through the stage point `pivot`, which stays where it is.
+    pub fn turned_over(&self, across: Vec3, pivot: Vec3) -> Stage {
+        let half = Quat::from_axis_angle(across.normalize_or(Vec3::X), std::f32::consts::PI);
+        Self::showing(
+            self.to_world(pivot),
+            pivot,
+            self.rotation * half,
+            self.scale,
+        )
+    }
+
     /// Moved so the stage point `from` (the head, on the floor) is at the world point `to`.
     pub fn teleported(&self, from: Vec3, to: Vec3) -> Stage {
         let floor = Vec3::new(from.x, 0.0, from.z);
@@ -185,6 +197,26 @@ mod tests {
 
     fn near(a: Vec3, b: Vec3) -> bool {
         (a - b).length() < 1e-3 * (1.0 + b.length())
+    }
+
+    /// Turned over, what was at the bottom is as far above the middle as it was below it, what is
+    /// at the sides stays there, and turned over twice it is as it was.
+    #[test]
+    fn turned_over_shows_the_underside() {
+        let pivot = Vec3::new(0.1, 0.9, -0.5);
+        let s = Stage::showing(Vec3::new(10.0, 20.0, 30.0), pivot, Stage::level(0.7), 250.0);
+        let across = Vec3::new(0.6, 0.0, 0.8);
+        let over = s.turned_over(across, pivot);
+        for (q, sign) in [
+            (Vec3::Y, -1.0),
+            (across, 1.0),
+            (across.cross(Vec3::Y), -1.0),
+        ] {
+            let w = s.to_world(pivot + q * 0.1);
+            assert!(near(over.to_stage(w), pivot + q * 0.1 * sign), "{q}");
+        }
+        let back = over.turned_over(across, pivot);
+        assert!(near(back.to_world(Vec3::ONE), s.to_world(Vec3::ONE)));
     }
 
     #[test]

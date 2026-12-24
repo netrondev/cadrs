@@ -257,3 +257,18 @@ too: the point is no target (`infer::tied_to`), and a drag whose nearest place l
 size waits where it was (`solve::Near::Collapses`, `a_circle_through_the_origin_is_dragged_across_it`,
 `vr_circle_across_origin`). One Undo takes away a dimension just set, a pull on a shape of a selected
 sketch takes the shape alone, and Through all asks for no depth (`vr_one_undo_a_size`).
+
+### ✓ Undo and the number pad agree
+With a number on the pad, Undo (the shelf's, or the button on the hand, which is the shelf's) takes
+back what was typed: the model, the dialog and the pad are at the number from before, and the next
+digit begins another (`keypad::take_back`, `vr_undo_a_number`). A size opened again in a sketch is
+left as it was, and the shape stays (`vr_size_left`). An operation chosen by itself is part of the
+step it followed (`extrude::with_the_last_step`). A number that more is to follow is not called wrong
+while it rests: only OK does that (`keypad::unfinished`, `vr_half_typed`).
+
+### ✓ The underside
+Turn over, beside Fit, turns the model half round about the level line from side to side
+(`Stage::turned_over`, `vr_turn_over`); it is kept on the table that way until Fit. One pull leaves a
+shape out while another sketch's is taken (`vr_one_of_two_sketches`), a pull between two keys is the
+nearer one's (`input::Keys`, `vr_between_keys`), and an angle or a diameter put down over another
+size moves clear of it (`an_angle_stands_clear_of_a_length`).

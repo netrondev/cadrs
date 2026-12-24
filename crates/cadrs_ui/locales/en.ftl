@@ -8724,6 +8724,9 @@ vr-shelf-hint-dimension-between = Now pull the trigger where the dimension goes.
 vr-shelf-hint-dimension-place = Pull the trigger where the dimension goes, or on a second line, circle or point to measure between the two.
 vr-shelf-hint-value = Type the value on the number pad, then OK.
 # The first size typed in a sketch scales all of it.
+vr-shelf-hint-value-again = Type the value on the number pad, then OK. Undo leaves it as it is.
+vr-shelf-number-back = Back to { $size }.
+vr-shelf-turn-over = Turn over
 vr-shelf-hint-value-first = Type the value, then OK. The first size scales the whole sketch to match.
 vr-shelf-hint-constrain = Pull the trigger on each line or point to constrain.
 vr-shelf-hint-corner = Pull the trigger on a corner, then type the size.
@@ -8768,6 +8771,9 @@ vr-shelf-hint-hole = Pull the trigger on the points of a sketch, where the holes
 # The controller's own button undid a step
 vr-shelf-undone = Undone. Redo brings it back.
 # $constraint: "Perpendicular"
+vr-shelf-drawn-as-typed = The shape is drawn with the size typed for it. Undo takes it away.
+vr-shelf-set-picked = { $constraint } is set.
+vr-shelf-set-picked-already = { $constraint } holds there already.
 vr-shelf-set = { $constraint } is set. Pull the trigger on the next ones, or choose another tool.
 vr-shelf-only-shape = That is the only shape, and it is taken. Pull the blue arrow or type the depth, or pull the trigger on it again to leave it out.
 vr-shelf-cuts-through = It cuts all the way through now: Remove. Choose OK, or Through all again to give it a depth.

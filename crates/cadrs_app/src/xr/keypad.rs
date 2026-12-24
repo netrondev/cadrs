@@ -13,7 +13,7 @@ use bevy::text::{EditableText, TextEdit};
 use bevy::ui::InteractionDisabled;
 use cadrs_harness::keys::KeySpec;
 use cadrs_sketch::DimensionKind;
-use cadrs_ui::i18n::tr;
+use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::prelude::*;
 use cadrs_ui::{DimEditField, FeatureDialogAccept, FeatureDialogState, NumberFieldEdit, QuickDimField};
 
@@ -89,7 +89,12 @@ struct Pad {
     /// The field whose number was asked for and is still up: it can't be, and the next digit
     /// begins another.
     refused: Option<Entity>,
+    /// Undo was asked for with this number up: for so many frames more it follows the model.
+    follows: Option<(Entity, u8)>,
 }
+
+/// How many frames it takes a dialog to show what the model has come back to.
+const FOLLOWS: u8 = 4;
 
 /// How far (m) the panel's inner edge is to the side of the middle.
 #[cfg(test)]
@@ -204,6 +209,7 @@ fn spawn(world: &mut World) {
         typed: None,
         step: None,
         refused: None,
+        follows: None,
     });
 }
 
@@ -436,6 +442,9 @@ fn show(world: &mut World) {
         return;
     };
     let on = field(world, value);
+    if let Some(on) = on {
+        follow_model(world, on);
+    }
     // (A pull on the board or the shelf asks for the number too.)
     let refusal = world.get_resource_ref::<crate::refusal::Refusal>();
     if refusal.is_some_and(|r| r.is_changed() && r.why.is_some() && !r.note) {
@@ -525,8 +534,8 @@ fn remember(world: &mut World, value: Value, on: Entity, text: &str) {
         }
         return;
     }
-    // (All of it erased, to type another: not a number that can't be. Nor is its minus.)
-    if unbegun(text) {
+    // (What is only half typed isn't shown, nor called wrong.)
+    if unfinished(text) {
         pad.typed = None;
         return;
     }
@@ -615,6 +624,119 @@ fn take_up(world: &mut World, value: Value) {
     }
 }
 
+/// Undo, with a number on the pad: what was typed goes, and with it what the model showed of it.
+/// The pad has the model's number again, and the next digit begins another. True when that is
+/// what there was to take back.
+pub(super) fn take_back(world: &mut World) -> bool {
+    if !world.contains_resource::<Pad>() {
+        return false;
+    }
+    let Some(value) = value(world) else {
+        return false;
+    };
+    let editor = world
+        .get_resource::<crate::sketch_dimension::DimensionEditor>()
+        .and_then(|e| e.open.map(|o| (o.id, e.placed.is_some())));
+    let begun = world.resource::<Pad>().was.clone();
+    let back_to = |world: &mut World, text: String| {
+        let says = tr_with("vr-shelf-number-back", &[("size", &rounded(text))]);
+        crate::refusal::note(world, says);
+    };
+    if let Some((id, placed)) = editor {
+        // (One just placed is taken away.)
+        if !placed {
+            let text = begun.map(|(_, text)| text).unwrap_or_default();
+            crate::sketch_dimension::leave_as_it_was(world, id);
+            back_to(world, text);
+        }
+        return !placed;
+    }
+    let Value::Focused(f) = value else {
+        return false;
+    };
+    let text = world.get::<EditableText>(f).map(|t| t.value().to_string());
+    let typed = begun.filter(|(of, was)| *of == f && Some(was) != text.as_ref());
+    if world.resource::<TypedBox>().open.is_some() {
+        // (The size typed for a shape before the shape itself.)
+        crate::sketch_typed::clear_box(world);
+        return true;
+    }
+    if world.get::<QuickDimField>(f).is_some() {
+        if typed.is_some() {
+            clear(world, value);
+        }
+        return typed.is_some();
+    }
+    if world.get::<NumberFieldEdit>(f).is_none() {
+        return false;
+    }
+    let step = world.resource::<Pad>().step;
+    let last = world
+        .get_resource::<crate::ActiveDocument>()
+        .and_then(|d| d.history.last_step());
+    // (Something else was changed since: that goes first, and the number stays.)
+    let since = step.is_some() && step != last;
+    if typed.is_some() && since {
+        return false;
+    }
+    if typed.is_some() && step.is_some() {
+        crate::document::undo_step(world);
+    }
+    let mut pad = world.resource_mut::<Pad>();
+    pad.follows = Some((f, FOLLOWS));
+    (pad.was, pad.typed, pad.step, pad.refused) = (None, None, None, None);
+    let done = typed.is_some();
+    if let Some((_, was)) = typed {
+        back_to(world, was);
+    }
+    done
+}
+
+/// There is a number to take back: one is typed, or a size there already is open.
+pub(super) fn can_take_back(world: &mut World) -> bool {
+    if !world.contains_resource::<Pad>() {
+        return false;
+    }
+    let editor = world.get_resource::<crate::sketch_dimension::DimensionEditor>();
+    if let Some(e) = editor.filter(|e| e.open.is_some()) {
+        return e.placed.is_none();
+    }
+    let Some(Value::Focused(f)) = value(world) else {
+        return false;
+    };
+    if world.resource::<TypedBox>().open.is_some() {
+        return true;
+    }
+    let text = world.get::<EditableText>(f).map(|t| t.value().to_string());
+    let was = world.resource::<Pad>().was.as_ref();
+    was.is_some_and(|(of, was)| *of == f && Some(was) != text.as_ref())
+}
+
+/// Undo was asked for: the number being typed in is the model's, all of it selected.
+fn follow_model(world: &mut World, on: Entity) {
+    let Some((f, left)) = world.resource::<Pad>().follows else {
+        return;
+    };
+    let mut pad = world.resource_mut::<Pad>();
+    pad.follows = (left > 0).then(|| (f, left.saturating_sub(1)));
+    (pad.was, pad.typed) = (None, None);
+    let Some(&NumberFieldEdit(row)) = world.get::<NumberFieldEdit>(f).filter(|_| f == on) else {
+        world.resource_mut::<Pad>().follows = None;
+        return;
+    };
+    let Some(mut state) = world.get_mut::<cadrs_ui::NumberFieldState>(row) else {
+        return;
+    };
+    state.error = false;
+    let text = state.text.clone();
+    if world
+        .get::<EditableText>(f)
+        .is_some_and(|t| t.value() != text)
+    {
+        retype(world, f, &text, true);
+    }
+}
+
 fn press(world: &mut World, id: &str) {
     let Some(value) = value(world) else { return };
     let on = field(world, value);
@@ -660,6 +782,12 @@ fn press(world: &mut World, id: &str) {
         // After a shape's last size comes its first again: a width was typed wrong.
         "next" if returns(world) => {
             crate::sketch_typed::go_back(world);
+            return;
+        }
+        // A unit went in at one press, and comes out at one.
+        "backspace" if let Some((f, text)) = without_unit(world, on) => {
+            take_up(world, value);
+            retype(world, f, &text, false);
             return;
         }
         "ok" => named(KeyCode::Enter, Key::Enter),
@@ -718,6 +846,19 @@ fn in_unit(text: &str, unit: &str) -> String {
     format!("{number} {unit}")
 }
 
+/// The field `on` and its text without the unit at its end, if it has one.
+fn without_unit(world: &World, on: Option<Entity>) -> Option<(Entity, String)> {
+    let on = on?;
+    let text = world.get::<EditableText>(on)?.value().to_string();
+    let number = UNITS
+        .iter()
+        .find_map(|u| text.trim_end().strip_suffix(u))?
+        .trim_end();
+    // (Not the end of a variable's name.)
+    let numeric = number.ends_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | ')'));
+    numeric.then(|| (on, number.to_string()))
+}
+
 /// Empties the value, to type another. What was typed for a shape being drawn, or for a size
 /// just drawn, goes: it is what the hand gives again.
 fn clear(world: &mut World, value: Value) {
@@ -771,6 +912,38 @@ fn unbegun(text: &str) -> bool {
     text.trim().trim_start_matches(['-', '−']).is_empty()
 }
 
+/// More is to follow what is typed before it is a number: nothing is typed yet, or a 0 that a
+/// point or a digit may follow, or it ends in a sign, a point or an open bracket.
+fn unfinished(text: &str) -> bool {
+    let text = text.trim();
+    let open = text.matches('(').count() > text.matches(')').count();
+    unbegun(text)
+        || open
+        || text.ends_with(['+', '-', '−', '*', '×', '/', '÷', '.', ','])
+        || text
+            .chars()
+            .all(|c| matches!(c, '0' | '.' | ',' | '-' | '−'))
+}
+
+/// OK, pulled on the shelf, with a number half typed on the pad: the pad's OK says what is wrong
+/// with it, and nothing is made with another. True when it was.
+pub(super) fn ok_to_half_a_number(world: &mut World) -> bool {
+    if !world.contains_resource::<Pad>() {
+        return false;
+    }
+    let Some(Value::Focused(f)) = value(world) else {
+        return false;
+    };
+    let half = world.get::<NumberFieldEdit>(f).is_some()
+        && world
+            .get::<EditableText>(f)
+            .is_some_and(|t| unfinished(t.value().as_ref()));
+    if half {
+        press(world, "ok");
+    }
+    half
+}
+
 /// The number pad's field stands empty: a number is to be typed before OK.
 pub(super) fn waits(world: &World) -> bool {
     let on = world
@@ -812,6 +985,23 @@ pub fn dictate_into(world: &mut World) -> Option<Entity> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A number half typed is not one that can't be: every beginning of these is a number that is
+    /// not zero, or more is to follow.
+    #[test]
+    fn half_a_number_is_not_wrong() {
+        for whole in ["0.5", "15+5", "-0.25", "(1+2)*3", "10/4", "1.05"] {
+            assert!(!unfinished(whole), "{whole}");
+            for n in 0..whole.len() {
+                let part = &whole[..n];
+                let number = part.parse::<f64>().is_ok_and(|v| v != 0.0);
+                let sum = part.contains(['+', '*', '/'])
+                    && part.ends_with(|c: char| c.is_ascii_digit() || c == ')');
+                assert!(unfinished(part) || number || sum, "{part}");
+            }
+        }
+        assert!(!unfinished("0 mm") && !unfinished("100"));
+    }
 
     /// A unit key gives the number that unit, whatever it had; a formula keeps all but the unit
     /// at its end.

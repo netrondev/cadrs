@@ -479,11 +479,52 @@ pub(super) fn tell_missed(world: &mut World) {
         .get_resource::<crate::sketch::ActiveSketchTool>()
         .is_some_and(|t| t.tool != crate::sketch::SketchTool::Select);
     if missed.model {
-        crate::refusal::refuse(world, cadrs_ui::i18n::tr("vr-shelf-missed"));
+        // (With nothing there to light up, the line says already what to do.)
+        if !super::shelf::nothing_to_pick(world) {
+            crate::refusal::refuse(world, cadrs_ui::i18n::tr("vr-shelf-missed"));
+        }
     } else if missed.board && tool && world.resource::<super::board::Board>().shown() {
         crate::refusal::refuse(world, cadrs_ui::i18n::tr("vr-shelf-off-board"));
     }
 }
+
+/// The buttons of the hand's own panels.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct Keys<'w, 's> {
+    buttons: Query<
+        'w,
+        's,
+        (
+            &'static bevy::ui::ComputedNode,
+            &'static bevy::ui::UiGlobalTransform,
+            &'static InheritedVisibility,
+            &'static bevy::ui::ComputedUiTargetCamera,
+        ),
+        With<bevy::ui_widgets::Button>,
+    >,
+    targets: Query<'w, 's, &'static RenderTarget>,
+}
+
+impl Keys<'_, '_> {
+    /// Where a pull at `at` on the panel of `image` goes: between two buttons, onto the nearer.
+    fn nearest(&self, image: &Handle<Image>, at: Vec2) -> Vec2 {
+        let on = |camera: Entity| matches!(self.targets.get(camera), Ok(RenderTarget::Image(i)) if i.handle == *image);
+        self.buttons
+            .iter()
+            .filter(|(.., shown, camera)| shown.get() && camera.get().is_some_and(on))
+            .map(|(node, place, ..)| {
+                // (Inside its edge by a pixel, which is on it whatever is rounded.)
+                let half = node.size() / 2.0 - Vec2::ONE;
+                at.clamp(place.translation - half, place.translation + half)
+            })
+            .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
+            .filter(|to| to.distance(at) <= BETWEEN_KEYS)
+            .unwrap_or(at)
+    }
+}
+
+/// How far (px) a pull may be from a button it is for: from the middle of where four meet.
+const BETWEEN_KEYS: f32 = super::keyboard::KEY_GAP;
 
 /// Where a pointer goes when it is on no panel (nothing is there: hovering ends).
 const NOWHERE: Vec2 = Vec2::splat(-1.0);
@@ -503,6 +544,7 @@ pub(super) fn point(
     sketch: Option<Res<crate::sketch::SketchSession>>,
     picker: super::picker::Picker,
     mut missed: ResMut<Missed>,
+    keys: Keys,
 ) {
     // (Until its plane is chosen a sketch has no board, and the light goes with the ray.)
     let sketch = sketch.filter(|s| !s.waiting_for_plane);
@@ -543,7 +585,12 @@ pub(super) fn point(
     let spot = |(panel, pixel): (Entity, Vec2)| {
         let (p, side) = panels.get(panel).ok()?;
         let id = if side { SIDE_POINTER } else { PointerId::Mouse };
-        Some((id, (image_target(&p.image)?, pixel)))
+        let at = if side {
+            keys.nearest(&p.image, pixel)
+        } else {
+            pixel
+        };
+        Some((id, (image_target(&p.image)?, at)))
     };
     let on = match aim {
         Aim::Panel { panel, pixel, .. } | Aim::Sketch { panel, pixel, .. } => spot((panel, pixel)),
@@ -1005,8 +1052,15 @@ fn buttons(world: &mut World) {
                 // (On the board it is there to see, and the line says how to go on.)
                 let any = crate::document::can_undo_redo(world).0
                     && !world.contains_resource::<crate::sketch::SketchSession>();
-                world.resource_mut::<super::keyboard::VrKeys>().chord("Ctrl+Z");
-                if any {
+                let noted = world.get_resource::<crate::refusal::Refusal>().cloned();
+                if !super::shelf::undo(world) {
+                    world
+                        .resource_mut::<super::keyboard::VrKeys>()
+                        .chord("Ctrl+Z");
+                }
+                // (Unless it has been said what.)
+                let said = world.get_resource::<crate::refusal::Refusal>().cloned() != noted;
+                if any && !said {
                     crate::refusal::note(world, cadrs_ui::i18n::tr("vr-shelf-undone"));
                 }
             }

@@ -470,12 +470,14 @@ fn constraint_activation(
     match fit_op(kind, sketch, &selection.0, at) {
         FitOp::Complete(op) => {
             edit_sketch(&mut commands, s, *op);
+            told(&mut commands, kind, "vr-shelf-set-picked");
             selection.0.clear();
             tool.tool = SketchTool::Select;
             *last = SketchTool::Select;
         }
         // There already: the picks are done with.
         FitOp::Satisfied => {
+            told(&mut commands, kind, "vr-shelf-set-picked-already");
             selection.0.clear();
             tool.tool = SketchTool::Select;
             *last = SketchTool::Select;

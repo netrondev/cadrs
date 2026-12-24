@@ -120,6 +120,8 @@ pub struct OnTable {
     pub seat: Transform,
     /// How far the model has been turned on it (radians, as [`Stage::turned`]).
     pub turn: f32,
+    /// It lies on what is its top, the underside up.
+    pub over: bool,
 }
 
 impl VrStage {
@@ -773,7 +775,7 @@ fn keep_on_table(
     }
     let Some(shown) = shown_box(world) else { return };
     if !fits_table(&on, shown) {
-        put_on_table(world, on.seat, on.turn);
+        put_on_table(world, on.seat, on.turn, on.over);
     }
 }
 
@@ -781,7 +783,7 @@ fn keep_on_table(
 /// looking aside, at the button that asked for it.
 pub fn fit_on_table(world: &mut World) -> bool {
     let seat = world.resource::<Workplace>().0;
-    put_on_table(world, seat, 0.0)
+    put_on_table(world, seat, 0.0, false)
 }
 
 /// How large the shown model looks (m, its largest extent), how far its middle is (m, level)
@@ -806,15 +808,44 @@ fn table_top(seat: &Transform) -> Vec3 {
 }
 
 /// The stage that shows the box `lo` to `hi` (mm) on the table in front of `seat`, its front
-/// (−Y, as the Front view shows it) to the user but for `turn`.
-fn on_table((lo, hi): (Vec3, Vec3), seat: Transform, turn: f32) -> OnTable {
+/// (−Y, as the Front view shows it) to the user but for `turn`, or turned `over`.
+fn on_table((lo, hi): (Vec3, Vec3), seat: Transform, turn: f32, over: bool) -> OnTable {
     let size = (hi - lo).max_element();
     let scale = stage::table_scale(size, TABLE_SIZES);
     // The box sits on the table: its middle half its height above.
     let at = table_top(&seat) + Vec3::Y * ((hi.z - lo.z) / 2.0 / scale);
     let yaw = facing_yaw(level_forward(seat.rotation));
-    let stage = Stage::fit((lo + hi) / 2.0, size, at, TABLE_SIZES, yaw).turned(turn, at);
-    OnTable { stage, seat, turn }
+    let stage = Stage::fit((lo + hi) / 2.0, size, at, TABLE_SIZES, yaw);
+    let stage = if over {
+        stage.turned_over(across(&seat), at)
+    } else {
+        stage
+    };
+    OnTable {
+        stage: stage.turned(turn, at),
+        seat,
+        turn,
+        over,
+    }
+}
+
+/// The level line from side to side for a head at `seat`.
+fn across(seat: &Transform) -> Vec3 {
+    level_forward(seat.rotation).cross(Vec3::Y)
+}
+
+/// Turns the model over, where it is: its underside comes up, or its top again.
+pub fn turn_over(world: &mut World) {
+    let vr = *world.resource::<VrStage>();
+    if let Some(on) = vr.untouched() {
+        put_on_table(world, on.seat, on.turn, !on.over);
+        return;
+    }
+    if let Some((lo, hi)) = shown_box(world) {
+        let pivot = vr.stage.to_stage((lo + hi) / 2.0);
+        let across = across(&world.resource::<Workplace>().0);
+        put_stage(world, vr.stage.turned_over(across, pivot), vr.life);
+    }
 }
 
 /// Whether the box `lo` to `hi` (mm), on the table as `on`, is still well shown there: on it,
@@ -834,11 +865,11 @@ fn fits_table(on: &OnTable, (lo, hi): (Vec3, Vec3)) -> bool {
         && size.max_element() >= least.min(TABLE_SIZES.0) - slack
 }
 
-fn put_on_table(world: &mut World, seat: Transform, turn: f32) -> bool {
+fn put_on_table(world: &mut World, seat: Transform, turn: f32, over: bool) -> bool {
     let Some(shown) = shown_box(world) else {
         return false;
     };
-    let on = on_table(shown, seat, turn);
+    let on = on_table(shown, seat, turn, over);
     put_stage(world, on.stage, false);
     world.resource_mut::<VrStage>().table = Some(on);
     true
@@ -868,7 +899,7 @@ pub fn head(world: &mut World) -> Transform {
 pub fn place(world: &mut World, life: bool) -> bool {
     let head = head(world);
     if !life {
-        return put_on_table(world, head, 0.0);
+        return put_on_table(world, head, 0.0, false);
     }
     let Some((lo, hi)) = shown_box(world) else {
         return false;
@@ -1172,11 +1203,18 @@ mod tests {
             (Vec3::ZERO, Vec3::new(4000.0, 1800.0, 9000.0)),
         ];
         for (lo, hi) in boxes {
-            for turn in [0.0, 0.8, 2.5] {
-                let on = on_table((lo, hi), seat, turn);
+            for (turn, over) in [
+                (0.0, false),
+                (0.8, false),
+                (2.5, false),
+                (0.0, true),
+                (0.8, true),
+            ] {
+                let on = on_table((lo, hi), seat, turn, over);
                 assert!(fits_table(&on, (lo, hi)), "{lo} {hi} turned {turn}");
-                // Its foot is on the table's top, in the middle.
-                let foot = on.stage.to_stage(((lo + hi) / 2.0).with_z(lo.z));
+                // Its foot is on the table's top, in the middle: its top, when it is turned over.
+                let z = if over { hi.z } else { lo.z };
+                let foot = on.stage.to_stage(((lo + hi) / 2.0).with_z(z));
                 assert!(foot.distance(table_top(&seat)) < 1e-3, "{foot}");
                 // Twice as long, one end where it was, it is over the edge.
                 let long = lo + (hi - lo) * Vec3::new(2.0, 1.0, 1.0);
@@ -1188,7 +1226,7 @@ mod tests {
             }
         }
         // A new document's planes, then a plate drawn from the origin, or a small part.
-        let new = on_table(boxes[0], seat, 0.0);
+        let new = on_table(boxes[0], seat, 0.0, false);
         for other in [boxes[1], boxes[2], (Vec3::ZERO, Vec3::new(6.0, 4.0, 3.0))] {
             assert!(!fits_table(&new, other), "{other:?}");
         }
@@ -1208,7 +1246,7 @@ mod tests {
         let seat = Transform::from_xyz(0.0, 1.2, 0.0);
         let (lo, hi) = (Vec3::ZERO, Vec3::new(150.0, 80.0, 10.0));
         let model = ((lo + hi) / 2.0, 150.0);
-        let on = on_table((lo, hi), seat, 0.0);
+        let on = on_table((lo, hi), seat, 0.0, false);
         let mut vr = VrStage {
             stage: on.stage,
             placed: true,
