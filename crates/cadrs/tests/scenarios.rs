@@ -4428,6 +4428,38 @@ fn scenario_vr_slot_one_undo() {
     run_scenario("vr_slot_one_undo");
 }
 
+/// VR by hand alone: past the far top edge of a tall part a pull is beside the part, not on the picture
+/// of it on the monitor behind, where another edge was rounded. Nearer the edge takes that.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_beside_a_tall_part() {
+    run_scenario("vr_beside_a_tall_part");
+}
+
+/// VR by hand alone: a first size typed and not finished with OK is kept when another tool is chosen, and
+/// the shelf says so: all that is drawn is scaled to it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_size_kept_is_told() {
+    run_scenario("vr_size_kept_is_told");
+}
+
+/// VR by hand alone: Extrude of a sketch with a closed outline and a loose line makes the closed one
+/// solid, and says that the other is left out.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_open_left_out() {
+    run_scenario("vr_open_left_out");
+}
+
+/// VR by hand alone: abc on the pad brings the letters and takes them away again. Sketch with a curved
+/// face selected says that it can't be drawn on.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_curved_and_letters() {
+    run_scenario("vr_curved_and_letters");
+}
+
 /// VR by hand alone: a pull where the default planes cross, on the origin, takes a plane to draw on.
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]

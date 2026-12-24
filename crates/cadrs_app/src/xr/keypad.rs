@@ -754,7 +754,13 @@ fn press(world: &mut World, id: &str) {
     let key = match id {
         "abc" => {
             take_up(world, value);
-            letters(world, value);
+            // (Again, and it goes: it stands before the part.)
+            let mut k = world.resource_mut::<KeyboardShown>();
+            if k.by_hand == Some(true) {
+                *k = default();
+            } else {
+                letters(world, value);
+            }
             return;
         }
         "clear" => {

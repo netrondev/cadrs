@@ -39,6 +39,11 @@ const EDGES_ASKED: f32 = 2.2;
 /// all edge.
 const FACE_TO_SPARE: f32 = 2.0;
 
+/// How far (radians) past the outline of the model a ray is still beside it, not on what stands
+/// behind: twice as far as the furthest an edge is taken from. The monitor shows the same model,
+/// and a pull a little past an edge of a tall part took another edge there.
+const BESIDE: f32 = crate::parts::EDGE_PICK_PX * EDGES_ASKED * FACE_TO_SPARE * 2.0 * HAND_PIXEL;
+
 /// The origin is on a face, not behind it, when it is no further past it than this (mm): as a
 /// sketch's region is ([`crate::parts::pick_scene_selected`]).
 const ON_FACE: f32 = 1e-2;
@@ -60,6 +65,20 @@ fn view_of(o: Vec3, d: Vec3, dist: f32, pixel: f32) -> ViewState {
         ..default()
     }
     .with_rotation(Transform::IDENTITY.looking_to(d, up).rotation)
+}
+
+/// How far along the ray `o`, `d` the model is that it passes close by ([`BESIDE`]): the nearest
+/// that rays round it meet, all the way out and half of it.
+pub fn beside(cache: &PartCache, o: Vec3, d: Vec3) -> Option<f32> {
+    let (u, v) = d.any_orthonormal_pair();
+    let round = (0..8).map(|k| Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4));
+    round
+        .flat_map(|at| [at, at / 2.0])
+        .filter_map(|at| {
+            let past = (u * at.x + v * at.y) * BESIDE.tan();
+            crate::parts::pick_face_on_ray(cache, o, (d + past).normalize()).map(|(.., t)| t)
+        })
+        .min_by(f32::total_cmp)
 }
 
 impl Picker<'_> {

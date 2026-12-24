@@ -132,6 +132,8 @@ struct Shelf {
     pressed: Option<(f32, Option<Vec2>, String)>,
     /// Finish was pressed with a conflict in the sketch, and it was said: again, and it goes on.
     warned: bool,
+    /// The conflict in the sketch when a tool was last chosen: it has been told.
+    told: Option<cadrs_sketch::solve::Source>,
 }
 
 /// A second pull on the same spot, too soon after the first to have read what took its button's
@@ -206,6 +208,7 @@ fn spawn(world: &mut World) {
             items: Vec::new(),
             pressed: None,
             warned: false,
+            told: None,
         });
     }
 }
@@ -300,7 +303,14 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
                 let size = units.with_unit(mm, cadrs_sketch::units::Quantity::Length);
                 return Some(tr_with("vr-why-corner-fits", &[("reason", &why), ("fits", &size)]));
             }
-            let (_, name) = crate::sketch_release::conflict(world)?;
+            let (source, name) = crate::sketch_release::conflict(world)?;
+            // (Told already, and another tool chosen since: what that asks for is said too.)
+            if world.resource::<Shelf>().told == Some(source)
+                && world.resource::<ActiveSketchTool>().tool != SketchTool::Select
+            {
+                let why = tr_with("vr-why-conflict-still", &[("name", &name)]);
+                return Some(format!("{why} {}", tr(hint(world, doing))));
+            }
             Some(tr_with("vr-why-conflict", &[("name", &name)]))
         }
         Doing::Modelling => {
@@ -508,6 +518,17 @@ fn opened_again(world: &World) -> bool {
         .is_some_and(|e| {
             e.open.is_some() && e.placed.is_none() && e.next.is_empty() && e.first.is_none()
         })
+}
+
+/// A curved face is what is selected: Sketch, which would be on a flat one, asks for another.
+fn curved_picked(world: &World) -> bool {
+    let picked = world.get_resource::<Selection>().and_then(|s| s.0.last().copied());
+    let (Some(crate::viewport::Pick::Face(part, face)), Some(cache)) =
+        (picked, world.get_resource::<crate::parts::PartCache>())
+    else {
+        return false;
+    };
+    !crate::parts::is_flat(cache, part, &face)
 }
 
 /// The size being typed is the sketch's first: all of it is scaled to match.
@@ -1252,6 +1273,17 @@ fn corner_fits(world: &World) -> Option<(cadrs_sketch::DimensionId, f64)> {
 /// Whatever is typed is kept, as another tool is chosen: a shape that is drawn for that is told
 /// of. (Half a number made a speck of it, and the board went close up to that.)
 fn keep_shape(world: &mut World) -> bool {
+    let open = |world: &World| {
+        let editor = world.get_resource::<crate::sketch_dimension::DimensionEditor>();
+        editor.and_then(|e| Some((e.open?.id, e.first.is_some())))
+    };
+    let size = |world: &World, id| {
+        let sketch = crate::sketch_tools::world_sketch(world)?;
+        let d = sketch.dimensions.get(id)?;
+        let units = world.resource::<crate::WorkspaceUnits>().0;
+        Some((d.value, crate::sketch_dimension::dimension_text(d, &units)))
+    };
+    let was = open(world).and_then(|(id, first)| Some((id, first, size(world, id)?.0)));
     let typed = world
         .get_resource::<SketchDraw>()
         .is_some_and(|d| d.state.is_drawing() && !matches!(d.state, DrawState::Line { .. }));
@@ -1259,6 +1291,14 @@ fn keep_shape(world: &mut World) -> bool {
     let kept = crate::sketch::keep_typed(world);
     if typed && kept && crate::sketch_tools::shape_count(world) > shapes {
         crate::refusal::note(world, tr("vr-shelf-drawn-as-typed"));
+    } else if kept
+        && let Some((id, first, before)) = was
+        && let Some((now, text)) = size(world, id)
+        && now != before
+    {
+        // (It was typed and not said to be done: the first size changes all that is drawn.)
+        let says = if first { "vr-shelf-size-kept-first" } else { "vr-shelf-size-kept" };
+        crate::refusal::note_and_go_on(world, tr_with(says, &[("size", &text)]));
     }
     kept
 }
@@ -1484,9 +1524,12 @@ fn show(world: &mut World) {
         true => (tr("vr-shelf-cut-made"), wrong),
         false => (what, wrong),
     });
-    let goes_on = doing == Doing::Sketching
-        && world.get_resource::<crate::refusal::Refusal>().is_some_and(|r| r.goes_on)
-        && world.resource::<ActiveSketchTool>().tool != SketchTool::Select;
+    let goes_on = world.get_resource::<crate::refusal::Refusal>().is_some_and(|r| r.goes_on)
+        && match doing {
+            Doing::Sketching => world.resource::<ActiveSketchTool>().tool != SketchTool::Select,
+            Doing::Dialog(_) => true,
+            _ => false,
+        };
     // (What is wrong comes before a note of what was done.)
     let (hint, wrong) = if let Some(said) = said.clone().filter(|(_, wrong)| *wrong) {
         said
@@ -1786,7 +1829,17 @@ fn press(world: &mut World, id: &str) {
             }
         }
         ("leave-sketch", _) => crate::sketch::cancel_sketch(world),
-        ("extrude", Some(Doing::Sketching)) => crate::sketch::accept_and_extrude(world),
+        ("extrude", Some(Doing::Sketching)) => {
+            // (Of an outline left open beside a closed one nothing would be said.)
+            let left_open = sketch_drawn(world).is_some_and(|(_, g)| {
+                !cadrs_sketch::infer::loose_ends(g).is_empty()
+                    && !cadrs_sketch::region::regions_shared(g).is_empty()
+            });
+            crate::sketch::accept_and_extrude(world);
+            if left_open && !world.contains_resource::<SketchSession>() {
+                crate::refusal::note_and_go_on(world, tr("vr-shelf-open-left-out"));
+            }
+        }
         ("plane-top" | "plane-front" | "plane-right", _) => {
             use crate::viewport::{Pick, PickRequest, PlaneKind};
             let plane = match id {
@@ -1801,8 +1854,14 @@ fn press(world: &mut World, id: &str) {
             if let Some(t) = tool
                 && keep_shape(world)
             {
+                let told = crate::sketch_release::conflict(world).map(|(s, _)| s);
+                world.resource_mut::<Shelf>().told = told;
+                let curved = doing == Some(Doing::Modelling) && id == "sketch" && curved_picked(world);
                 let_go(world);
                 launch_tool(world, t.launch);
+                if curved {
+                    crate::refusal::note(world, tr("vr-shelf-hint-plane-curved"));
+                }
             }
         }
     }

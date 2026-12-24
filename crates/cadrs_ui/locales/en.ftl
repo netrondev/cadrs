@@ -8777,6 +8777,9 @@ vr-undone-named = { $name } is taken back.
 vr-undone-other = Undone.
 vr-shelf-undone = Undone. Redo brings it back.
 # $constraint: "Perpendicular"
+vr-shelf-size-kept = The size is { $size } now.
+vr-shelf-size-kept-first = The size is { $size } now, and the drawing is scaled to it.
+vr-shelf-open-left-out = An outline that is still open is left out.
 vr-shelf-drawn-as-typed = The shape is drawn with the size typed for it. Undo takes it away.
 vr-shelf-set-picked = { $constraint } is set.
 vr-shelf-set-picked-already = { $constraint } holds there already.
@@ -8837,6 +8840,7 @@ vr-why-feature = { $name } can't be made: { $reason }
 # Why a sketch on the face of a part is red
 vr-why-face-gone = the face it was drawn on is gone
 # $name: a constraint ("Equal") or a size ("40")
+vr-why-conflict-still = { $name } still can't hold with the rest.
 vr-why-conflict = { $name } can't hold together with the rest of the sketch. Remove it, or delete another red mark or size.
 # Finish or Extrude was pressed all the same
 vr-why-conflict-finish = { $name } can't hold with the rest, so the shape isn't what its sizes say. Remove it, or press Finish sketch again to leave it so.

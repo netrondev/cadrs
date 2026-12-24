@@ -323,6 +323,8 @@ struct Room<'w, 's> {
     board: Res<'w, super::board::Board>,
     arrow: super::arrow::Handle<'w, 's>,
     dialogs: Query<'w, 's, (), With<cadrs_ui::DialogRoot>>,
+    bare: super::sketch_ray::Bare<'w, 's>,
+    head: Query<'w, 's, &'static GlobalTransform, With<VrHead>>,
 }
 
 fn aim(
@@ -383,6 +385,21 @@ fn aim(
                     || room.picker.asked())
             {
                 a = m;
+            }
+            // Close past the model's outline, to the hand or to the eye, the ray is beside the
+            // model, not on the picture of it on the monitor behind. (A hand held near the model
+            // swings far for what looks a small miss.)
+            let passes = |from: Vec3, at: Vec3| {
+                let far = from.distance(at);
+                let ray = (stage.to_world(from), stage.dir_to_world((at - from) / far));
+                super::picker::beside(cache, ray.0, ray.1).is_some_and(|t| t / stage.scale < far)
+            };
+            if let Aim::Panel { panel, pixel, at } = a
+                && room.bare.view_at(panel, pixel)
+                && (passes(o, at)
+                    || room.head.iter().any(|h| passes(in_room(&root, h).translation, at)))
+            {
+                a = Aim::Nothing;
             }
         }
         aiming.0 = a;
@@ -523,6 +540,22 @@ impl Keys<'_, '_> {
     }
 }
 
+/// The desktop view on the monitor, as a hand points at it.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct MonitorView<'w, 's> {
+    cache: Option<Res<'w, PartCache>>,
+    desk: super::sketch_ray::Desk<'w, 's>,
+    bare: super::sketch_ray::Bare<'w, 's>,
+}
+
+impl MonitorView<'_, '_> {
+    /// Whether nothing to pick is at `pixel` of `panel`, in the view on the monitor.
+    fn empty_at(&self, picker: &Picker, panel: Entity, pixel: Vec2) -> bool {
+        self.bare.view_at(panel, pixel)
+            && self.cache.as_ref().is_some_and(|c| self.desk.is_empty_at(c, picker, pixel))
+    }
+}
+
 /// How far (px) a pull may be from a button it is for: from the middle of where four meet.
 const BETWEEN_KEYS: f32 = super::keyboard::KEY_GAP;
 
@@ -545,6 +578,7 @@ pub(super) fn point(
     picker: super::picker::Picker,
     mut missed: ResMut<Missed>,
     keys: Keys,
+    monitor: MonitorView,
 ) {
     // (Until its plane is chosen a sketch has no board, and the light goes with the ray.)
     let sketch = sketch.filter(|s| !s.waiting_for_plane);
@@ -699,6 +733,13 @@ pub(super) fn point(
             pointer.clicked = Some((now, *id, at.clone(), ray));
             if *id == PointerId::Mouse {
                 pointer.rest.clicked(at.clone());
+            }
+            // (A pull on the monitor's view beside all it shows is a miss as one in the room is.)
+            if let Aim::Panel { panel, pixel, .. } = aim
+                && picker.asked()
+                && monitor.empty_at(&picker, panel, pixel)
+            {
+                missed.model = true;
             }
         } else if picks_model && !matches!(aim, Aim::Arrow { .. }) {
             // What the desktop's view shows elsewhere, or not at all, is picked as a click on

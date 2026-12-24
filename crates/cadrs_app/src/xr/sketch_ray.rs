@@ -48,6 +48,52 @@ pub struct OnPlane {
     monitor: Entity,
 }
 
+/// The 3D view itself: its area, and the gaps between the panels floating over it.
+type OfTheView = Or<(With<ViewportArea>, With<crate::document::ViewportBackdrop>)>;
+
+/// What of the interface is on top, as a click there would find it.
+#[derive(SystemParam)]
+pub struct Bare<'w, 's> {
+    stack: Res<'w, bevy::ui::UiStack>,
+    #[allow(clippy::type_complexity)]
+    nodes: Query<
+        'w,
+        's,
+        (
+            &'static ComputedNode,
+            &'static bevy::ui::UiGlobalTransform,
+            &'static InheritedVisibility,
+            Option<&'static bevy::ui::CalculatedClip>,
+            Option<&'static bevy::picking::Pickable>,
+            &'static bevy::ui::ComputedUiTargetCamera,
+        ),
+    >,
+    cameras: Query<'w, 's, &'static bevy::camera::RenderTarget>,
+    view: Query<'w, 's, (), OfTheView>,
+    monitor: Query<'w, 's, &'static VrPanel, With<VrMonitor>>,
+}
+
+impl Bare<'_, '_> {
+    /// Whether the 3D view itself is at `pixel` of `panel`, the monitor: no dialog, menu or
+    /// button is over it there.
+    pub fn view_at(&self, panel: Entity, pixel: Vec2) -> bool {
+        use bevy::camera::RenderTarget;
+        let Ok(panel) = self.monitor.get(panel) else { return false };
+        let on_it = |camera: Entity| matches!(self.cameras.get(camera), Ok(RenderTarget::Image(i)) if i.handle == panel.image);
+        let top = self.stack.partitions().rev().flat_map(|s| s.iter().rev()).find(|e| {
+            self.nodes.get(**e).is_ok_and(|(node, place, shown, clip, pickable, camera)| {
+                shown.get()
+                    && node.size() != Vec2::ZERO
+                    && pickable.is_none_or(|p| p.should_block_lower)
+                    && camera.get().is_some_and(on_it)
+                    && node.contains_point(*place, pixel)
+                    && clip.is_none_or(|c| c.contains_point(pixel))
+            })
+        });
+        top.is_some_and(|e| self.view.contains(*e))
+    }
+}
+
 impl Desk<'_, '_> {
     /// The desktop view, its rectangle, the monitor's pixels per logical pixel, the monitor.
     fn view(&self) -> Option<(crate::camera::ViewState, Rect, f32, Entity)> {
@@ -58,6 +104,18 @@ impl Desk<'_, '_> {
             1.0 / area.inverse_scale_factor(),
             self.monitor.iter().next()?,
         ))
+    }
+
+    /// Whether a click on the monitor's `pixel` picks nothing in the desktop view there.
+    pub fn is_empty_at(
+        &self,
+        cache: &crate::parts::PartCache,
+        picker: &super::picker::Picker,
+        pixel: Vec2,
+    ) -> bool {
+        self.view().is_some_and(|(view, rect, px, _)| {
+            picker.pick(cache, &view, pixel / px - rect.center()).is_none()
+        })
     }
 
     /// Where the desktop view shows the model's point `at`, if a click there picks `pick` too

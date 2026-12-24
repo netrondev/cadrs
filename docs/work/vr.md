@@ -286,3 +286,14 @@ round itself means the edge it was made from (`parts::edge_of_round`, `vr_round_
 width is part of drawing it: one Undo (`vr_slot_one_undo`; joined steps of one element are one plain
 step, `a_joined_step_squashes_with_the_next`). A sketch's Undo says what it took back, and degrees
 for a length are called that.
+
+### ✓ Beside the model is not on the monitor
+The monitor shows the same model as the table, and a pull a little past the top of a tall part took
+another edge there. A ray that passes the model's outline within about 5°, for the hand or as the
+eyes see the spot, is beside the model (`picker::beside`, `vr_beside_a_tall_part`), unless a dialog
+or a button is what is there (`sketch_ray::Bare`). A pull on the monitor's empty view while something
+is asked for says "Nothing there" as well.
+
+A size kept by choosing another tool is told (`vr_size_kept_is_told`), so is an open outline that
+Extrude leaves out (`vr_open_left_out`) and a curved face Sketch can't use; abc takes the letters
+away again (`vr_curved_and_letters`). A conflict told once is short, before what the tool asks for.
