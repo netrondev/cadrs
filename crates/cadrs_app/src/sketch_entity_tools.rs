@@ -980,6 +980,8 @@ fn entity_tools_pointer(
                         if let Some(at) = corner {
                             commands
                                 .queue(move |world: &mut World| make_corner(world, at, kind, None));
+                        } else if t.first_line.is_none() {
+                            crate::sketch_tools::not_that(&mut commands, "vr-shelf-not-a-corner");
                         }
                     }
                 }

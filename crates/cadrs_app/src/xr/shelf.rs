@@ -663,6 +663,12 @@ fn takes_a_face(world: &World) -> bool {
     })
 }
 
+/// Shapes are drawn in the sketch, and none has a size yet.
+fn unsized_shapes(world: &World) -> bool {
+    crate::sketch_tools::world_sketch(world)
+        .is_some_and(|s| !s.curves.is_empty() && s.dimensions.is_empty())
+}
+
 /// What to do next.
 fn hint(world: &World, doing: Doing) -> &'static str {
     match doing {
@@ -700,6 +706,7 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                     (true, 0 | 1) => "vr-shelf-hint-extrude",
                     (true, _) => "vr-shelf-hint-extrude-more",
                     (false, 0) if !has_part(world) => "vr-shelf-hint-extrude-none",
+                    (false, 0) => "vr-shelf-hint-extrude-face",
                     (false, _) => "vr-shelf-hint-extrude-regions",
                 }
             }
@@ -854,8 +861,20 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                 | SketchTool::Ellipse
                 | SketchTool::EllipseAxes
                 | SketchTool::Polygon
+                | SketchTool::CircumscribedPolygon
+                    if unsized_shapes(world) =>
+                {
+                    "vr-shelf-hint-draw-next"
+                }
+                SketchTool::CenterRectangle
+                | SketchTool::Circle
+                | SketchTool::CenterArc
+                | SketchTool::Ellipse
+                | SketchTool::EllipseAxes
+                | SketchTool::Polygon
                 | SketchTool::CircumscribedPolygon => "vr-shelf-hint-draw-centre",
                 SketchTool::Point => "vr-shelf-hint-draw-point",
+                _ if unsized_shapes(world) => "vr-shelf-hint-draw-next",
                 _ => "vr-shelf-hint-draw",
             }
         }
@@ -1386,7 +1405,14 @@ fn press(world: &mut World, id: &str) {
             // (Told what is wrong with a size that can't be, and out of the tool all the same.)
             crate::sketch::keep_typed(world);
             let_go(world);
-            crate::sketch_tools::stop_tool(world)
+            crate::sketch_tools::stop_tool(world);
+            // (What the shape waited for goes with it.)
+            let asked = [tr("sketch-typed-unfinished"), tr("sketch-typed-aim")];
+            let of_shape = |why: &String| asked.contains(why);
+            let said = world.get_resource::<crate::refusal::Refusal>().and_then(|r| r.why.as_ref());
+            if said.is_some_and(of_shape) {
+                crate::refusal::clear(world);
+            }
         }
         ("fit", _) => {
             if doing == Some(Doing::Sketching) {

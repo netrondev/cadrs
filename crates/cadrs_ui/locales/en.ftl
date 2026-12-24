@@ -2407,7 +2407,7 @@ sketch-typed-sides = A polygon has 3 to 50 sides
 sketch-typed-follows = That size already follows from what the shape is joined to, so the dimension only shows it.
 # A line's length was taken with OK before the hand pointed the way the line goes
 sketch-typed-aim = Point the way the next line goes first: it has no direction yet
-sketch-typed-unfinished = Its other size is missing: type it, or pull the trigger where the shape ends
+sketch-typed-unfinished = Its other size is missing: type it, or pull the trigger where the shape ends. Stop tool drops the shape.
 sketch-typed-no-reach = That radius is too small to reach both ends
 
 ## crates/cadrs_app/src/sketch_dxf.rs
@@ -8692,6 +8692,7 @@ vr-shelf-hint-plane-undone = The plane was undone, and the sketch with it. Redo 
 vr-shelf-hint-corner-line = Now the other line of the corner.
 vr-shelf-hint-draw-point = Pull the trigger on the board where the point goes.
 vr-shelf-hint-draw = Pull the trigger on the board where the shape starts.
+vr-shelf-hint-draw-next = Pull the trigger where the next shape starts, or choose Dimension to give this one its sizes.
 vr-shelf-hint-draw-centre = Pull the trigger on the board where the middle of the shape goes.
 vr-shelf-hint-sides = Type how many sides it has, then OK. Or pull the trigger to keep the number shown.
 vr-shelf-hint-size = Type its size on the number pad, or pull the trigger where it ends.
@@ -8740,6 +8741,7 @@ vr-shelf-hint-extrude = Pull the blue arrow, or type the depth, then OK.
 # Several shapes are drawn.
 vr-shelf-hint-extrude-more = Pull the blue arrow or type the depth, then OK. Pull the trigger on a shape to add it or leave it out.
 vr-shelf-hint-extrude-none = There is no shape to extrude yet. Cancel, then choose Sketch to draw one.
+vr-shelf-hint-extrude-face = Every sketch is used. Pull the trigger on a flat face to extrude that, or Cancel and choose Sketch to draw a new shape.
 vr-shelf-hint-extrude-regions = Pull the trigger on the shapes to extrude.
 vr-shelf-hint-no-part = There is no part yet for this. Cancel, then choose Sketch to draw a shape and Extrude to make it a part.
 vr-shelf-hint-edges = Pull the trigger on the edges, or on a face for all of its edges. Type the size, then OK.
@@ -8770,6 +8772,9 @@ vr-held-in-line = The point is held in line with another point, which settles th
 vr-held-freed = The point is free: pull it where it should be, or give it a size.
 # A whole face is among what a fillet or chamfer rounds
 vr-shelf-hint-edges-face = A whole face is taken, with all its edges. For single edges, pull the trigger on the face again to let it go. Type the size, then OK.
+vr-shelf-not-a-line = That is not a straight line. Pull the trigger on the line to mirror across first.
+vr-shelf-not-mirrored = That can't be mirrored. Pull the trigger on a line, a circle or an arc.
+vr-shelf-not-a-corner = That is not a corner. Pull the trigger where two lines meet.
 vr-shelf-missed = Nothing there. Point until it lights up, then pull the trigger.
 vr-shelf-asks = { $what }, with the trigger.
 vr-shelf-hint-revolve = Pull the trigger on a closed shape to turn.

@@ -735,6 +735,12 @@ fn edit_tools_pointer(
                 .flatten()
         })
     };
+    // What a hand's pull with Offset takes is a curve. A point beside the ray, or the origin in the
+    // middle of a shape, is none: the pull is on what is round it.
+    let hit_at = |pos: Vec2| {
+        let only_curves = tool.tool == SketchTool::Offset && cadrs_sketch::hit::coarse_pointer();
+        hit_at(pos).filter(|e| !only_curves || matches!(e, SketchEntity::Curve(_)))
+    };
     for input in inputs.read() {
         if input.pointer_id != PointerId::Mouse || !active {
             continue;
@@ -944,7 +950,11 @@ fn mirror_pick(
                 },
             );
         }
-        _ => {}
+        (None, Some(_)) => crate::sketch_tools::not_that(commands, "vr-shelf-not-a-line"),
+        // (The mirror line itself.)
+        (Some(axis), Some(e)) if mirror_line(sketch, e) == Some(axis) => {}
+        (Some(_), Some(_)) => crate::sketch_tools::not_that(commands, "vr-shelf-not-mirrored"),
+        (_, None) => {}
     }
 }
 

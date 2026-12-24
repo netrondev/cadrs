@@ -39,6 +39,10 @@ const EDGES_ASKED: f32 = 2.2;
 /// all edge.
 const FACE_TO_SPARE: f32 = 2.0;
 
+/// The origin is on a face, not behind it, when it is no further past it than this (mm): as a
+/// sketch's region is ([`crate::parts::pick_scene_selected`]).
+const ON_FACE: f32 = 1e-2;
+
 /// The view from a hand at `o` along the unit `d` (world), its focus `dist` mm ahead: the ray
 /// through its middle is the hand's.
 pub fn hand_view(o: Vec3, d: Vec3, dist: f32) -> ViewState {
@@ -124,7 +128,7 @@ impl Picker<'_> {
                 // The ray as far on over the face, away from the edge, as leaves the edge within
                 // a quarter of the way across.
                 let view = hand_view(o, d, dist);
-                let face = |offset| match self.pick(cache, &view, offset) {
+                let face = |offset| match self.by_hand(cache, &view, offset) {
                     Some(Pick::Face(p, f)) => Some((p, f)),
                     _ => None,
                 };
@@ -134,13 +138,42 @@ impl Picker<'_> {
         })
     }
 
-    /// What `view` picks at `offset` from its middle.
+    /// What a hand picks at `offset` from the middle of its `view`. (The desktop's origin is drawn
+    /// over the part and taken through it. A hand takes what it sees, and the origin lies behind
+    /// the middle of a part drawn round it.)
+    pub fn by_hand(&self, cache: &PartCache, view: &ViewState, offset: Vec2) -> Option<Pick> {
+        let (eye, _) = view.ray(Vec2::ZERO);
+        let to = -eye;
+        let hidden = || {
+            crate::parts::pick_face_on_ray(cache, eye, to.normalize())
+                .is_some_and(|(.., t)| t < to.length() - ON_FACE)
+        };
+        // (Nothing is drawn on the origin: a pull there is on a plane, in its middle.)
+        let for_plane = self.sketch.as_ref().is_some_and(|s| s.waiting_for_plane);
+        match self.pick(cache, view, offset) {
+            Some(Pick::Origin) if for_plane || hidden() => self.pick_of(cache, view, offset, false),
+            pick => pick,
+        }
+    }
+
+    /// What a click picks at `offset` from the middle of the desktop's `view`.
     pub fn pick(&self, cache: &PartCache, view: &ViewState, offset: Vec2) -> Option<Pick> {
+        self.pick_of(cache, view, offset, true)
+    }
+
+    fn pick_of(
+        &self,
+        cache: &PartCache,
+        view: &ViewState,
+        offset: Vec2,
+        origin: bool,
+    ) -> Option<Pick> {
         let selected = self.selection.as_deref().map_or(&[][..], |s| &s.0);
         let mut filter = self.filter()?;
         if self.planes_rest(cache) {
             filter.planes = [false; 3];
         }
+        filter.origin &= origin;
         crate::parts::pick_scene_selected(cache, view, offset, filter, selected)
     }
 }

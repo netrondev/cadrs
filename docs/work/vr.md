@@ -186,3 +186,13 @@ A hand's pull inside a shape with Offset takes its outline (`vr_offset_outline`)
 edge is taken from the quarter of the face beside it, up to twice as far off as before
 (`picker::FACE_TO_SPARE`, `vr_edge_from_beside`). The outlines of small round parts lie on them
 (`parts::EYE_PIXEL`).
+
+### ✓ A pull is on what is seen, or it is said why not
+With Offset a hand's pull is on a curve or on the shape round it, never on the origin or a point in
+its middle (`vr_offset_middle`). The origin is not taken through a part (`picker::ON_FACE`,
+`vr_edge_over_origin`). Mirror and Fillet say what they can't use, a pull inside a shape lets go of
+a selected line, and Stop tool takes back what a shape asked for (`vr_said_why`). The diameters of
+circles round one middle go different ways (`beside_concentric`, `vr_washer_sizes`).
+A changed size that would lay a corner of the drawing flat moves everything evenly instead
+(`ops::solve_moving_first`, `a_shorter_side_leaves_a_triangle`, `vr_short_side`), on the desktop too.
+Fit turns the part back to its front on purpose (`vr_table_fit`).

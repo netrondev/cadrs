@@ -432,7 +432,7 @@ impl Room<'_, '_> {
         let edge = self.picker.asked_edge(cache, (o, d), reach);
         let pick = edge
             .map(|(p, _)| p)
-            .or_else(|| self.picker.pick(cache, &view, Vec2::ZERO));
+            .or_else(|| self.picker.by_hand(cache, &view, Vec2::ZERO));
         if let Some(pick) = pick
             && let Some(t) = flat_distance(cache, pick, o, d)
         {

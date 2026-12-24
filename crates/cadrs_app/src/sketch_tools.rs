@@ -1295,6 +1295,7 @@ pub(crate) fn sketch_pointer(
     };
     // What is under the pointer for selecting: a constraint glyph (with no tool), a dimension
     // value (with no tool or the Dimension tool), else a point, a part vertex or a curve.
+    let in_air = draw.hand;
     let pick_at = |pos: Vec2| {
         select
             .then(|| crate::sketch_glyphs::glyph_at(&overlay, pos))
@@ -1363,6 +1364,12 @@ pub(crate) fn sketch_pointer(
                 }
             })
             .or_else(|| map.axis_at(pos))
+            // (A hand lets go of what is selected by a pull beside it, which an axis right across
+            // the board is in the way of: there is nothing to do with one that is selected.)
+            .filter(|e| {
+                !(select && in_air)
+                    || !matches!(e, SketchEntity::Origin | SketchEntity::XAxis | SketchEntity::YAxis)
+            })
     };
     // The size a hand changes by a pull at `pos` while it draws or constrains.
     let size_at = |pos: Vec2| {
@@ -1707,6 +1714,12 @@ pub(crate) fn sketch_pointer(
                                 execute(&mut commands, target, op);
                             }
                             Some(e) => selection.toggle(e),
+                            // A hand lets go of what is selected by a pull beside it, inside a shape
+                            // as out of it.
+                            None if draw.hand && !selection.0.is_empty() => {
+                                selection.0.clear();
+                                region_sel.0.clear();
+                            }
                             None => {
                                 // Inside a closed region: select it (X2, the Area readout);
                                 // empty space clears the selection.
@@ -2140,9 +2153,14 @@ pub(crate) fn sketch_pointer(
 /// A hand's pull with a tool that takes what is there was on nothing: it can't tell that from a
 /// pull that wasn't seen.
 pub(crate) fn nothing_there(commands: &mut Commands) {
+    not_that(commands, "vr-shelf-missed");
+}
+
+/// A hand's pull was on something the tool can't take: the shelf says `why`.
+pub(crate) fn not_that(commands: &mut Commands, why: &'static str) {
     if cadrs_sketch::hit::coarse_pointer() {
-        commands.queue(|world: &mut World| {
-            crate::refusal::refuse(world, cadrs_ui::i18n::tr("vr-shelf-missed"))
+        commands.queue(move |world: &mut World| {
+            crate::refusal::refuse(world, cadrs_ui::i18n::tr(why))
         });
     }
 }
@@ -4028,6 +4046,28 @@ fn open_next(world: &mut World) {
 /// How far (px) outside its circle a diameter is written.
 const DIAMETER_OFF: f64 = 24.0;
 
+/// Whether the diameter of another circle round `c`'s middle is written the way `angle` goes from
+/// it: how far apart two such are depends on the zoom, and they come to read "Ø12.7Ø40".
+fn beside_concentric(s: &Sketch, c: CurveId, angle: f64) -> bool {
+    let middle = |k: CurveId| match s.curves.get(k)?.kind {
+        CurveKind::Circle { center, .. } => Some(s.pos(center)),
+        _ => None,
+    };
+    let own = middle(c);
+    s.dimensions.values().any(|d| {
+        matches!(d.kind, DimensionKind::Diameter { curve } if curve != c
+            && middle(curve).zip(own).is_some_and(|(a, b)| a.distance(b) < DISTINCT)
+            && SVec2::from_angle(d.offset).dot(SVec2::from_angle(angle)) > SAME_WAY)
+    })
+}
+
+/// Middles nearer than this (mm) are one.
+const DISTINCT: f64 = 1e-6;
+
+/// The cosine of the angle within which two values written outward are in each other's way: half of
+/// the quarter turn between the diagonals they are put on.
+const SAME_WAY: f64 = std::f64::consts::FRAC_1_SQRT_2;
+
 /// Whether another circle's diameter is written about where `c`'s would be: two circles round one
 /// middle read "Ø20Ø40".
 fn beside_diameter(s: &Sketch, c: CurveId, at: SVec2, px_per_mm: f64) -> bool {
@@ -4537,9 +4577,11 @@ pub fn quick_dim_op(
                                 let apart = |a: &f64| !beside_diameter(s, c, at(a), px_per_mm);
                                 let round = [Q, 3.0 * Q, -Q, -3.0 * Q];
                                 // (On another circle's line it can still be read; on its number not.)
+                                let alone = |a: &f64| apart(a) && !beside_concentric(s, c, *a);
                                 round
                                     .into_iter()
-                                    .find(|a| apart(a) && !label_crowded(s, at(a), &[c], px_per_mm))
+                                    .find(|a| alone(a) && !label_crowded(s, at(a), &[c], px_per_mm))
+                                    .or_else(|| round.into_iter().find(alone))
                                     .or_else(|| round.into_iter().find(apart))
                                     .unwrap_or(Q)
                             }

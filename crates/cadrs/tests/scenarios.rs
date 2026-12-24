@@ -4165,6 +4165,53 @@ fn scenario_vr_pad_words() {
     run_scenario("vr_pad_words");
 }
 
+/// VR by hand alone: a pull where the default planes cross, on the origin, takes a plane to draw on.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_plane_middle() {
+    run_scenario("vr_plane_middle");
+}
+
+/// VR by hand alone: Offset takes a pull in the very middle of a shape drawn round the origin, for its
+/// outline and for where the copy goes: a wall of 80·50 − 70·40.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_offset_middle() {
+    run_scenario("vr_offset_middle");
+}
+
+/// VR by hand alone: the middle of a block's front edge, with the origin behind it, is the edge: chosen
+/// before the tool, R5 takes (1 − π/4)·5²·80 off.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_edge_over_origin() {
+    run_scenario("vr_edge_over_origin");
+}
+
+/// VR by hand alone: the sizes of a washer's two circles are written on different sides, not over each
+/// other; its hole pulled on as well is not called the only shape, and fills it: 2·π·20².
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_washer_sizes() {
+    run_scenario("vr_washer_sizes");
+}
+
+/// VR by hand alone: a triangle's side of 44.7 made 20, just what its corner is aside of the base's
+/// end: it stays a triangle, some 2 to 18 high on its base of 50, and can be extruded.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_short_side() {
+    run_scenario("vr_short_side");
+}
+
+/// VR by hand alone: a pull a tool can't use says why; one beside a selected line, on an axis inside the
+/// shape, lets it go; and what a shape waited for is no longer asked once Stop tool drops it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_said_why() {
+    run_scenario("vr_said_why");
+}
+
 /// VR by hand alone: a bar with a circle over each end, extruded whole: a link, |a ∪ b| = |a| + |b| −
 /// |a ∩ b|, with both its round ends.
 #[test]

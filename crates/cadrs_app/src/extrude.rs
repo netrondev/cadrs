@@ -1073,7 +1073,11 @@ fn toggle_region(world: &mut World, sketch: FeatureId, index: u32) {
     let whole = e.sketches.contains(&sketch);
     one_by_one(world, sketch, &r, &mut e.sketches, &mut e.regions);
     let taken = e.regions.iter().any(same);
-    if whole && !taken && crate::in_vr(world) {
+    let only = world
+        .resource::<PartCache>()
+        .sketch_regions(sketch)
+        .is_some_and(|r| r.regions.len() == 1);
+    if whole && !taken && only && crate::in_vr(world) {
         // (Nothing changes to be seen.)
         crate::refusal::note(world, cadrs_ui::i18n::tr("vr-shelf-only-shape"));
     }
