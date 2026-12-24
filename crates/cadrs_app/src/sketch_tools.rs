@@ -2166,7 +2166,15 @@ pub(crate) fn sketch_pointer(
                 None
             } else {
                 // (What a constraint tool can't take doesn't light up under a hand.)
-                pick_at(c).filter(|e| !cadrs_sketch::hit::coarse_pointer() || fits(*e))
+                // (A line whose middle it takes does.)
+                let middle = |e: SketchEntity| {
+                    let with: Vec<_> = selection.0.iter().copied().chain([e]).collect();
+                    constraint_tool.is_some_and(|k| {
+                        cadrs_sketch::constraint::at_its_middle(k, snap_sketch, &with)
+                    })
+                };
+                pick_at(c)
+                    .filter(|e| !cadrs_sketch::hit::coarse_pointer() || fits(*e) || middle(*e))
             }
         }
     };

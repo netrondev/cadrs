@@ -8726,7 +8726,7 @@ vr-shelf-hint-value = Type the value on the number pad, then OK.
 vr-shelf-hint-value-first = Type the value, then OK. The first size scales the whole sketch to match.
 vr-shelf-hint-constrain = Pull the trigger on each line or point to constrain.
 vr-shelf-hint-corner = Pull the trigger on a corner, then type the size.
-vr-shelf-hint-corner-more = The next corners get the same size. Stop when you are done.
+vr-shelf-hint-corner-more = The next corners get the same size. Choose Stop tool when you are done.
 vr-shelf-hint-slot = Pull the trigger where the slot starts and where it ends, or on a line to put one round it.
 vr-shelf-hint-slot-width = Type how wide the slot is, or pull the trigger where its side goes.
 vr-shelf-hint-trim = Pull the trigger on each piece to cut away.
@@ -8751,7 +8751,7 @@ vr-shelf-hint-offset = Pull the trigger inside a shape to offset its outline, or
 vr-shelf-hint-inside = That is the inside of the shape, not a line. Extrude makes it solid. To change or delete a line, point at it until it lights up.
 vr-shelf-hint-offset-side = Pull the trigger where the copy goes, then type how far.
 vr-shelf-hint-mirror = Pull the trigger on the line to mirror across.
-vr-shelf-hint-mirror-shapes = Pull the trigger on each line or shape to mirror. Stop when you are done.
+vr-shelf-hint-mirror-shapes = Pull the trigger on each line or shape to mirror. Choose Stop tool when you are done.
 # The arrow points straight at the user
 vr-shelf-hint-extrude-end-on = Hold the trigger on the blue arrow and move your hand towards you or away, or type the depth. Then OK.
 vr-shelf-hint-extrude = Pull the blue arrow, or type the depth, then OK.
@@ -8769,6 +8769,8 @@ vr-shelf-undone = Undone. Redo brings it back.
 vr-shelf-set = { $constraint } is set. Pull the trigger on the next ones, or choose another tool.
 vr-shelf-only-shape = That is the only shape, and it is taken. Pull the blue arrow or type the depth, or pull the trigger on it again to leave it out.
 vr-shelf-cuts-now = Pushed into the part, it cuts now: Remove. Pull the arrow out again to add.
+# The same, when the extrude is finished
+vr-shelf-cut-made = It went into the part, so it cut: Remove. Undo takes it back.
 vr-shelf-set-already = { $constraint } holds there already. Pull the trigger on the next ones, or choose another tool.
 # A button: removes the constraint or size that conflicts. $name: "Equal", "40"
 vr-shelf-settle = Remove { $name }
@@ -8814,6 +8816,8 @@ vr-why-too-large-face = { $size } is too large for all of the face's edges. { $f
 vr-why-failed = This can't be made: { $reason }
 # $name: the feature's, "Fillet 1"
 vr-why-feature = { $name } can't be made: { $reason }
+# Why a sketch on the face of a part is red
+vr-why-face-gone = the face it was drawn on is gone
 # $name: a constraint ("Equal") or a size ("40")
 vr-why-conflict = { $name } can't hold together with the rest of the sketch. Remove it, or delete another red mark or size.
 # Finish or Extrude was pressed all the same

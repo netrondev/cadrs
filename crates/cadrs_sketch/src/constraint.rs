@@ -721,6 +721,14 @@ impl From<Constraint> for ConstraintSpec {
     }
 }
 
+/// Whether the last of `sel`, a line, stands for its middle ([`fit_op`]): level with a point
+/// picked before it, or crossing a line picked before it there.
+pub fn at_its_middle(kind: ConstraintKind, s: &Sketch, sel: &[crate::SketchEntity]) -> bool {
+    matches!(sel, [.., crate::SketchEntity::Curve(_)])
+        && matches!(fit(kind, s, sel), Fit::Invalid)
+        && !matches!(fit_midpoints(kind, s, sel), Fit::Invalid)
+}
+
 /// The selections that use the middle of a line, which needs a point there
 /// ([`PointSpec::Midpoint`], #798):
 /// - Horizontal and Vertical of points and lines together: each line counts as its midpoint,

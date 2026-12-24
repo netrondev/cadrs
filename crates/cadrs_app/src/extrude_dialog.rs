@@ -115,6 +115,13 @@ impl Layout {
         }
     }
 
+    /// The rows wait for a number being typed when only the operation, chosen by itself, turned:
+    /// a depth shown at its first digits, -1 of -12, already cuts, and built anew the dialog lost
+    /// what was typed (the 2 after it was all of the depth).
+    fn waits_for(&self, next: &Self, s: &ExtrudeSession, typing: bool) -> bool {
+        typing && s.op_auto && Self { op: next.op, ..self.clone() } == *next
+    }
+
     /// End types a first end offers with this layout (Symmetric: only Blind and Through all).
     fn end_types(&self) -> Vec<EndType> {
         EndType::ALL.to_vec()
@@ -1011,6 +1018,20 @@ fn depth_refused(cache: &PartCache, feature: FeatureId, e: &ExtrudeFeature) -> b
             .is_some_and(|m| m.contains("depth"))
 }
 
+/// The operation's tabs show `op`, when it turned by itself.
+pub(crate) fn follow_op(
+    commands: &mut Commands,
+    tabs: Entity,
+    state: &cadrs_ui::TabStripState,
+    op: BooleanOp,
+) {
+    if let Some(i) = BooleanOp::ALL.iter().position(|o| *o == op)
+        && i != state.selected
+    {
+        commands.queue(move |world: &mut World| cadrs_ui::select_tab(world, tabs, i));
+    }
+}
+
 /// Spawns, updates and removes the dialog.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn sync_extrude_dialog(
@@ -1026,6 +1047,7 @@ pub(crate) fn sync_extrude_dialog(
     mut q_numbers: Query<(Entity, &Role, &mut NumberFieldState), Without<StaticCopy>>,
     mut q_selects: Query<(&Role, &mut SelectState), Without<StaticCopy>>,
     q_edit: Query<&cadrs_ui::NumberFieldEdit>,
+    q_tabs: Query<(Entity, &Role, &cadrs_ui::TabStripState), Without<StaticCopy>>,
     mut commands: Commands,
 ) {
     let (Some(doc), Some(s)) = (doc, session) else {
@@ -1055,8 +1077,10 @@ pub(crate) fn sync_extrude_dialog(
     let layout = Layout::of(e, &s);
     // A new dialog, or a new layout: (re)build it.
     let current = q_dialog.iter().next().map(|(ent, l, _)| (ent, l.0.clone()));
+    let editing = focus.get().and_then(|f| q_edit.get(f).ok()).map(|e| e.0);
+    let typing = editing.is_some_and(|e| q_numbers.contains(e));
     match current {
-        Some((_, ref l)) if *l == layout => {}
+        Some((_, ref l)) if *l == layout || l.waits_for(&layout, &s, typing) => {}
         other => {
             if let Some((ent, _)) = other {
                 commands.entity(ent).try_despawn();
@@ -1076,6 +1100,11 @@ pub(crate) fn sync_extrude_dialog(
                 .id();
             commands.entity(area).add_child(dialog);
             return;
+        }
+    }
+    for (tabs, role, state) in &q_tabs {
+        if *role == Role::Op {
+            follow_op(&mut commands, tabs, state, e.op);
         }
     }
     for (_, _, mut st) in &mut q_dialog {
@@ -1114,7 +1143,6 @@ pub(crate) fn sync_extrude_dialog(
             *l = want;
         }
     }
-    let editing = focus.get().and_then(|f| q_edit.get(f).ok()).map(|e| e.0);
     for (entity, role, mut n) in &mut q_numbers {
         let text = match role {
             Role::Depth => shown.depth_expr.clone(),

@@ -4265,6 +4265,48 @@ fn scenario_vr_loose_ends() {
     run_scenario("vr_loose_ends");
 }
 
+/// VR by hand alone: a hole's distance to the edge of the part, its label put beyond the edge, is that
+/// distance: 10 typed puts the hole's centre 10 from the edge (it was taken for a diameter across a
+/// centreline, and the hole came 5 from it).
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_size_to_edge() {
+    run_scenario("vr_size_to_edge");
+}
+
+/// VR by hand alone: a depth of -12 typed slowly, a pause after each key: it cuts from the -1 on, and
+/// the 2 goes on the number (the dialog, built anew for Remove, took it for all of the depth).
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_minus_twelve() {
+    run_scenario("vr_minus_twelve");
+}
+
+/// VR by hand alone: the extrude's arrow is taken by the rim of its head, 2 beside its middle, and
+/// pulled up by 10: the pin of Ø8 is 15 high (a pull there went through to the plate behind it, whose
+/// face was extruded too).
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_arrow_rim() {
+    run_scenario("vr_arrow_rim");
+}
+
+/// VR by hand alone: the only shape taken of an extrude is left out by a pull and put back by the next
+/// at the same place: the drawing stays where it is under the hand.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_shape_off_and_on() {
+    run_scenario("vr_shape_off_and_on");
+}
+
+/// VR by hand alone: a boss is made level with the middle of the plate's edge, which lights up as it is
+/// pointed at. The plate deleted, the shelf says the sketch on it lost its face; Undo brings it back.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_edge_middle() {
+    run_scenario("vr_edge_middle");
+}
+
 /// VR by hand alone: a pull where the default planes cross, on the origin, takes a plane to draw on.
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]

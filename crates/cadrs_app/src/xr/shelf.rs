@@ -409,10 +409,16 @@ fn failing(world: &World) -> Option<(FeatureId, String, String)> {
     let el = world
         .get_resource::<crate::ActiveDocument>()?
         .active_element()?;
+    // (A sketch whose face is gone is why what is made of it fails: it comes first.)
+    let lost = world.get_resource::<crate::sketch_constrain::SketchFacesLost>();
+    let why = |f: FeatureId| {
+        let lost = lost.is_some_and(|l| l.0.contains(&f)).then(|| tr("vr-why-face-gone"));
+        failed(world, f).or(lost)
+    };
     el.features()
         .iter()
         .filter(|f| crate::feature_list::editable(el, f.id))
-        .find_map(|f| Some((f.id, f.name.clone(), failed(world, f.id)?)))
+        .find_map(|f| Some((f.id, f.name.clone(), why(f.id)?)))
 }
 
 /// A number typed in the dialog is one it can't take (it is shown red there).
@@ -1296,6 +1302,13 @@ fn show(world: &mut World) {
     let said = world
         .get_resource::<crate::refusal::Refusal>()
         .and_then(|r| Some((r.why.clone()?, !r.note)));
+    // (Its depth typed and OK pressed, it is made: there is no arrow any more.)
+    let cuts = tr("vr-shelf-cuts-now");
+    let made = !world.contains_resource::<crate::extrude::ExtrudeSession>();
+    let said = said.map(|(what, wrong)| match made && what == cuts {
+        true => (tr("vr-shelf-cut-made"), wrong),
+        false => (what, wrong),
+    });
     // (What is wrong comes before a note of what was done.)
     let (hint, wrong) = if let Some(said) = said.clone().filter(|(_, wrong)| *wrong) {
         said

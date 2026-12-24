@@ -1452,6 +1452,39 @@ fn draw_sketches(
                 dot(&mut dots, &frame, p.pos, r, map.px_per_mm(), color);
             }
         }
+        // A corner of a part, or the middle of its edge, that a constraint is to take: no point
+        // of the sketch, until it is used.
+        for (e, r) in hover
+            .0
+            .iter()
+            .map(|e| (*e, POINT))
+            .chain(selection.0.iter().map(|e| (*e, SELECTED_POINT)))
+        {
+            if let (SketchEntity::Link(link), Some(open)) = (e, editing)
+                && let Some((p, _)) =
+                    crate::sketch_links::vertex_at(features, open, &frame, &parts, link)
+            {
+                let color = if r == POINT { hover_core() } else { selected() };
+                snap_disc(&mut dots, &frame, p, map.px_per_mm());
+                dot(&mut dots, &frame, p, r, map.px_per_mm(), color);
+            }
+        }
+        // The middle of the line pointed at, where that is what a constraint is to take.
+        if let (crate::sketch::SketchTool::Constrain(kind), Some(e @ SketchEntity::Curve(k))) =
+            (tool.tool, hover.0)
+        {
+            let on = session
+                .as_ref()
+                .and_then(|s| external.get(s.feature))
+                .map_or(sketch, |(_, e)| &e.sketch);
+            let with: Vec<_> = selection.0.iter().copied().chain([e]).collect();
+            if cadrs_sketch::constraint::at_its_middle(kind, on, &with)
+                && let Some(mid) = on.curve_mid(k)
+            {
+                snap_disc(&mut dots, &frame, mid, map.px_per_mm());
+                dot(&mut dots, &frame, mid, POINT, map.px_per_mm(), hover_core());
+            }
+        }
         if draw.show_loose && !draw.state.is_drawing() {
             let n = frame.normal().map(|x| x as f32);
             let rot = Quat::from_rotation_arc(Vec3::Z, Vec3::from_array(n));

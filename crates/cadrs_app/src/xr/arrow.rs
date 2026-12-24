@@ -223,18 +223,15 @@ impl Handle<'_, '_> {
     }
 
     /// How far off in the room (m) the world ray (`o`, unit `d`) passes the shown arrow, when
-    /// it passes as near as the desktop's pointer must be to take it; `scale` the room's mm to
-    /// the metre.
+    /// it passes as near what is drawn as the desktop's pointer must be to its line; `scale` the
+    /// room's mm to the metre.
     pub fn under(&self, (o, d): (Vec3, Vec3), scale: f32) -> Option<f32> {
         let (foot, way) = self.at()?;
         let tip = way * LENGTH * self.view.view.px_flat(foot);
-        // The nearest the ray comes to the arrow, from its foot to its tip.
-        let along = nearest_along(foot, tip.normalize_or(way), o, d)
-            .map_or(0.0, |s| (s / tip.length()).clamp(0.0, 1.0));
-        let p = foot + tip * along;
-        let t = (p - o).dot(d);
-        let near = t * (ARROW_GRAB * HAND_PIXEL).tan();
-        (t > 0.0 && (o + d * t).distance(p) < near).then_some(t / scale)
+        // (Its head is wider than a pointer's reach: a pull on its rim went through to the part.)
+        let (along, gap) = crate::manipulator::ray_passes(foot, tip, (o, d));
+        let t = (foot + tip * along - o).dot(d);
+        (t > 0.0 && gap < t * (ARROW_GRAB * HAND_PIXEL).tan()).then_some(t / scale)
     }
 }
 

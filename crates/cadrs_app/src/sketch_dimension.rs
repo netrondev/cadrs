@@ -358,10 +358,8 @@ fn dimension_pointer(
     };
     // Picks and proposals are made on the copy with the face's part edges (a sketch on a
     // face measures to them; `place` uses the ones measured).
-    let sketch: &cadrs_sketch::Sketch = session
-        .as_deref()
-        .and_then(|s| external.get(s.feature))
-        .map_or(sketch, |(_, e)| &e.sketch);
+    let copy = session.as_deref().and_then(|s| external.get(s.feature)).map(|(_, e)| e);
+    let sketch: &cadrs_sketch::Sketch = copy.map_or(sketch, |e| &e.sketch);
     let active = tool.tool == SketchTool::Dimension;
     // Chosen by a hand with something selected that can be measured, it measures that, as a
     // constraint tool takes what is selected.
@@ -569,7 +567,10 @@ fn dimension_pointer(
         state
             .cursor
             .and_then(|c| map.to_sketch(c - Vec2::new(0.0, 5.0)))
-            .and_then(|c| propose_at(sketch, &with, c))
+            .and_then(|c| match copy {
+                Some(e) => e.propose_dimension(&with, c),
+                None => propose_at(sketch, &with, c),
+            })
     } else {
         None
     };

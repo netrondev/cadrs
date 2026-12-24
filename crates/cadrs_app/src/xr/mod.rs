@@ -722,16 +722,29 @@ const EDIT_SHOWN: f32 = 1.0;
 /// is built, and is put back when it no longer fits. Not from under a hand: not once it was
 /// moved by one, nor while one holds something or a sketch is on the board. Another tab's model
 /// is another model, and is placed anew.
-fn keep_on_table(world: &mut World, mut kept: Local<Kept>, mut edited: Local<f32>) {
+fn keep_on_table(
+    world: &mut World,
+    mut kept: Local<Kept>,
+    mut edited: Local<f32>,
+    mut built: Local<bool>,
+) {
     let Some(now) = world
         .get_resource::<crate::ActiveDocument>()
         .and_then(|d| Some((d.active_element()?.id, d.history.undo_len())))
     else {
         return;
     };
+    // (The only shape of an extrude left out, there is no part until it or another is taken: the
+    // shapes stay where the hand is. The one put back jumped from under it.)
+    let choosing = world.contains_resource::<crate::extrude::ExtrudeSession>();
+    let parts = world
+        .get_resource::<crate::parts::PartCache>()
+        .is_some_and(|c| c.shown_bounds().is_some());
+    *built = choosing && (*built || parts);
     let vr = *world.resource::<VrStage>();
     let busy = world.resource::<board::Board>().shown()
         || arrow::pulled_to(world).is_some()
+        || (*built && !parts)
         || world
             .query::<&input::VrHand>()
             .iter(world)

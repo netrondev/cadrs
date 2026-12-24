@@ -461,7 +461,7 @@ fn show(world: &mut World) {
     let ok = match value {
         Value::Dialog(d, _) => super::shelf::acceptable(world, d),
         _ if super::shelf::lacks_pick(world) || names_variable(world) => false,
-        _ if text.trim().is_empty() => false,
+        _ if unbegun(&text) => false,
         Value::Focused(_) if seen(&text) => {
             super::shelf::dialog(world).is_none_or(|d| super::shelf::acceptable(world, d))
         }
@@ -516,8 +516,8 @@ fn remember(world: &mut World, value: Value, on: Entity, text: &str) {
         }
         return;
     }
-    // (All of it erased, to type another: not a number that can't be.)
-    if text.trim().is_empty() {
+    // (All of it erased, to type another: not a number that can't be. Nor is its minus.)
+    if unbegun(text) {
         pad.typed = None;
         return;
     }
@@ -749,6 +749,11 @@ pub(super) fn unshown(world: &World) -> bool {
     typed.is_some_and(|(_, since)| since.is_finite())
 }
 
+/// No digit of a number is typed yet: nothing, or its minus alone.
+fn unbegun(text: &str) -> bool {
+    text.trim().trim_start_matches(['-', '−']).is_empty()
+}
+
 /// The number pad's field stands empty: a number is to be typed before OK.
 pub(super) fn waits(world: &World) -> bool {
     let on = world
@@ -758,7 +763,7 @@ pub(super) fn waits(world: &World) -> bool {
     let blank = |f: Entity| {
         world
             .get::<EditableText>(f)
-            .is_some_and(|t| t.value().to_string().trim().is_empty())
+            .is_some_and(|t| unbegun(t.value().to_string().as_str()))
     };
     // (Emptied, then left for a pick on the part: it is still to be typed.)
     let left = || {

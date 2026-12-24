@@ -102,6 +102,12 @@ impl RevolveLayout {
             connector: field == ExtrudeField::AxisConnector,
         }
     }
+
+    /// The rows wait for an angle being typed when only the operation, chosen by itself, turned
+    /// (as an extrude's: `extrude_dialog`).
+    fn waits_for(&self, next: &Self, op_auto: bool, typing: bool) -> bool {
+        typing && op_auto && Self { op: next.op, ..self.clone() } == *next
+    }
 }
 
 /// What an interactive part of the dialog is for.
@@ -730,7 +736,10 @@ pub(crate) fn sync_revolve_dialog(
     mut q_lists: Query<(&Role, &mut SelectionListState), Without<StaticCopy>>,
     mut q_numbers: Query<(Entity, &Role, &mut NumberFieldState), Without<StaticCopy>>,
     mut q_selects: Query<(&Role, &mut SelectState), Without<StaticCopy>>,
-    q_edit: Query<&cadrs_ui::NumberFieldEdit>,
+    (q_edit, q_tabs): (
+        Query<&cadrs_ui::NumberFieldEdit>,
+        Query<(Entity, &Role, &cadrs_ui::TabStripState), Without<StaticCopy>>,
+    ),
     mut q_error: Query<(&mut Text, &mut Node), With<RevolveErrorLine>>,
     mut commands: Commands,
 ) {
@@ -772,8 +781,10 @@ pub(crate) fn sync_revolve_dialog(
     let labels = labels(el.features(), &cache, s.feature, r);
     let layout = RevolveLayout::of(r, s.field);
     let current = q_dialog.iter().next().map(|(ent, l, _)| (ent, l.clone()));
+    let editing = focus.get().and_then(|f| q_edit.get(f).ok()).map(|e| e.0);
+    let typing = editing.is_some_and(|e| q_numbers.contains(e));
     match current {
-        Some((_, ref l)) if *l == layout => {}
+        Some((_, ref l)) if *l == layout || l.waits_for(&layout, s.op_auto, typing) => {}
         other => {
             if let Some((ent, _)) = other {
                 commands.entity(ent).try_despawn();
@@ -793,6 +804,11 @@ pub(crate) fn sync_revolve_dialog(
                 .id();
             commands.entity(area).add_child(dialog);
             return;
+        }
+    }
+    for (tabs, role, state) in &q_tabs {
+        if *role == Role::Op {
+            crate::extrude_dialog::follow_op(&mut commands, tabs, state, r.op);
         }
     }
     for (_, _, mut st) in &mut q_dialog {
@@ -833,7 +849,6 @@ pub(crate) fn sync_revolve_dialog(
             *l = want;
         }
     }
-    let editing = focus.get().and_then(|f| q_edit.get(f).ok()).map(|e| e.0);
     for (entity, role, mut n) in &mut q_numbers {
         let text = match role {
             Role::Angle => shown.angle_expr.clone(),

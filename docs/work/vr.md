@@ -233,3 +233,15 @@ with Snap to grid on (`sketch_tools::candidate_on_grid`, `an_outline_drawn_off_s
 `vr_off_square`): rounded, it was off its own guides, solving moved it back, and the next line began
 beside it. This held for the mouse too. An outline that is open has its loose ends ringed when the
 shelf leads back to it (`infer::loose_ends`, `vr_loose_ends`).
+
+### ✓ A size to the part's edge, a depth of two digits
+A distance to an edge of the part is that distance also with its label beyond the edge: the edge is
+construction once it is used, and was taken for a centreline, so 10 typed put a hole 5 from it, with
+the mouse too (`dimension::is_centreline`, `a_distance_to_an_edge_is_never_doubled`,
+`vr_size_to_edge`). A depth of -12 typed slowly is -12: the extrude cut from its first digit on, and
+its dialog, built anew for Remove, took the 2 for all of it. The rows wait now while a number is
+typed (`extrude_dialog::Layout::waits_for`, `vr_minus_twelve`; the revolve's too). The extrude's
+arrow is taken wherever it is seen (`manipulator::ray_passes`, `vr_arrow_rim`), the shapes of an
+extrude stay in place while the only one is left out and put back (`vr_shape_off_and_on`), and a line
+whose middle a constraint is to take lights up with its middle (`constraint::at_its_middle`,
+`vr_edge_middle`).

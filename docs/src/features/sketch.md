@@ -311,7 +311,8 @@ pointer; click to place it. What it measures depends on the picks:
 - a circle or arc with another piece of geometry: the distance to its near or far side, by which
   side of the circle you clicked;
 - a point and a construction line, placed across the line: a diameter (twice the distance), as a
-  revolve about that line will have.
+  revolve about that line will have. (A part's edge is only ever measured to: its distance is the
+  distance, wherever the label goes.)
 
 A **Fillet** or **Chamfer** keeps the corner it took away as a small hollow point,
 the virtual sharp, where the two lines would still meet: pick it as a point to dimension to the
