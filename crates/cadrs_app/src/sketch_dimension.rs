@@ -95,6 +95,9 @@ pub struct DimensionEditor {
     pub open: Option<OpenEdit>,
     /// The dimension just placed as the sketch's first: its typed value scales the sketch.
     pub first: Option<DimensionId>,
+    /// The dimension a hand has just placed and the undo step that did: the value typed for it
+    /// goes into that step, so that one Undo takes it away again.
+    pub placed: Option<(DimensionId, u64)>,
     /// Dimensions whose editor opens next, one after the other as each is committed (a
     /// chamfer's two distances, S9.2). Esc drops them.
     pub next: std::collections::VecDeque<DimensionId>,
@@ -684,6 +687,10 @@ fn place(world: &mut World, mut d: Dimension) {
         && !d.driven
     {
         open_editor(world, id);
+        let step = world.resource::<ActiveDocument>().history.last_step();
+        world.resource_mut::<DimensionEditor>().placed = step
+            .filter(|_| cadrs_sketch::hit::coarse_pointer())
+            .map(|step| (id, step));
         if first && d.kind.quantity() == units::Quantity::Length {
             world.resource_mut::<DimensionEditor>().first = Some(id);
         }
@@ -981,7 +988,8 @@ fn close_editor(world: &mut World, commit: bool) {
     if let Ok(e) = world.get_entity_mut(open.entity) {
         e.despawn();
     }
-    world.resource_mut::<DimensionEditor>().first = None;
+    let mut editor = world.resource_mut::<DimensionEditor>();
+    (editor.first, editor.placed) = (None, None);
     let frame = world.resource::<bevy::diagnostic::FrameCount>().0;
     world.resource_mut::<QuickDimFlow>().consumed_frame = Some(frame);
     world.resource_mut::<InputFocus>().clear();
@@ -1206,15 +1214,36 @@ fn set_value(world: &mut World, id: DimensionId, value: f64, text: &str) {
     } else {
         SketchOp::Batch(vec![op, SketchOp::SetDimensionExpr { id, expr }])
     };
-    if let Some(mut doc) = world.get_resource_mut::<ActiveDocument>()
-        && let Err(e) = doc.execute(&EditSketch {
-            element,
-            feature,
-            op,
-        })
-    {
-        warn!("cannot set the dimension: {e}");
+    let placed = world.resource::<DimensionEditor>().placed;
+    let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
+        return;
+    };
+    match doc.execute(&EditSketch {
+        element,
+        feature,
+        op,
+    }) {
+        Ok(()) => {
+            if let Some((_, step)) = placed.filter(|(of, _)| *of == id) {
+                doc.join_last(step);
+            }
+        }
+        Err(e) => warn!("cannot set the dimension: {e}"),
     }
+}
+
+/// The open value is of a fillet and is too large for it: the most it can be (mm), itself too
+/// large.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn past_limit(world: &World) -> Option<(DimensionId, f64)> {
+    let editor = world.get_resource::<DimensionEditor>()?;
+    let open = editor.open?;
+    world.get::<DimEditBox>(open.entity)?.error.as_ref()?;
+    let units = world.resource::<crate::WorkspaceUnits>().0;
+    let typed = units.parse_length(&editor_text(world, open.entity)?)?;
+    let first = editor.first == Some(open.id);
+    let limit = fillet_without_room(world_sketch(world)?, open.id, typed, first)??;
+    Some((open.id, limit))
 }
 
 /// The edit that gives dimension `id` the value `value`, scaling the whole sketch for its first

@@ -1523,6 +1523,12 @@ fn on_connector_button(
     }
 }
 
+/// The sketch being edited lets go of its plane, to be given another.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn let_go_of_plane(world: &mut World) {
+    set_plane(world, None);
+}
+
 /// Turns the mate connector button on or off. On, a sketch that has a plane lets go of it for the
 /// connector picked next; off with nothing picked, it goes back on that plane.
 pub fn toggle_connector_pick(world: &mut World) {

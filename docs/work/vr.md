@@ -245,3 +245,15 @@ arrow is taken wherever it is seen (`manipulator::ray_passes`, `vr_arrow_rim`), 
 extrude stay in place while the only one is left out and put back (`vr_shape_off_and_on`), and a line
 whose middle a constraint is to take lights up with its middle (`constraint::at_its_middle`,
 `vr_edge_middle`).
+
+### ✓ After a refusal the next thing works
+A number that was asked for and is still up on the pad can't be, whatever refused it: the next digit
+begins another (`keypad::Pad::refused`, `vr_refused_begins_again`). A corner's radius that is too
+large offers one that fits in a sketch too (`sketch_dimension::past_limit`, `vr_corner_refused`), and
+an offset that can't be made says so on the shelf and the pad (`vr_offset_refused`). Edit on a sketch
+whose face is gone asks for another plane at once (`sketch::let_go_of_plane`, `vr_new_plane`). A
+circle through a point is dragged by its centre across it without coming to nothing, with the mouse
+too: the point is no target (`infer::tied_to`), and a drag whose nearest place leaves something no
+size waits where it was (`solve::Near::Collapses`, `a_circle_through_the_origin_is_dragged_across_it`,
+`vr_circle_across_origin`). One Undo takes away a dimension just set, a pull on a shape of a selected
+sketch takes the shape alone, and Through all asks for no depth (`vr_one_undo_a_size`).

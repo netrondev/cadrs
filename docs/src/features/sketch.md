@@ -176,7 +176,9 @@ that point is neither copied nor cut. Texts and sketch patterns in the selection
 yet. A whole sketch is copied with **Copy sketch** in the feature list's context menu.
 
 Drag a point or a line to move it, or a circle or arc to change its radius; constraints and
-dimensions hold while you drag.
+dimensions hold while you drag. Where following the pointer would leave a line or a circle no size
+at all (the center of a circle held through a point, dragged onto that point), it waits until the
+pointer is past.
 
 | Tool | What it does |
 | --- | --- |

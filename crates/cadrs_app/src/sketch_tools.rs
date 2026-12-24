@@ -1970,13 +1970,16 @@ pub(crate) fn sketch_pointer(
             // Not the point itself, its own curves or the points those curves already tie it
             // to (a drop there would collapse the curve).
             let own: Vec<CurveId> = sketch.curves_at(p).collect();
+            let tied = infer::tied_to(sketch, p);
             let mut exclude = vec![p];
-            for c in &own {
-                exclude.extend(sketch.curve_points(*c));
-            }
+            exclude.extend(tied.iter().filter_map(|q| match q {
+                PointRef::Point(q) => Some(*q),
+                PointRef::Origin => None,
+            }));
             let ctx = ToolContext {
                 woken,
                 exclude,
+                exclude_origin: tied.contains(&PointRef::Origin),
                 exclude_curves: own,
                 grid: draw.grid,
                 ..ToolContext::default()

@@ -332,6 +332,8 @@ pub struct ToolContext {
     pub suppress: bool,
     /// Points that are not targets (a dragged point, S11.4).
     pub exclude: Vec<PointId>,
+    /// The origin is no target either: a circle dragged by its center goes through it.
+    pub exclude_origin: bool,
     /// Curves that are not targets (the ones a dragged point belongs to).
     pub exclude_curves: Vec<CurveId>,
     /// Where nothing is inferred, the point snaps to a grid of this step (mm) instead; the
@@ -525,7 +527,9 @@ fn infer_from(
             Kind::Origin,
             Vec2::ZERO,
         )))
-        .filter(|(_, _, pos)| away_from_anchor(*pos))
+        .filter(|(r, _, pos)| {
+            away_from_anchor(*pos) && !(ctx.exclude_origin && *r == PointRef::Origin)
+        })
         .filter_map(|(r, kind, pos)| {
             let d = px(pos.distance(cursor));
             let within = match r {
@@ -888,6 +892,28 @@ pub fn drag_candidate(mut c: Candidate) -> Candidate {
         c.kind = Kind::Guide;
     }
     c
+}
+
+/// The points that the curves `p` is a point of are tied to: their own other points, and those
+/// that a circle or an arc about `p` is held through. Dragged onto one of them, `p` would leave
+/// the curve no size.
+pub fn tied_to(s: &Sketch, p: PointId) -> Vec<PointRef> {
+    let own: Vec<CurveId> = s.curves_at(p).collect();
+    let others = own.iter().flat_map(|c| s.curve_points(*c)).map(PointRef::Point);
+    let about = |c: &CurveRef| {
+        matches!(c, CurveRef::Curve(c) if matches!(
+            s.curves.get(*c).map(|c| c.kind),
+            Some(CurveKind::Circle { center, .. } | CurveKind::Arc { center, .. }) if center == p
+        ))
+    };
+    let through = s.constraints.values().filter_map(|c| match c {
+        ConstraintOf::PointOnCurve(q, c) if about(c) => Some(*q),
+        _ => None,
+    });
+    others
+        .chain(through)
+        .filter(|q| *q != PointRef::Point(p))
+        .collect()
 }
 
 /// S11.4: the constraints a dragged point `p` gets where inference snapped it (`placed`, from

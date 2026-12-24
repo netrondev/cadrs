@@ -1967,7 +1967,12 @@ fn apply_pick_requests(
     pick_override: Res<PickFilterOverride>,
     derived: Option<Res<crate::derived_ui::DerivedSession>>,
     mut row_click: ResMut<FeatureRowClick>,
+    #[cfg(not(target_arch = "wasm32"))] vr: Option<Res<crate::xr::VrMode>>,
 ) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let by_hand = vr.is_some_and(|m| m.on());
+    #[cfg(target_arch = "wasm32")]
+    let by_hand = false;
     // (The mate dialog takes the picks as connectors, P3B.2; the assembly's Mate connector
     // dialog its entities, P3B.7.)
     // The Insert dialog's Standard content tab takes holes from the selection (P3B.5).
@@ -2009,7 +2014,18 @@ fn apply_pick_requests(
                 selection.toggle(p);
                 row_click.anchor = Some(p);
             }
-            (Some(p), None) => selection.toggle(p),
+            (Some(p), None) => {
+                // (A shape of a sketch taken by hand is that shape, not it and all the sketch,
+                // which is still selected from when it was drawn.)
+                if by_hand
+                    && let Pick::Region(sketch, _)
+                    | Pick::SketchCurve(sketch, _)
+                    | Pick::SketchPoint(sketch, _) = p
+                {
+                    selection.0.retain(|s| *s != Pick::Feature(sketch));
+                }
+                selection.toggle(p)
+            }
             (None, _) => selection.0.clear(),
         }
     }

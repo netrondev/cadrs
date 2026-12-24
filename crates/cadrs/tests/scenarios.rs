@@ -4307,6 +4307,54 @@ fn scenario_vr_edge_middle() {
     run_scenario("vr_edge_middle");
 }
 
+/// VR by hand alone: 2 sides are refused, and the 8 typed next is 8 of them (it was 28); a circle of
+/// Ø-20 is refused, and 20 after it is 20.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_refused_begins_again() {
+    run_scenario("vr_refused_begins_again");
+}
+
+/// VR by hand alone: a corner of R60 is refused; 15 typed next is 15, and a pull on the next corner
+/// keeps it. There 60 again: the shelf offers a radius that fits.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_corner_refused() {
+    run_scenario("vr_corner_refused");
+}
+
+/// VR by hand alone: an offset inward past a corner's radius is refused on the shelf, and on the pad
+/// when it is typed; 8 typed next is made.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_offset_refused() {
+    run_scenario("vr_offset_refused");
+}
+
+/// VR by hand alone: the plate under a boss is deleted. Edit on the sketch that lost its face asks for
+/// another plane at once; with Top chosen the boss is whole again, on it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_new_plane() {
+    run_scenario("vr_new_plane");
+}
+
+/// VR by hand alone: a circle through the origin is dragged by its centre right across the origin, and
+/// held there a moment (it lies on the axis, and stays on it): it goes on through the origin, and never comes to nothing.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_circle_across_origin() {
+    run_scenario("vr_circle_across_origin");
+}
+
+/// VR by hand alone: one Undo takes a dimension just set away. After Extrude is cancelled, a pull on one
+/// shape of the sketch takes that shape alone. With Through all on, no depth is asked for.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_one_undo_a_size() {
+    run_scenario("vr_one_undo_a_size");
+}
+
 /// VR by hand alone: a pull where the default planes cross, on the origin, takes a plane to draw on.
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]

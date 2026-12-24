@@ -607,8 +607,12 @@ pub(crate) fn op_when_kept(world: &World, e: &ExtrudeFeature) -> BooleanOp {
 fn cut_by_itself(world: &mut World, mut e: ExtrudeFeature) {
     e.op = BooleanOp::Remove;
     world.resource_mut::<ExtrudeSession>().cuts = Some(e.flip);
+    let says = match e.end {
+        EndType::ThroughAll => "vr-shelf-cuts-through",
+        _ => "vr-shelf-cuts-now",
+    };
     set_params(world, e, BooleanOp::Remove.label());
-    crate::refusal::note(world, cadrs_ui::i18n::tr("vr-shelf-cuts-now"));
+    crate::refusal::note(world, cadrs_ui::i18n::tr(says));
 }
 
 /// Through all, chosen for the open extrude or not any more (VR). To go through is to cut: as

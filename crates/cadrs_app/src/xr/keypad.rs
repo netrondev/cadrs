@@ -86,6 +86,9 @@ struct Pad {
     /// The undo step the number being typed has made: showing it further along goes into it, so
     /// that one Undo takes back the number and not its last digit.
     step: Option<u64>,
+    /// The field whose number was asked for and is still up: it can't be, and the next digit
+    /// begins another.
+    refused: Option<Entity>,
 }
 
 /// How far (m) the panel's inner edge is to the side of the middle.
@@ -200,6 +203,7 @@ fn spawn(world: &mut World) {
         was: None,
         typed: None,
         step: None,
+        refused: None,
     });
 }
 
@@ -432,6 +436,11 @@ fn show(world: &mut World) {
         return;
     };
     let on = field(world, value);
+    // (A pull on the board or the shelf asks for the number too.)
+    let refusal = world.get_resource_ref::<crate::refusal::Refusal>();
+    if refusal.is_some_and(|r| r.is_changed() && r.why.is_some() && !r.note) {
+        world.resource_mut::<Pad>().refused = on;
+    }
     let text = on
         .and_then(|f| world.get::<EditableText>(f))
         .map(|t| t.value().to_string())
@@ -563,8 +572,7 @@ fn remember(world: &mut World, value: Value, on: Entity, text: &str) {
     }
 }
 
-/// A pull on an OK that can't be: the number was refused, and the next digit begins another.
-/// (After a refused 30, a 5 made 305.)
+/// A pull on an OK that can't be: the number was refused.
 fn on_refused_ok(
     click: On<bevy::picking::events::PointerClick>,
     pad: Option<Res<Pad>>,
@@ -573,10 +581,8 @@ fn on_refused_ok(
 ) {
     if pad.is_some_and(|p| p.ok == click.entity && disabled.contains(p.ok)) {
         commands.queue(|world: &mut World| {
-            if let Some(Value::Focused(f)) = value(world)
-                && let Some(mut t) = world.get_mut::<EditableText>(f)
-            {
-                t.queue_edit(TextEdit::SelectAll);
+            if let Some(Value::Focused(f)) = value(world) {
+                world.resource_mut::<Pad>().refused = Some(f);
             }
         });
     }
@@ -611,6 +617,13 @@ fn take_up(world: &mut World, value: Value) {
 
 fn press(world: &mut World, id: &str) {
     let Some(value) = value(world) else { return };
+    let on = field(world, value);
+    let refused = {
+        let mut pad = world.resource_mut::<Pad>();
+        // (Answered, the value goes, and its field with it.)
+        let asked = matches!(id, "ok" | "next").then_some(on).flatten();
+        std::mem::replace(&mut pad.refused, asked).is_some_and(|f| Some(f) == on)
+    };
     let named = |code: KeyCode, logical: Key| KeySpec {
         code,
         logical,
@@ -654,6 +667,10 @@ fn press(world: &mut World, id: &str) {
         "backspace" => named(KeyCode::Backspace, Key::Backspace),
         _ => {
             take_up(world, value);
+            // (After a refused 30, a 5 made 305.)
+            if refused && let Some(mut t) = on.and_then(|f| world.get_mut::<EditableText>(f)) {
+                t.queue_edit(TextEdit::SelectAll);
+            }
             if let Some(c) = id.chars().next() {
                 world.resource_mut::<VrKeys>().char(c);
             }

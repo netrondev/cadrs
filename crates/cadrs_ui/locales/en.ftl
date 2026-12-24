@@ -8675,6 +8675,7 @@ vr-shelf-hint-adds-inside = This starts inside the part, and adds only where it 
 vr-shelf-hint-takes-all = This takes all of the part away. Push the arrow less deep, or choose Add.
 vr-shelf-hint-variable = Now the name of the variable, or take the # away again.
 vr-shelf-hint-plane-curved = That face is curved. Point at a flat face, or choose a plane here.
+vr-shelf-hint-plane-again = Choose a new plane or a flat face for this sketch: point at it and pull the trigger.
 vr-shelf-hint-plane = Point at a plane or a flat face and pull the trigger to draw on it.
 # $name: Top, Front or Right
 vr-shelf-hint-plane-named = { $name } plane: pull the trigger to draw on it.
@@ -8754,6 +8755,7 @@ vr-shelf-hint-mirror = Pull the trigger on the line to mirror across.
 vr-shelf-hint-mirror-shapes = Pull the trigger on each line or shape to mirror. Choose Stop tool when you are done.
 # The arrow points straight at the user
 vr-shelf-hint-extrude-end-on = Hold the trigger on the blue arrow and move your hand towards you or away, or type the depth. Then OK.
+vr-shelf-hint-extrude-through = It goes all the way through. Choose OK, or Through all again to give it a depth.
 vr-shelf-hint-extrude = Pull the blue arrow, or type the depth, then OK.
 # Several shapes are drawn.
 vr-shelf-hint-extrude-more = Pull the blue arrow or type the depth, then OK. Pull the trigger on a shape to add it or leave it out.
@@ -8768,6 +8770,7 @@ vr-shelf-undone = Undone. Redo brings it back.
 # $constraint: "Perpendicular"
 vr-shelf-set = { $constraint } is set. Pull the trigger on the next ones, or choose another tool.
 vr-shelf-only-shape = That is the only shape, and it is taken. Pull the blue arrow or type the depth, or pull the trigger on it again to leave it out.
+vr-shelf-cuts-through = It cuts all the way through now: Remove. Choose OK, or Through all again to give it a depth.
 vr-shelf-cuts-now = Pushed into the part, it cuts now: Remove. Pull the arrow out again to add.
 # The same, when the extrude is finished
 vr-shelf-cut-made = It went into the part, so it cut: Remove. Undo takes it back.

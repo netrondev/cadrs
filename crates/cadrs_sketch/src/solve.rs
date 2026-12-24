@@ -760,6 +760,16 @@ const MIN_SIZE: f64 = 1e-6;
 /// mirror axis can creep for most of them before converging (#93 took 79).
 const MAX_ITERATIONS: usize = 100;
 
+/// How [`System::solve_nearest`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Near {
+    /// The hard equations hold, the goals as near as those allow.
+    Met,
+    /// The goals pull a line or a radius on to nothing.
+    Collapses,
+    Failed,
+}
+
 /// The unknowns and equations of a sketch.
 #[derive(Debug, Clone)]
 pub struct System {
@@ -1810,16 +1820,16 @@ impl System {
     /// the directions the hard equations allow to first order (a Gauss–Newton step for the
     /// goals, projected onto the hard Jacobian's null space), then the hard equations are met
     /// again by the least move ([`Self::solve_sub`]); a step is taken only if it brings the
-    /// goals nearer. Returns true if the hard equations hold at the end.
+    /// goals nearer.
     fn solve_nearest(
         &mut self,
         vars: &[usize],
         hard: &[usize],
         goals: &[usize],
         weight: &dyn Fn(usize) -> f64,
-    ) -> bool {
+    ) -> Near {
         if !self.solve_sub(vars, hard, weight) || vars.is_empty() {
-            return false;
+            return Near::Failed;
         }
         let n = vars.len();
         let scale: Vec<f64> = vars.iter().map(|v| 1.0 / weight(*v).sqrt()).collect();
@@ -1861,11 +1871,14 @@ impl System {
             let saved = self.x.clone();
             let mut alpha = 1.0;
             let mut improved = false;
+            let mut collapses = false;
             for _ in 0..10 {
                 for (i, v) in vars.iter().enumerate() {
                     self.x[*v] = saved[*v] + alpha * step[i] * scale[i];
                 }
-                if self.solve_sub(vars, hard, weight) {
+                let met = self.solve_sub(vars, hard, weight);
+                collapses |= !met && self.degenerate(vars);
+                if met {
                     let e2 = self.residuals(goals).norm();
                     if e2 < err * (1.0 - 1e-9) {
                         err = e2;
@@ -1877,10 +1890,17 @@ impl System {
             }
             if !improved {
                 self.x = saved;
+                if collapses {
+                    return Near::Collapses;
+                }
                 break;
             }
         }
-        self.max_residual(hard) < TOLERANCE && !self.degenerate(vars)
+        if self.max_residual(hard) < TOLERANCE && !self.degenerate(vars) {
+            Near::Met
+        } else {
+            Near::Failed
+        }
     }
 
     /// Solves `eqs` for the unknowns `vars` from the current values, moving them as little as
@@ -2904,7 +2924,7 @@ fn drag_with(s: &mut Sketch, drag: &Drag, skip: &HashSet<Source>, reach: Reach) 
             if sys.solve_sub(&vars, &eqs, &weight) {
                 if !keeps.is_empty() {
                     let solved = sys.x.clone();
-                    if !sys.solve_nearest(&vars, &eqs, &keeps, &weight) {
+                    if sys.solve_nearest(&vars, &eqs, &keeps, &weight) != Near::Met {
                         sys.x = solved;
                     }
                 }
@@ -2915,9 +2935,14 @@ fn drag_with(s: &mut Sketch, drag: &Drag, skip: &HashSet<Source>, reach: Reach) 
         }
         Reach::Nearest => {
             // As near the target as the constraints let the dragged geometry go.
-            if sys.solve_nearest(&vars, &real, &pins, &weight) {
-                sys.write(s);
-                return true;
+            match sys.solve_nearest(&vars, &real, &pins, &weight) {
+                Near::Met => {
+                    sys.write(s);
+                    return true;
+                }
+                // (What is dragged waits where it was, not at a size nobody can see.)
+                Near::Collapses => return false,
+                Near::Failed => {}
             }
         }
     }

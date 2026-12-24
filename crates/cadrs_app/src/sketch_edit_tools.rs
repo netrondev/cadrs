@@ -376,6 +376,9 @@ fn offset_operation(
 
 fn offset_selection_error(commands: &mut Commands, message: String) {
     commands.queue(move |world: &mut World| {
+        let mut letters = message.chars();
+        let first = letters.next().map(|c| c.to_uppercase().to_string());
+        crate::refusal::refuse(world, first.unwrap_or_default() + letters.as_str());
         let theme = world.resource::<cadrs_ui::Theme>().clone();
         cadrs_ui::show_notification(
             &mut world.commands(),
@@ -1307,6 +1310,7 @@ fn place_face_offset(
 /// P3D.1 (IR5.3): the yellow warning when an offset can't be made at the distance asked
 /// (`ex1-step10.png`).
 pub(crate) fn offset_failed_toast(world: &mut World) {
+    crate::refusal::refuse(world, tr("sketch-offset-failed"));
     let theme = world.resource::<cadrs_ui::Theme>().clone();
     let mut commands = world.commands();
     cadrs_ui::show_notification(

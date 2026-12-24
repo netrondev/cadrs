@@ -35,6 +35,11 @@ pub(super) fn build(app: &mut App) {
         .add_systems(Update, look.run_if(vr_on));
 }
 
+/// The largest round number under `mm`, in the workspace's unit (mm).
+pub(super) fn round_under(mm: f64, units: Units) -> Option<f64> {
+    round_below(units.to_unit(mm)).last().map(|r| units.to_mm(*r))
+}
+
 /// The one size (mm) `kind` is made by.
 fn size(kind: &FeatureKind) -> Option<f64> {
     match kind {

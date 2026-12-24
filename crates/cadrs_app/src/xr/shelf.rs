@@ -700,6 +700,21 @@ fn unsized_shapes(world: &World) -> bool {
         .is_some_and(|s| !s.curves.is_empty() && s.dimensions.is_empty())
 }
 
+/// The plane being chosen is for a sketch drawn before, whose own is gone.
+fn replaces_plane(world: &World) -> bool {
+    world
+        .get_resource::<SketchSession>()
+        .is_some_and(|s| s.waiting_for_plane && !s.is_new)
+}
+
+/// The extrude being edited goes through all: there is no depth to type.
+fn goes_through(world: &World) -> bool {
+    crate::variables_ui::edited_feature(world)
+        .and_then(|(_, f)| world.get_resource::<crate::ActiveDocument>()?.active_element()?.feature(f))
+        .and_then(|f| f.extrude())
+        .is_some_and(|e| e.end == EndType::ThroughAll)
+}
+
 /// What to do next.
 fn hint(world: &World, doing: Doing) -> &'static str {
     match doing {
@@ -710,10 +725,11 @@ fn hint(world: &World, doing: Doing) -> &'static str {
         Doing::Modelling => "vr-shelf-hint-model",
         Doing::Assembling => "vr-shelf-hint-assembly",
         Doing::ChoosingPlane if on_curved(world) => "vr-shelf-hint-plane-curved",
-        Doing::ChoosingPlane if crate::document::can_undo_redo(world).1 => {
+        Doing::ChoosingPlane if crate::document::can_undo_redo(world).1 && !replaces_plane(world) => {
             "vr-shelf-hint-plane-undone"
         }
         Doing::ChoosingPlane if on_flat(world) => "vr-shelf-hint-plane-face",
+        Doing::ChoosingPlane if replaces_plane(world) => "vr-shelf-hint-plane-again",
         Doing::ChoosingPlane => "vr-shelf-hint-plane",
         Doing::Dialog(d) => match world.get::<Name>(d).map(Name::as_str) {
             _ if super::keypad::waits(world) => "vr-shelf-hint-value",
@@ -735,6 +751,7 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                     (true, _) if end_on => "vr-shelf-hint-extrude-end-on",
                     (true, _) if crate::extrude::adds_inside(world) => "vr-shelf-hint-adds-inside",
                     (true, _) if crate::extrude::adds_apart(world) => "vr-shelf-hint-adds-apart",
+                    (true, _) if goes_through(world) => "vr-shelf-hint-extrude-through",
                     (true, 0 | 1) => "vr-shelf-hint-extrude",
                     (true, _) => "vr-shelf-hint-extrude-more",
                     (false, 0) if !has_part(world) => "vr-shelf-hint-extrude-none",
@@ -1158,6 +1175,15 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
             label: tr_with("vr-shelf-settle", &[("name", &name)]),
             ..plain("settle", "common-delete", "delete", true, true)
         });
+    } else if doing == Doing::Sketching
+        && let Some((_, mm)) = corner_fits(world)
+    {
+        let units = world.resource::<crate::WorkspaceUnits>().0;
+        let size = units.with_unit(mm, cadrs_sketch::units::Quantity::Length);
+        out.push(Item {
+            label: tr_with("vr-shelf-use", &[("size", &size.replace(' ', "\u{a0}"))]),
+            ..plain("use-fits", "common-ok", "", true, true)
+        });
     } else if doing == Doing::Sketching && crate::sketch_release::offered(world) {
         // (A point that looks free is held by what it lies on. In Extrude's place: there is no
         // room for a row more.)
@@ -1167,6 +1193,13 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
         out.push(plain("extrude", "common-extrude", "extrude", true, !in_use(world)));
     }
     out
+}
+
+/// The radius typed for a sketch's corner is too large: its dimension, and one that fits (mm).
+fn corner_fits(world: &World) -> Option<(cadrs_sketch::DimensionId, f64)> {
+    let (id, limit) = crate::sketch_dimension::past_limit(world)?;
+    let units = world.resource::<crate::WorkspaceUnits>().0;
+    Some((id, super::fits::round_under(limit, units)?))
 }
 
 /// The sketch being edited is what a feature is made from.
@@ -1484,7 +1517,14 @@ fn press(world: &mut World, id: &str) {
         ("edit-failing", Some(Doing::Modelling)) => {
             if let Some((f, ..)) = failing(world) {
                 world.resource_mut::<Selection>().0.clear();
+                let lost = world
+                    .get_resource::<crate::sketch_constrain::SketchFacesLost>()
+                    .is_some_and(|l| l.0.contains(&f));
                 crate::document::edit_feature(world, f);
+                // (Nothing drawn in it is wrong: another plane is what it needs.)
+                if lost {
+                    crate::sketch::let_go_of_plane(world);
+                }
             }
         }
         ("delete-failing", Some(Doing::Modelling)) => {
@@ -1503,6 +1543,11 @@ fn press(world: &mut World, id: &str) {
             }
         }
         ("use-fits", Some(Doing::Dialog(_))) => super::fits::take(world),
+        ("use-fits", Some(Doing::Sketching)) => {
+            if let Some((id, mm)) = corner_fits(world) {
+                crate::sketch_dimension::set_to(world, id, mm);
+            }
+        }
         ("undo", Some(Doing::Modelling)) => {
             let before = feature_names(world);
             crate::document::undo_step(world);
