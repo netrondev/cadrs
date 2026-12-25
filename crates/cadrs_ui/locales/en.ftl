@@ -493,6 +493,9 @@ shell-app-menu-github = GitHub
 # The cadrs Discord server (a chat for users and developers), opened in the browser.
 shell-app-menu-discord = Discord
 shell-app-menu-docs = Documentation
+shell-app-menu-enter-vr = Enter VR
+shell-app-menu-leave-vr = Leave VR
+shell-app-menu-vr-controls = VR controls
 shell-app-menu-about = About cadrs
 
 ## The About dialog, and the licence notice at startup (cadrs_app::about)
@@ -713,6 +716,7 @@ shell-comments-filter-completed = Completed tasks
 shell-comments-no-document = No document is open
 # { $owner } is the name of the person who shared the document.
 shell-comments-may-not-comment = { $owner } hasn't let you comment on this document
+shell-comments-may-not-approve = { $owner } hasn't let you approve this document
 # { $owner } is the name of the person who shared the document, who is offline now.
 shell-comments-owner-away = Comments reach { $owner } once they're back
 # { $name } is who wrote the comment, { $text } the comment.
@@ -733,6 +737,12 @@ shell-comments-tagged = Tagged: { $name }
 shell-comments-replying-to = Replying to { $name }
 shell-comments-placeholder = Add a comment (@name to mention)
 shell-comments-assign = Assign to the first @mention
+shell-comments-pin = Pin to this spot
+shell-comments-approve = Approve
+shell-comments-request-changes = Request changes
+shell-comments-approved = Approved
+shell-comments-changes-requested = Changes requested
+shell-comments-show-spot = Show where
 shell-comments-reply = Reply
 shell-comments-delete-reply = Delete reply
 shell-comments-delete-thread = Delete thread
@@ -818,6 +828,7 @@ shell-sharing-made-you-owner = { $name } made you the owner of “{ $document }�
 shell-share-right-comment = Comment
 # A right the share dialog gives someone: to link the document into their own (as a linked part).
 shell-share-right-link = Link document
+shell-share-right-approve = Approve
 # Permissions someone has on a shared document.
 shell-share-can-edit = Can edit
 shell-share-can-view = Can view
@@ -1993,6 +2004,7 @@ view-shortcut-search-tools = Search tools
 view-shortcut-look-here = Look here: point it out to everyone in a shared document
 view-shortcut-shortcut-toolbar = Shortcut toolbar
 view-shortcut-tab-manager = Tab manager
+view-shortcut-push-to-talk = Hold to talk to the AI chat
 view-shortcut-document-tab = Document tab 1 to 9
 view-shortcut-cycle-tabs = Cycle recent tabs
 view-shortcut-delete-features = Delete selected features
@@ -2298,6 +2310,14 @@ view-repair-edit-healthy = Edit healthy moment of { $name }…
 
 ## crates/cadrs_app/src/sketch_constrain.rs
 # A toast; { $constraint } is a constraint's name ("Parallel").
+sketch-constraint-takes = { $constraint } takes { $what }.
+sketch-constraint-of-point-and-any = a point, and a point, line or circle to join it to
+sketch-constraint-of-line-or-points = a line, or two points
+sketch-constraint-of-lines = two lines
+sketch-constraint-of-touching = a line and a circle or arc, or two circles or arcs
+sketch-constraint-of-alike = two lines, or two circles or arcs
+sketch-constraint-of-point-and-line = a point and a line
+sketch-constraint-of-rounds = two circles or arcs
 sketch-constraint-not-applicable = { $constraint } does not apply to the selection
 sketch-normal-pick-line-first = Pick a line first, then the plane
 sketch-normal-plane-parallel = Normal: the plane is parallel to the sketch
@@ -2372,6 +2392,23 @@ sketch-dim-type-variable-name = Type a variable's name after #
 sketch-dim-variable-below = #{ $variable } is defined below this sketch; move it above the sketch to use it
 # { $variable } is a variable's name (after the #).
 sketch-dim-no-variable = There is no variable #{ $variable }
+# $size: a length with its unit, "20 mm"
+sketch-dim-fillet-too-large = Too large for this corner: it must be less than { $size }
+sketch-dim-fillet-no-room = The sketch's fillets have no room at this size. Make them smaller first, or type another size.
+# A dimension of what the sketch's other dimensions and constraints already settle.
+sketch-dim-only-measures = The sketch already fixes this size, so the dimension only shows it. Change the size or constraint that fixes it instead.
+sketch-dim-measure-to = Nothing to measure there. Pull the trigger on a line, a circle or two points
+
+## crates/cadrs_app/src/sketch_typed.rs
+# A size typed while a shape is drawn that it can't have.
+sketch-typed-not-a-size = A size must be more than 0
+sketch-typed-not-a-number = That isn't a size. Type a number, or a sum like 10+5
+sketch-typed-sides = A polygon has 3 to 50 sides
+sketch-typed-follows = That size already follows from what the shape is joined to, so the dimension only shows it.
+# A line's length was taken with OK before the hand pointed the way the line goes
+sketch-typed-aim = Point the way the next line goes first: it has no direction yet
+sketch-typed-unfinished = Its other size is missing: type it, or pull the trigger where the shape ends. Stop tool drops the shape.
+sketch-typed-no-reach = That radius is too small to reach both ends
 
 ## crates/cadrs_app/src/sketch_dxf.rs
 # The Insert DXF panel of a sketch (DXF, DWG, SVG, EPS and PDF are file formats).
@@ -3323,6 +3360,8 @@ shell-mcp-access = Access: { $who }
 # { $port } is the default port (7680).
 shell-mcp-port-reset = Reset port to default ({ $port })
 shell-mcp-copy-endpoint = Copy endpoint
+# The AI assistants menu's item that opens the AI chat panel.
+shell-mcp-chat = Chat
 # A notice: { $url } is the address copied.
 shell-mcp-copied = Copied { $url }
 # The title of the box to type the port in.
@@ -8452,3 +8491,357 @@ cam-decimal-places-note = For positions and lengths. Feeds, speeds and dwell tim
 cam-machine-mating-note = Where the parts sit on the machine's table, for the simulation and the travel check. The program doesn't change with it.
 cam-material-number-note = QtPlasmaC only: the program selects this material of its material table (M190 P…) for the torch's heights and pierce delay.
 cam-assembly-number-note = The number the program calls this tool by (T…) and its length offset (H…).
+
+## crates/cadrs_app/src/ai_chat.rs
+# The AI chat panel's title.
+ai-chat-title = AI chat
+ai-chat-new = New chat
+ai-chat-settings = AI chat settings
+ai-chat-close = Close
+# The input's hint.
+ai-chat-placeholder = Ask, or tell it what to do…
+ai-chat-send = Send (Enter)
+ai-chat-stop = Stop
+ai-chat-attach = Attach files
+ai-chat-unattach = Remove
+ai-chat-mic-start = Speak (push to talk)
+ai-chat-mic-stop = Stop and send
+# The pill at the bottom of the chat when something new came while scrolled up.
+ai-chat-new-activity = New activity
+ai-chat-thinking = Thinking…
+ai-chat-thought = Thought
+ai-chat-tool-waiting = waiting for you
+ai-chat-tool-running = running…
+ai-chat-tool-denied = denied
+ai-chat-tool-failed = failed
+ai-chat-tool-input = Input
+ai-chat-tool-output = Output
+# { $tool } is the name of the tool the assistant wants to use.
+ai-chat-confirm = Let the assistant use { $tool }?
+ai-chat-allow = Allow
+ai-chat-deny = Deny
+ai-chat-stopped = Stopped.
+ai-chat-turn-limit = Stopped: it used as many tools as one message may.
+ai-chat-undo-turn = Undo this turn
+# Marks a message that was spoken, not typed.
+ai-chat-spoken = Spoken
+ai-chat-busy = Wait for the answer, or press Stop.
+# { $provider } is the AI provider's name (Anthropic, OpenAI…).
+ai-chat-needs-key = { $provider } needs an API key: set it in Preferences › AI assistants.
+ai-chat-local-only = Only local models are allowed: choose Ollama or a server on your network.
+# { $provider } is the AI provider's name.
+ai-chat-consent = Your messages, pictures and the parts of the document the assistant looks at go to { $provider }. Agree to send them?
+ai-chat-stt-consent = What you say is sent to OpenAI to be turned into text. Agree to send it?
+ai-chat-agree = Agree
+ai-chat-open-settings = Settings
+# { $name } is a file's name.
+ai-chat-attach-unreadable = { $name } is neither a picture nor text.
+ai-chat-pasted-image = Pasted picture
+ai-chat-voice-off = Speech to text is off: choose a service in Preferences › AI assistants.
+ai-chat-listening = Listening… press the microphone again to send.
+ai-chat-transcribing = Turning speech into text…
+ai-chat-heard-nothing = Heard nothing.
+# { $why } is the error.
+ai-chat-mic-failed = The microphone did not open: { $why }
+# { $why } is the error.
+ai-chat-transcribe-failed = Speech to text failed: { $why }
+ai-chat-no-mic-build = This build of cadrs has no microphone support.
+
+## crates/cadrs_app/src/preferences_dialog.rs (AI chat)
+ai-prefs-heading = AI chat
+ai-prefs-provider = Provider
+ai-prefs-provider-note = Cloud providers need an API key; Ollama runs models on this computer or another on your network.
+ai-prefs-base-url = Server
+ai-prefs-model = Model
+ai-prefs-key = API key
+ai-prefs-key-placeholder = Type a new key to store it
+ai-prefs-key-none = No key stored.
+ai-prefs-key-keyring = A key is stored in the system keyring.
+ai-prefs-key-file = A key is stored in a private file beside the preferences.
+ai-prefs-key-env = The key comes from an environment variable.
+# { $why } is the error.
+ai-prefs-key-not-kept = The API key was not stored: { $why }
+ai-prefs-thinking = Thinking
+ai-prefs-thinking-off = Off
+ai-prefs-thinking-low = Low
+ai-prefs-thinking-medium = Medium
+ai-prefs-thinking-high = High
+ai-prefs-confirm = Ask before
+ai-prefs-confirm-never = Never (except deleting, importing and exporting)
+ai-prefs-confirm-edits = Changes to the document
+ai-prefs-confirm-always = Every tool
+ai-prefs-confirm-note = Deleting, importing, exporting and restoring a version always ask.
+ai-prefs-tools = Tools
+ai-prefs-tools-view = Look only
+ai-prefs-tools-model = Modelling
+ai-prefs-tools-cam = Machining
+ai-prefs-tools-all = All
+ai-prefs-local-only = Local models only
+ai-prefs-local-only-note = Nothing is sent to a cloud provider: only Ollama or a server on your network.
+ai-prefs-instructions = Instructions
+ai-prefs-instructions-placeholder = Told to the assistant with every message
+ai-prefs-voice-heading = Voice
+ai-prefs-stt = Speech to text
+ai-prefs-stt-note = What you say to the chat is turned into text by this service: a Whisper server on your network keeps it local.
+ai-prefs-stt-off = Off
+ai-prefs-stt-openai = OpenAI
+ai-prefs-stt-compatible = Whisper server (OpenAI-compatible)
+ai-prefs-stt-language = Language
+ai-prefs-stt-language-note = A language code such as en or de; empty lets the service tell.
+ai-prefs-stt-send = Send what was said at once
+# The SpaceMouse button held to talk to the AI chat.
+ai-prefs-space-mouse = SpaceMouse button
+ai-prefs-space-mouse-off = None
+# { $number } counts from 1.
+ai-prefs-space-mouse-button = Button { $number }
+ai-prefs-push-to-talk-note = Hold it, or F9, to talk to the AI chat; let go to send.
+
+## crates/cadrs_app/src/xr (VR)
+
+vr-wrist-hint = Hold the lower button on your other hand to talk to the assistant.
+vr-wrist-listening = Listening… let go of X to send.
+vr-relaunch-failed = Cannot start cadrs again: { $why }
+vr-no-headset = No VR headset or OpenXR runtime found: cadrs runs on the desktop.
+vr-no-build = This build of cadrs has no VR (built without the xr feature): cadrs runs on the desktop.
+vr-intro-title = VR controls
+# The card shown the first time in VR.
+vr-intro-first-title = Make your first part
+vr-intro-begin = Point at Sketch on the panel beside you and pull the trigger. The line at the top of that panel always says what to do next.
+vr-intro-size = When there is a size to type, a number pad comes up at your pointing hand.
+vr-intro-turn = The thumbstick turns the model, and makes it larger or smaller. Grip to move it.
+# "VR controls" is the menu item's name (app-vr-controls).
+vr-intro-more = The other buttons are under VR controls in the menu at the top left of the monitor.
+vr-intro-point = Point at the monitor and pull the trigger to click. The thumbstick scrolls what you point at.
+vr-intro-shelf = Choose tools on the panel at your side: its top line says what to do next. Type sizes on the number pad on the other side.
+vr-intro-model = Point at the model and pull the trigger to select a face.
+vr-intro-grip = Grip to move the model; grip with both hands to turn it and make it larger or smaller. Grip a machine's spindle to jog the machine.
+vr-intro-stick = Push the thumbstick sideways to turn the model, forward or back to make it larger or smaller. At life size it turns you, and forward aims a teleport: let go to go there.
+vr-intro-other = Other hand: hold the lower button and talk to the assistant. The upper button switches between the table and life size, and Menu brings the monitor back in front of you.
+vr-intro-pointing = Pointing hand: the lower button shows the keyboard, and the upper button undoes.
+vr-intro-left-handed = I point with my left hand
+vr-intro-done = Got it
+# The wrist panel's tools: what the trigger does on the model.
+vr-tool-select = Select
+vr-tool-measure = Measure
+vr-tool-section = Section
+vr-tool-explode = Explode
+vr-tool-pull = Pull
+vr-run-play = Run
+vr-run-pause = Pause
+vr-run-collision = Next collision
+vr-tool-move = Move
+vr-move-hint = In an assembly, pull the trigger on a part and move your hand: it moves as its mates let it.
+vr-pull-hint = Pull the trigger on a flat face and move your hand to extrude it; let go to make it.
+vr-explode-hint = Hold the trigger and pull your hand towards you to explode the assembly; push it away to put it back together.
+vr-explode-none = This assembly has no exploded view: add one in the Exploded views panel.
+vr-measure-hint = Pull the trigger on two points of the model.
+# { $mm } is the distance between the two points, in millimetres.
+vr-measure-distance = Distance: { $mm } mm
+vr-section-hint = Hold the trigger and turn your hand: the model is cut across it.
+# The section plane's name when it was placed by hand.
+vr-section-hand = By hand
+# A link opened from VR: { $url } is the address.
+vr-opened-on-desktop = Opened on the desktop: { $url }
+
+## The number pad in VR (what it is typing, over the value) and the tool shelf.
+vr-pad-major-axis = Major axis
+vr-pad-minor-axis = Minor axis
+vr-pad-inner-circle = Diameter of the circle inside
+vr-pad-sides = Number of sides
+# Over the number pad, while the sketch's first size is typed.
+vr-pad-first = First size: the whole sketch is scaled to match
+# On the number pad: puts the number back as it was before it was typed over.
+vr-pad-clear = Clear
+# The three default planes, as buttons to start a sketch on.
+vr-shelf-plane-top = Top
+vr-shelf-plane-front = Front
+vr-shelf-plane-right = Right
+# Buttons (two short words at most).
+vr-shelf-stop = Stop tool
+# Fits the whole sketch on the board.
+vr-shelf-fit = Fit
+vr-shelf-finish = Finish sketch
+# { $name } is a feature, "Fillet 1"
+vr-shelf-delete-named = Delete { $name }
+vr-shelf-delete-dimension = Delete dimension
+# Turns an extrude round to go the other way.
+vr-shelf-flip = Other way
+# One line over the tools: what to do next.
+vr-shelf-hint-model = Choose Sketch to draw a shape, or point at the model and pull the trigger to select.
+vr-shelf-hint-assembly = Point at a part and pull the trigger to select it, or choose a tool.
+vr-shelf-hint-plane-face = This flat face: pull the trigger to draw on it.
+vr-shelf-hint-nothing-left = No part is left: the last step cut all of it away. Undo brings it back.
+vr-shelf-hint-adds-apart = This doesn't touch the part, so it becomes a part of its own. To join them, make it reach the part.
+vr-shelf-hint-adds-inside = This starts inside the part, and adds only where it comes out. Choose Remove to cut, or Other way.
+vr-shelf-hint-takes-all = This takes all of the part away. Push the arrow less deep, or choose Add.
+vr-shelf-hint-variable = Now the name of the variable, or take the # away again.
+vr-shelf-hint-plane-curved = That face is curved. Point at a flat face, or choose a plane here.
+vr-shelf-hint-plane-again = Choose a new plane or a flat face for this sketch: point at it and pull the trigger.
+vr-shelf-hint-plane = Point at a plane or a flat face and pull the trigger to draw on it.
+# $name: Top, Front or Right
+vr-shelf-hint-plane-named = { $name } plane: pull the trigger to draw on it.
+vr-shelf-hint-loose = The red rings are ends that meet nothing. Drag one onto the other, or draw the line that is missing.
+vr-shelf-hint-sketch = Choose a shape and draw it on the board, or pull the trigger on a size to change it. The thumbstick zooms.
+# Construction is on, and no shape is chosen yet.
+vr-shelf-hint-construction = Construction is on: what you draw is a guide, dashed, and not made solid. Pull the trigger on a line to change it.
+vr-shelf-hint-draw-guide = Pull the trigger where the guide starts. (Choose Construction again to draw solid shapes.)
+# $count: how many lines, points and so on are selected in the sketch
+vr-shelf-hint-picked-mark = { $constraint } is selected. Delete lets go of it, or pull the trigger beside it.
+vr-shelf-hint-picked = { $count } selected. Choose what to do with it, or pull the trigger beside it to let go.
+# $count: how many faces, edges and so on are selected on the model
+vr-shelf-hint-picked-model = { $count } selected. A tool takes them all; Edit and Delete the last. Pull the trigger beside the model to let go.
+vr-shelf-hint-size-change = Pull the trigger to change this size.
+vr-shelf-hint-size-later = To change this size, choose Stop tool first.
+vr-shelf-hint-sketch-done = The sketch is done. Choose Extrude to make it solid.
+vr-shelf-hint-selected = Edit or delete what is selected with its buttons below, or choose a tool to use on it.
+vr-shelf-hint-plane-undone = The plane was undone, and the sketch with it. Redo brings them back, or choose a plane.
+vr-shelf-hint-corner-line = Now the other line of the corner.
+vr-shelf-hint-draw-point = Pull the trigger on the board where the point goes.
+vr-shelf-hint-draw = Pull the trigger on the board where the shape starts.
+vr-shelf-hint-draw-next = Pull the trigger where the next shape starts, or choose Dimension to give this one its sizes.
+vr-shelf-hint-draw-centre = Pull the trigger on the board where the middle of the shape goes.
+# A button: gives the fillet the size that fits, "2.5 mm"
+vr-shelf-use = Use { $size }
+# $name: the sketch just finished
+vr-shelf-finished-open = { $name } is finished, but its lines don't close a shape: Extrude needs one that is closed.
+# $name: the sketch just finished
+vr-shelf-finished-empty = { $name } is finished with nothing in it. Undo takes it away.
+# $name: the feature Undo took back, "Sketch 1"
+vr-shelf-taken-back = { $name } is taken back. Redo brings it back.
+# Headings over the sketch tools
+vr-shelf-group-draw = Draw
+vr-shelf-group-change = Size and change
+vr-shelf-group-constrain = Constraints
+vr-shelf-hint-sides = Type how many sides it has, then OK. Or pull the trigger to keep the number shown.
+vr-shelf-hint-size = Type its size on the number pad, or pull the trigger where it ends.
+# After a typed line, before the hand has pointed at where the next one goes
+vr-shelf-hint-aim = Point where the next line goes, then type its length or pull the trigger. Stop tool ends the lines.
+# A chain of lines goes on
+vr-shelf-hint-line-on = Pull the trigger where the next line ends, or type its length. Stop tool ends the lines here.
+vr-shelf-hint-end = Pull the trigger where it ends.
+vr-shelf-hint-arc-end = Pull the trigger where the arc ends.
+vr-shelf-hint-arc-through = Pull the trigger on a point the arc passes through, or type its radius.
+vr-shelf-hint-dimension = Pull the trigger on what to measure, then where its dimension goes. Between two, circles count from their middle.
+vr-shelf-hint-dimension-between = Now pull the trigger where the dimension goes.
+vr-shelf-hint-dimension-place = Pull the trigger where the dimension goes, or on a second line, circle or point to measure between the two.
+vr-shelf-hint-value = Type the value on the number pad, then OK.
+# The first size typed in a sketch scales all of it.
+vr-shelf-hint-value-again = Type the value on the number pad, then OK. Undo leaves it as it is.
+vr-shelf-number-back = Back to { $size }.
+vr-shelf-turn-over = Turn over
+vr-shelf-hint-value-first = Type the value, then OK. The first size scales the whole sketch to match.
+vr-shelf-hint-constrain = Pull the trigger on each line or point to constrain.
+vr-shelf-hint-corner = Pull the trigger on a corner, then type the size.
+vr-shelf-hint-corner-more = The next corners get the same size. Choose Stop tool when you are done.
+vr-shelf-hint-slot = Pull the trigger where the slot starts and where it ends, or on a line to put one round it.
+vr-shelf-hint-slot-width = Type how wide the slot is, or pull the trigger where its side goes.
+vr-shelf-hint-trim = Pull the trigger on each piece to cut away.
+vr-shelf-hint-change = Pull the trigger on each line or curve to change.
+vr-shelf-hint-midpoint = Midpoint: pull the trigger on the point to put in the middle of a line.
+vr-shelf-hint-midpoint-2 = Now the line to put it in the middle of.
+vr-shelf-hint-horizontal = Horizontal: pull the trigger on a line to lay it level, or on the first of two points.
+vr-shelf-hint-vertical = Vertical: pull the trigger on a line to stand it upright, or on the first of two points.
+vr-shelf-hint-in-line-2 = Now the point to line it up with.
+vr-shelf-hint-coincident = Coincident: pull the trigger on a point to join to something.
+vr-shelf-hint-coincident-2 = Now the point, line or circle to join it to.
+vr-shelf-hint-parallel = Parallel: pull the trigger on the first of two lines.
+vr-shelf-hint-perpendicular = Perpendicular: pull the trigger on the first of two lines.
+vr-shelf-hint-line-2 = Now the second line.
+vr-shelf-hint-equal = Equal: pull the trigger on the first of two lines, or of two circles or arcs.
+vr-shelf-hint-equal-2 = Now the other. The two come out the same size.
+vr-shelf-hint-tangent = Tangent: pull the trigger on a circle or arc, or on a line that is to touch one.
+vr-shelf-hint-tangent-2 = Now what it should touch.
+vr-shelf-hint-concentric = Concentric: pull the trigger on the first of two circles or arcs.
+vr-shelf-hint-concentric-2 = Now the one to share its centre with.
+vr-shelf-hint-offset = Pull the trigger inside a shape to offset its outline, or on one line.
+vr-shelf-hint-inside = That is the inside of the shape, not a line. Extrude makes it solid. To change or delete a line, point at it until it lights up.
+vr-shelf-hint-offset-side = Pull the trigger where the copy goes, then type how far.
+vr-shelf-hint-mirror = Pull the trigger on the line to mirror across.
+vr-shelf-hint-mirror-shapes = Pull the trigger on each line or shape to mirror. Choose Stop tool when you are done.
+# The arrow points straight at the user
+vr-shelf-hint-extrude-end-on = Hold the trigger on the blue arrow and move your hand towards you or away, or type the depth. Then OK.
+vr-shelf-hint-extrude-through = It goes all the way through. Choose OK, or Through all again to give it a depth.
+vr-shelf-hint-extrude = Pull the blue arrow, or type the depth, then OK.
+# Several shapes are drawn.
+vr-shelf-hint-extrude-more = Pull the blue arrow or type the depth, then OK. Pull the trigger on a shape to add it or leave it out.
+vr-shelf-hint-extrude-none = There is no shape to extrude yet. Cancel, then choose Sketch to draw one.
+vr-shelf-hint-extrude-face = Every sketch is used. Pull the trigger on a flat face to extrude that, or Cancel and choose Sketch to draw a new shape.
+vr-shelf-hint-extrude-regions = Pull the trigger on the shapes to extrude.
+vr-shelf-hint-no-part = There is no part yet for this. Cancel, then choose Sketch to draw a shape and Extrude to make it a part.
+vr-shelf-hint-edges = Pull the trigger on the edges, or on a face for all of its edges. Type the size, then OK.
+vr-shelf-hint-hole = Pull the trigger on the points of a sketch, where the holes go. To add some, Cancel, choose Sketch and use Point.
+# The controller's own button undid a step
+vr-undone-shape = The last shape is taken back.
+vr-undone-delete = What was deleted is back.
+vr-undone-value = The size is { $size } again.
+vr-undone-named = { $name } is taken back.
+vr-undone-other = Undone.
+vr-shelf-undone = Undone. Redo brings it back.
+# $constraint: "Perpendicular"
+vr-shelf-size-kept = The size is { $size } now.
+vr-shelf-size-kept-first = The size is { $size } now, and the drawing is scaled to it.
+vr-shelf-open-left-out = An outline that is still open is left out.
+vr-shelf-drawn-as-typed = The shape is drawn with the size typed for it. Undo takes it away.
+vr-shelf-set-picked = { $constraint } is set.
+vr-shelf-set-picked-already = { $constraint } holds there already.
+vr-shelf-set = { $constraint } is set. Pull the trigger on the next ones, or choose another tool.
+vr-shelf-only-shape = That is the only shape, and it is taken. Pull the blue arrow or type the depth, or pull the trigger on it again to leave it out.
+vr-shelf-cuts-through = It cuts all the way through now: Remove. Choose OK, or Through all again to give it a depth.
+vr-shelf-cuts-now = Pushed into the part, it cuts now: Remove. Pull the arrow out again to add.
+# The same, when the extrude is finished
+vr-shelf-cut-made = It went into the part, so it cut: Remove. Undo takes it back.
+vr-shelf-set-already = { $constraint } holds there already. Pull the trigger on the next ones, or choose another tool.
+# A button: removes the constraint or size that conflicts. $name: "Equal", "40"
+vr-shelf-settle = Remove { $name }
+# The sketch just finished has sizes that can't all hold
+vr-shelf-hint-sketch-conflict = Not everything in this sketch can hold at once, so its shape isn't what its sizes say. Edit it to put that right.
+# With a drawing tool in hand, a pull beside the drafting board
+vr-shelf-off-board = That is beside the board. Point at the board, or pull the thumbstick back to fit more on it.
+# A button: lets go of what holds a sketch point (an axis or a line it was snapped to)
+vr-shelf-let-go = Free the point
+# One sketch point is selected, and something holds it
+vr-shelf-hint-held = This point is held by what it lies on. Free the point to let it move; Delete takes its shape away.
+# What keeps a size from being typed: a point it measures was snapped to something. "Free the point" is vr-shelf-let-go
+vr-held-origin = The point lies on the sketch's middle, which settles this size. Free the point, then type the size.
+vr-held-axis = The point lies on an axis of the sketch, which settles this size. Free the point, then type the size.
+vr-held-curve = The point lies on a line, which settles this size. Free the point, then type the size.
+vr-held-point = The point is joined to another point, which settles this size. Free the point, then type the size.
+vr-held-in-line = The point is held in line with another point, which settles this size. Free the point, then type the size.
+vr-held-freed = The point is free: pull it where it should be, or give it a size.
+# A whole face is among what a fillet or chamfer rounds
+vr-shelf-hint-edges-face = A whole face is taken, with all its edges. For single edges, pull the trigger on the face again to let it go. Type the size, then OK.
+vr-shelf-not-a-line = That is not a straight line. Pull the trigger on the line to mirror across first.
+vr-shelf-not-mirrored = That can't be mirrored. Pull the trigger on a line, a circle or an arc.
+vr-shelf-not-a-corner = That is not a corner. Pull the trigger where two lines meet.
+vr-shelf-missed = Nothing there. Point until it lights up, then pull the trigger.
+vr-shelf-asks = { $what }, with the trigger.
+vr-shelf-hint-revolve = Pull the trigger on a closed shape to turn.
+vr-shelf-hint-revolve-axis = Pull the trigger on the line to turn it about, then OK.
+vr-shelf-hint-dialog = Point at what the dialog asks for, then OK.
+# Why something wasn't done, or can't be: in place of the line above the tools in VR, in red.
+vr-why-corner-fits = { $reason }. { $fits } fits.
+vr-why-not-angle = This is a length, not an angle. Type it in mm or in.
+vr-why-not-length = This is an angle, not a length. Type it in degrees.
+vr-why-value = That number can't be used here. Type another.
+vr-why-zero = The size can't be 0. Type another.
+vr-why-construction = This sketch has only construction lines, which are guides. Edit the sketch and draw a closed shape.
+vr-why-empty = Nothing is drawn in this sketch yet. Edit the sketch and draw a closed shape.
+vr-why-open = This outline isn't closed, so there is nothing to extrude. Edit the sketch and join its ends.
+# $reason: the kernel's, in English ("the fillet radius is too large")
+# A fillet or chamfer of a whole face
+vr-why-face = This can't be made with the whole face taken. Pull the trigger on the face again to let it go, or type a smaller size.
+# $size: the one typed, "5 mm"; $fits: a smaller one that was tried
+vr-why-misses = This doesn't reach the part. Choose Other way, or New for a part of its own.
+vr-why-too-large = { $size } is too large here. { $fits } fits.
+# The same, with a whole face taken
+vr-why-too-large-face = { $size } is too large for all of the face's edges. { $fits } fits. Or pull the trigger on the face again to let it go.
+vr-why-failed = This can't be made: { $reason }
+# $name: the feature's, "Fillet 1"
+vr-why-feature = { $name } can't be made: { $reason }
+# Why a sketch on the face of a part is red
+vr-why-face-gone = the face it was drawn on is gone
+# $name: a constraint ("Equal") or a size ("40")
+vr-why-conflict-still = { $name } still can't hold with the rest.
+vr-why-conflict = { $name } can't hold together with the rest of the sketch. Remove it, or delete another red mark or size.
+# Finish or Extrude was pressed all the same
+vr-why-conflict-finish = { $name } can't hold with the rest, so the shape isn't what its sizes say. Remove it, or press Finish sketch again to leave it so.

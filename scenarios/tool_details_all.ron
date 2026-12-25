@@ -92,8 +92,9 @@ Scenario(
         ExpectValue("tools-without-detail", 0.0),
         Hover(ui("document-name")),
         Wait(25),
+        // The sketch left: the studio's tools again, the instances' and mates' among them.
         Key("Escape"),
-        Click(ui("tab-cad-studio-1")),
+        Click(ui("sketch-dialog-cancel")),
         Wait(5),
         ExpectValue("tools-without-detail", 0.0),
         // Its menu.

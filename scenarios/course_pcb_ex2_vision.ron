@@ -91,9 +91,7 @@ Scenario(
         Wait(3),
         Screenshot("11-components-in-group"),
         Click(ui("group-dialog-accept")),
-        RightClick(ui("instance-row-1")),
-        WaitFor("asm-fix"),
-        Click(ui("asm-fix")),
+        // (The first part placed is fixed.)
         Click(world(130.1, -15.1)),
         Hover(world(107.5, 79.9)),
         Wait(3),

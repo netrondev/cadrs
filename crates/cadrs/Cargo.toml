@@ -27,6 +27,7 @@ cadrs_ui.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ctrlc.workspace = true
 cadrs_app_eda = { workspace = true, features = ["easyeda"] }
+bevy_mod_openxr = { path = "../bevy_mod_openxr", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
@@ -37,7 +38,7 @@ cadrs_fs.workspace = true
 js-sys.workspace = true
 
 [features]
-default = ["gpu", "profiler", "native-import"]
+default = ["gpu", "profiler", "native-import", "voice-input"]
 # The kernel's GPU compute (see cadrs_kernel's `gpu` feature): off unless `CADRS_GPU=1` (it lost
 # to the CPU's cores on a real Part Studio's rebuild).
 gpu = ["cadrs_core/gpu"]
@@ -55,6 +56,12 @@ dev = ["bevy/dynamic_linking"]
 # Voice while editing together: bevy_iroh's media (libopus and openh264 built with cmake, the
 # microphone through cpal; on Linux, cpal needs ALSA's headers, libasound2-dev). Off by default.
 voice = ["cadrs_app/voice"]
+# Speaking to the AI chat: the microphone in pure Rust (the PulseAudio protocol on Linux, so no
+# ALSA headers; cpal on Windows and macOS). Native only: the browser build leaves it out.
+voice-input = ["cadrs_app/voice-input"]
+# VR headsets through OpenXR (`--xr`; `cadrs_app::xr`). The OpenXR loader is built in (C++, by
+# the `cc` crate). `--xr-sim` needs no feature.
+xr = ["cadrs_app/xr", "dep:bevy_mod_openxr"]
 # The app's tests (they build the whole app): a plain `cargo test` leaves them out.
 app-tests = []
 

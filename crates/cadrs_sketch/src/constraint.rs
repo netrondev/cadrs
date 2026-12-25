@@ -721,6 +721,14 @@ impl From<Constraint> for ConstraintSpec {
     }
 }
 
+/// Whether the last of `sel`, a line, stands for its middle ([`fit_op`]): level with a point
+/// picked before it, or crossing a line picked before it there.
+pub fn at_its_middle(kind: ConstraintKind, s: &Sketch, sel: &[crate::SketchEntity]) -> bool {
+    matches!(sel, [.., crate::SketchEntity::Curve(_)])
+        && matches!(fit(kind, s, sel), Fit::Invalid)
+        && !matches!(fit_midpoints(kind, s, sel), Fit::Invalid)
+}
+
 /// The selections that use the middle of a line, which needs a point there
 /// ([`PointSpec::Midpoint`], #798):
 /// - Horizontal and Vertical of points and lines together: each line counts as its midpoint,
@@ -847,6 +855,10 @@ pub fn fit(kind: ConstraintKind, s: &Sketch, sel: &[crate::SketchEntity]) -> Fit
     };
     let first = picks[0];
     let rest = &picks[1..];
+    // Alone, a pick waits for the next only if the constraint can be made of it.
+    if rest.is_empty() && !can_begin(kind, s, first) {
+        return Fit::Invalid;
+    }
     let mut out: Vec<Constraint> = Vec::new();
     let pairwise = |f: &dyn Fn(Pick, Pick) -> Option<Vec<Constraint>>| -> Fit {
         if rest.is_empty() {
@@ -948,15 +960,16 @@ pub fn fit(kind: ConstraintKind, s: &Sketch, sel: &[crate::SketchEntity]) -> Fit
             _ => None,
         }),
         ConstraintKind::Equal => pairwise(&|a, b| match (a, b) {
-            (Pick::Line(a), Pick::Line(b))
+            // (An axis goes on for ever: it has no length.)
+            (Pick::Line(a @ CurveRef::Curve(_)), Pick::Line(b @ CurveRef::Curve(_)))
             | (Pick::Round(a), Pick::Round(b))
             | (Pick::Ellipse(a), Pick::Ellipse(b)) => Some(vec![C::Equal(a, b)]),
             _ => None,
         }),
         ConstraintKind::Midpoint if picks.len() <= 2 => pairwise(&|a, b| match (a, b) {
-            (Pick::Point(p), Pick::Line(l)) | (Pick::Line(l), Pick::Point(p)) => {
-                Some(vec![C::Midpoint(p, l)])
-            }
+            // (An axis goes on for ever: it has no middle.)
+            (Pick::Point(p), Pick::Line(l @ CurveRef::Curve(_)))
+            | (Pick::Line(l @ CurveRef::Curve(_)), Pick::Point(p)) => Some(vec![C::Midpoint(p, l)]),
             // Halfway along an arc (a full circle has no middle).
             (Pick::Point(p), Pick::Round(c)) | (Pick::Round(c), Pick::Point(p)) if is_arc(s, c) => {
                 Some(vec![C::Midpoint(p, c)])
@@ -1023,6 +1036,33 @@ pub fn fit(kind: ConstraintKind, s: &Sketch, sel: &[crate::SketchEntity]) -> Fit
             }
         }
         f => f,
+    }
+}
+
+/// Whether a constraint can be made of `p` and something else.
+fn can_begin(kind: ConstraintKind, s: &Sketch, p: Pick) -> bool {
+    use ConstraintKind as K;
+    match kind {
+        K::Coincident => !matches!(p, Pick::Bezier(_)),
+        K::Horizontal | K::Vertical => matches!(p, Pick::Point(_) | Pick::Line(_)),
+        K::Parallel | K::Perpendicular => matches!(p, Pick::Line(_)),
+        K::Tangent => !matches!(p, Pick::Point(_)),
+        K::Curvature => !matches!(p, Pick::Point(_) | Pick::Ellipse(_)),
+        // (Not an axis, as [`fit`] has it.)
+        K::Equal => !matches!(
+            p,
+            Pick::Point(_) | Pick::Bezier(_) | Pick::Line(CurveRef::XAxis | CurveRef::YAxis)
+        ),
+        K::Midpoint => match p {
+            // (Not an axis, as [`fit`] has it.)
+            Pick::Point(_) | Pick::Line(CurveRef::Curve(_)) => true,
+            Pick::Round(c) => is_arc(s, c),
+            _ => false,
+        },
+        K::Normal => !matches!(p, Pick::Point(_) | Pick::Bezier(_)),
+        K::Concentric => matches!(p, Pick::Point(_) | Pick::Round(_)),
+        // (These say themselves what they wait for.)
+        K::Symmetric | K::Fix | K::Pierce => true,
     }
 }
 
@@ -1201,7 +1241,7 @@ impl Sketch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SketchOp;
+    use crate::{SketchEntity, SketchOp};
 
     fn rect(s: &mut Sketch, corners: [Vec2; 4]) {
         SketchOp::Batch(vec![
@@ -1215,6 +1255,86 @@ mod tests {
         ])
         .apply(s)
         .unwrap();
+    }
+
+    /// An axis has no middle for a point to be at, whichever of the two is picked first; a line
+    /// drawn has.
+    #[test]
+    fn an_axis_has_no_midpoint() {
+        let mut s = Sketch::new();
+        let line = s.add_line(Vec2::ZERO, Vec2::new(10.0, 4.0));
+        let p = SketchEntity::Point(s.add_point(Vec2::new(3.0, 8.0)));
+        let fits = |picks: &[SketchEntity]| fit(ConstraintKind::Midpoint, &s, picks);
+        assert_eq!(fits(&[p, SketchEntity::XAxis]), Fit::Invalid);
+        assert_eq!(fits(&[SketchEntity::YAxis, p]), Fit::Invalid);
+        assert_eq!(fits(&[SketchEntity::XAxis]), Fit::Invalid);
+        assert!(matches!(
+            fits(&[p, SketchEntity::Curve(line)]),
+            Fit::Complete(_)
+        ));
+    }
+
+    /// An axis has no length for a line to be equal to, whichever is picked first: the line was
+    /// drawn together to a point.
+    #[test]
+    fn an_axis_has_no_length() {
+        let mut s = Sketch::new();
+        let line = SketchEntity::Curve(s.add_line(Vec2::ZERO, Vec2::new(10.0, 4.0)));
+        let other = SketchEntity::Curve(s.add_line(Vec2::ZERO, Vec2::new(0.0, 7.0)));
+        let fits = |picks: &[SketchEntity]| fit(ConstraintKind::Equal, &s, picks);
+        for axis in [SketchEntity::XAxis, SketchEntity::YAxis] {
+            assert_eq!(fits(&[axis]), Fit::Invalid);
+            assert_eq!(fits(&[line, axis]), Fit::Invalid);
+            assert_eq!(fits(&[axis, line]), Fit::Invalid);
+        }
+        assert_eq!(fits(&[line]), Fit::Partial);
+        assert!(matches!(fits(&[line, other]), Fit::Complete(_)));
+    }
+
+    /// A pick a constraint can't be made of is refused at once, not taken to wait for another
+    /// that could never fit it.
+    #[test]
+    fn a_pick_that_cannot_fit_is_refused_alone() {
+        let mut s = crate::Sketch::new();
+        for op in [
+            crate::SketchOp::AddPolyline {
+                points: vec![Vec2::new(0.0, 0.0), Vec2::new(30.0, 0.0)],
+                closed: false,
+                construction: false,
+                label: "Add line",
+            },
+            crate::SketchOp::AddCircle {
+                center: Vec2::new(10.0, 20.0),
+                radius: 5.0,
+                construction: false,
+            },
+        ] {
+            op.apply(&mut s).unwrap();
+        }
+        let of = |circle: bool| {
+            let is = |c: &crate::Curve| matches!(c.kind, CurveKind::Circle { .. }) == circle;
+            crate::SketchEntity::Curve(s.curves.iter().find(|(_, c)| is(c)).unwrap().0)
+        };
+        let alone = |kind, circle| fit(kind, &s, &[of(circle)]);
+        use ConstraintKind as K;
+        for kind in [K::Parallel, K::Perpendicular] {
+            assert_eq!(
+                (alone(kind, false), alone(kind, true)),
+                (Fit::Partial, Fit::Invalid)
+            );
+        }
+        for kind in [K::Concentric] {
+            assert_eq!(
+                (alone(kind, false), alone(kind, true)),
+                (Fit::Invalid, Fit::Partial)
+            );
+        }
+        for kind in [K::Tangent, K::Equal, K::Coincident] {
+            assert_eq!(
+                (alone(kind, false), alone(kind, true)),
+                (Fit::Partial, Fit::Partial)
+            );
+        }
     }
 
     #[test]

@@ -191,21 +191,25 @@ fn watchdog(heartbeat: Arc<Heartbeat>, out_dir: PathBuf) {
                     continue;
                 }
                 let pid = std::process::id().to_string();
-                let stacks = std::process::Command::new("eu-stack")
-                    .args(["-p", &pid])
-                    .output()
-                    .ok()
-                    .filter(|o| o.status.success() || !o.stdout.is_empty())
-                    .or_else(|| {
-                        std::process::Command::new("gdb")
-                            .args(["-p", &pid, "-batch", "-ex", "thread apply all bt"])
-                            .output()
-                            .ok()
-                    })
-                    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-                    .unwrap_or_else(|| "(no eu-stack or gdb to dump the stacks)".into());
                 let path = out_dir.join("hang-stacks.txt");
-                let _ = cadrs_fs::write(&path, &stacks);
+                let _ = std::fs::create_dir_all(&out_dir);
+                // (Into the file itself: the debugger stops this whole process, so it would wait
+                // for ever on a pipe that nobody here empties.)
+                let dump = |program: &str, args: &[&str]| -> Option<String> {
+                    let file = std::fs::File::create(&path).ok()?;
+                    std::process::Command::new(program)
+                        .args(args)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(file)
+                        .stderr(std::process::Stdio::null())
+                        .status()
+                        .ok()?;
+                    let stacks = std::fs::read(&path).ok()?;
+                    (!stacks.is_empty()).then(|| String::from_utf8_lossy(&stacks).into_owned())
+                };
+                let stacks = dump("eu-stack", &["-p", &pid])
+                    .or_else(|| dump("gdb", &["-p", &pid, "-batch", "-ex", "thread apply all bt"]))
+                    .unwrap_or_else(|| "(no eu-stack or gdb to dump the stacks)".into());
                 eprintln!("{stacks}");
                 let msg = format!(
                     "the app ran no frame for {} s (hung); thread stacks in {}",
@@ -896,14 +900,16 @@ fn expand(world: &mut World, step: &Step) -> Result<Vec<Vec<Op>>, String> {
             }
             vec![vec![]]
         }
-        Step::AssertEnabled(name) => {
+        Step::AssertEnabled(name) | Step::AssertDisabled(name) => {
             resolve(world, &Target::Ui(name.clone()))?;
+            let want = matches!(step, Step::AssertDisabled(_));
             let mut q =
                 world.query::<(&Name, bevy::ecs::query::Has<bevy::ui::InteractionDisabled>)>();
             if q.iter(world)
-                .any(|(n, disabled)| n.as_str() == name && disabled)
+                .any(|(n, disabled)| n.as_str() == name && disabled != want)
             {
-                return Err(format!("{name} is disabled"));
+                let is = if want { "enabled" } else { "disabled" };
+                return Err(format!("{name} is {is}"));
             }
             vec![vec![]]
         }
@@ -1323,7 +1329,10 @@ fn execute(world: &mut World, op: Op) {
                 (path, runner.pending.clone())
             };
             pending.fetch_add(1, Ordering::SeqCst);
-            let target = world.resource::<RenderSurface>().target.clone();
+            let target = match world.get_resource::<cadrs_ui::ShotTarget>() {
+                Some(shot) => shot.0.clone(),
+                None => world.resource::<RenderSurface>().target.clone(),
+            };
             world
                 .spawn(Screenshot(target))
                 .observe(move |shot: On<ScreenshotCaptured>| {

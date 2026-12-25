@@ -29,6 +29,10 @@ Scenario(
         Wait(5),
         ExpectNear("instance-x", 0.0, 0.01),
         Screenshot("01-placed"),
+        // The first instance placed is fixed: freed, for the drags.
+        RightClick(ui("instance-row-1")),
+        WaitFor("asm-unfix"),
+        Click(ui("asm-unfix")),
         Click(ui("feature-node-view")),
         WaitFor("node-canvas"),
         Wait(40),

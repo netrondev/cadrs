@@ -3145,6 +3145,17 @@ pub fn loft_with(k: &mut NativeKernel, spec: &LoftSpec) -> Result<OpResult> {
             }
         }
     }
+    // Whatever the profiles are: with the same one before and after it, a profile is where the
+    // loft turns, and it runs back over the walls it came by, a body of no thickness whose walls
+    // meet everywhere (their intersection didn't end). An end condition can send the way back
+    // elsewhere (two circles made a ring).
+    let conditioned = spec.start.condition != LoftCondition::Default
+        || spec.end.condition != LoftCondition::Default;
+    if !conditioned && spec.sections.windows(3).any(|w| w[0] == w[2]) {
+        return Err(invalid(
+            "The loft goes to a profile and back to the one before it: it would cross itself",
+        ));
+    }
     if let BodyKind::Thin { left, right } = spec.body {
         return loft_thin(k, spec, left, right);
     }
@@ -3152,8 +3163,6 @@ pub fn loft_with(k: &mut NativeKernel, spec: &LoftSpec) -> Result<OpResult> {
         return r;
     }
     let solid = spec.body == BodyKind::Solid;
-    let conditioned = spec.start.condition != LoftCondition::Default
-        || spec.end.condition != LoftCondition::Default;
     let mut secs: Vec<Sec> = spec
         .sections
         .iter()

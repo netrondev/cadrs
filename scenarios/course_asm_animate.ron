@@ -32,9 +32,7 @@ Scenario(
         Wait(3),
         Click(ui("insert-dialog-accept")),
         Wait(5),
-        RightClick(ui("instance-row-1")),
-        WaitFor("asm-fix"),
-        Click(ui("asm-fix")),
+        // (The first part placed is fixed.)
         Wait(5),
         Key("Numpad0"),
         Wait(30),

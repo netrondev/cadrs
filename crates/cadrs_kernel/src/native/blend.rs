@@ -3719,7 +3719,7 @@ fn check_overlaps(
                                 "blend: edges {ei} and {ej} overlap on face {fi}: {d} apart, setbacks {ai} + {aj}"
                             );
                         }
-                        return Err(KernelError::TooLarge { op: "blend", why: "the blends of two edges overlap: the size is too large for the face between them".into() });
+                        return Err(KernelError::TooLarge { op: "blend", why: "the size is too large for the face between two of the edges: their blends overlap".into() });
                     }
                 }
             }
@@ -4765,6 +4765,9 @@ fn fillet_together(
             }
         }
     }
+    // (A picked edge whose faces join smoothly marks no corner: every way below passes over it.
+    // One that read it as an edge to blend refused a face's edges where one was a round's.)
+    let all = sharp_edges(k.get(body)?, &all)?;
     // Section profiles other than circular: straight edges between flat faces, and rims (a
     // circle between faces about its axis, a plane square to it or a surface of revolution
     // about it), whose section is the same all round and whose tool is that section revolved.
@@ -4873,9 +4876,7 @@ fn fillet_together(
             },
         );
     }
-    // (Local trimming passes over edges whose faces join smoothly.)
-    let sharp = sharp_edges(&b, &all)?;
-    let laws: Option<Vec<super::fillet::RadiusLaw>> = sharp
+    let laws: Option<Vec<super::fillet::RadiusLaw>> = all
         .iter()
         .map(|e| {
             let e = e.0 as usize;

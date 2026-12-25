@@ -79,6 +79,7 @@ impl Plugin for PartsPlugin {
             .gizmo_group::<PickedEdgeGizmos>()
             .gizmo_group::<VertexGizmos>()
             .gizmo_group::<FreeEdgeGizmos>()
+            .gizmo_group::<RoomEdgeGizmos>()
             // A page's kernel: a slice of each frame for the rebuilds under way.
             .add_systems(First, kernel_slice)
             .add_plugins(crate::part_shading::PartShadingPlugin)
@@ -122,6 +123,13 @@ impl Plugin for PartsPlugin {
 /// camera so they win over the faces they lie on.
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct PartEdgeGizmos;
+
+/// The parts' edges as the eyes in VR see them ([`crate::xr`] turns them on, and says how wide
+/// and how near). [`PartEdgeGizmos`] are the desktop view's: without the edges on the parts' far
+/// side of it, and with round faces' outlines as seen from its side, both wrong for eyes that
+/// stand elsewhere.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct RoomEdgeGizmos;
 
 /// The preview's edges: over the translucent preview, hidden ones fainter.
 #[derive(Default, Reflect, GizmoConfigGroup)]
@@ -221,6 +229,7 @@ fn configure_gizmos(mut store: ResMut<GizmoConfigStore>) {
     config.line.width = 2.6;
     config.line.joints = GizmoLineJoint::Round(4);
     config.depth_bias = -4e-5;
+    store.config_mut::<RoomEdgeGizmos>().0.enabled = false;
     let (config, _) = store.config_mut::<PartEdgeGizmos>();
     config.line.width = 1.6;
     // Round joints: without them, the many short segments of an arc or a circle leave gaps at
@@ -261,6 +270,10 @@ pub struct PartOverride {
     /// Leaves out this feature and the ones after it while set: the dialog's before/after
     /// slider is on "before" (P3.9, PS13.2).
     pub before: Option<FeatureId>,
+    /// VR: a sketch other features use is shown and picked from all the same while it has shapes
+    /// that none of them takes, or the one being edited takes one of it: there is no list of
+    /// features at hand to show it with.
+    pub shapes_left: bool,
 }
 
 /// Parts a dialog shows ghosted (faint, in their own colour) and faces it marks in the accent
@@ -3043,6 +3056,24 @@ fn update_part_cache(
         moved
     };
     let mut hidden = hidden_sketches(el, &effective, over.editing);
+    if over.shapes_left {
+        let (own, others): (Vec<Feature>, Vec<Feature>) = effective
+            .iter()
+            .cloned()
+            .partition(|f| Some(f.id) == over.editing);
+        hidden.retain(|id| {
+            let sketch = effective
+                .iter()
+                .find(|f| f.id == *id)
+                .and_then(|f| f.sketch());
+            // (Hidden by hand it stays so.)
+            let (Some(s), None) = (sketch, el.sketch_visibility(*id)) else {
+                return true;
+            };
+            let taken = own.iter().any(|f| f.input_sketches().contains(id));
+            !taken && cadrs_core::rebuild::shapes_left(*id, &s.geometry, &others).is_empty()
+        });
+    }
     // Sketches that aren't built (below the rollback bar, suppressed) aren't shown either.
     if active
         .0
@@ -4271,18 +4302,38 @@ fn has_silhouettes(part: &Part) -> bool {
 
 /// The silhouettes of a part's curved faces seen from `back` at `scale` mm per pixel.
 fn part_silhouettes(part: &Part, back: Vec3, scale: f32) -> Vec<Vec<Vec3>> {
-    let s = &part.solid;
+    silhouettes(&part.solid, Seen::Along(back), scale)
+}
+
+/// Where a silhouette is seen from.
+#[derive(Clone, Copy)]
+enum Seen {
+    /// From afar, in this direction.
+    Along(Vec3),
+    /// From this point.
+    From(Vec3),
+}
+
+/// The silhouettes of a solid's curved faces, a pixel `scale` mm large.
+fn silhouettes(s: &cadrs_core::solid::Solid, seen: Seen, scale: f32) -> Vec<Vec<Vec3>> {
     let mut out = Vec::new();
     // How far outside the surface a silhouette is drawn: a third of a pixel, so it stays in
     // front of the facets it outlines, but never more than the mesh's own tolerance (0.05 mm):
     // a fixed 0.05 mm floated the line pixels off a close-up's cylinder.
     let lift = (scale * 0.33).min(0.05);
+    let facing = |r: &cadrs_core::solid::Ruling| {
+        v3(r.normal).dot(match seen {
+            Seen::Along(back) => back,
+            // (The same along a ruling: its normal is square to it.)
+            Seen::From(eye) => eye - v3(r.start),
+        })
+    };
     for w in s.rulings.windows(2) {
-        let (a, b) = (w[0], w[1]);
+        let (a, b) = (&w[0], &w[1]);
         if a.face != b.face || a.run != b.run {
             continue;
         }
-        let (da, db) = (v3(a.normal).dot(back), v3(b.normal).dot(back));
+        let (da, db) = (facing(a), facing(b));
         if da.signum() != db.signum() {
             // Where the facets turn from facing the viewer to facing away: the ruling between
             // a front facet and a back one (the facet between `a` and `b` faces as their mean
@@ -4298,7 +4349,11 @@ fn part_silhouettes(part: &Part, back: Vec3, scale: f32) -> Vec<Vec<Vec3>> {
     // facets it outlines: P3.4, a torus's silhouette drew dotted).
     let grid_lift = (scale * 1.5).min(0.05);
     for g in &s.grids {
-        for [(p0, n0), (p1, n1)] in g.silhouette([back.x as f64, back.y as f64, back.z as f64]) {
+        let turns = match seen {
+            Seen::Along(back) => g.silhouette(back.as_dvec3().to_array()),
+            Seen::From(eye) => g.silhouette_from(eye.as_dvec3().to_array()),
+        };
+        for [(p0, n0), (p1, n1)] in turns {
             out.push(vec![
                 v3(p0) + v3(n0) * grid_lift,
                 v3(p1) + v3(n1) * grid_lift,
@@ -4306,6 +4361,63 @@ fn part_silhouettes(part: &Part, back: Vec3, scale: f32) -> Vec<Vec<Vec3>> {
         }
     }
     out
+}
+
+/// A drawn part with curved faces, whose outline goes with the eye
+/// ([`RetainedEdges::draw_outlines`]).
+struct RoundPart {
+    solid: std::sync::Arc<cadrs_core::solid::Solid>,
+    /// Where it is placed, for a placement not made into a solid of its own.
+    place: Option<Mat4>,
+    clip: Option<crate::section_view::Cut>,
+}
+
+impl RoundPart {
+    fn of(part: &Part, clip: Option<crate::section_view::Cut>) -> Self {
+        let (solid, place) = match unplaced(part, Vec3::Z) {
+            Some((seed, _, to_world)) => (seed.solid.arc(), Some(to_world)),
+            None => (part.solid.arc(), None),
+        };
+        RoundPart { solid, place, clip }
+    }
+}
+
+/// How many places along the curved faces' rulings and grids [`RetainedEdges::draw_outlines`]
+/// looks at in a frame: about a millisecond's work. A model with more of them (an assembly of
+/// hundreds of round parts) has only its edges.
+const OUTLINE_WORK: usize = 50_000;
+
+/// The angle (radians) a headset's pixel is to the eye: a headset shows some 25 to a degree.
+const EYE_PIXEL: f32 = std::f32::consts::PI / 180.0 / 25.0;
+
+impl RetainedEdges {
+    /// The outlines of the drawn parts' curved faces from `eye` (world mm): where the eye is
+    /// changes every frame in a headset, and with it where a cylinder's sides are.
+    pub fn draw_outlines(&self, eye: Vec3, g: &mut Gizmos<RoomEdgeGizmos>) {
+        let work = |p: &RoundPart| {
+            let points = p
+                .solid
+                .grids
+                .iter()
+                .flat_map(|g| g.rows.iter().map(Vec::len));
+            p.solid.rulings.len() + points.sum::<usize>()
+        };
+        if self.rounds.iter().map(work).sum::<usize>() > OUTLINE_WORK {
+            return;
+        }
+        for p in &self.rounds {
+            let from = p.place.map_or(eye, |m| m.inverse().transform_point3(eye));
+            // How large a pixel is there: the nearest it comes to the eye.
+            let near = p
+                .solid
+                .bounds()
+                .map_or(0.0, |(lo, hi)| from.distance(from.clamp(v3(lo), v3(hi))));
+            for line in silhouettes(&p.solid, Seen::From(from), near * EYE_PIXEL) {
+                let at = |q: &Vec3| p.place.map_or(*q, |m| m.transform_point3(*q));
+                strip(g, p.clip, line.iter().map(at), self.edge_color);
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -4802,6 +4914,12 @@ pub struct GhostMesh;
 /// The ghost's opacity: faint enough to read the result through it.
 const GHOST_PART_ALPHA: f32 = 0.18;
 
+/// How far the ghost's faces are drawn over what they share a depth with (depth-buffer units):
+/// past the rounding of two ways to triangulate one plane, seen from anywhere in a room, and well
+/// under what lifts an edge's line (in 32-bit depth a unit is about 10⁻⁷ of the distance: this is a
+/// thirtieth of a millimetre at a metre).
+const GHOST_OVER: i32 = 256;
+
 /// What the ghost's meshes were built from: the ghost's and the parts' generations (a part
 /// hidden or shown), the selected faces, the hovered one, and whether only those are drawn.
 type GhostMeshKey = (u64, u64, Vec<Pick>, Option<Pick>, bool);
@@ -4849,7 +4967,14 @@ fn sync_ghost_meshes(
             })
         })
     } else {
-        mat.get_or_insert_with(|| materials.add(PartShading::new(true, true)))
+        mat.get_or_insert_with(|| {
+            materials.add(PartShading {
+                // (A face the feature only cut lies on the result's own, in other triangles:
+                // its tint is over that one, not torn by it.)
+                depth_offset: GHOST_OVER,
+                ..PartShading::new(true, true)
+            })
+        })
     }
     .clone();
     for part in cache.ghost_shown() {
@@ -5523,6 +5648,10 @@ fn draw_part_edges(
     )> = Vec::new();
     // Their silhouettes, apart: they follow every turn, the edges don't.
     let mut outlines = plain.clone();
+    // In VR, the room's own (see [`RoomEdgeGizmos`]).
+    let room = gizmo_store.config::<RoomEdgeGizmos>().0.enabled;
+    let mut room_plain = plain.clone();
+    let mut rounds: Vec<RoundPart> = Vec::new();
     let mut free: Vec<(
         std::sync::Arc<cadrs_core::solid::Solid>,
         Option<crate::section_view::Cut>,
@@ -5726,6 +5855,12 @@ fn draw_part_edges(
                         if has_silhouettes(part) {
                             outlines.push((lines_cache.silhouettes(part), clip));
                         }
+                        if room {
+                            room_plain.push((lines_cache.edges(part, back, false, level), clip));
+                            if has_silhouettes(part) {
+                                rounds.push(RoundPart::of(part, clip));
+                            }
+                        }
                     }
                 }
             }
@@ -5919,7 +6054,7 @@ fn draw_part_edges(
             // (Sized for its own depth: in perspective `scale` is a pixel at the focus, and a
             // vertex near the eye with the focus far off, one robot of a big grid, drew a dot
             // many times this size, its rings apart.)
-            let px = v.scale / v.magnification(at).max(1e-3);
+            let px = v.px_at(at);
             for r in [0.8, 1.6, 2.4, 3.2, 4.2] {
                 vertices.push((Isometry3d::new(at, rot), r * px, color));
             }
@@ -5947,6 +6082,37 @@ fn draw_part_edges(
         &mut gizmo_assets,
         &mut commands,
     );
+    if room {
+        let room_key = RetainedKey {
+            items: room_plain
+                .iter()
+                .map(|(l, c)| (std::sync::Arc::as_ptr(l) as usize, *c))
+                .collect(),
+            color: edge_color,
+        };
+        retain_lines(
+            &mut retained.room,
+            room_key,
+            || {
+                room_plain
+                    .iter()
+                    .map(|(l, _)| l.clone() as KeptAlive)
+                    .collect()
+            },
+            |asset| {
+                for (lines, clip) in &room_plain {
+                    for line in lines.iter() {
+                        strip_asset(asset, *clip, line.iter().copied(), edge_color);
+                    }
+                }
+            },
+            gizmo_store.config::<RoomEdgeGizmos>().0,
+            &mut gizmo_assets,
+            &mut commands,
+        );
+        retained.rounds = rounds;
+        retained.edge_color = edge_color;
+    }
     let outline_key = RetainedKey {
         items: outlines
             .iter()
@@ -6062,6 +6228,12 @@ pub struct RetainedEdges {
     /// The plain parts' silhouettes.
     outlines: RetainedLines,
     free: RetainedLines,
+    /// The plain edges as [`RoomEdgeGizmos`]: every one, whichever way it faces.
+    room: RetainedLines,
+    /// The parts whose outlines the eye gives ([`RetainedEdges::draw_outlines`]), and the
+    /// edges' colour.
+    rounds: Vec<RoundPart>,
+    edge_color: Color,
 }
 
 #[derive(Default)]
@@ -6322,19 +6494,61 @@ pub const FAILED: Color = Color::srgb(0.80, 0.16, 0.20);
 /// The second field holds the parts the failing feature's references are on; the third, when
 /// not empty, the operations whose faces of those parts are the body tinted red (P3.8: a failing
 /// shell tints the loft it shells, not the handle joined to it, `ex4-step10.png`); the fourth, the
-/// faces it refers to (a shell's faces to remove), which keep the selection tint.
+/// faces it refers to (a shell's faces to remove), which keep the selection tint; the fifth, when
+/// not empty, the only faces tinted (of the two bosses one extrude made, the one that is filleted).
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
 pub struct FailedReferences(
     pub bool,
     pub Vec<PartId>,
     pub Vec<cadrs_sketch::OpId>,
     pub Vec<Pick>,
+    pub Vec<(PartId, FaceName)>,
 );
 
 impl FailedReferences {
     /// Whether this face of this part is in the failing body.
     pub fn tints(&self, part: PartId, face: &FaceName) -> bool {
-        self.0 && self.1.contains(&part) && (self.2.is_empty() || self.2.contains(&face.op))
+        self.0
+            && self.1.contains(&part)
+            && (self.2.is_empty() || self.2.contains(&face.op))
+            && (self.4.is_empty() || self.4.contains(&(part, *face)))
+    }
+
+    /// The faces made by `ops` that hang together with those of the edges and faces `of`.
+    pub fn body(
+        cache: &PartCache,
+        ops: &[cadrs_sketch::OpId],
+        of: &[cadrs_core::applied::EdgeOrFace],
+    ) -> Vec<(PartId, FaceName)> {
+        use cadrs_core::applied::EdgeOrFace;
+        let mut out: Vec<(PartId, FaceName)> = Vec::new();
+        let add = |out: &mut Vec<_>, p, f: FaceName| {
+            if ops.contains(&f.op) && !out.contains(&(p, f)) {
+                out.push((p, f));
+            }
+        };
+        for e in of {
+            match e {
+                EdgeOrFace::Edge(e) => e.edge.faces.iter().for_each(|f| add(&mut out, e.part, *f)),
+                EdgeOrFace::Face(f) => add(&mut out, f.part, f.face),
+            }
+        }
+        let mut i = 0;
+        while let Some(&(part, face)) = out.get(i) {
+            i += 1;
+            let Some(p) = cache.parts.iter().find(|p| p.id == part) else {
+                continue;
+            };
+            for e in p
+                .solid
+                .edges
+                .iter()
+                .filter(|e| e.name.faces.contains(&face))
+            {
+                e.name.faces.iter().for_each(|f| add(&mut out, part, *f));
+            }
+        }
+        out
     }
 }
 
@@ -6798,6 +7012,55 @@ fn visible_skipping(
     pick_opaque_face(cache, view, view.project(p), skip).is_none_or(|(_, _, t)| depth <= t + slack)
 }
 
+/// While a feature's dialog picks from the part before it (the ghost): the point `p` of that part
+/// is behind the part itself. What the feature has taken off is no window on the edges at its
+/// back: beside a corner just rounded the one behind it was taken.
+fn behind_its_ghost(cache: &PartCache, view: &ViewState, part: PartId, p: Vec3) -> bool {
+    let Some(ghost) = cache.ghost.iter().find(|g| g.id == part) else {
+        return false;
+    };
+    if cache.section.is_some() {
+        return false;
+    }
+    let (o, d) = view.ray(view.project(p));
+    let slack = 2.0 * view.scale + 1e-4 * p.length().max(1.0);
+    ghost
+        .solid
+        .pick_where_from(to64(o), to64(d), f64::NEG_INFINITY, |_| true)
+        .is_some_and(|(_, t)| (p - o).dot(d) > t as f32 + slack)
+}
+
+/// The edge a face of the edited feature `op` was made from (a fillet's round, a chamfer's
+/// face), on the part before it, with where the ray `o`, `d` meets that face: what the ray sees
+/// first of the parts shown.
+pub fn edge_of_round(
+    cache: &PartCache,
+    view: &ViewState,
+    op: cadrs_sketch::OpId,
+) -> Option<(PartId, EdgeName, Vec3)> {
+    let (part, face, t) = pick_opaque_face(cache, view, Vec2::ZERO, None)?;
+    let cadrs_sketch::FaceOrigin::FromEdge { edge } = face.origin else {
+        return None;
+    };
+    let ghost = cache
+        .ghost
+        .iter()
+        .find(|g| g.id == part)
+        .filter(|_| face.op == op)?;
+    let made = ghost
+        .solid
+        .edges
+        .iter()
+        .find(|e| cadrs_sketch::edge_hash(&e.name) == edge)?;
+    let (o, d) = view.ray(Vec2::ZERO);
+    Some((part, made.name, o + d * t))
+}
+
+/// The part before the feature being edited, by its id.
+pub fn before(cache: &PartCache, part: PartId) -> Option<&Part> {
+    cache.ghost.iter().find(|g| g.id == part)
+}
+
 /// How far along the pick ray the nearest face of an opaque part is: an edge seen through a
 /// clear part (the Pneumatic Cylinder's barrel, a part made transparent) stays pickable, as the
 /// eye sees it (`ex3-step14.png` picks the Rear Cap's rod holes through the barrel).
@@ -6908,9 +7171,10 @@ fn edge_under(
                 let seg = sb - sa;
                 let t = ((offset - sa).dot(seg) / seg.length_squared().max(1e-9)).clamp(0.0, 1.0);
                 let d = offset.distance(sa + seg * t);
-                // The view is orthographic: screen and world interpolate alike.
                 if d <= EDGE_PICK_PX && best.is_none_or(|(bd, _)| d < bd) {
-                    best = Some((d, a.lerp(b, t)));
+                    // (In perspective the nearer half of the segment takes more of the screen.)
+                    let (ma, mb) = (view.magnification(a), view.magnification(b));
+                    best = Some((d, a.lerp(b, t * mb / (ma - t * (ma - mb)))));
                 }
             }
             if let Some((d, p)) = best {
@@ -6928,6 +7192,7 @@ fn edge_under(
     }
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     near.into_iter()
+        .filter(|(_, f, _, p, _)| !behind_its_ghost(cache, view, *f, *p))
         .find(|(_, f, _, p, c)| {
             visible_skipping(cache, view, *p, skip)
                 || c.is_some_and(|c| hidden_by_its_shaft(cache, view, *f, *p, &c))
@@ -7230,6 +7495,30 @@ pub fn pick_face_skipping(
 
 /// How far apart along the pick ray (mm) two parts' faces are taken to lie on each other.
 const SAME_DEPTH: f32 = 1.0e-2;
+
+/// The nearest shown part face along a ray in the world (`d` a unit direction), and how far
+/// along it (mm): what a VR hand points at. Hidden, unpickable and sectioned-away faces let the
+/// ray through, as they do a click.
+pub fn pick_face_on_ray(cache: &PartCache, o: Vec3, d: Vec3) -> Option<(PartId, FaceName, f32)> {
+    let mut best: Option<(PartId, FaceName, f32)> = None;
+    let candidates = cache
+        .shown_along(o, d)
+        .into_iter()
+        .filter(|(p, _)| !cache.unpickable.contains(&p.id));
+    for (part, enters) in candidates {
+        // Boxes come nearest first: one entered past the best hit holds nothing nearer.
+        if best.is_some_and(|(.., t)| t < enters) {
+            break;
+        }
+        if let Some((f, t)) = sectioned_hit(cache.section.as_ref(), part.id, o, d, |from| {
+            part.solid.pick_where_from(to64(o), to64(d), from, |_| true)
+        }) && best.is_none_or(|(.., bt)| (t as f32) < bt)
+        {
+            best = Some((part.id, part.solid.names().faces[f].name, t as f32));
+        }
+    }
+    best
+}
 
 /// [`pick_face_skipping`] where parts' faces lie on each other (two parts of one shape in one
 /// place): the face that is `selected` (itself, or its part), so a click on a selected face
@@ -7562,17 +7851,15 @@ pub fn pick_scene_selected(
             }
         }
     }
-    let face = if filter.faces {
-        pick_face_preferring(cache, view, offset, filter.skip_op, selected).filter(|(f, tag, _)| {
-            !filter.planar_only
-                || cache
-                    .part(*f)
-                    .and_then(|p| p.solid.face(tag))
-                    .is_some_and(|face| face.plane.is_some())
-        })
-    } else {
-        None
-    };
+    let met = filter
+        .faces
+        .then(|| pick_face_preferring(cache, view, offset, filter.skip_op, selected))
+        .flatten();
+    let face = met.filter(|(f, tag, _)| !filter.planar_only || is_flat(cache, *f, tag));
+    // A curved face where only flat ones are taken: nothing behind it is taken for it.
+    let hidden = met
+        .filter(|_| face.is_none())
+        .map_or(f32::INFINITY, |(.., t)| t);
     let region = if filter.regions {
         pick_region(cache, view, offset)
     } else {
@@ -7613,8 +7900,17 @@ pub fn pick_scene_selected(
         });
     defaults
         .chain(features)
+        .filter(|(t, _)| *t <= hidden)
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, p)| p)
+}
+
+/// Whether a part's face is flat: one that can be sketched on.
+pub fn is_flat(cache: &PartCache, part: PartId, face: &FaceName) -> bool {
+    cache
+        .part(part)
+        .and_then(|p| p.solid.face(face))
+        .is_some_and(|f| f.plane.is_some())
 }
 
 /// A face's outer boundary among its loops: the widest one (a cap's first loop may be a hole's).
@@ -8221,6 +8517,62 @@ mod tests {
         assert_side_and_bottom_shared(&extruded(circle, &[10.0, 20.0]));
     }
 
+    /// A cylinder's side is whole and lit from outside: its facets add up to the prism over the
+    /// rim's polygon, each wound and shaded away from the axis.
+    #[test]
+    fn a_cylinders_side_faces_out_all_the_way_round() {
+        for (r, h) in [(30.0, 40.0), (10.0, 10.0), (3.0, 80.0)] {
+            let circle = cadrs_sketch::SketchOp::AddCircle {
+                center: cadrs_sketch::Vec2::new(0.0, 0.0),
+                radius: r,
+                construction: false,
+            };
+            let part = extruded(circle, &[h]).remove(0);
+            let s = &part.solid;
+            let mut volume = 0.0;
+            for t in s.indices.chunks_exact(3) {
+                let p = [0, 1, 2].map(|i| v3(s.positions[t[i] as usize]).as_dvec3());
+                let out = (p[1] - p[0]).cross(p[2] - p[0]);
+                volume += p[0].dot(p[1].cross(p[2])) / 6.0;
+                for i in t {
+                    let n = v3(s.normals[*i as usize]).as_dvec3();
+                    assert!(
+                        n.is_finite() && n.dot(out) > 0.0,
+                        "r {r} h {h}: {p:?} {n:?}"
+                    );
+                }
+            }
+            let whole = std::f64::consts::PI * r * r * h;
+            assert!((volume / whole - 1.0).abs() < 0.01, "{volume} of {whole}");
+        }
+    }
+
+    /// Where a flat face is asked for, a cylinder's side gives nothing, and neither does it give
+    /// the default plane that stands behind it; past the cylinder, the plane is taken.
+    #[test]
+    fn a_curved_face_hides_the_plane_behind_it() {
+        let circle = cadrs_sketch::SketchOp::AddCircle {
+            center: cadrs_sketch::Vec2::new(0.0, 0.0),
+            radius: 10.0,
+            construction: false,
+        };
+        let mut cache = PartCache::default();
+        cache.parts.set(extruded(circle, &[20.0]));
+        let filter = PickFilter {
+            planar_only: true,
+            edges: false,
+            regions: false,
+            ..PickFilter::modeling([true; 3])
+        };
+        // Level, from in front (the Front plane is at y = 0).
+        let pick = |x: f32, z: f32| {
+            let view = crate::xr::picker::hand_view(Vec3::new(x, -200.0, z), Vec3::Y, 200.0);
+            pick_scene_selected(&cache, &view, Vec2::ZERO, filter, &[])
+        };
+        assert_eq!(pick(3.0, 10.0), None);
+        assert_eq!(pick(25.0, 10.0), Some(Pick::Plane(PlaneKind::Front)));
+    }
+
     /// Issue 607: a ghost's consumed edges are those its shown part has no longer, and all of
     /// them when the part is gone; a part the feature left alone has none.
     #[test]
@@ -8256,6 +8608,45 @@ mod tests {
                 .sum::<usize>(),
             drawn
         );
+    }
+
+    /// A ray that passes a box just outside its outline, or just inside, picks the edge there,
+    /// and the point it is said to pick is by the ray even where the edge runs away from the
+    /// eye (in perspective the middle of an edge on screen is not its middle).
+    #[test]
+    fn a_ray_by_an_edge_in_perspective_picks_the_point_it_passes() {
+        let v = cadrs_sketch::Vec2::new;
+        let rect = cadrs_sketch::SketchOp::AddCenterRectangle {
+            center: v(0.0, 0.0),
+            corners: [
+                v(-40.0, -25.0),
+                v(40.0, -25.0),
+                v(40.0, 25.0),
+                v(-40.0, 25.0),
+            ],
+            construction: false,
+        };
+        let part = extruded(rect, &[5.0]).remove(0);
+        let mut cache = PartCache::default();
+        cache.parts.set(vec![part]);
+        // From beyond one end, along the near top edge (y = −25, z = 5).
+        let o = Vec3::new(-140.0, -60.0, 60.0);
+        for x in [-30.0, -5.0, 10.0, 30.0] {
+            let on = Vec3::new(x, -25.0, 5.0);
+            for off in [-0.3, 0.3] {
+                // Beside it by about a fifth of a degree, across the edge as seen.
+                let across = Vec3::X.cross(on - o).normalize();
+                let d = (on + across * off - o).normalize();
+                let view = crate::xr::picker::hand_view(o, d, o.distance(on));
+                let got = pick_edge_point(&cache, &view, Vec2::ZERO).unwrap();
+                let beside = (got - o).cross(d).length();
+                assert!(
+                    beside < 2.0 * 0.3,
+                    "x {x}, {off} beside: {got} is {beside} off the ray"
+                );
+                assert!(got.distance(on) < 2.0, "x {x}, {off} beside: {got}");
+            }
+        }
     }
 
     /// Issue 400: a part and its settings are found by id through an index, which follows
@@ -9048,6 +9439,7 @@ mod tests {
             .gizmo_group::<ReferenceEdgeGizmos>()
             .gizmo_group::<VertexGizmos>()
             .gizmo_group::<FreeEdgeGizmos>()
+            .gizmo_group::<RoomEdgeGizmos>()
             .insert_resource(cache)
             .init_resource::<PartOverride>()
             .init_resource::<ViewportView>()

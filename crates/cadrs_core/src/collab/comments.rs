@@ -14,7 +14,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{ElementId, FeatureId};
+use crate::ids::{ElementId, FeatureId, PartId};
 use crate::library::Timestamp;
 
 pub const COMMENTS_FILE: &str = "comments.ron";
@@ -26,8 +26,47 @@ pub enum Tag {
     Feature(ElementId, FeatureId),
 }
 
+/// Where in the model a comment points: a spot picked in a tab's 3D view (on the desktop or in
+/// VR) and the view it was seen from, so a reader can look from there.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Anchor {
+    pub tab: ElementId,
+    /// The spot and the surface's normal there (model mm).
+    pub point: [f32; 3],
+    pub normal: [f32; 3],
+    /// The part the spot is on, if it is on one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<PartId>,
+    /// Where the commenter looked from: the eye and the point looked at (model mm), and up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<CameraPose>,
+}
+
+/// A viewpoint (model mm).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CameraPose {
+    pub eye: [f32; 3],
+    pub target: [f32; 3],
+    pub up: [f32; 3],
+}
+
+/// A reviewer's decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Verdict {
+    Approve,
+    RequestChanges,
+}
+
+/// A decision and the version of the document it was made on (none: the workspace as it was).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decision {
+    pub verdict: Verdict,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<uuid::Uuid>,
+}
+
 /// One message.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Comment {
     pub id: uuid::Uuid,
     /// The thread it replies to; `None` for a thread's first message.
@@ -48,6 +87,14 @@ pub struct Comment {
     /// When it was last edited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edited: Option<Timestamp>,
+    /// Where in the model it points. Comments from before anchors (and those an older owner
+    /// passed on, which drops the field) have none: they read as plain comments.
+    /// (Boxed: most comments have none, and a [`CommentOp`] stays small.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Box<Anchor>>,
+    /// A review's decision. Like [`Comment::anchor`], absent from older comments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<Decision>,
 }
 
 impl Comment {
@@ -77,7 +124,7 @@ pub fn mentions(text: &str) -> Vec<String> {
 }
 
 /// A change to the comments.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum CommentOp {
     Add(Comment),
     Edit {
@@ -92,6 +139,13 @@ pub enum CommentOp {
         id: uuid::Uuid,
         resolved: bool,
     },
+}
+
+impl CommentOp {
+    /// Whether it posts a review's decision (which takes the approve right).
+    pub fn decides(&self) -> bool {
+        matches!(self, CommentOp::Add(c) if c.decision.is_some())
+    }
 }
 
 /// Why an op was refused.
@@ -111,7 +165,7 @@ impl std::fmt::Display for CommentError {
 }
 
 /// A document's comments, oldest first.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Comments(pub Vec<Comment>);
 
 impl Comments {
@@ -227,7 +281,85 @@ mod tests {
             assignee: None,
             resolved: false,
             edited: None,
+            anchor: None,
+            decision: None,
         }
+    }
+
+    fn anchored(author: &str) -> Comment {
+        Comment {
+            anchor: Some(Box::new(Anchor {
+                tab: ElementId(uuid::Uuid::from_u128(7)),
+                point: [1.0, 2.0, 3.0],
+                normal: [0.0, 0.0, 1.0],
+                part: None,
+                camera: Some(CameraPose {
+                    eye: [100.0, 0.0, 50.0],
+                    target: [1.0, 2.0, 3.0],
+                    up: [0.0, 0.0, 1.0],
+                }),
+            })),
+            decision: Some(Decision {
+                verdict: Verdict::Approve,
+                version: Some(uuid::Uuid::from_u128(9)),
+            }),
+            ..comment(author, "looks good")
+        }
+    }
+
+    /// An anchor and a decision travel in a packed op (`crate::collab::pack`, as the room and
+    /// the owner's requests carry comments).
+    #[test]
+    fn an_anchored_decision_travels_packed() {
+        let op = CommentOp::Add(anchored("a"));
+        let back: CommentOp = crate::collab::unpack(&crate::collab::pack(&op).unwrap()).unwrap();
+        assert_eq!(back, op);
+    }
+
+    /// An owner from before anchors unpacks the op into its own `Comment` and packs it again for
+    /// the room: the new fields are gone, the comment itself arrives whole and reads as a plain
+    /// one.
+    #[test]
+    fn an_older_owner_passes_a_comment_on_without_its_anchor() {
+        #[derive(Serialize, Deserialize)]
+        struct OldComment {
+            id: uuid::Uuid,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            parent: Option<uuid::Uuid>,
+            author: String,
+            author_name: String,
+            time: Timestamp,
+            text: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            tag: Option<Tag>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            assignee: Option<(String, String)>,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            resolved: bool,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            edited: Option<Timestamp>,
+        }
+        #[derive(Serialize, Deserialize)]
+        enum OldOp {
+            Add(OldComment),
+        }
+        let new = anchored("a");
+        let packed = crate::collab::pack(&CommentOp::Add(new.clone())).unwrap();
+        let old: OldOp = crate::collab::unpack(&packed).unwrap();
+        let repacked = crate::collab::pack(&old).unwrap();
+        let CommentOp::Add(back) = crate::collab::unpack(&repacked).unwrap() else {
+            panic!("not an add");
+        };
+        assert_eq!(back.anchor, None);
+        assert_eq!(back.decision, None);
+        assert_eq!(
+            back,
+            Comment {
+                anchor: None,
+                decision: None,
+                ..new
+            }
+        );
     }
 
     #[test]

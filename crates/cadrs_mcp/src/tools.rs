@@ -1615,6 +1615,27 @@ pub struct VersionName {
     pub name: String,
 }
 
+/// What to show the user in the 3D view (and in VR, round them).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct Highlight {
+    /// Faces and edges: their `ref`s as get_selection, list_faces and list_edges give them.
+    /// Empty: nothing is highlighted (the selection is cleared).
+    #[serde(default)]
+    pub refs: Vec<serde_json::Value>,
+}
+
+/// Where the model stands in VR.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PlaceInVr {
+    /// "table": on a table in front of the user, made smaller to fit if it is large; "life":
+    /// life size, standing ahead.
+    pub how: String,
+    /// Instead of fitting: shown this many times smaller than life (1 is life size; 10 shows a
+    /// 4 m car 40 cm long). Never larger than life.
+    #[serde(default)]
+    pub smaller: Option<f64>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

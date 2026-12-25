@@ -174,6 +174,37 @@ impl StandardView {
     }
 }
 
+/// In VR, the headset's eye in the world (mm) and how large its pixel is per mm away from it
+/// (the tangent of the angle a pixel subtends); `None` on the desktop. Set each frame by
+/// `crate::xr`.
+static HEADSET_PIXEL: std::sync::RwLock<Option<(Vec3, f32)>> = std::sync::RwLock::new(None);
+
+/// Sets (or, `None`, clears) the headset's eye and pixel angle that [`ViewState::px_at`] sizes
+/// overlays by.
+pub fn set_headset_pixel(eye: Option<(Vec3, f32)>) {
+    if let Ok(mut h) = HEADSET_PIXEL.write()
+        && *h != eye
+    {
+        *h = eye;
+    }
+}
+
+/// How large a headset pixel is a unit away from the eye, in VR.
+pub fn headset_pixel_angle() -> Option<f32> {
+    Some((*HEADSET_PIXEL.read().ok()?)?.1)
+}
+
+/// How large (mm) a headset pixel is at `p`, in VR.
+fn headset_px(p: Vec3) -> Option<f32> {
+    let (eye, per_mm) = (*HEADSET_PIXEL.read().ok()?)?;
+    Some(pixel_at(eye, per_mm, p))
+}
+
+/// How large (mm) a pixel of angle `per_mm` (its size per mm away) is at `p`, seen from `eye`.
+pub fn pixel_at(eye: Vec3, per_mm: f32, p: Vec3) -> f32 {
+    per_mm * eye.distance(p)
+}
+
 /// The orientation, center and zoom of the 3D view.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewState {
@@ -319,6 +350,19 @@ impl ViewState {
             return self.focus + self.back() * self.eye_distance();
         }
         self.focus + self.back() * camera_distance(self.scale)
+    }
+
+    /// How large (mm) a pixel is at `p`, for an overlay drawn a number of pixels large there:
+    /// `scale` on the focus plane, larger nearer the eye. In VR the headset's instead
+    /// ([`set_headset_pixel`]): the room shows those overlays to the eyes, from where they are.
+    pub fn px_at(&self, p: Vec3) -> f32 {
+        headset_px(p).unwrap_or_else(|| self.scale / self.magnification(p).max(1e-3))
+    }
+
+    /// [`Self::px_at`] for an overlay the view draws at the focus plane's scale wherever it is
+    /// (the desktop's own size for it); in VR the headset's pixel at `p`.
+    pub fn px_flat(&self, p: Vec3) -> f32 {
+        headset_px(p).unwrap_or(self.scale)
     }
 
     /// In perspective, how much larger than on the focus plane a point `p` is drawn (1 on the

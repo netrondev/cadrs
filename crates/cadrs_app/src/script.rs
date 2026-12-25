@@ -183,7 +183,7 @@ fn axis_of(what: &str) -> usize {
 /// - `parts`: how many parts it has; `errors`: how many features failed to rebuild;
 ///   `features`: how many features it has; `thread-textures`: how many cosmetic threads'
 ///   textures are on its parts (one a thread and part, `crate::threads_ui`; #493);
-/// - `selected`: how many things are selected; `undo-steps`: how many steps Ctrl+Z has to go;
+/// - `selected`: how many things are selected (`edges-selected`, `vertices-selected`: of them edges, vertices); `undo-steps`: how many steps Ctrl+Z has to go;
 /// - `curves-shown`: how many curve features (a Helix, a package's edges) the view draws;
 ///   `curves-selected`: how many of them are selected (#634);
 /// - `tools-without-detail`: how many of the toolbar buttons on screen have no detail for their
@@ -297,6 +297,55 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         let mut q = world.query::<&cadrs_ui::ToolbarTabs>();
         return Ok(q.iter(world).next().map_or(-1.0, |t| t.active as f64));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let "vr-run-fraction" | "vr-run-playing" | "vr-run-begun" = what {
+        // The run on the VR wrist: how far it has played (0 to 1), whether it is playing,
+        // whether it has left the start.
+        let run = world
+            .get_resource::<crate::xr::scrub::WristRun>()
+            .and_then(|r| r.shown.clone())
+            .ok_or("no run on the wrist")?;
+        return Ok(match what {
+            "vr-run-fraction" => run.fraction,
+            "vr-run-playing" => f64::from(u8::from(run.playing)),
+            _ => f64::from(u8::from(run.fraction > 0.0)),
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let "vr-model-size" | "vr-model-aside" | "vr-model-turn" = what {
+        // The model in the room: how large it looks (m, its largest extent), how far its middle
+        // is (m, level) from the table's, and how far it was turned there (degrees).
+        return crate::xr::on_the_table(world)
+            .map(|(size, aside, turn)| match what {
+                "vr-model-size" => f64::from(size),
+                "vr-model-aside" => f64::from(aside),
+                _ => f64::from(turn.to_degrees()),
+            })
+            .ok_or_else(|| "no model is shown".into());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if what == "vr-spindle-reach" {
+        // How far (m, level) the active machine's spindle at home stands from the head.
+        let tool = crate::xr::machine_tool_at_home(world).ok_or("not a machine")?;
+        let stage = world.resource::<crate::xr::VrStage>().stage;
+        let head = crate::xr::head(world).translation;
+        let at = stage.to_stage(tool);
+        return Ok(f64::from(at.with_y(0.0).distance(head.with_y(0.0))));
+    }
+    if what == "section-planes" {
+        // How many planes cut the active tab (0: no section).
+        let tab = world
+            .get_resource::<crate::ActiveDocument>()
+            .and_then(|d| d.active);
+        return Ok(tab
+            .and_then(|t| {
+                world
+                    .resource::<crate::section_view::SectionViews>()
+                    .per
+                    .get(&t)
+            })
+            .map_or(0, |s| s.planes.len()) as f64);
+    }
     if what == "document-tab" {
         return Ok(f64::from(crate::document::active_tab_place(world)));
     }
@@ -335,6 +384,19 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
     // `selected`, how many things are selected; `undo-steps`, how many steps Ctrl+Z has to go.
     if what == "selected" {
         return Ok(world.resource::<crate::viewport::Selection>().0.len() as f64);
+    }
+    // `edges-selected` / `vertices-selected`, how many of them are edges / vertices.
+    if what == "edges-selected" || what == "vertices-selected" {
+        let selected = &world.resource::<crate::viewport::Selection>().0;
+        let edges = what == "edges-selected";
+        return Ok(selected
+            .iter()
+            .filter(|p| match p {
+                crate::viewport::Pick::Edge(..) => edges,
+                crate::viewport::Pick::Vertex(..) => !edges,
+                _ => false,
+            })
+            .count() as f64);
     }
     // `curves-shown`, the curve features (a Helix, a package's edges) the view draws;
     // `curves-selected`, how many of them are selected.
@@ -486,6 +548,15 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
             warn!("toolbar buttons with no detail: {}", without.join(", "));
         }
         return Ok(without.len() as f64);
+    }
+    // (Millimetres to a pixel, where the view is going.)
+    if what == "view-scale" {
+        return Ok(f64::from(
+            world
+                .resource::<crate::viewport::ViewportView>()
+                .target()
+                .scale,
+        ));
     }
     if let "sketch-min-x" | "sketch-max-x" | "sketch-min-y" | "sketch-max-y" = what {
         let s = crate::sketch_tools::session_sketch(
@@ -1500,6 +1571,8 @@ fn run_script_commands(
             }
             // P3I.6: `crate::sketch_dxf` reads its own folder command.
             _ if m.0.starts_with("sketch-dxf-dir ") => {}
+            // `crate::ai_chat` reads its own (a scripted assistant), and `crate::xr` its own.
+            _ if m.0.starts_with("ai-chat-") || m.0.starts_with("xr-") => {}
             _ => warn!("unknown script command {:?}", m.0),
         }
     }

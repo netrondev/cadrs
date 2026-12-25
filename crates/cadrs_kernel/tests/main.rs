@@ -30,6 +30,7 @@ mod evolved;
 mod exchange_corpus;
 mod exchange_regressions;
 mod feat_regressions;
+mod fillet_beside_round;
 mod fillet_corners;
 mod fillet_every_edge;
 mod fillet_full_round;

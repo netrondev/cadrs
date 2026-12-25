@@ -31,6 +31,8 @@ Scenario(
         ClickWorld(70, -60),
         Key("Escape"),
         Click(ui("sketch-dialog-accept")),
+        // The sketch stays selected, which would open the flat Extrude at once: let go of first.
+        Key("Escape"),
         Key("Shift+E"),
         WaitFor("extrude-dialog"),
         Click(flat(55, -60)),

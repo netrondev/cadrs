@@ -177,7 +177,8 @@ pub use path_field::{
 pub use progress::{Progress, ProgressBar};
 pub use quick_dim::{
     QuickDim, QuickDimBox, QuickDimCancel, QuickDimCommit, QuickDimField,
-    set_rest_value as quick_dim_set_rest_value, start_typing as quick_dim_start_typing,
+    set_rest_value as quick_dim_set_rest_value, start_editing as quick_dim_start_editing,
+    start_typing as quick_dim_start_typing, typed_text as quick_dim_typed_text,
 };
 pub use radio::{RadioChange, RadioGroup, RadioGroupState, RadioOption};
 pub use responsive::HideBelow;
@@ -206,7 +207,7 @@ pub use splitter::{
 pub use style::{
     ForceState, HoverLook, InheritFg, KeepHover, Selected, StateColors, VisualState, Visuals,
 };
-pub use surface::RenderSurface;
+pub use surface::{RenderSurface, ShotTarget};
 pub use switch::{Switch, SwitchChange, SwitchState};
 pub use tab_strip::{TabStrip, TabStripSelect, TabStripState, select_tab};
 pub use table::{

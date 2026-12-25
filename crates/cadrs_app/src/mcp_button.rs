@@ -238,7 +238,9 @@ pub(crate) fn open_mcp_menu(commands: &mut Commands, anchor: Entity) {
             .separator()
             .item(
                 MenuItem::new("mcp-preferences", tr("shell-preferences-ellipsis")).icon("settings"),
-            );
+            )
+            .separator()
+            .item(MenuItem::new("mcp-chat", tr("shell-mcp-chat")).icon("assistant"));
         let theme = world.resource::<Theme>().clone();
         open_menu(&mut world.commands(), anchor, menu.build(&theme));
         world.flush();
@@ -296,6 +298,7 @@ pub(crate) fn mcp_menu_action(commands: &mut Commands, anchor: Entity, item: &st
                 }
             });
         }
+        "mcp-chat" => commands.queue(crate::ai_chat::toggle),
         "mcp-preferences" => commands.queue(|w: &mut World| {
             crate::preferences_ui::open_preferences_at(
                 w,

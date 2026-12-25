@@ -26,6 +26,8 @@
 - [Variable Studio](features/variable-studio.md)
 - [Render Studio](features/render-studio.md)
 - [CAM Studio](features/cam-studio.md)
+- [AI chat and voice](features/ai-chat.md)
+- [VR](features/vr.md)
 
 # Reference
 

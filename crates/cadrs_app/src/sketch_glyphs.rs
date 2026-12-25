@@ -9,7 +9,8 @@
 //!   `#def1fb` box.
 //! - **Coincidences** have no glyph: a point coincident with anything (shared by curves, on a
 //!   curve, at the origin) is drawn as a solid square instead of a round dot (`sketch_draw`),
-//!   and its context menu deletes the coincidence ([`coincident_points`]).
+//!   and its context menu deletes the coincidence ([`coincident_points`]). In VR, where a hand
+//!   has no such menu, it has a glyph as well.
 //! - **Perpendicular corners**: ⊥ between two lines that meet end to end is a small right-angle
 //!   mark in the corner instead of a glyph box ([`corner_marks`]); it is picked, selected and
 //!   deleted like a glyph.
@@ -359,6 +360,46 @@ pub fn glyph_at(overlay: &SketchOverlay, p: Vec2) -> Option<ConstraintId> {
         })
 }
 
+/// The constraint a pointer at `p` means: the one whose mark is there ([`glyph_at`]). For a finger
+/// or a hand, which takes a line or a corner from further off than their marks are, what is drawn
+/// comes first where it is as near as the mark's middle: a line's mark was dragged and deleted in
+/// place of the line.
+pub fn glyph_meant(
+    overlay: &SketchOverlay,
+    s: &Sketch,
+    map: &ScreenMap,
+    p: Vec2,
+) -> Option<ConstraintId> {
+    use cadrs_sketch::{SketchEntity, hit};
+    let id = glyph_at(overlay, p)?;
+    if !hit::coarse_pointer() {
+        return Some(id);
+    }
+    // (A corner's mark is large enough to have some of it further off than that.)
+    let glyphs = overlay
+        .glyphs
+        .iter()
+        .filter(|g| g.constraint == Some(id) && g.contains(p));
+    let off = glyphs
+        .map(|g| g.center.distance(p))
+        .min_by(f32::total_cmp)
+        .unwrap_or(f32::INFINITY);
+    let at = SVec2::new(p.x as f64, p.y as f64);
+    let screen = |q| map.to_screen64(q);
+    // (Within the hand's reach, and no further off than the mark's middle is.)
+    let nearer = |tolerance: f64| (f64::from(off) / tolerance).min(1.0);
+    let on = |reach: f64, point: bool| {
+        hit::hit_where(s, at, screen, reach, |e| {
+            matches!(e, SketchEntity::Point(_)) == point
+                && matches!(e, SketchEntity::Point(_) | SketchEntity::Curve(_))
+        })
+        .is_some()
+    };
+    let drawn =
+        on(nearer(hit::point_tolerance_px()), true) || on(nearer(hit::curve_tolerance_px()), false);
+    (!drawn).then_some(id)
+}
+
 /// Screen-space overlays for this frame (filled by `sketch_draw`).
 #[derive(Resource, Debug, Default, PartialEq)]
 pub struct SketchOverlay {
@@ -392,6 +433,15 @@ impl CornerSpec {
         let [u, v] = self.dirs.map(|d| d * self.size);
         let c = self.corner;
         [c, c + u, c + u + v, c + v]
+    }
+
+    /// How large (px) a corner's mark is where its shorter line is `line` px long: for a finger or
+    /// a hand as much larger as what it takes the corner and its lines from, or none of the mark
+    /// would be left to point at.
+    pub fn size_by(line: f32) -> f32 {
+        use cadrs_sketch::hit;
+        let coarser = hit::curve_tolerance_px() / hit::CURVE_TOLERANCE_PX;
+        (CORNER_MARK * coarser as f32).min(0.35 * line)
     }
 
     /// True if the screen point picks the mark: on it (or 3 px round it), but not on the corner
@@ -664,11 +714,11 @@ impl SegmentIndex {
 /// True when the constraint glyphs would bury the geometry: zoomed far out (under 1 px/mm),
 /// or their boxes would cover more than half of the sketch's on-screen area (plus a 40 px
 /// margin all round). Then only the hovered entity's glyphs are shown, until the user zooms in.
-pub fn too_dense(s: &Sketch, map: &ScreenMap, visible: Rect) -> bool {
+pub fn too_dense(s: &Sketch, map: &ScreenMap, visible: Rect, joins: bool) -> bool {
     if map.px_per_mm() < 1.0 {
         return true;
     }
-    let glyphs: usize = glyph_groups(s).iter().map(|(_, v)| v.len()).sum();
+    let glyphs: usize = glyph_groups(s, joins).iter().map(|(_, v)| v.len()).sum();
     if glyphs == 0 {
         return false;
     }
@@ -696,8 +746,10 @@ fn is_external(c: CurveRef) -> bool {
 /// its constraint.
 pub type GroupGlyph = (GlyphIcon, bool, Option<ConstraintId>);
 
-/// The glyph groups of a sketch's constraints, in order: one group per host.
-pub fn glyph_groups(s: &Sketch) -> Vec<(Host, Vec<GroupGlyph>)> {
+/// The glyph groups of a sketch's constraints, in order: one group per host. With `joins`, what
+/// a point lies on is one too (in VR, where the point's right-click menu can't be had), not only
+/// the point's square.
+pub fn glyph_groups(s: &Sketch, joins: bool) -> Vec<(Host, Vec<GroupGlyph>)> {
     let mut groups: Vec<(Host, Vec<GroupGlyph>)> = Vec::new();
     // Where each host's group is in `groups` (a linear search is quadratic in big sketches).
     let mut index: HashMap<Host, usize> = HashMap::new();
@@ -727,6 +779,8 @@ pub fn glyph_groups(s: &Sketch) -> Vec<(Host, Vec<GroupGlyph>)> {
         Some(CurveKind::Circle { center, .. } | CurveKind::Arc { center, .. }) => Some(center),
         _ => None,
     };
+    // (A part's own point the sketch refers to: it isn't held, it is there.)
+    let linked = |p: PointRef| matches!(p, PointRef::Point(p) if s.references.points.contains(&p));
     for (k, c) in &s.constraints {
         // What a polygon, slot, fillet or chamfer generates between its own pieces shows no
         // glyph (`entity_tools/polygon-inscribed-circumscribed.png`).
@@ -735,6 +789,17 @@ pub fn glyph_groups(s: &Sketch) -> Vec<(Host, Vec<GroupGlyph>)> {
         }
         let id = Some(k);
         match *c {
+            ConstraintOf::Coincident(a, b) if joins => {
+                let (at, on) = if a == PointRef::Origin { (b, a) } else { (a, b) };
+                if !linked(at) && !linked(on) {
+                    add(Host::Point(at), GlyphIcon::Coincident, on == PointRef::Origin, id);
+                }
+            }
+            ConstraintOf::PointOnCurve(p, c) if joins => {
+                if !linked(p) {
+                    add(Host::Point(p), GlyphIcon::Coincident, is_external(c), id);
+                }
+            }
             // Coincident points are drawn as squares instead ([`coincident_points`]).
             ConstraintOf::Coincident(..) | ConstraintOf::PointOnCurve(..) => {}
             ConstraintOf::Midpoint(p, _) => add(Host::Point(p), GlyphIcon::Midpoint, false, id),
@@ -956,12 +1021,13 @@ pub fn layout_glyphs(
     map: &ScreenMap,
     obstacles: GlyphObstacles,
     offsets: &GlyphOffsets,
+    joins: bool,
     show: impl Fn(Host) -> bool,
 ) -> GlyphLayout {
     let mut out = GlyphLayout::default();
     // The groups to place (shown, and on screen). None: nothing to lay out (a zoomed-out
     // 500-entity sketch shows none, and building the segment grid is not free).
-    let groups: Vec<(Host, Vec<GroupGlyph>)> = glyph_groups(s)
+    let groups: Vec<(Host, Vec<GroupGlyph>)> = glyph_groups(s, joins)
         .into_iter()
         .filter(|(host, _)| show(*host))
         .filter(|(host, _)| {
@@ -1601,7 +1667,7 @@ mod tests {
         ])
         .apply(&mut s)
         .unwrap();
-        let groups = glyph_groups(&s);
+        let groups = glyph_groups(&s, false);
         let icons: Vec<Vec<GlyphIcon>> = groups
             .iter()
             .map(|(_, v)| v.iter().map(|(i, ..)| *i).collect())
@@ -1633,6 +1699,7 @@ mod tests {
             &map,
             GlyphObstacles::default(),
             &GlyphOffsets::default(),
+            false,
             |_| true,
         );
         // Outside the rectangle: the top edge's glyph above its midpoint (500, 280), the left
@@ -1688,7 +1755,7 @@ mod tests {
         }
         .apply(&mut s)
         .unwrap();
-        let groups = glyph_groups(&s);
+        let groups = glyph_groups(&s, false);
         assert!(matches!(groups[..], [(Host::Touch(_), _)]));
         let map = ScreenMap {
             plane: cadrs_sketch::PlaneRef::Top,
@@ -1702,6 +1769,7 @@ mod tests {
             &map,
             GlyphObstacles::default(),
             &GlyphOffsets::default(),
+            false,
             |_| true,
         );
         // Within a box or two of the touch point (30, 0) → (220, 400), not up on the circle.

@@ -48,6 +48,12 @@ fn mcp_endpoint(_: u16) -> String {
 }
 use crate::{AppState, DocumentStore};
 
+/// The AI chat's settings being edited (`crate::ai_chat`; not in the browser).
+#[cfg(not(target_arch = "wasm32"))]
+type AiDraft = crate::ai_chat::AiDraft;
+#[cfg(target_arch = "wasm32")]
+type AiDraft = ();
+
 pub(crate) fn plugin(app: &mut App) {
     app.add_observer(on_select)
         .add_observer(on_export_name_property)
@@ -197,6 +203,10 @@ pub struct PrefsDialog {
     /// were when opened or last applied.
     exports: AutoExport,
     kept_exports: AutoExport,
+    /// The AI chat's settings (a file of their own, `ai.ron`, and keys in the keyring), and as
+    /// they were when opened or last applied.
+    ai: AiDraft,
+    kept_ai: AiDraft,
     /// What the search field holds.
     query: String,
     /// The headings folded (by their catalog key).
@@ -223,6 +233,8 @@ impl PrefsDialog {
             numbering,
             kept_exports: exports.clone(),
             exports,
+            ai: AiDraft::default(),
+            kept_ai: AiDraft::default(),
             query: String::new(),
             folded: HashSet::new(),
         }
@@ -242,6 +254,7 @@ impl PrefsDialog {
                 != Some(self.kept.rotation_snap_tolerance_degrees())
             || self.numbering_typed().as_ref() != Some(&self.kept_numbering)
             || self.exports != self.kept_exports
+            || self.ai != self.kept_ai
     }
 
     /// The numbering scheme as typed; `None` while a field can't be kept.
@@ -323,6 +336,7 @@ impl PrefsDialog {
                 p.mcp = d.mcp;
                 self.port = d.mcp.port.to_string();
                 self.allowed = d.mcp.allowed.text();
+                self.ai = AiDraft::default();
             }
             Section::FeatureFlags => {
                 p.feature_flags = d.feature_flags;
@@ -410,6 +424,10 @@ pub fn open_preferences_at(world: &mut World, section: Section) {
         .get_resource::<crate::auto_export::AutoExports>()
         .map(|e| e.0.clone())
         .unwrap_or_default();
+    #[cfg(not(target_arch = "wasm32"))]
+    let ai = crate::ai_chat::draft(world);
+    #[cfg(target_arch = "wasm32")]
+    let ai = ();
     let state = *world.resource::<State<AppState>>().get();
     let theme = world.resource::<Theme>().clone();
     let (ts, tb, tf) = (theme.clone(), theme.clone(), theme.clone());
@@ -459,6 +477,8 @@ pub fn open_preferences_at(world: &mut World, section: Section) {
             .build(&tb),
         PrefsDialog {
             section,
+            ai: ai.clone(),
+            kept_ai: ai,
             ..PrefsDialog::new(prefs, seeds, numbering, exports)
         },
         DespawnOnExit(state),
@@ -584,6 +604,9 @@ struct Facts {
     compute_status: String,
     /// What an export's file name can read ([`cadrs_core::auto_export::file_name_properties`]).
     export_properties: Vec<String>,
+    /// Where the AI chat's key and the speech service's key are kept, said.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    ai_keys: (String, String),
 }
 
 fn options<T: Copy + PartialEq>(all: &[T], label: impl Fn(T) -> String, now: T) -> Control {
@@ -1220,6 +1243,9 @@ fn groups(section: Section, s: &PrefsDialog, facts: &Facts) -> Vec<Group> {
                 }))
                 .collect(),
             }]
+            .into_iter()
+            .chain(ai_chat_groups(s, facts))
+            .collect()
         }
         Section::FeatureFlags => {
             let (peers, allowed) = (s.compute_peers.clone(), s.compute_allowed.clone());
@@ -1632,6 +1658,13 @@ fn rebuild(world: &mut World) {
                 .get_resource::<crate::ActiveDocument>()
                 .map(|d| &d.doc),
         ),
+        #[cfg(not(target_arch = "wasm32"))]
+        ai_keys: (
+            crate::ai_chat::key_status(world, &s.ai.config, false),
+            crate::ai_chat::key_status(world, &s.ai.config, true),
+        ),
+        #[cfg(target_arch = "wasm32")]
+        ai_keys: Default::default(),
     };
     let sidebar = world
         .query_filtered::<Entity, With<PrefsSidebar>>()
@@ -1991,6 +2024,15 @@ fn on_select(
             Some(&v) => Box::new(move |s| s.draft.space_mouse_speed = v),
             None => return,
         },
+        #[cfg(not(target_arch = "wasm32"))]
+        n if n.starts_with("pref-ai-") => {
+            let n = n.to_string();
+            commands.queue(move |w: &mut World| {
+                edit(w, |s| ai_select(&mut s.ai, &n, i));
+                rebuild(w);
+            });
+            return;
+        }
         "pref-mouse-preset" => match MousePreset::ALL.get(i) {
             Some(&m) => {
                 // Its gestures follow.
@@ -2049,6 +2091,10 @@ fn on_switch(ev: On<SwitchChange>, q: Query<&Name>, mut commands: Commands) {
         }
         "pref-compute-here-too" => |s, on| s.draft.compute.here_too = on,
         "pref-export-drawings" => |s, on| s.exports.drawings = on,
+        #[cfg(not(target_arch = "wasm32"))]
+        "pref-ai-local-only" => |s, on| s.ai.config.local_only = on,
+        #[cfg(not(target_arch = "wasm32"))]
+        "pref-ai-stt-send" => |s, on| s.ai.config.stt.send_at_once = on,
         _ => return,
     };
     // (The compute flags show what they ask for under them.)
@@ -2152,6 +2198,18 @@ fn follow_texts(
             }
             "pref-mcp-allowed-field" if value != s.allowed => {
                 commands.queue(move |w: &mut World| edit(w, |s| s.allowed = value));
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            n if n.starts_with("pref-ai-") => {
+                let n = n.to_string();
+                let mut ai = s.ai.clone();
+                if ai_text(&mut ai, &n, value.clone()) {
+                    commands.queue(move |w: &mut World| {
+                        edit(w, |s| {
+                            ai_text(&mut s.ai, &n, value);
+                        })
+                    });
+                }
             }
             "pref-compute-peers-field" if value != s.compute_peers => {
                 commands.queue(move |w: &mut World| edit(w, |s| s.compute_peers = value));
@@ -2266,6 +2324,10 @@ pub fn apply(world: &mut World) -> bool {
     };
     crate::part_numbering::set(world, numbering.clone());
     crate::auto_export::set(world, s.exports.clone());
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Err(e) = crate::ai_chat::apply_draft(world, &s.ai) {
+        crate::linked::toast(world, tr_with("ai-prefs-key-not-kept", &[("why", &e)]));
+    }
     let port = if cfg!(target_arch = "wasm32") {
         s.draft.mcp.port
     } else {
@@ -2372,6 +2434,13 @@ pub fn apply(world: &mut World) -> bool {
         s.kept_numbering = numbering.clone();
         s.numbering = numbering;
         s.kept_exports = s.exports.clone();
+        // The keys typed are stored: their fields empty again.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            s.ai.key.clear();
+            s.ai.stt_key.clear();
+        }
+        s.kept_ai = s.ai.clone();
     }
     sync_apply(world, dialog);
     true
@@ -2488,6 +2557,7 @@ pub(crate) fn reference_markdown() -> String {
         cadrs_id: None,
         compute_status: String::new(),
         export_properties: Vec::new(),
+        ai_keys: Default::default(),
     };
     let gesture_rows: Vec<&str> = ACTIONS.iter().map(|(_, name, _)| *name).collect();
     let mut out = String::from(GENERATED);
@@ -2570,6 +2640,306 @@ pub(crate) fn reference_markdown() -> String {
         }
     }
     out
+}
+
+// ---------------------------------------------------------------------------------------------
+// The AI chat's settings (Preferences › AI assistants › AI chat)
+
+#[cfg(target_arch = "wasm32")]
+fn ai_chat_groups(_: &PrefsDialog, _: &Facts) -> Vec<Group> {
+    Vec::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn ai_text_row(
+    name: &'static str,
+    label: String,
+    keywords: &'static str,
+    value: String,
+    placeholder: String,
+    lines: usize,
+) -> Row {
+    Row::new(
+        name,
+        label,
+        keywords,
+        Control::Custom(Box::new(move |r, t| {
+            let mut input = TextInput::new(name)
+                .value(value)
+                .placeholder(placeholder)
+                .width(Val::Px(300.0));
+            if lines > 1 {
+                input = input.lines(lines);
+            }
+            r.spawn(input.build(t));
+        })),
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn ai_chat_groups(s: &PrefsDialog, facts: &Facts) -> Vec<Group> {
+    use cadrs_ai::config::{ConfirmPolicy, ProviderKind, SttKind, Thinking, ToolProfile};
+    let c = &s.ai.config;
+    let mut chat = vec![
+        Row::new(
+            "pref-ai-provider",
+            tr("ai-prefs-provider"),
+            "ai chat assistant provider anthropic claude openai gpt gemini ollama local llm model",
+            options(&ProviderKind::ALL, |p| p.label().to_string(), c.provider),
+        )
+        .note("ai-prefs-provider-note"),
+        ai_text_row(
+            "pref-ai-base-url",
+            tr("ai-prefs-base-url"),
+            "ai chat server url address endpoint ollama lan",
+            c.base_url.clone(),
+            c.provider.default_base_url().to_string(),
+            1,
+        ),
+        ai_text_row(
+            "pref-ai-model",
+            tr("ai-prefs-model"),
+            "ai chat model name",
+            c.model.clone(),
+            c.provider.default_model().to_string(),
+            1,
+        ),
+    ];
+    if c.provider.needs_key() || c.provider == ProviderKind::OpenAiCompatible {
+        let mut row = ai_text_row(
+            "pref-ai-key",
+            tr("ai-prefs-key"),
+            "ai chat api key secret token",
+            s.ai.key.clone(),
+            tr("ai-prefs-key-placeholder"),
+            1,
+        );
+        row.note = Some(facts.ai_keys.0.clone());
+        chat.push(row);
+    }
+    chat.extend([
+        Row::new(
+            "pref-ai-thinking",
+            tr("ai-prefs-thinking"),
+            "ai chat thinking reasoning effort",
+            options(&Thinking::ALL, ai_thinking_label, c.thinking),
+        ),
+        Row::new(
+            "pref-ai-confirm",
+            tr("ai-prefs-confirm"),
+            "ai chat confirm ask before changes tools permission",
+            options(&ConfirmPolicy::ALL, ai_confirm_label, c.confirm),
+        )
+        .note("ai-prefs-confirm-note"),
+        Row::new(
+            "pref-ai-tools",
+            tr("ai-prefs-tools"),
+            "ai chat tools profile view model cam",
+            options(&ToolProfile::ALL, ai_tools_label, c.tools),
+        ),
+        Row::new(
+            "pref-ai-local-only",
+            tr("ai-prefs-local-only"),
+            "ai chat local only offline privacy cloud",
+            Control::Switch(tr("shell-prefs-enabled"), c.local_only),
+        )
+        .note("ai-prefs-local-only-note"),
+        ai_text_row(
+            "pref-ai-instructions",
+            tr("ai-prefs-instructions"),
+            "ai chat instructions system prompt custom",
+            c.instructions.clone(),
+            tr("ai-prefs-instructions-placeholder"),
+            3,
+        ),
+    ]);
+    let mut voice = vec![
+        Row::new(
+            "pref-ai-stt",
+            tr("ai-prefs-stt"),
+            "ai chat voice speech to text transcription whisper microphone",
+            options(&SttKind::ALL, ai_stt_label, c.stt.kind),
+        )
+        .note("ai-prefs-stt-note"),
+    ];
+    if c.stt.kind != SttKind::Off {
+        voice.push(ai_text_row(
+            "pref-ai-stt-url",
+            tr("ai-prefs-base-url"),
+            "voice speech server url whisper",
+            c.stt.base_url.clone(),
+            c.stt.kind.default_base_url().to_string(),
+            1,
+        ));
+        voice.push(ai_text_row(
+            "pref-ai-stt-model",
+            tr("ai-prefs-model"),
+            "voice speech model whisper",
+            c.stt.model.clone(),
+            c.stt.kind.default_model().to_string(),
+            1,
+        ));
+        voice.push(
+            ai_text_row(
+                "pref-ai-stt-language",
+                tr("ai-prefs-stt-language"),
+                "voice speech language",
+                c.stt.language.clone(),
+                "en".into(),
+                1,
+            )
+            .note("ai-prefs-stt-language-note"),
+        );
+        if c.stt.kind == SttKind::OpenAiCompatible {
+            let mut row = ai_text_row(
+                "pref-ai-stt-key",
+                tr("ai-prefs-key"),
+                "voice speech api key",
+                s.ai.stt_key.clone(),
+                tr("ai-prefs-key-placeholder"),
+                1,
+            );
+            row.note = Some(facts.ai_keys.1.clone());
+            voice.push(row);
+        }
+        voice.push(
+            Row::new(
+                "pref-ai-space-mouse",
+                tr("ai-prefs-space-mouse"),
+                "voice push to talk spacemouse button hold",
+                options(
+                    &[None, Some(0), Some(1)],
+                    |b: Option<u8>| match b {
+                        None => tr("ai-prefs-space-mouse-off"),
+                        Some(i) => tr_with(
+                            "ai-prefs-space-mouse-button",
+                            &[("number", &(i + 1).to_string())],
+                        ),
+                    },
+                    c.stt.space_mouse_button,
+                ),
+            )
+            .note("ai-prefs-push-to-talk-note"),
+        );
+        voice.push(Row::new(
+            "pref-ai-stt-send",
+            tr("ai-prefs-stt-send"),
+            "voice speech send at once",
+            Control::Switch(tr("shell-prefs-enabled"), c.stt.send_at_once),
+        ));
+    }
+    vec![
+        Group {
+            key: "ai-prefs-heading",
+            rows: chat,
+        },
+        Group {
+            key: "ai-prefs-voice-heading",
+            rows: voice,
+        },
+    ]
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn ai_thinking_label(t: cadrs_ai::config::Thinking) -> String {
+    use cadrs_ai::config::Thinking;
+    tr(match t {
+        Thinking::Off => "ai-prefs-thinking-off",
+        Thinking::Low => "ai-prefs-thinking-low",
+        Thinking::Medium => "ai-prefs-thinking-medium",
+        Thinking::High => "ai-prefs-thinking-high",
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn ai_confirm_label(c: cadrs_ai::config::ConfirmPolicy) -> String {
+    use cadrs_ai::config::ConfirmPolicy;
+    tr(match c {
+        ConfirmPolicy::Never => "ai-prefs-confirm-never",
+        ConfirmPolicy::Edits => "ai-prefs-confirm-edits",
+        ConfirmPolicy::Always => "ai-prefs-confirm-always",
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn ai_tools_label(p: cadrs_ai::config::ToolProfile) -> String {
+    use cadrs_ai::config::ToolProfile;
+    tr(match p {
+        ToolProfile::View => "ai-prefs-tools-view",
+        ToolProfile::Model => "ai-prefs-tools-model",
+        ToolProfile::Cam => "ai-prefs-tools-cam",
+        ToolProfile::All => "ai-prefs-tools-all",
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn ai_stt_label(k: cadrs_ai::config::SttKind) -> String {
+    use cadrs_ai::config::SttKind;
+    tr(match k {
+        SttKind::Off => "ai-prefs-stt-off",
+        SttKind::OpenAi => "ai-prefs-stt-openai",
+        SttKind::OpenAiCompatible => "ai-prefs-stt-compatible",
+    })
+}
+
+/// A select of the AI chat's settings changed.
+#[cfg(not(target_arch = "wasm32"))]
+fn ai_select(d: &mut AiDraft, name: &str, i: usize) {
+    use cadrs_ai::config::{ConfirmPolicy, ProviderKind, SttKind, Thinking, ToolProfile};
+    let c = &mut d.config;
+    match name {
+        "pref-ai-provider" => {
+            if let Some(&p) = ProviderKind::ALL.get(i)
+                && p != c.provider
+            {
+                // Another provider: its own server and model, and its own key.
+                c.provider = p;
+                c.base_url.clear();
+                c.model.clear();
+                d.key.clear();
+            }
+        }
+        "pref-ai-thinking" => c.thinking = Thinking::ALL.get(i).copied().unwrap_or(c.thinking),
+        "pref-ai-confirm" => c.confirm = ConfirmPolicy::ALL.get(i).copied().unwrap_or(c.confirm),
+        "pref-ai-tools" => c.tools = ToolProfile::ALL.get(i).copied().unwrap_or(c.tools),
+        "pref-ai-space-mouse" => {
+            if let Some(&b) = [None, Some(0), Some(1)].get(i) {
+                c.stt.space_mouse_button = b;
+            }
+        }
+        "pref-ai-stt" => {
+            if let Some(&k) = SttKind::ALL.get(i)
+                && k != c.stt.kind
+            {
+                c.stt.kind = k;
+                c.stt.base_url.clear();
+                c.stt.model.clear();
+                d.stt_key.clear();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A text of the AI chat's settings typed; says whether it changed anything.
+#[cfg(not(target_arch = "wasm32"))]
+fn ai_text(d: &mut AiDraft, field: &str, value: String) -> bool {
+    let slot = match field {
+        "pref-ai-base-url-field" => &mut d.config.base_url,
+        "pref-ai-model-field" => &mut d.config.model,
+        "pref-ai-key-field" => &mut d.key,
+        "pref-ai-instructions-field" => &mut d.config.instructions,
+        "pref-ai-stt-url-field" => &mut d.config.stt.base_url,
+        "pref-ai-stt-model-field" => &mut d.config.stt.model,
+        "pref-ai-stt-language-field" => &mut d.config.stt.language,
+        "pref-ai-stt-key-field" => &mut d.stt_key,
+        _ => return false,
+    };
+    if *slot == value {
+        return false;
+    }
+    *slot = value;
+    true
 }
 
 #[cfg(test)]

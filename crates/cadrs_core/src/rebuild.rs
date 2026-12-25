@@ -6005,7 +6005,10 @@ pub fn sweep_groups_of(
             for r in whole_sketch_regions(&sk.geometry) {
                 let region = RegionRef::new(s, &r);
                 let key = region.key();
-                if !out[i].1.regions.iter().any(|(k, _)| *k == key) {
+                // (Picked by itself too. The same curves alone don't tell: the lens and the two
+                // crescents of circles that overlap are each bounded by both.)
+                let there = |(k, r): &(u64, Region)| *k == key && r.contains(region.seed);
+                if !out[i].1.regions.iter().any(there) {
                     let others = region.other_keys(sk.geometry.curves.keys());
                     out[i]
                         .1
@@ -6045,6 +6048,54 @@ fn curve_stops(g: &Sketch) -> Vec<Vec2> {
         .filter(|(_, c)| !c.construction)
         .filter_map(|(id, _)| g.curve_ends(id))
         .flat_map(|(a, b)| [g.pos(a), g.pos(b)])
+        .collect()
+}
+
+/// The shapes of `sketch` that none of `features` takes, and whether each lies in a hole of one
+/// that is taken. A sketch used otherwise than by its shapes (a path, a hole's points) has none
+/// left.
+pub fn shapes_left(sketch: FeatureId, g: &Sketch, features: &[Feature]) -> Vec<(RegionRef, bool)> {
+    let mut whole = false;
+    let mut taken: Vec<&RegionRef> = Vec::new();
+    for f in features
+        .iter()
+        .filter(|f| f.input_sketches().contains(&sketch))
+    {
+        let (regions, sketches) = f.input_regions();
+        whole |= sketches.contains(&sketch);
+        let of = regions.iter().filter(|r| r.sketch == sketch);
+        let before = taken.len();
+        taken.extend(of);
+        if !whole && taken.len() == before {
+            return Vec::new();
+        }
+    }
+    let all = cadrs_sketch::region::regions_shared(g);
+    let mut used = if whole {
+        whole_sketch_regions(g)
+    } else {
+        Vec::new()
+    };
+    used.extend(
+        all.iter()
+            .filter(|r| taken.iter().any(|t| r.contains(t.seed)))
+            .cloned(),
+    );
+    let filled: Vec<Region> = used
+        .iter()
+        .map(|r| {
+            let mut r = r.clone();
+            r.holes.clear();
+            r
+        })
+        .collect();
+    all.iter()
+        .map(|r| RegionRef::new(sketch, r))
+        .filter(|r| !used.iter().any(|u| u.contains(r.seed)))
+        .map(|r| {
+            let within = filled.iter().any(|u| u.contains(r.seed));
+            (r, within)
+        })
         .collect()
 }
 
@@ -8107,5 +8158,72 @@ mod slice_tests {
         assert!(runs > 1, "the slice never stopped it");
         let ids = |b: &Build| b.parts.iter().map(|p| p.id).collect::<Vec<_>>();
         assert_eq!(ids(&last), ids(&whole));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shapes_left_in_a_sketch() {
+        use crate::samples::region_refs;
+        use cadrs_sketch::SketchOp;
+        let mut g = Sketch::default();
+        // A plate with a disc in it, and a disc beside it.
+        let v = Vec2::new;
+        let points = vec![
+            v(-40.0, -25.0),
+            v(40.0, -25.0),
+            v(40.0, 25.0),
+            v(-40.0, 25.0),
+        ];
+        let (closed, construction) = (true, false);
+        SketchOp::AddPolyline {
+            points,
+            closed,
+            construction,
+            label: "Add rectangle",
+        }
+        .apply(&mut g)
+        .unwrap();
+        for center in [v(0.0, 0.0), v(80.0, 0.0)] {
+            SketchOp::AddCircle {
+                center,
+                radius: 12.0,
+                construction,
+            }
+            .apply(&mut g)
+            .unwrap();
+        }
+        let sketch = FeatureId::new();
+        let of = |p: Vec2| region_refs(sketch, &g, &[p]).remove(0);
+        let (plate, within, beside) = (of(v(-30.0, 0.0)), of(v(0.0, 0.0)), of(v(80.0, 0.0)));
+        let left = |uses: Vec<ExtrudeFeature>| {
+            let features: Vec<Feature> = uses
+                .into_iter()
+                .map(|e| Feature::new(FeatureId::new(), "Extrude", FeatureKind::Extrude(e)))
+                .collect();
+            shapes_left(sketch, &g, &features)
+        };
+        let one = |r: &RegionRef| crate::samples::extrude_of(vec![r.clone()], 5.0);
+        assert_eq!(left(vec![]).len(), 3);
+        // The disc in the plate is told from the one beside it: it is what the plate's hole left.
+        let after = left(vec![one(&plate)]);
+        assert_eq!(after.len(), 2);
+        assert!(
+            after.contains(&(within.clone(), true)) && after.contains(&(beside.clone(), false))
+        );
+        assert_eq!(
+            left(vec![one(&plate), one(&beside)]),
+            vec![(within.clone(), true)]
+        );
+        // Taken whole, its hole is left; each shape taken, nothing is.
+        let whole = ExtrudeFeature {
+            sketches: vec![sketch],
+            ..Default::default()
+        };
+        assert_eq!(left(vec![whole]), vec![(within.clone(), true)]);
+        assert!(left(vec![one(&plate), one(&beside), one(&within)]).is_empty());
     }
 }

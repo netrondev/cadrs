@@ -46,6 +46,30 @@ struct MotionSample {
 #[derive(Resource)]
 struct MotionReceiver(Mutex<Receiver<MotionSample>>);
 
+/// A button of the device pressed or released. The view ignores them; push-to-talk
+/// (`crate::ai_chat`) may hold one.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpaceMouseButton {
+    /// 0 the first.
+    pub index: u8,
+    pub pressed: bool,
+}
+
+#[derive(Resource)]
+struct ButtonReceiver(Mutex<Receiver<SpaceMouseButton>>);
+
+/// The buttons that changed between two of the device's button masks (bit `i` is button `i`).
+#[cfg(any(target_os = "windows", test))]
+fn buttons_changed(before: u32, now: u32) -> impl Iterator<Item = SpaceMouseButton> {
+    let changed = before ^ now;
+    (0..u32::BITS as u8)
+        .filter(move |i| changed & (1 << i) != 0)
+        .map(move |i| SpaceMouseButton {
+            index: i,
+            pressed: now & (1 << i) != 0,
+        })
+}
+
 /// The Windows 3Dconnexion driver can also emit forward/backward SpaceMouse translation as
 /// ordinary wheel input. Suppress that legacy event briefly after raw HID translation so zoom is
 /// applied only by the smooth 6-DoF input path.
@@ -75,6 +99,7 @@ impl LegacyWheelGuard {
 #[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
 struct SampleSender {
     tx: Sender<MotionSample>,
+    buttons: Sender<SpaceMouseButton>,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -87,6 +112,15 @@ impl SampleSender {
         }
         Ok(())
     }
+
+    /// A button's press or release (the app gone: ignored, the motion's send notices).
+    fn send_button(&self, b: SpaceMouseButton) {
+        if self.buttons.send(b).is_ok()
+            && let Some(wake) = &self.wake
+        {
+            wake();
+        }
+    }
 }
 
 pub struct SpaceMousePlugin;
@@ -94,6 +128,7 @@ pub struct SpaceMousePlugin;
 impl Plugin for SpaceMousePlugin {
     fn build(&self, app: &mut App) {
         let (tx, receiver) = mpsc::channel();
+        let (buttons, button_receiver) = mpsc::channel();
         // The window's event loop, to wake it from the device's thread (none without a window).
         let wake = app
             .world()
@@ -107,12 +142,14 @@ impl Plugin for SpaceMousePlugin {
                     }
                 }) as Arc<dyn Fn() + Send + Sync>
             });
-        let sender = SampleSender { tx, wake };
+        let sender = SampleSender { tx, buttons, wake };
         let wheel_guard = LegacyWheelGuard::default();
         start_backend(sender, wheel_guard.clone());
         app.insert_resource(MotionReceiver(Mutex::new(receiver)))
+            .insert_resource(ButtonReceiver(Mutex::new(button_receiver)))
             .insert_resource(wheel_guard)
-            .add_systems(Update, apply_motion);
+            .add_message::<SpaceMouseButton>()
+            .add_systems(Update, (apply_motion, emit_buttons));
     }
 }
 
@@ -125,9 +162,18 @@ fn start_backend(sender: SampleSender, wheel_guard: LegacyWheelGuard) {
     linux_backend::start(sender);
 }
 
+/// The device's button presses and releases since the last frame, as messages.
+fn emit_buttons(input: Res<ButtonReceiver>, mut out: MessageWriter<SpaceMouseButton>) {
+    let Ok(rx) = input.0.lock() else { return };
+    while let Ok(b) = rx.try_recv() {
+        out.write(b);
+    }
+}
+
 /// Moves the view by what the device sent since the last frame. As with 3Dconnexion's own
 /// driver, that is wherever the pointer is and whatever field has focus (the device neither
 /// clicks nor types), as long as the window has focus.
+#[allow(clippy::too_many_arguments)]
 fn apply_motion(
     input: Res<MotionReceiver>,
     prefs: Res<crate::preferences_ui::LocalPreferences>,
@@ -136,6 +182,7 @@ fn apply_motion(
     kind: Res<ActiveKind>,
     eda2d: Res<Eda2d>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    #[cfg(not(target_arch = "wasm32"))] vr: Option<ResMut<crate::xr::SpaceMouseStage>>,
 ) {
     // Drained on every screen, so motion from outside a document doesn't queue up for it.
     let sample = input
@@ -147,6 +194,14 @@ fn apply_motion(
         return;
     };
 
+    // In VR it moves the stage (`xr::space_mouse`), whatever window has the focus: the
+    // user wears the headset.
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(mut vr) = vr {
+        let dt = sample.dt.clamp(0.0, MAX_INPUT_WINDOW) * Settings::of(&prefs.0).speed;
+        vr.push(sample.axes, dt);
+        return;
+    }
     let focused = windows.iter().any(|window| window.focused);
     if moves_view(*state.get(), *kind, eda2d.flat(), focused) {
         apply_sample(&mut view, sample, Settings::of(&prefs.0));
@@ -399,6 +454,8 @@ mod windows_backend {
     ) -> Result<(), mpsc::SendError<MotionSample>> {
         let mut sample = MotionSample::default();
         let mut split = false;
+        // The buttons held, as the last button report had them.
+        let mut held = 0u32;
         let mut last_report = Instant::now();
         let mut report = [0_u8; 64];
         loop {
@@ -409,6 +466,18 @@ mod windows_backend {
                     return Ok(());
                 }
             };
+            // Report 3: the buttons, a bit each, in the bytes after the id.
+            if report.first() == Some(&3) && count >= 2 {
+                let mut mask = [0u8; 4];
+                let n = (count - 1).min(mask.len());
+                mask[..n].copy_from_slice(&report[1..1 + n]);
+                let now = u32::from_le_bytes(mask);
+                for b in buttons_changed(held, now) {
+                    sender.send_button(b);
+                }
+                held = now;
+                continue;
+            }
             if !read_report(&report[..count], &mut sample.axes, &mut split) {
                 continue;
             }
@@ -445,6 +514,9 @@ mod linux_backend {
     /// The protocol asked for: v1 (v0 daemons ignore the request, below).
     const PROTO: i32 = 1;
     const MOTION: i32 = 0;
+    /// A button pressed or released (its number in the next word).
+    const PRESS: i32 = 1;
+    const RELEASE: i32 = 2;
 
     pub(super) fn start(sender: SampleSender) {
         let _ = thread::Builder::new()
@@ -464,6 +536,10 @@ mod linux_backend {
                 if let Err(error) = stream.read_exact(&mut frame) {
                     bevy::log::debug!(%error, "spacenav connection ended");
                     break;
+                }
+                if let Some(b) = button(&frame) {
+                    sender.send_button(b);
+                    continue;
                 }
                 let Some(sample) = motion(&frame) else {
                     continue;
@@ -519,6 +595,17 @@ mod linux_backend {
         i32::from_ne_bytes(frame[4 * i..4 * i + 4].try_into().unwrap())
     }
 
+    /// A button frame's press or release; none for any other frame.
+    pub(super) fn button(frame: &[u8; 32]) -> Option<SpaceMouseButton> {
+        let pressed = match word(frame, 0) {
+            PRESS => true,
+            RELEASE => false,
+            _ => return None,
+        };
+        let index = u8::try_from(word(frame, 1)).ok()?;
+        Some(SpaceMouseButton { index, pressed })
+    }
+
     /// A motion frame's sample; none for any other frame.
     pub(super) fn motion(frame: &[u8; 32]) -> Option<MotionSample> {
         if word(frame, 0) != MOTION {
@@ -553,6 +640,53 @@ mod tests {
         // A button press (type 1) is no motion.
         frame[..4].copy_from_slice(&1i32.to_ne_bytes());
         assert!(linux_backend::motion(&frame).is_none());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn spacenavd_button_frames_are_presses_and_releases() {
+        let frame = |words: [i32; 2]| {
+            let mut f = [0u8; 32];
+            for (i, w) in words.iter().enumerate() {
+                f[4 * i..4 * i + 4].copy_from_slice(&i32::to_ne_bytes(*w));
+            }
+            f
+        };
+        assert_eq!(
+            linux_backend::button(&frame([1, 1])),
+            Some(SpaceMouseButton {
+                index: 1,
+                pressed: true
+            })
+        );
+        assert_eq!(
+            linux_backend::button(&frame([2, 0])),
+            Some(SpaceMouseButton {
+                index: 0,
+                pressed: false
+            })
+        );
+        // A motion is no button.
+        assert_eq!(linux_backend::button(&frame([0, 5])), None);
+    }
+
+    #[test]
+    fn a_button_mask_change_is_each_button_that_changed() {
+        let changes: Vec<_> = buttons_changed(0b01, 0b10).collect();
+        assert_eq!(
+            changes,
+            vec![
+                SpaceMouseButton {
+                    index: 0,
+                    pressed: false
+                },
+                SpaceMouseButton {
+                    index: 1,
+                    pressed: true
+                },
+            ]
+        );
+        assert_eq!(buttons_changed(0b11, 0b11).count(), 0);
     }
 
     /// Every tab with a 3D view follows the device (issue #655: a CAM Studio's didn't).

@@ -72,7 +72,7 @@ pub fn coarse_pointer() -> bool {
     COARSE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-fn coarse_scale() -> f64 {
+pub(crate) fn coarse_scale() -> f64 {
     if coarse_pointer() { COARSE_SCALE } else { 1.0 }
 }
 
@@ -158,8 +158,115 @@ pub fn curve_distance_px(
         .fold(f64::INFINITY, f64::min)
 }
 
+/// [`hit_test`] among what `keep` takes, from `reach` times as far off.
+pub fn hit_where(
+    s: &Sketch,
+    cursor: Vec2,
+    to_screen: impl Fn(Vec2) -> Vec2,
+    reach: f64,
+    keep: impl Fn(Entity) -> bool,
+) -> Option<Hit> {
+    let nearest = |hits: &mut dyn Iterator<Item = (Entity, f64)>, tolerance: f64| {
+        hits.filter(|(e, d)| *d <= tolerance * reach && keep(*e))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(entity, distance)| Hit { entity, distance })
+    };
+    let mut points = s
+        .points
+        .iter()
+        .filter(|(k, _)| !s.hidden_point(*k))
+        .map(|(k, p)| (Entity::Point(k), to_screen(p.pos).distance(cursor)))
+        .chain([(Entity::Origin, to_screen(Vec2::ZERO).distance(cursor))]);
+    let mut curves = s.curves.keys().map(|k| {
+        (
+            Entity::Curve(k),
+            curve_distance_px(s, k, cursor, &to_screen),
+        )
+    });
+    let point = nearest(&mut points, point_tolerance_px());
+    let middle = match point.map(|h| h.entity) {
+        Some(Entity::Point(p)) => Some(to_screen(s.pos(p))),
+        Some(Entity::Origin) => Some(to_screen(Vec2::ZERO)),
+        _ => None,
+    };
+    middle
+        .and_then(|m| rim_before_middle(s, cursor, m, &to_screen))
+        .filter(|h| keep(h.entity))
+        .or(point)
+        .or_else(|| nearest(&mut curves, curve_tolerance_px()))
+}
+
+/// [`hit_test`] for what works on a shape's sides (an offset, a side's length): a point that
+/// only marks where a curve touches another (the middle of a polygon's side, on the circle in
+/// it) gives way to the curve it is on, and a construction curve no nearer than a pixel to a
+/// drawn one.
+pub fn hit_side(s: &Sketch, cursor: Vec2, to_screen: impl Fn(Vec2) -> Vec2) -> Option<Hit> {
+    let hit = hit_test(s, cursor, &to_screen)?;
+    let gives_way = match hit.entity {
+        Entity::Point(p) => s.hollow_point(p),
+        Entity::Curve(c) => s.curves.get(c).is_some_and(|c| c.construction),
+        _ => false,
+    };
+    if !gives_way {
+        return Some(hit);
+    }
+    let marks = |k: CurveId| match hit.entity {
+        // (It is on the curve itself: a fillet's sharp corner is on none.)
+        Entity::Point(p) => curve_distance_px(s, k, to_screen(s.pos(p)), &to_screen) <= SAME_PX,
+        _ => true,
+    };
+    let reach = match hit.entity {
+        Entity::Point(_) => curve_tolerance_px(),
+        _ => hit.distance + SAME_PX,
+    };
+    s.curves
+        .iter()
+        .filter(|(k, c)| !c.construction && marks(*k))
+        .map(|(k, _)| (k, curve_distance_px(s, k, cursor, &to_screen)))
+        .filter(|(_, d)| *d <= reach.min(curve_tolerance_px()))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or(Some(hit), |(k, distance)| {
+            Some(Hit {
+                entity: Entity::Curve(k),
+                distance,
+            })
+        })
+}
+
+/// Two things as near as this (px) can't be told apart by pointing.
+const SAME_PX: f64 = 1.0;
+
+/// The circle or arc whose middle is at `middle` (screen px) and whose rim the cursor is nearer to
+/// than to that. Any other point of a curve is on it, and is no nearer than the curve itself; the
+/// middle of a small circle is within reach all along its rim, which could not be taken at all.
+fn rim_before_middle(
+    s: &Sketch,
+    cursor: Vec2,
+    middle: Vec2,
+    to_screen: &impl Fn(Vec2) -> Vec2,
+) -> Option<Hit> {
+    let round = |k: &CurveId| match s.curves[*k].kind {
+        CurveKind::Circle { center, .. }
+        | CurveKind::Arc { center, .. }
+        | CurveKind::Ellipse { center, .. } => to_screen(s.pos(center)).distance(middle) <= SAME_PX,
+        _ => false,
+    };
+    let least = middle.distance(cursor).min(curve_tolerance_px());
+    s.curves
+        .keys()
+        .filter(round)
+        .map(|k| (k, curve_distance_px(s, k, cursor, to_screen)))
+        .filter(|(_, d)| *d < least)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(k, distance)| Hit {
+            entity: Entity::Curve(k),
+            distance,
+        })
+}
+
 /// The point or curve under `cursor` (screen px). Points win over curves when both are in
-/// range (sketch points, then the origin), then the nearest wins.
+/// range (sketch points, then the origin), then the nearest wins; but a circle's middle gives
+/// way to its rim where that is nearer ([`rim_before_middle`]).
 pub fn hit_test(s: &Sketch, cursor: Vec2, to_screen: impl Fn(Vec2) -> Vec2) -> Option<Hit> {
     let point = s
         .points
@@ -170,17 +277,19 @@ pub fn hit_test(s: &Sketch, cursor: Vec2, to_screen: impl Fn(Vec2) -> Vec2) -> O
         .filter(|(k, _)| !s.hidden_point(*k))
         .min_by(|a, b| a.1.total_cmp(&b.1));
     if let Some((k, d)) = point {
-        return Some(Hit {
+        let hit = Hit {
             entity: Entity::Point(k),
             distance: d,
-        });
+        };
+        return rim_before_middle(s, cursor, to_screen(s.pos(k)), &to_screen).or(Some(hit));
     }
     let origin = to_screen(Vec2::ZERO).distance(cursor);
     if origin <= point_tolerance_px() {
-        return Some(Hit {
+        let hit = Hit {
             entity: Entity::Origin,
             distance: origin,
-        });
+        };
+        return rim_before_middle(s, cursor, to_screen(Vec2::ZERO), &to_screen).or(Some(hit));
     }
     let curve = s.curves.keys().map(|k| {
         (
@@ -314,6 +423,89 @@ mod tests {
         .apply(&mut s)
         .unwrap();
         s
+    }
+
+    /// However small a circle is on the screen, a pointer on its rim is on the circle, and one on
+    /// its middle on that; a line's end, which is on the line, is still its end.
+    #[test]
+    fn a_small_circle_is_hit_on_its_rim() {
+        for radius in [0.2, 0.4, 0.6, 1.0, 5.0] {
+            for center in [Vec2::new(40.0, 20.0), Vec2::ZERO] {
+                let mut s = Sketch::new();
+                let construction = false;
+                SketchOp::AddCircle {
+                    center,
+                    radius,
+                    construction,
+                }
+                .apply(&mut s)
+                .unwrap();
+                let circle = s.curves.keys().next().unwrap();
+                for turn in [0.0, 1.0, 2.5, 4.0] {
+                    let rim = screen(center + Vec2::new(f64::cos(turn), f64::sin(turn)) * radius);
+                    let hit = |h: Option<Hit>| h.unwrap().entity;
+                    assert_eq!(
+                        hit(hit_test(&s, rim, screen)),
+                        Entity::Curve(circle),
+                        "{radius}"
+                    );
+                    assert_eq!(
+                        hit(hit_side(&s, rim, screen)),
+                        Entity::Curve(circle),
+                        "{radius}"
+                    );
+                    let any = hit_where(&s, rim, screen, 1.0, |_| true);
+                    assert_eq!(hit(any), Entity::Curve(circle), "{radius}");
+                    let point = hit_where(&s, rim, screen, 9.0, |e| !matches!(e, Entity::Curve(_)));
+                    assert!(!matches!(hit(point), Entity::Curve(_)));
+                }
+                let middle = hit_test(&s, screen(center), screen).unwrap().entity;
+                assert!(matches!(middle, Entity::Point(_) | Entity::Origin));
+            }
+        }
+        let s = sketch();
+        let end = hit_test(&s, screen(Vec2::new(19.7, 0.0)), screen)
+            .unwrap()
+            .entity;
+        assert!(matches!(end, Entity::Point(_)));
+    }
+
+    /// All along a polygon's side, its middle too, where the circle in it touches it at a marked
+    /// point, what works on sides gets the side; its corners stay points.
+    #[test]
+    fn a_polygons_side_is_hit_at_its_middle() {
+        for inscribed in [true, false] {
+            let mut s = Sketch::new();
+            crate::SketchOp::AddPolygon {
+                center: Vec2::ZERO,
+                radius: 100.0,
+                angle: 0.0,
+                sides: 6,
+                inscribed,
+                construction: false,
+            }
+            .apply(&mut s)
+            .unwrap();
+            let sides: Vec<CurveId> = s
+                .curves
+                .iter()
+                .filter(|(_, c)| !c.construction)
+                .map(|(k, _)| k)
+                .collect();
+            assert_eq!(sides.len(), 6);
+            for k in sides {
+                let (a, b) = s.curve_ends(k).unwrap();
+                let (a, b) = (s.pos(a), s.pos(b));
+                for t in [0.25, 0.45, 0.5, 0.52, 0.75] {
+                    let hit = hit_side(&s, a.lerp(b, t), |p| p).unwrap();
+                    assert_eq!(hit.entity, Entity::Curve(k), "at {t}");
+                }
+                assert!(matches!(
+                    hit_side(&s, a, |p| p).unwrap().entity,
+                    Entity::Point(_)
+                ));
+            }
+        }
     }
 
     #[test]

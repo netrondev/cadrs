@@ -519,6 +519,47 @@ pub fn propose(s: &Sketch, picks: &[SketchEntity], cursor: Vec2) -> Option<Dimen
     propose_at(s, &with, cursor)
 }
 
+/// What a hand means by two things to measure between: a circle or arc stands for its centre, as
+/// a hole's place is where its middle is. (A mouse can say near side, far side or centre by where
+/// it clicks; a hand on a rim got the distance between the outer sides for the holes' spacing.)
+/// Two round each other keep their rims: their centres are no distance apart.
+pub fn from_centres(
+    s: &Sketch,
+    picks: &[(SketchEntity, Option<Vec2>)],
+) -> Vec<(SketchEntity, Option<Vec2>)> {
+    let centre = |e: SketchEntity| match classify(s, e)? {
+        Pick::Circle(c) | Pick::Arc(c) => match s.curves.get(c)?.kind {
+            CurveKind::Circle { center, .. } | CurveKind::Arc { center, .. } => Some(center),
+            _ => None,
+        },
+        _ => None,
+    };
+    let [(a, _), (b, _)] = picks[..] else {
+        return picks.to_vec();
+    };
+    let point = |e: SketchEntity| match e {
+        SketchEntity::Point(p) => Some(p),
+        _ => centre(e),
+    };
+    let same = match (point(a), point(b)) {
+        (Some(p), Some(q)) => p == q || s.pos(p).distance(s.pos(q)) < crate::MERGE_EPS,
+        _ => false,
+    };
+    // (An arc and its own end are its radius.)
+    let own = match (a, b) {
+        (SketchEntity::Curve(c), SketchEntity::Point(p))
+        | (SketchEntity::Point(p), SketchEntity::Curve(c)) => s.curve_points(c).contains(&p),
+        _ => false,
+    };
+    if same || own {
+        return picks.to_vec();
+    }
+    picks
+        .iter()
+        .map(|&(e, at)| centre(e).map_or((e, at), |p| (SketchEntity::Point(p), None)))
+        .collect()
+}
+
 /// [`propose`], knowing where each entity was clicked (sketch mm): a circle or arc clicked on
 /// the other entity's side of it is measured to its near side, otherwise to its far side.
 pub fn propose_at(
@@ -526,6 +567,19 @@ pub fn propose_at(
     picks: &[(SketchEntity, Option<Vec2>)],
     cursor: Vec2,
 ) -> Option<Dimension> {
+    propose_among(s, picks, cursor, |_| false)
+}
+
+/// [`propose_at`] where some curves of `s` are not the sketch's own (`outside`): the edges of a
+/// part, to measure to. They are construction, but no centrelines ([`is_centreline`]).
+pub(crate) fn propose_among(
+    s: &Sketch,
+    picks: &[(SketchEntity, Option<Vec2>)],
+    cursor: Vec2,
+    outside: impl Fn(crate::CurveId) -> bool,
+) -> Option<Dimension> {
+    let centreline =
+        |l: CurveRef| is_centreline(s, l) && !matches!(l, CurveRef::Curve(k) if outside(k));
     let p: Option<Vec<Pick>> = picks.iter().map(|(e, _)| classify(s, *e)).collect();
     let click = |i: usize| picks.get(i).and_then(|(_, k)| *k);
     let kind = match p?.as_slice() {
@@ -585,7 +639,7 @@ pub fn propose_at(
                 }
             }
             (Pick::Point(p), Pick::Line(line)) | (Pick::Line(line), Pick::Point(p)) => {
-                point_to_line(s, p, line, cursor)?
+                point_to_line(s, p, line, cursor, centreline(line))?
             }
             (Pick::Point(p), Pick::Circle(c) | Pick::Arc(c))
             | (Pick::Circle(c) | Pick::Arc(c), Pick::Point(p)) => match arc_own(s, c, p) {
@@ -662,7 +716,7 @@ pub fn propose_at(
                         // plane axis (it has no ends, #31).
                         let axis = |l: CurveRef| !matches!(l, CurveRef::Curve(_));
                         let (other, centre) =
-                            if axis(b) || (is_centreline(s, b) && !is_centreline(s, a)) {
+                            if axis(b) || (is_construction(s, b) && !is_construction(s, a)) {
                                 (a, b)
                             } else {
                                 (b, a)
@@ -671,7 +725,7 @@ pub fn propose_at(
                             return None;
                         };
                         let (p, _) = s.curve_ends(k)?;
-                        point_to_line(s, PointRef::Point(p), centre, cursor)?
+                        point_to_line(s, PointRef::Point(p), centre, cursor, centreline(centre))?
                     }
                 }
             }
@@ -717,19 +771,33 @@ fn whole_turn(s: &Sketch, arc: crate::CurveId) -> bool {
         .is_some_and(|g| g.sweep > std::f64::consts::TAU - 1e-9)
 }
 
-/// True for a construction line (a centreline a diametral dimension can double across).
-fn is_centreline(s: &Sketch, line: CurveRef) -> bool {
+/// True for a line that is measured to rather than from.
+fn is_construction(s: &Sketch, line: CurveRef) -> bool {
     match line {
         CurveRef::Curve(k) => s.curves.get(k).is_some_and(|c| c.construction),
         CurveRef::XAxis | CurveRef::YAxis => false,
     }
 }
 
-/// A point-to-line distance, or, to a construction line with the label placed across it (on
+/// True for a centreline a diametral dimension can double across: a construction line drawn in
+/// the sketch. A used one (the edge of a part, where a plane cuts the sketch) is construction so
+/// that it bounds nothing; the label of a distance to an edge goes beyond the edge all the same,
+/// and 10 typed there put a hole 5 from it.
+fn is_centreline(s: &Sketch, line: CurveRef) -> bool {
+    is_construction(s, line) && !matches!(line, CurveRef::Curve(k) if s.curve_link(k).is_some())
+}
+
+/// A point-to-line distance, or, to a `centreline` with the label placed across it (on
 /// the far side from the point), the diametral dimension (`dimension.md`: "moving the cursor
 /// across the construction line toggles to a centerline (doubled, diameter-style) dimension").
-fn point_to_line(s: &Sketch, p: PointRef, line: CurveRef, cursor: Vec2) -> Option<DimensionKind> {
-    if is_centreline(s, line) {
+fn point_to_line(
+    s: &Sketch,
+    p: PointRef,
+    line: CurveRef,
+    cursor: Vec2,
+    centreline: bool,
+) -> Option<DimensionKind> {
+    if centreline {
         let (a, b) = line_ends(s, line)?;
         let q = point_pos(s, p)?;
         let side = |x: Vec2| (b - a).cross(x - a);

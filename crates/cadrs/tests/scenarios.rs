@@ -69,10 +69,6 @@ const KNOWN_FAILING: &[(&str, &str)] = &[
         "cam_studio_mill",
         "passes, in about 4 minutes (the preview's exact stock cuts): left out for speed",
     ),
-    (
-        "pcb_board_from_sketch",
-        "the board reads 38 × 38, not 28 × 38",
-    ),
 ];
 
 /// At most `CADRS_JOBS` scenario apps at once: a counting semaphore over the test threads.
@@ -3529,4 +3525,1104 @@ fn scenario_public_documents_phone() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_software_gpu_dialog() {
     run_scenario("software_gpu_dialog");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_ai_chat() {
+    run_scenario("ai_chat");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_ai_chat_follow() {
+    run_scenario("ai_chat_follow");
+}
+
+/// The AI chat's settings chosen in Preferences are saved in the store's `ai.ron`.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_ai_preferences() {
+    let Some(out) = run_scenario("ai_preferences") else {
+        return;
+    };
+    let ron = std::fs::read_to_string(out.join("data/ai.ron")).expect("ai.ron saved");
+    for want in [
+        "Ollama",
+        "http://192.168.1.50:11434/",
+        "qwen3:14b",
+        "local_only: true",
+        "OpenAiCompatible",
+        "http://192.168.1.50:8000/v1/",
+    ] {
+        assert!(ron.contains(want), "ai.ron lacks {want}:\n{ron}");
+    }
+}
+
+/// VR in the simulated headset: the right hand's ray clicks a toolbar button on the virtual
+/// monitor (the sketch dialog opens) and picks a face of the model on the table.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_sim() {
+    run_scenario("vr_sim");
+}
+
+/// A reviewer's comments: pinned to the spot looked at, with Approve and Request changes.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_comments_review() {
+    run_scenario("comments_review");
+}
+
+/// VR's hand tools, simulated: Measure and Section chosen on the wrist panel.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_tools() {
+    run_scenario("vr_tools");
+}
+
+/// The operator in VR, simulated: a machine placed in reach and jogged by the hand.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_machine() {
+    run_scenario("vr_machine");
+}
+
+/// The designer in VR, simulated: a line drawn in a sketch by the hand's ray on its plane.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_sketch() {
+    run_scenario("vr_sketch");
+}
+
+/// The designer in VR by hand alone, simulated: an outline constrained, dimensioned, filleted and
+/// extruded from the tool shelf and the number pad.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_constrain() {
+    run_scenario("vr_constrain");
+}
+
+/// VR by hand alone, simulated: a box of typed sizes and a fillet of a typed radius.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_fillet() {
+    run_scenario("vr_fillet");
+}
+
+/// VR by hand alone: a radius that can't be made is refused with the reason, and Clear goes back to one that can.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_fillet_refused() {
+    run_scenario("vr_fillet_refused");
+}
+
+/// VR by hand alone: a size of 0 and a corner too large are refused; the next corners take the first one's radius.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_corners() {
+    run_scenario("vr_corners");
+}
+
+/// VR by hand alone: a slot by its two ends and a typed width, extruded a negative depth.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_slot() {
+    run_scenario("vr_slot");
+}
+
+/// VR by hand alone: undo in the middle of a chain, and the way back from an extrude to an outline left open.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_open_outline() {
+    run_scenario("vr_open_outline");
+}
+
+/// VR by hand alone: a size changed by one pull of the trigger, in inches; a hole through all; a block edited.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_sizes() {
+    run_scenario("vr_sizes");
+}
+
+/// VR by hand alone: perpendicular, a conflict taken back, and a midpoint.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_conflict() {
+    run_scenario("vr_conflict");
+}
+
+/// VR by hand alone: offset and Mirror.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_copies() {
+    run_scenario("vr_copies");
+}
+
+/// VR by hand alone: the left hand alone, with the first card left open.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_left_handed() {
+    run_scenario("vr_left_handed");
+}
+
+/// VR: a model is kept on the table as it grows, and the thumbstick and Fit move it there.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_table_fit() {
+    run_scenario("vr_table_fit");
+}
+
+/// VR: a slot's width is shown by a third pull of the trigger, where its side goes.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_slot_width() {
+    run_scenario("vr_slot_width");
+}
+
+/// VR: Delete names and deletes the feature that made the face selected.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_delete_feature() {
+    run_scenario("vr_delete_feature");
+}
+
+/// VR: a small sketch opened again is shown with the plate it is on.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_edit_hole() {
+    run_scenario("vr_edit_hole");
+}
+
+/// VR: a polygon's side is offset and measured by its middle.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_polygon_side() {
+    run_scenario("vr_polygon_side");
+}
+
+/// VR: a rectangle typed as large as the face it is on.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_face_size() {
+    run_scenario("vr_face_size");
+}
+
+/// VR: an L-bracket and its inside edge's round.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_bracket() {
+    run_scenario("vr_bracket");
+}
+
+/// VR: a dimension picked and deleted.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_delete_dimension() {
+    run_scenario("vr_delete_dimension");
+}
+
+/// VR: a depth's minus typed and erased.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_erased_minus() {
+    run_scenario("vr_erased_minus");
+}
+
+/// VR: a refused constraint leaves nothing picked.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_refused_pick() {
+    run_scenario("vr_refused_pick");
+}
+
+/// VR: a curved face takes no sketch, nor the plane behind it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_curved_face() {
+    run_scenario("vr_curved_face");
+}
+
+/// VR: a plate of 3 by 2 fills the board.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_tiny() {
+    run_scenario("vr_tiny");
+}
+
+/// VR: an angle typed, two lines made equal, one mirrored.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_angle() {
+    run_scenario("vr_angle");
+}
+
+/// VR: a rectangle turned about a line.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_revolve() {
+    run_scenario("vr_revolve");
+}
+
+/// VR: a block shelled and chamfered.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_shell() {
+    run_scenario("vr_shell");
+}
+
+/// VR: lines of typed lengths stay level and upright.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_typed_lines() {
+    run_scenario("vr_typed_lines");
+}
+
+/// VR: a shape left out of an extrude and taken again.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_leave_out() {
+    run_scenario("vr_leave_out");
+}
+
+/// VR: a plate left out and the disc in it kept.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_leave_ring() {
+    run_scenario("vr_leave_ring");
+}
+
+/// VR: a constraint says what it takes.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_wrong_pick() {
+    run_scenario("vr_wrong_pick");
+}
+
+/// VR: Dimension measures what is selected.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_dimension_selected() {
+    run_scenario("vr_dimension_selected");
+}
+
+/// VR: construction lines to extrude.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_guides_only() {
+    run_scenario("vr_guides_only");
+}
+
+/// VR: two rounds that use up what is between them.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_rounds_meet() {
+    run_scenario("vr_rounds_meet");
+}
+
+/// VR: a shape begun on a dimension's value.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_beside_value() {
+    run_scenario("vr_beside_value");
+}
+
+/// VR: an Undo too many and its Redo.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_undo_plane() {
+    run_scenario("vr_undo_plane");
+}
+
+/// VR: a size below 0.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_negative_size() {
+    run_scenario("vr_negative_size");
+}
+
+/// VR: pulls a little beside values and corners.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_near_misses() {
+    run_scenario("vr_near_misses");
+}
+
+/// VR: the face selected last is sketched on.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_last_face() {
+    run_scenario("vr_last_face");
+}
+
+/// VR: sizes typed and not taken are kept whatever is pressed next.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_typed_kept() {
+    run_scenario("vr_typed_kept");
+}
+
+/// VR: a size typed and not taken holds when a pull ends the shape.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_typed_then_pulled() {
+    run_scenario("vr_typed_then_pulled");
+}
+
+/// VR: Clear empties one size, and a refused one is typed anew.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_typed_again() {
+    run_scenario("vr_typed_again");
+}
+
+/// VR: a changed dimension isn't deleted with what is picked next.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_delete_picked() {
+    run_scenario("vr_delete_picked");
+}
+
+/// VR: a small typed hole on a large plate.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_small_on_large() {
+    run_scenario("vr_small_on_large");
+}
+
+/// VR: an outline closes from beside its first corner.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_closes_beside() {
+    run_scenario("vr_closes_beside");
+}
+
+/// VR: a typed number is one Undo.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_one_undo() {
+    run_scenario("vr_one_undo");
+}
+
+/// VR: what is drawn stays as it was while the hand goes to the number pad.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_on_the_way() {
+    run_scenario("vr_on_the_way");
+}
+
+/// VR: a polygon keeps the sides shown, with no OK.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_polygon_kept() {
+    run_scenario("vr_polygon_kept");
+}
+
+/// VR: a pull beside everything says so, and Hole where its points come from.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_nothing_there() {
+    run_scenario("vr_nothing_there");
+}
+
+/// VR: Undo drops what was just started first.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_undo_started() {
+    run_scenario("vr_undo_started");
+}
+
+/// VR: a size is changed with the shape's tool still on.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_change_size() {
+    run_scenario("vr_change_size");
+}
+
+/// VR: an extrude turned into the part cuts it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_pushed_in() {
+    run_scenario("vr_pushed_in");
+}
+
+/// VR: Through all alone makes a hole, and the pad says why a value can't be.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_through_first() {
+    run_scenario("vr_through_first");
+}
+
+/// VR by hand alone: the block turned round, the back face that lights up is the one drawn on, though
+/// the desktop's view doesn't show it: a boss of 8 by 6 stands on it, where it was drawn.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_back_face() {
+    run_scenario("vr_back_face");
+}
+
+/// VR by hand alone: a plate of 200 by 150 brought so close that it reaches behind the number pad. A
+/// hole's rim is rounded by 1, and OK on the pad is pressed, not the plate behind it: the round
+/// takes (1 − π/4) all round its centroid's circle.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_large_model() {
+    run_scenario("vr_large_model");
+}
+
+/// VR by hand alone: a block's front edge rounded by 5, then its whole top face by 5 as well: the edge
+/// that is round already has nothing left to round. The sides' rounds go on over the front one and
+/// down; at the back two cross, r³·(5/3 − π/2) shared at each corner.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_face_beside_round() {
+    run_scenario("vr_face_beside_round");
+}
+
+/// VR by hand alone: a rectangle drawn as a guide with Construction on, whose sides a pull each makes
+/// solid again. What is selected is counted, and an extrude cancelled and chosen again takes the same
+/// sketch, 5 deep.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_guides() {
+    run_scenario("vr_guides");
+}
+
+/// VR by hand alone: with Parallel on, a pull on a line that runs under a written size takes the line,
+/// not the size.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_line_under_size() {
+    run_scenario("vr_line_under_size");
+}
+
+/// VR by hand alone: a hole drawn beside a plate's axis snapped onto it, so its height can't be typed:
+/// the shelf says what holds it, and Free the point lets go. 15 from the edge, the plate stays.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_held_axis() {
+    run_scenario("vr_held_axis");
+}
+
+/// VR by hand alone: a hole drawn on a plate's middle has that point for its centre. Freed for a
+/// height of 15, the hole goes down and the plate stays about the origin.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_held_middle() {
+    run_scenario("vr_held_middle");
+}
+
+/// VR by hand alone: a hole's centre that a snap put on the axis is selected, freed and pulled to
+/// where it should be.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_free_point() {
+    run_scenario("vr_free_point");
+}
+
+/// VR by hand alone: an extrude of an empty sketch leads back to it. On a part of 5 by 3 by 2 the first
+/// edge picked for a fillet is rounded by a size it has room for, ½, not turned red by 5.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_tiny_first() {
+    run_scenario("vr_tiny_first");
+}
+
+/// VR by hand alone: with the block deleted its fillet can't be made: the shelf has a button to change
+/// it and one to delete it. The sketch is left.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_delete_broken() {
+    run_scenario("vr_delete_broken");
+}
+
+/// VR by hand alone: the distance between two holes picked on their rims is that of their middles:
+/// typed as 50, the first hole goes from −25 to −30 and the second stays at 20.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_hole_spacing() {
+    run_scenario("vr_hole_spacing");
+}
+
+/// VR by hand alone: four lines drawn a little off square. The last corner lines up with where the
+/// outline began, so its last side is upright too: 60 by 40 by 10.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_outline_by_hand() {
+    run_scenario("vr_outline_by_hand");
+}
+
+/// VR by hand alone: OK pressed twice after a line's length adds no second line: it has no direction
+/// yet, and the shelf says so. Three typed sides and one closing pull make 60 by 40 by 10.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_ok_twice() {
+    run_scenario("vr_ok_twice");
+}
+
+/// VR by hand alone: Equal on two sides sized 60 and 40 can't hold. The shelf says so, again when the
+/// sketch is finished all the same, and once more when it is; opened again, with nothing to undo in
+/// it, one button takes Equal away, and the plate is 60 by 40 by 10.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_settle_conflict() {
+    run_scenario("vr_settle_conflict");
+}
+
+/// VR by hand alone: a corner of a 400 by 250 plate looked at closely stays so while a hole there is
+/// drawn, dimensioned to the plate's edge and moved by its size.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_zoom_kept() {
+    run_scenario("vr_zoom_kept");
+}
+
+/// VR by hand alone: a whole face taken for a fillet too large for it. The shelf says that the face is
+/// taken and how to let it go; one edge of 60 at R5 then takes (1 − π/4)·5²·60 off.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_face_let_go() {
+    run_scenario("vr_face_let_go");
+}
+
+/// VR by hand alone: a first point alone leaves the board as it was. An axis has no middle, so Midpoint doesn't take it; a line made horizontal
+/// says that it is, and picked again, that it was already.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_already_so() {
+    run_scenario("vr_already_so");
+}
+
+/// VR by hand alone: a rectangle made wider keeps both its sizes on the board, and the diameters of two
+/// circles round one middle are written apart.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_labels_apart() {
+    run_scenario("vr_labels_apart");
+}
+
+/// VR by hand alone: on a slope that faces the eyes the depth's arrow points at them, and no ray can say
+/// how far it is pulled. It follows the hand itself: 5 mm nearer from a depth of 5 makes a boss of
+/// π·2.5²·10.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_arrow_end_on() {
+    run_scenario("vr_arrow_end_on");
+}
+
+/// VR by hand alone: a square and a circle in one sketch, the square extruded without the circle. The
+/// next Extrude shows the circle that was left, and takes it; so does Extrude from the sketch opened
+/// again, which leaves the square, a part already, alone.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_shapes_left() {
+    run_scenario("vr_shapes_left");
+}
+
+/// VR by hand alone: two circles under a plate, one beside it. Leaving that one out leaves the operation
+/// as it was: the other, inside the plate, adds nothing and takes nothing away. The light on a face
+/// goes when the ray does.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_left_out_adds() {
+    run_scenario("vr_left_out_adds");
+}
+
+/// VR by hand alone: a pull on the only shape of an extrude says that it is taken. Remove, with no part
+/// to remove from, and New again leave the way it goes as it was: a sketch on its top at 10 mm is
+/// found there.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_only_shape() {
+    run_scenario("vr_only_shape");
+}
+
+/// VR by hand alone: a cut through all of a plate's face takes the whole part. The shelf says so before
+/// OK and after it, and Undo brings the plate back.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_nothing_left() {
+    run_scenario("vr_nothing_left");
+}
+
+/// VR by hand alone: the middle of a round face has a mark, and a circle begun 1.6 mm beside it is
+/// round it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_middle_of_round() {
+    run_scenario("vr_middle_of_round");
+}
+
+/// VR by hand alone: the pad emptied, and another edge taken: nothing is wrong with a number not typed
+/// yet. Degrees for a radius are said to be wrong at once, and after # a variable's name is asked for.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_pad_words() {
+    run_scenario("vr_pad_words");
+}
+
+/// VR by hand alone: Equal of a line and the axis of the sketch: an axis has no length, so nothing is
+/// set and the line stays as long as it was.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_equal_axis() {
+    run_scenario("vr_equal_axis");
+}
+
+/// VR by hand alone: with Dimension a size is typed and, with no OK, the next line pulled on: the size
+/// is kept and the line taken by that one pull. 60·30·10.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_dimension_on() {
+    run_scenario("vr_dimension_on");
+}
+
+/// VR by hand alone: R5 on the rim of a pin of Ø6 is too large. The shelf says which size fits and has a
+/// button for it: R3, which leaves half a ball on the pin. Only the pin is red, not the boss made with it.
+/// Undo says what it took back.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_fillet_fits() {
+    run_scenario("vr_fillet_fits");
+}
+
+/// VR by hand alone: four holes drawn on a plate, the first given its size: the others stay where they
+/// were put. Equal, with a miss between its two picks, makes a second as large: two of Ø10 and two of
+/// Ø6 through 10.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_first_size_placed() {
+    run_scenario("vr_first_size_placed");
+}
+
+/// VR by hand alone: a chain of lines says how it ends, a sketch finished without a closed shape says
+/// so, and a cut that goes away from the part says which way to turn it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_ways_on() {
+    run_scenario("vr_ways_on");
+}
+
+/// VR by hand alone: a sketch opened again shows the sizes written well off its shape too: both are
+/// pulled on where they were put, and changed. 70·50·10.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_sizes_in_view() {
+    run_scenario("vr_sizes_in_view");
+}
+
+/// VR by hand alone: a width of 8000 undone leaves the board as it was before it, with the same points
+/// in reach; one of 800 put right to 80 leaves the rectangle's first corner where it was put, and with
+/// both undone the board is again as it was.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_wrong_size() {
+    run_scenario("vr_wrong_size");
+}
+
+/// VR by hand alone: a hand that slips 4 mm as it pulls the trigger on a rectangle's first corner has
+/// drawn nothing yet. Next after the height goes back to the width, 8, which becomes 80; the height
+/// typed before it stays 50.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_slip_and_back() {
+    run_scenario("vr_slip_and_back");
+}
+
+/// VR by hand alone: a line made tangent to a circle on the axis comes to it as it lies. A sketch
+/// finished with nothing in it says so, and Undo takes it away.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_line_to_circle() {
+    run_scenario("vr_line_to_circle");
+}
+
+/// VR by hand alone: three holes of Ø6, 10 apart: the top of the middle one, by the size of the one
+/// beside it, is the hole, and Delete takes it away.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_close_holes() {
+    run_scenario("vr_close_holes");
+}
+
+/// VR by hand alone: an L drawn a little off square, some of its corners square to the last line and on
+/// an axis at once: its last pull closes it, the Line tool is done with it, and it can be extruded.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_off_square() {
+    run_scenario("vr_off_square");
+}
+
+/// VR by hand alone: an outline whose last side stops short of its first corner can't be extruded; back
+/// in the sketch the two ends are ringed, and one dragged onto the other closes it: 60·40·10.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_loose_ends() {
+    run_scenario("vr_loose_ends");
+}
+
+/// VR by hand alone: a hole's distance to the edge of the part, its label put beyond the edge, is that
+/// distance: 10 typed puts the hole's centre 10 from the edge (it was taken for a diameter across a
+/// centreline, and the hole came 5 from it).
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_size_to_edge() {
+    run_scenario("vr_size_to_edge");
+}
+
+/// VR by hand alone: a depth of -12 typed slowly, a pause after each key: it cuts from the -1 on, and
+/// the 2 goes on the number (the dialog, built anew for Remove, took it for all of the depth).
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_minus_twelve() {
+    run_scenario("vr_minus_twelve");
+}
+
+/// VR by hand alone: the extrude's arrow is taken by the rim of its head, 2 beside its middle, and
+/// pulled up by 10: the pin of Ø8 is 15 high (a pull there went through to the plate behind it, whose
+/// face was extruded too).
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_arrow_rim() {
+    run_scenario("vr_arrow_rim");
+}
+
+/// VR by hand alone: the only shape taken of an extrude is left out by a pull and put back by the next
+/// at the same place: the drawing stays where it is under the hand.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_shape_off_and_on() {
+    run_scenario("vr_shape_off_and_on");
+}
+
+/// VR by hand alone: a boss is made level with the middle of the plate's edge, which lights up as it is
+/// pointed at. The plate deleted, the shelf says the sketch on it lost its face; Undo brings it back.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_edge_middle() {
+    run_scenario("vr_edge_middle");
+}
+
+/// VR by hand alone: 2 sides are refused, and the 8 typed next is 8 of them (it was 28); a circle of
+/// Ø-20 is refused, and 20 after it is 20.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_refused_begins_again() {
+    run_scenario("vr_refused_begins_again");
+}
+
+/// VR by hand alone: a corner of R60 is refused; 15 typed next is 15, and a pull on the next corner
+/// keeps it. There 60 again: the shelf offers a radius that fits.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_corner_refused() {
+    run_scenario("vr_corner_refused");
+}
+
+/// VR by hand alone: an offset inward past a corner's radius is refused on the shelf, and on the pad
+/// when it is typed; 8 typed next is made.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_offset_refused() {
+    run_scenario("vr_offset_refused");
+}
+
+/// VR by hand alone: the plate under a boss is deleted. Edit on the sketch that lost its face asks for
+/// another plane at once; with Top chosen the boss is whole again, on it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_new_plane() {
+    run_scenario("vr_new_plane");
+}
+
+/// VR by hand alone: a circle through the origin is dragged by its centre right across the origin, and
+/// held there a moment (it lies on the axis, and stays on it): it goes on through the origin, and never comes to nothing.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_circle_across_origin() {
+    run_scenario("vr_circle_across_origin");
+}
+
+/// VR by hand alone: one Undo takes a dimension just set away. After Extrude is cancelled, a pull on one
+/// shape of the sketch takes that shape alone. With Through all on, no depth is asked for.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_one_undo_a_size() {
+    run_scenario("vr_one_undo_a_size");
+}
+
+/// VR by hand alone: a depth of 19 is typed and Undo pulled: the boss and the pad are both at 5 again,
+/// and 7 typed next is 7; so is it with -4, which cuts, and adds again. In the boss edited, 30 is taken back by the button on the hand, a 3 not yet
+/// shown by the shelf's Undo, and the pad's OK leaves it as it is.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_undo_a_number() {
+    run_scenario("vr_undo_a_number");
+}
+
+/// VR by hand alone: 0.5 and 1+1 typed slowly for a fillet: nothing is called wrong while more is to
+/// come. A unit is taken off with one Backspace. 1+ is refused by the shelf's OK, and 0 is refused once OK is pulled.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_half_typed() {
+    run_scenario("vr_half_typed");
+}
+
+/// VR by hand alone: a size opened again and typed over is left as it was by Undo, on the shelf and on
+/// the hand, and the shape stays. In a chain of lines Undo takes a half-typed 3 first, then the line.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_size_left() {
+    run_scenario("vr_size_left");
+}
+
+/// VR by hand alone: a circle and a square of two sketches are taken for an extrude, and one pull on the
+/// circle leaves it out: only the square is made.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_one_of_two_sketches() {
+    run_scenario("vr_one_of_two_sketches");
+}
+
+/// VR by hand alone: the plate is turned over to draw on its underside: a foot of Ø10, 6 high, comes
+/// out of it downwards. Fit stands the part up again.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_turn_over() {
+    run_scenario("vr_turn_over");
+}
+
+/// VR by hand alone: a constraint chosen for a line that is selected says that it is set. A pull that
+/// falls between two keys of the number pad is the nearer one's.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_between_keys() {
+    run_scenario("vr_between_keys");
+}
+
+/// VR by hand alone: beside the mark of a line's constraint the line is taken, and beside a corner's
+/// mark the corner, to drag it. The mark itself says what it is, and Delete lets go of that alone.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_marks_give_way() {
+    run_scenario("vr_marks_give_way");
+}
+
+/// VR by hand alone: a second pull on the round of an edge just picked takes that round off, also where
+/// the edge behind the part showed in the gap the round had left.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_round_taken_off() {
+    run_scenario("vr_round_taken_off");
+}
+
+/// VR by hand alone: a slot typed 40 by 12 is one Undo. A depth typed in degrees is told that it is a
+/// length.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_slot_one_undo() {
+    run_scenario("vr_slot_one_undo");
+}
+
+/// VR by hand alone: past the far top edge of a tall part a pull is beside the part, not on the picture
+/// of it on the monitor behind, where another edge was rounded. Nearer the edge takes that.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_beside_a_tall_part() {
+    run_scenario("vr_beside_a_tall_part");
+}
+
+/// VR by hand alone: a first size typed and not finished with OK is kept when another tool is chosen, and
+/// the shelf says so: all that is drawn is scaled to it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_size_kept_is_told() {
+    run_scenario("vr_size_kept_is_told");
+}
+
+/// VR by hand alone: Extrude of a sketch with a closed outline and a loose line makes the closed one
+/// solid, and says that the other is left out.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_open_left_out() {
+    run_scenario("vr_open_left_out");
+}
+
+/// VR by hand alone: abc on the pad brings the letters and takes them away again. Sketch with a curved
+/// face selected says that it can't be drawn on.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_curved_and_letters() {
+    run_scenario("vr_curved_and_letters");
+}
+
+/// VR by hand alone: Undo is pulled again and again with the hand held still. It goes on taking back:
+/// Redo came to stand in its place once the last part was gone, and brought that back.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_undo_stays_put() {
+    run_scenario("vr_undo_stays_put");
+}
+
+/// VR by hand alone: Undo while a rectangle's height is typed takes back that, then goes to its width,
+/// then takes back the width, then the start of the shape. It did nothing after Next.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_undo_second_size() {
+    run_scenario("vr_undo_second_size");
+}
+
+/// VR by hand alone: Dimension takes a circle 6 mm across by its rim in a sketch 80 mm wide, where its
+/// middle is within the hand's reach too, and was taken and could not be measured.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_small_circle_sized() {
+    run_scenario("vr_small_circle_sized");
+}
+
+/// VR by hand alone: a hole 12 across and 5 deep in a bed 2 m long is cut: it is under a millionth of
+/// the bed, and was told not to reach it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_small_hole_in_a_bed() {
+    run_scenario("vr_small_hole_in_a_bed");
+}
+
+/// VR by hand alone: Fillet on a top face with a hole near each corner begins with a radius that fits
+/// between them. It began with 5 mm, and in red, before anything was typed.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_first_size_fits() {
+    run_scenario("vr_first_size_fits");
+}
+
+/// VR by hand alone: a pull on the middle of the underside, where the origin is, selects the face. The
+/// origin was taken, which nothing showed.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_middle_of_the_underside() {
+    run_scenario("vr_middle_of_the_underside");
+}
+
+/// VR by hand alone: a pull where the default planes cross, on the origin, takes a plane to draw on.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_plane_middle() {
+    run_scenario("vr_plane_middle");
+}
+
+/// VR by hand alone: Offset takes a pull in the very middle of a shape drawn round the origin, for its
+/// outline and for where the copy goes: a wall of 80·50 − 70·40.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_offset_middle() {
+    run_scenario("vr_offset_middle");
+}
+
+/// VR by hand alone: the middle of a block's front edge, with the origin behind it, is the edge: chosen
+/// before the tool, R5 takes (1 − π/4)·5²·80 off.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_edge_over_origin() {
+    run_scenario("vr_edge_over_origin");
+}
+
+/// VR by hand alone: the sizes of a washer's two circles are written on different sides, not over each
+/// other; its hole pulled on as well is not called the only shape, and fills it: 2·π·20².
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_washer_sizes() {
+    run_scenario("vr_washer_sizes");
+}
+
+/// VR by hand alone: a triangle's side of 44.7 made 20, just what its corner is aside of the base's
+/// end: it stays a triangle, some 2 to 18 high on its base of 50, and can be extruded.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_short_side() {
+    run_scenario("vr_short_side");
+}
+
+/// VR by hand alone: a pull a tool can't use says why; one beside a selected line, on an axis inside the
+/// shape, lets it go; and what a shape waited for is no longer asked once Stop tool drops it.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_said_why() {
+    run_scenario("vr_said_why");
+}
+
+/// VR by hand alone: a bar with a circle over each end, extruded whole: a link, |a ∪ b| = |a| + |b| −
+/// |a ∩ b|, with both its round ends.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_link() {
+    run_scenario("vr_link");
+}
+
+/// VR by hand alone: a pull inside a rectangle with Offset takes its outline, 4 in from it all round:
+/// extruded, a wall of 60·40 − 52·32. Fillet and Mirror say when a pull hits nothing, and the
+/// inside of a shape that is selected is told from a line.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_offset_outline() {
+    run_scenario("vr_offset_outline");
+}
+
+/// VR by hand alone: a pull 3 mm beside a plate's edge takes the edge for a fillet: R1 takes (1 − π/4)·80
+/// off.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_edge_from_beside() {
+    run_scenario("vr_edge_from_beside");
+}
+
+/// VR by hand alone: the middle of a bar only 8 wide is its face, not one of the edges beside it: R1
+/// rounds all four, 176·(1 − π/4) − 4·(5/3 − π/2) off.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_thin_face() {
+    run_scenario("vr_thin_face");
+}
+
+/// VR by hand alone, simulated: the extrude's arrow pulled, a hole cut through a face, the depth
+/// changed afterwards.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_hole() {
+    run_scenario("vr_hole");
+}
+
+/// VR by hand alone, simulated: the shelf's shapes, and a typed value corrected.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_shapes() {
+    run_scenario("vr_shapes");
+}
+
+/// The operator in VR, simulated: a toolpath's preview played and scrubbed from the wrist.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_cam() {
+    run_scenario("vr_cam");
+}
+
+/// VR, simulated: the assistant's change allowed from the wrist.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_ai_confirm() {
+    run_scenario("vr_ai_confirm");
+}
+
+/// The designer in VR, simulated: a mate made by pointing at the parts on the table.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_mate() {
+    run_scenario("vr_mate");
+}
+
+/// VR, simulated: the hand picks an edge the desktop view, turned to the back, does not see.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_vr_hidden_edge() {
+    run_scenario("vr_hidden_edge");
 }

@@ -118,10 +118,12 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     }
     let len = length(in.world_normal);
     let n = select(in.world_normal, in.world_normal / len, len > 1e-6);
-    // The camera frame: its columns are the view's right, up and back (`ViewState::rotation`).
-    let right = view.world_from_view[0].xyz;
-    let up = view.world_from_view[1].xyz;
-    let back = view.world_from_view[2].xyz;
+    // The camera frame: its columns are the view's right, up and back (`ViewState::rotation`),
+    // as long as the camera is scaled: in VR the eyes are in a room of metres, scaled to the
+    // model's millimetres.
+    let right = normalize(view.world_from_view[0].xyz);
+    let up = normalize(view.world_from_view[1].xyz);
+    let back = normalize(view.world_from_view[2].xyz);
     // `crate::parts::brightness`.
     let b = clamp(0.705 + 0.146 * dot(n, right) + 0.185 * dot(n, up) + 0.25 * dot(n, back), 0.3, 1.1);
     // A selected face's sides are less dark (`crate::parts::shade`).

@@ -166,6 +166,14 @@ const FORK_IDS: u64 = 1 << 32;
 /// range past its parent's lane would be another fork's), and past every id handed out before.
 static FORK_RANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// Whether two bodies of the volumes `va` and `vb` share the volume `shared`, worked out as a
+/// difference of volumes: more than a trace of the lesser one, which is the most they can share (a
+/// bolt hole is a millionth of a machine's bed), and more than the difference's round-off, which
+/// is of the size of both.
+fn shares(shared: f64, va: f64, vb: f64) -> bool {
+    shared > (tol::REL_POINT * va.min(vb)).max(tol::REL * (va + vb))
+}
+
 impl NativeKernel {
     /// [`Kernel::tangent_chain`] reaching only edges `takes` allows.
     pub(crate) fn tangent_chain_where(
@@ -572,7 +580,7 @@ impl NativeKernel {
         };
         let v = |id: BodyId| self.get(id).map_or(0.0, |x| super::mass::body_volume(x));
         let (va, left) = (v(a), r.bodies.iter().map(|x| v(*x)).sum::<f64>());
-        if va - left > tol::REL_POINT * va {
+        if shares(va - left, va, v(b)) {
             self.keep_cut((a, b, r));
             return Ok(true);
         }
@@ -3742,7 +3750,7 @@ impl Kernel for NativeKernel {
         if let Some((_, _, r)) = self.joined.iter().find(|(x, y, _)| *x == a && *y == b) {
             let v = |id: BodyId| self.get(id).map_or(0.0, |x| super::mass::body_volume(x));
             let (va, vb, vu) = (v(a), v(b), v(r.bodies[0]));
-            return Ok(va + vb - vu > tol::REL_POINT * (va + vb));
+            return Ok(shares(va + vb - vu, va, vb));
         }
         if self.surely_apart(a, b)? {
             return Ok(false);
@@ -3758,11 +3766,11 @@ impl Kernel for NativeKernel {
                     return Err(e);
                 };
                 let v = |id: BodyId| self.get(id).map_or(0.0, |x| super::mass::body_volume(x));
-                let (va, left) = (v(a), r.bodies.iter().map(|x| v(*x)).sum::<f64>());
+                let (va, vb, left) = (v(a), v(b), r.bodies.iter().map(|x| v(*x)).sum::<f64>());
                 for x in r.bodies {
                     self.release(x);
                 }
-                return Ok(va - left > tol::REL_POINT * va);
+                return Ok(shares(va - left, va, vb));
             }
         };
         let v = self

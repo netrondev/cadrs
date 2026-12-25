@@ -67,9 +67,45 @@ pub struct SketchAnalysis {
     /// What it was computed from.
     key: Option<(FeatureId, Sketch)>,
     pub analysis: Analysis,
+    /// The sketch as it last was with nothing in conflict, since it was opened.
+    sound: Option<Sketch>,
 }
 
 impl SketchAnalysis {
+    /// What to take away to settle a conflict: the constraint or size that brought it, or, in a
+    /// sketch opened with one, the constraint added last of those that would settle it. `None`
+    /// without a conflict.
+    pub fn culprit(&self) -> Option<Source> {
+        use cadrs_sketch::slotmap::Key;
+        let (_, now) = self
+            .key
+            .as_ref()
+            .filter(|_| self.analysis.has_conflicts())?;
+        let set = &self.analysis.conflict_set;
+        let brought = self.sound.as_ref().and_then(|was| {
+            set.iter().rfind(|s| match **s {
+                Source::Constraint(k) => !was.constraints.contains_key(k),
+                Source::Dimension(k) => {
+                    was.dimensions.get(k).map(|d| d.value) != now.dimensions.get(k).map(|d| d.value)
+                }
+                _ => false,
+            })
+        });
+        let last = || {
+            set.iter()
+                .filter(|s| {
+                    matches!(s, Source::Constraint(k) if !now.quiet.constraints.contains(k)
+                        && now.constraints.get(*k)
+                            .is_some_and(|c| cadrs_sketch::diagnostics::constraint_type(c).is_some()))
+                })
+                .max_by_key(|s| match s {
+                    Source::Constraint(k) => k.data().as_ffi(),
+                    _ => 0,
+                })
+        };
+        brought.or_else(last).or(set.first()).copied()
+    }
+
     /// The conflicting constraints and dimensions (left out while dragging).
     pub fn conflicting_sources(&self) -> HashSet<Source> {
         self.analysis
@@ -341,6 +377,10 @@ pub(crate) fn update_analysis(
                 .as_ref()
                 .is_some_and(|(k, g)| *k == f && g == sketch);
             if !same {
+                let was = analysis.key.take().filter(|(k, _)| *k == f);
+                if was.is_none() || !analysis.analysis.has_conflicts() {
+                    analysis.sound = was.map(|(_, g)| g);
+                }
                 analysis.analysis = solve::analyze(sketch);
                 analysis.key = Some((f, sketch.clone()));
             }
@@ -389,6 +429,16 @@ fn edit_sketch(commands: &mut Commands, session: &SketchSession, op: SketchOp) {
     });
 }
 
+/// Tells a hand what came of its picks, and that the tool goes on.
+fn told(commands: &mut Commands, kind: ConstraintKind, what: &'static str) {
+    if cadrs_sketch::hit::coarse_pointer() {
+        commands.queue(move |world: &mut World| {
+            let name = crate::sketch::constraint_label(kind);
+            crate::refusal::note(world, tr_with(what, &[("constraint", &name)]));
+        });
+    }
+}
+
 /// Choosing a constraint tool (key or menu) with entities selected applies it to them and
 /// clears the selection; the tool is not kept. With nothing selected, it stays active.
 #[allow(clippy::too_many_arguments)]
@@ -423,12 +473,14 @@ fn constraint_activation(
     match fit_op(kind, sketch, &selection.0, at) {
         FitOp::Complete(op) => {
             edit_sketch(&mut commands, s, *op);
+            told(&mut commands, kind, "vr-shelf-set-picked");
             selection.0.clear();
             tool.tool = SketchTool::Select;
             *last = SketchTool::Select;
         }
         // There already: the picks are done with.
         FitOp::Satisfied => {
+            told(&mut commands, kind, "vr-shelf-set-picked-already");
             selection.0.clear();
             tool.tool = SketchTool::Select;
             *last = SketchTool::Select;
@@ -538,6 +590,21 @@ fn normal_to_plane(
     }
 }
 
+/// What a constraint is made of, in words.
+fn made_of(kind: ConstraintKind) -> Option<&'static str> {
+    use ConstraintKind as K;
+    Some(match kind {
+        K::Coincident => "sketch-constraint-of-point-and-any",
+        K::Horizontal | K::Vertical => "sketch-constraint-of-line-or-points",
+        K::Parallel | K::Perpendicular => "sketch-constraint-of-lines",
+        K::Tangent => "sketch-constraint-of-touching",
+        K::Equal => "sketch-constraint-of-alike",
+        K::Midpoint => "sketch-constraint-of-point-and-line",
+        K::Concentric => "sketch-constraint-of-rounds",
+        _ => return None,
+    })
+}
+
 /// A pick with a constraint tool active: adds the entity to the picks and applies the
 /// constraint once they fit. `at` places part vertices in the sketch (see
 /// [`crate::sketch_links::sketch_vertex_at`]). With `ext`, the sketch the snap copy was made
@@ -576,10 +643,16 @@ pub fn pick_for_constraint(
     }
     if !selection.0.contains(&e) {
         selection.0.push(e);
+    } else if cadrs_sketch::hit::coarse_pointer() {
+        // (A miss doesn't let go of it: a second pull on it does.)
+        selection.0.retain(|x| *x != e);
+        return;
     }
     match fit_op(kind, sketch, &selection.0, &at) {
         FitOp::Complete(op) => {
             edit_sketch(commands, session, *op);
+            // (Two lines that were so already look no different.)
+            told(commands, kind, "vr-shelf-set");
             // Symmetric keeps its axis for the next pair (Onshape "pre-selects the axis line",
             // `constraints.md`).
             let axis = kept_axis(selection);
@@ -590,16 +663,35 @@ pub fn pick_for_constraint(
         // There already (a line drawn tangent infers its Tangent): the picks are done with, as
         // if it had been added, so the next pick starts the next set.
         FitOp::Satisfied => {
+            told(commands, kind, "vr-shelf-set-already");
             let axis = kept_axis(selection);
             selection.0.clear();
             selection.0.extend(axis);
         }
         FitOp::Invalid => {
-            // Start again from this pick if it can begin a set.
-            selection.0.clear();
-            if fit_op(kind, sketch, &[e], &at) != FitOp::Invalid {
-                selection.0.push(e);
+            // What was picked before it still waits for one that fits; this one doesn't stay.
+            // (Kept where it could begin a set, whoever then picked two others had the first of
+            // them constrained to it.)
+            selection.0.retain(|x| *x != e);
+            let waits = !selection.0.is_empty()
+                && fit_op(kind, sketch, &selection.0, &at) == FitOp::Partial;
+            if !waits {
+                selection.0.clear();
             }
+            commands.queue(move |world: &mut World| {
+                let constraint = crate::sketch::constraint_label(kind);
+                let why = match made_of(kind) {
+                    Some(what) => tr_with(
+                        "sketch-constraint-takes",
+                        &[("constraint", &constraint), ("what", &tr(what))],
+                    ),
+                    None => tr_with(
+                        "sketch-constraint-not-applicable",
+                        &[("constraint", &constraint)],
+                    ),
+                };
+                crate::refusal::refuse(world, why);
+            });
         }
     }
 }
@@ -1068,6 +1160,7 @@ fn sync_conflict_banner(
     settings: Res<SketchViewSettings>,
     theme: Res<Theme>,
     q: Query<Entity, With<ConflictBanner>>,
+    #[cfg(not(target_arch = "wasm32"))] board: Option<Res<crate::xr::board::Board>>,
     mut last: Local<Vec<Source>>,
     mut opened_broken: Local<Option<(FeatureId, bool)>>,
     mut commands: Commands,
@@ -1087,7 +1180,13 @@ fn sync_conflict_banner(
     } else if session.is_none() {
         *opened_broken = None;
     }
-    let mut key: Vec<Source> = if session.is_some() && settings.show_errors {
+    // (On VR's board the shelf names the one to remove, and the banner would lie over the board's
+    // own row.)
+    #[cfg(not(target_arch = "wasm32"))]
+    let told = board.is_some_and(|b| b.shown());
+    #[cfg(target_arch = "wasm32")]
+    let told = false;
+    let mut key: Vec<Source> = if session.is_some() && settings.show_errors && !told {
         analysis.conflicting_sources().into_iter().collect()
     } else {
         Vec::new()

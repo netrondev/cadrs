@@ -172,6 +172,9 @@ fn regular() -> Color {
 fn defined() -> Color {
     by_scheme(Color::BLACK, Color::srgb_u8(0xe8, 0xea, 0xed))
 }
+/// How large (px) the ring round an end that meets nothing is: clear of the point in it.
+const LOOSE: f32 = 14.0;
+
 /// Geometry of a conflicting constraint, and conflicting dimensions.
 fn conflict() -> Color {
     by_scheme(
@@ -1018,7 +1021,12 @@ fn draw_sketches(
                 .collect();
             (curves, points)
         };
-        if let Some(SketchEntity::Constraint(id)) = hover.0 {
+        // (A hand takes what lights up: a mark by itself, not the lines it is of.)
+        let marks_alone =
+            cadrs_sketch::hit::coarse_pointer() && tool.tool == crate::sketch::SketchTool::Select;
+        if let Some(SketchEntity::Constraint(id)) = hover.0
+            && !marks_alone
+        {
             let (curves, points) = constraint_refs(id);
             for c in curves {
                 if !hot.contains(&c) {
@@ -1028,7 +1036,9 @@ fn draw_sketches(
             hot_points.extend(points);
         }
         for e in &selection.0 {
-            if let SketchEntity::Constraint(id) = *e {
+            if let SketchEntity::Constraint(id) = *e
+                && !marks_alone
+            {
                 let (curves, points) = constraint_refs(id);
                 sel_curves.extend(curves.into_iter().filter_map(|c| match c {
                     CurveRef::Curve(k) => Some(k),
@@ -1077,6 +1087,26 @@ fn draw_sketches(
                 continue;
             };
             unnudged(|| lines.line(world(&frame, a), world(&frame, b), selected()));
+        }
+        // The middles of the part's round edges, for a hand to aim at: a point there is caught
+        // from near by, and nothing showed where it is.
+        if cadrs_sketch::hit::coarse_pointer()
+            && let Some((_, ext)) = session.as_ref().and_then(|s| external.get(s.feature))
+        {
+            let arm = CENTRE_MARK * crate::sketch_glyphs::mark_scale() as f64 / ppm;
+            let round = ext.sketch.curves.iter().filter(|(k, _)| ext.is_edge(*k));
+            let middles = round.filter_map(|(_, c)| match c.kind {
+                cadrs_sketch::CurveKind::Circle { center, .. }
+                | cadrs_sketch::CurveKind::Arc { center, .. } => Some(ext.sketch.pos(center)),
+                _ => None,
+            });
+            for c in middles {
+                for to in [SVec2::new(arm, 0.0), SVec2::new(0.0, arm)] {
+                    unnudged(|| {
+                        lines.line(world(&frame, c - to), world(&frame, c + to), corner_mark());
+                    });
+                }
+            }
         }
         // Snapped part edges in the sketch plane (they aren't sketch curves), and the ones the
         // Dimension tool hovers or picked, and their ends.
@@ -1428,6 +1458,49 @@ fn draw_sketches(
                 dot(&mut dots, &frame, p.pos, r, map.px_per_mm(), color);
             }
         }
+        // A corner of a part, or the middle of its edge, that a constraint is to take: no point
+        // of the sketch, until it is used.
+        for (e, r) in hover
+            .0
+            .iter()
+            .map(|e| (*e, POINT))
+            .chain(selection.0.iter().map(|e| (*e, SELECTED_POINT)))
+        {
+            if let (SketchEntity::Link(link), Some(open)) = (e, editing)
+                && let Some((p, _)) =
+                    crate::sketch_links::vertex_at(features, open, &frame, &parts, link)
+            {
+                let color = if r == POINT { hover_core() } else { selected() };
+                snap_disc(&mut dots, &frame, p, map.px_per_mm());
+                dot(&mut dots, &frame, p, r, map.px_per_mm(), color);
+            }
+        }
+        // The middle of the line pointed at, where that is what a constraint is to take.
+        if let (crate::sketch::SketchTool::Constrain(kind), Some(e @ SketchEntity::Curve(k))) =
+            (tool.tool, hover.0)
+        {
+            let on = session
+                .as_ref()
+                .and_then(|s| external.get(s.feature))
+                .map_or(sketch, |(_, e)| &e.sketch);
+            let with: Vec<_> = selection.0.iter().copied().chain([e]).collect();
+            if cadrs_sketch::constraint::at_its_middle(kind, on, &with)
+                && let Some(mid) = on.curve_mid(k)
+            {
+                snap_disc(&mut dots, &frame, mid, map.px_per_mm());
+                dot(&mut dots, &frame, mid, POINT, map.px_per_mm(), hover_core());
+            }
+        }
+        if draw.show_loose && !draw.state.is_drawing() {
+            let n = frame.normal().map(|x| x as f32);
+            let rot = Quat::from_rotation_arc(Vec3::Z, Vec3::from_array(n));
+            for p in cadrs_sketch::infer::loose_ends(sketch) {
+                let at = Isometry3d::new(world(&frame, sketch.pos(p)), rot);
+                rings
+                    .circle(at, LOOSE / map.px_per_mm(), conflict())
+                    .resolution(32);
+            }
+        }
         if draw.snapped_origin() && draw.over_viewport {
             snap_disc(&mut dots, &frame, SVec2::ZERO, map.px_per_mm());
         }
@@ -1542,7 +1615,7 @@ fn draw_sketches(
             // (it would otherwise push them from side to side as it moves).
             frozen: draw.drag.is_some() || dim_tool.preview.is_some(),
         };
-        let dense = crate::sketch_glyphs::too_dense(sketch, &map, rect.0);
+        let dense = crate::sketch_glyphs::too_dense(sketch, &map, rect.0, draw.joins);
         // S11.6: holding Shift keeps the glyphs shown for the entity hovered when it went down,
         // so the pointer can travel to them and click them.
         let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
@@ -1577,7 +1650,7 @@ fn draw_sketches(
                     .iter()
                     .any(|e| glyphs_shown_for(sketch, h, Some(*e)))
         };
-        let layout = layout_glyphs(sketch, &map, obstacles, &glyph_offsets, show);
+        let layout = layout_glyphs(sketch, &map, obstacles, &glyph_offsets, draw.joins, show);
         glyph_memory.0 = layout.placed;
         // Where the solver holds a line or arc on past its end (a tangent touching its
         // extension, a point on it): dashed on to there, green like the corner marks (not
@@ -1607,7 +1680,7 @@ fn draw_sketches(
             let corner = map.to_screen(m.corner);
             let far = m.far.map(|p| map.to_screen(p) - corner);
             let size =
-                crate::sketch_glyphs::CORNER_MARK.min(0.35 * far[0].length().min(far[1].length()));
+                crate::sketch_glyphs::CornerSpec::size_by(far[0].length().min(far[1].length()));
             if size < 3.0 || !rect.0.contains(corner) {
                 continue;
             }
@@ -1688,10 +1761,21 @@ fn draw_sketches(
                     continue;
                 }
                 let color = glyph_color(g.style);
-                for stroke in g.icon.strokes() {
+                // (Larger marks are drawn heavier too: of lines a pixel apart.)
+                let weight: &[f64] = match cadrs_sketch::hit::coarse_pointer() {
+                    true => &[-0.5, 0.5],
+                    false => &[0.0],
+                };
+                for (stroke, off) in g
+                    .icon
+                    .strokes()
+                    .iter()
+                    .flat_map(|s| weight.iter().map(move |o| (s, SVec2::new(*o, *o) / ppm)))
+                {
                     lines.linestrip(
                         stroke.iter().map(|q| {
-                            world(&frame, at + SVec2::new(q[0] as f64 * h, q[1] as f64 * h))
+                            let q = SVec2::new(q[0] as f64 * h, q[1] as f64 * h);
+                            world(&frame, at + off + q)
                         }),
                         color,
                     );
@@ -1749,7 +1833,7 @@ fn draw_sketches(
                 settings.show_expressions,
                 settings.show_names,
             );
-            if let Some((center, half)) =
+            if let Some((center, half, lines)) =
                 draw_dimension(sketch, &map, &d, text, style, &knock, &mut thin, &mut out)
             {
                 if let Some(l) = out.last_mut() {
@@ -1762,6 +1846,7 @@ fn draw_sketches(
                     id: k,
                     center,
                     half,
+                    lines,
                 });
             }
         }
@@ -2038,7 +2123,7 @@ fn live_label(text: String, at: Vec2, push: Option<(Vec2, f32)>) -> LabelSpec {
         at,
         push,
         color: rubber(),
-        size: 13.0,
+        size: 13.0 * crate::sketch_glyphs::mark_scale(),
         weight: FontWeight::MEDIUM,
         background: None,
         angle: 0.0,
@@ -2132,7 +2217,9 @@ fn rubber_polylines(state: DrawState, cursor: SVec2, pending: &[SVec2]) -> Vec<V
             let (a, b) = cadrs_sketch::entity::midpoint_line(mid, cursor);
             vec![vec![a, b]]
         }
-        DrawState::AlignedRect { p0, p1: None } => vec![vec![p0, cursor]],
+        DrawState::AlignedRect { p0, p1: None } | DrawState::Slot { start: p0 } => {
+            vec![vec![p0, cursor]]
+        }
         DrawState::AlignedRect { p0, p1: Some(p1) } => {
             let c = cadrs_sketch::entity::aligned_corners(p0, p1, cursor);
             vec![vec![c[0], c[1], c[2], c[3], c[0]]]
@@ -2609,7 +2696,7 @@ fn draw_rubber(
                 )
             });
         }
-        DrawState::AlignedRect { p0, p1: None } => {
+        DrawState::AlignedRect { p0, p1: None } | DrawState::Slot { start: p0 } => {
             if p0.distance(cursor) < 1e-9 {
                 dot_at(p0);
                 return;
@@ -2866,13 +2953,29 @@ impl DimStyle {
 
 /// Dimension values: 15 px Inter (`screens/16a`, `17a`: digits 11 px tall).
 const DIM_TEXT_SIZE: f32 = 15.0;
+/// Half a digit's height and the room round it at that size (px).
+const DIM_TEXT_HALF: f64 = 6.5;
+
+/// The cross on the middle of a round edge of the part: how far (px) its arms reach.
+const CENTRE_MARK: f64 = 5.0;
+
+/// How much larger the values are written under a finger or a hand, as the sketch's other marks
+/// are: they are read from further off and pointed at to be changed.
+fn dim_scale() -> f64 {
+    f64::from(crate::sketch_glyphs::mark_scale())
+}
+
+/// [`DIM_TEXT_SIZE`] for the pointer in use.
+fn dim_text_size() -> f32 {
+    DIM_TEXT_SIZE * crate::sketch_glyphs::mark_scale()
+}
 
 /// Their weight: SemiBold in the references, but ExtraBold matches their ink here (`screens/17`:
 /// about 83 px darker than 50% in "30").
 const DIM_TEXT_WEIGHT: FontWeight = FontWeight::EXTRA_BOLD;
 
-/// The approximate width (px) of a dimension value in 15 px Inter.
-fn dim_text_width(text: &str) -> f64 {
+/// The approximate width (px) of a dimension value in 15 px Inter, as large as it is written.
+pub(crate) fn dim_text_width(text: &str) -> f64 {
     text.chars()
         .map(|c| match c {
             '.' | ',' => 4.0,
@@ -2882,7 +2985,8 @@ fn dim_text_width(text: &str) -> f64 {
             'R' => 9.5,
             _ => 9.0,
         })
-        .sum()
+        .sum::<f64>()
+        * dim_scale()
 }
 
 /// A dimension whose value follows the cursor (the Dimension tool's preview, or a dragged
@@ -2899,6 +3003,7 @@ pub(crate) fn clear_of_arrows(
 ) -> cadrs_sketch::Dimension {
     use cadrs_sketch::DimensionKind as K;
     use cadrs_sketch::dimension::{LayoutStyle, layout};
+    let half_w = dim_text_width(text) / 2.0 + 3.0;
     if matches!(
         d.kind,
         K::Angle { .. }
@@ -2907,11 +3012,15 @@ pub(crate) fn clear_of_arrows(
             | K::ArcLength { .. }
             | K::ArcAngle { .. }
     ) {
-        return d;
+        // (Its arrowheads; but not over another size.)
+        return if cadrs_sketch::hit::coarse_pointer() {
+            clear_of_sizes(s, map, d, half_w)
+        } else {
+            d
+        };
     }
     let ppm = map.px_per_mm() as f64;
-    let half_w = dim_text_width(text) / 2.0 + 3.0;
-    let st = LayoutStyle::new(ppm, (half_w, 6.5));
+    let st = LayoutStyle::new(ppm, (half_w, DIM_TEXT_HALF * dim_scale()));
     let (Some(l0), Some(l1)) = (
         layout(s, &d, st),
         layout(
@@ -2971,7 +3080,101 @@ pub(crate) fn clear_of_arrows(
         }
     }
     d.along += (t_new - t) / len;
-    d
+    if cadrs_sketch::hit::coarse_pointer() {
+        clear_of_sizes(s, map, d, half_w)
+    } else {
+        d
+    }
+}
+
+/// `d`, its value `half_w` px to a side, moved across its line (one about a centre: away from it)
+/// by the least that takes the value off those of the sketch's other sizes: a hand puts a size down
+/// roughly, and one written over another can't be read.
+fn clear_of_sizes(
+    s: &Sketch,
+    map: &ScreenMap,
+    d: cadrs_sketch::Dimension,
+    half_w: f64,
+) -> cadrs_sketch::Dimension {
+    use cadrs_sketch::DimensionKind as K;
+    use cadrs_sketch::dimension::{LayoutStyle, layout};
+    // (Between two of them as much as beside a value.)
+    let half_h = DIM_TEXT_HALF * dim_scale() + 1.5;
+    let at = |d: &cadrs_sketch::Dimension, half_w: f64| {
+        let st = LayoutStyle::new(map.px_per_mm() as f64, (half_w, half_h));
+        layout(s, d, st).map(|l| {
+            // (One written along its leader takes up more height and less width.)
+            let along = l.label_dir.unwrap_or(SVec2::new(1.0, 0.0));
+            let (x, y) = (along.x.abs(), along.y.abs());
+            let half = SVec2::new(half_w * x + half_h * y, half_w * y + half_h * x);
+            (map.to_screen64(l.label), half)
+        })
+    };
+    // (As wide as one of three figures.)
+    let other_w = dim_text_width("Ø000") / 2.0;
+    let others: Vec<_> = s
+        .dimensions
+        .values()
+        .filter(|o| !o.kind.same(&d.kind))
+        .filter_map(|o| at(o, other_w))
+        .collect();
+    let round = matches!(d.kind, K::Radius { .. } | K::Diameter { .. });
+    let about = round
+        || matches!(
+            d.kind,
+            K::Angle { .. } | K::ArcLength { .. } | K::ArcAngle { .. }
+        );
+    let moved = |d: cadrs_sketch::Dimension, t: f64| match round {
+        true => cadrs_sketch::Dimension {
+            along: d.along + t,
+            ..d
+        },
+        false => cadrs_sketch::Dimension {
+            offset: d.offset + t,
+            ..d
+        },
+    };
+    let clear = |d: cadrs_sketch::Dimension| {
+        let ((p, half), (q, _)) = (at(&d, half_w)?, at(&moved(d, 1.0), half_w)?);
+        by_the_least((p, half), q - p, &others, about).map(|t| moved(d, t))
+    };
+    // (An angle's value stands beside its arc until there is room for it on the arc: where it
+    // comes to stand there it may be over another again.)
+    clear(d).map_or(d, |d| clear(d).unwrap_or(d))
+}
+
+/// How many `step`s to move a value, by the least, for it to be clear of each of `others`: the
+/// middle of each and its half size; `on` only, or back too. `None` when it is so where it is.
+fn by_the_least(
+    (p, half): (SVec2, SVec2),
+    step: SVec2,
+    others: &[(SVec2, SVec2)],
+    on: bool,
+) -> Option<f64> {
+    let clear = |t: f64| {
+        others.iter().all(|(o, h)| {
+            // (What rounding leaves of a value moved just clear.)
+            let near = (half + *h) * (1.0 - 1e-6);
+            let off = p + step * t - *o;
+            off.x.abs() >= near.x || off.y.abs() >= near.y
+        })
+    };
+    if clear(0.0) {
+        return None;
+    }
+    others
+        .iter()
+        .flat_map(|(o, h)| {
+            let (off, apart) = (*o - p, half + *h);
+            [
+                (off.x - apart.x) / step.x,
+                (off.x + apart.x) / step.x,
+                (off.y - apart.y) / step.y,
+                (off.y + apart.y) / step.y,
+            ]
+        })
+        .filter(|t| t.is_finite() && (*t > 0.0 || !on) && clear(*t))
+        .min_by(|a, b| a.abs().total_cmp(&b.abs()))
 }
 
 /// Adds a sketch pattern's curves (seed and copies) and its lone points to the sets, for the
@@ -3030,7 +3233,10 @@ fn pattern_fields(
             let Some(text) = crate::sketch_pattern_labels::field_text(kind, field) else {
                 continue;
             };
-            let st = LayoutStyle::new(ppm, (dim_text_width(&text) / 2.0, 6.5));
+            let st = LayoutStyle::new(
+                ppm,
+                (dim_text_width(&text) / 2.0, DIM_TEXT_HALF * dim_scale()),
+            );
             if let Some(layout) = field_layout(s, kind, &seed, field, st) {
                 out.push(PatternFieldDraw {
                     owner,
@@ -3064,7 +3270,11 @@ fn dimension_obstacles(
     use cadrs_sketch::dimension::{LayoutStyle, layout};
     let width = dim_text_width(text);
     let ppm = map.px_per_mm() as f64;
-    let Some(lay) = layout(s, d, LayoutStyle::new(ppm, (width / 2.0, 6.5))) else {
+    let Some(lay) = layout(
+        s,
+        d,
+        LayoutStyle::new(ppm, (width / 2.0, DIM_TEXT_HALF * dim_scale())),
+    ) else {
         return Vec::new();
     };
     let sc = |p: SVec2| map.to_screen64(p);
@@ -3120,7 +3330,7 @@ fn layout_obstacles(
         out.extend([(t, l), (l, r), (r, t)]);
     }
     let c = map.to_screen64(lay.label);
-    let h = SVec2::new(width / 2.0 + 3.0, 10.0);
+    let h = SVec2::new(width / 2.0 + 3.0, 10.0 * dim_scale());
     // A radius or diameter value is written along its leader: its box turns with it.
     let (ux, uy) = match lay.label_dir {
         Some(d) => {
@@ -3178,13 +3388,23 @@ fn draw_dimension(
     knock: &dyn Fn(SVec2) -> Color,
     g: &mut Gizmos<SketchThinGizmos>,
     labels: &mut Vec<LabelSpec>,
-) -> Option<(Vec2, Vec2)> {
+) -> Option<(Vec2, Vec2, Vec<[Vec2; 2]>)> {
     use cadrs_sketch::dimension::{LayoutStyle, layout};
     let ppm = map.px_per_mm() as f64;
     let width = dim_text_width(&text);
     // The line keeps a 7 px gap around the value (`screens/17a`).
-    let lay = layout(s, d, LayoutStyle::new(ppm, (width / 2.0, 6.5)))?;
-    Some(draw_layout(map, &lay, text, style, knock, g, labels))
+    let lay = layout(
+        s,
+        d,
+        LayoutStyle::new(ppm, (width / 2.0, DIM_TEXT_HALF * dim_scale())),
+    )?;
+    let (center, half) = draw_layout(map, &lay, text, style, knock, g, labels);
+    let lines = lay
+        .lines
+        .iter()
+        .map(|(a, b)| [map.to_screen(*a), map.to_screen(*b)])
+        .collect();
+    Some((center, half, lines))
 }
 
 /// Draws a dimension's layout (a dimension's, or what is drawn as one: a sketch pattern's
@@ -3262,7 +3482,7 @@ fn draw_layout(
         at,
         push: None,
         color: style.text,
-        size: DIM_TEXT_SIZE,
+        size: dim_text_size(),
         weight: DIM_TEXT_WEIGHT,
         background: Some(knock(lay.label)),
         angle,
@@ -3271,7 +3491,7 @@ fn draw_layout(
         name: None,
     });
     // The rotated box's bounds (for picking the value).
-    let half = Vec2::new(width as f32 / 2.0 + 3.0, 10.0);
+    let half = Vec2::new(width as f32 / 2.0 + 3.0, 10.0 * dim_scale() as f32);
     let (c, s) = (angle.cos().abs(), angle.sin().abs());
     (
         at,
@@ -4203,6 +4423,82 @@ fn sync_box_select(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A value over another moves by the least that takes it off, and past a third one there.
+    #[test]
+    fn a_value_moves_clear_of_the_others() {
+        let v = SVec2::new;
+        let (up, half) = (v(0.0, 2.0), v(20.0, 10.0));
+        let at = |x: f64, y: f64| (v(x, y), half);
+        assert_eq!(
+            by_the_least(at(0.0, 0.0), up, &[at(50.0, 0.0)], false),
+            None
+        );
+        // 5 px above its middle: 15 px on, which is 7.5 steps.
+        assert_eq!(
+            by_the_least(at(0.0, 5.0), up, &[at(0.0, 0.0)], false),
+            Some(7.5)
+        );
+        // (One stands there: back the other way, 25 px.)
+        let two = [at(0.0, 0.0), at(10.0, 25.0)];
+        assert_eq!(by_the_least(at(0.0, 5.0), up, &two, false), Some(-12.5));
+        // (Only away from its centre: past them both, 40 px.)
+        assert_eq!(by_the_least(at(0.0, 5.0), up, &two, true), Some(20.0));
+    }
+
+    /// An angle put down wherever inside a corner is clear of the length of its side: moved once,
+    /// there is nothing left to move it off, and it has only gone away from the corner.
+    #[test]
+    fn an_angle_stands_clear_of_a_length() {
+        use cadrs_sketch::{Dimension, DimensionKind, SketchEntity, SketchOp};
+        // 5 px a mm.
+        let map = ScreenMap {
+            plane: PlaneRef::Top,
+            origin: Vec2::ZERO,
+            x: Vec2::X * 5.0,
+            y: Vec2::NEG_Y * 5.0,
+            w: Vec2::ZERO,
+        };
+        let v = SVec2::new;
+        let mut s = Sketch::new();
+        let ends = [v(40.0, 0.0), v(25.0, 20.0)];
+        for to in ends {
+            let points = vec![SVec2::ZERO, to];
+            let op = SketchOp::AddPolyline {
+                points,
+                closed: false,
+                construction: false,
+                label: "",
+            };
+            op.apply(&mut s).unwrap();
+        }
+        let lines: Vec<_> = s.curves.keys().collect();
+        let [a, b] = [SVec2::ZERO, ends[0]].map(|p| s.point_at(p, 1e-9).unwrap());
+        let kind = DimensionKind::Horizontal { a, b };
+        s.dimensions.insert(Dimension {
+            kind,
+            value: 40.0,
+            offset: 6.0,
+            along: 0.0,
+            driven: false,
+        });
+        let (one, two) = (SketchEntity::Curve(lines[0]), SketchEntity::Curve(lines[1]));
+        let mut moved = 0;
+        for r in 4..60 {
+            let at = SVec2::from_angle(0.3) * f64::from(r);
+            let d = cadrs_sketch::dimension::propose(&s, &[one, two], at).unwrap();
+            let half_w = dim_text_width("38.66°") / 2.0;
+            let put = clear_of_sizes(&s, &map, d, half_w);
+            assert_eq!(
+                clear_of_sizes(&s, &map, put, half_w),
+                put,
+                "put down at {r}"
+            );
+            assert!(put.offset >= d.offset);
+            moved += usize::from(put != d);
+        }
+        assert!(moved > 0);
+    }
 
     /// #797: with Show points off a point is drawn only while highlighted (hovered, selected
     /// or picked) or kept by what it belongs to; outside geometry's points show only while

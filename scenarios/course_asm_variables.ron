@@ -26,9 +26,7 @@ Scenario(
         Type("Pin"),
         Click(ui("insert-part-pin")),
         Click(ui("insert-dialog-accept")),
-        RightClick(ui("instance-row-1")),
-        WaitFor("asm-fix"),
-        Click(ui("asm-fix")),
+        // (The first part placed is fixed.)
         Click(ui("view-cube-image")),
         Key("Numpad0"),
         Key("F"),

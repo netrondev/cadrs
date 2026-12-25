@@ -1,0 +1,43 @@
+[package]
+name = "cadrs_ai"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# The in-app AI assistant (Preferences › AI assistants › AI chat): providers through genai, the
+# agent loop and its transcript, speech to text; without Bevy. Native only (the app's chat is not
+# in the browser build).
+[dependencies]
+# Many providers behind one API (MIT/Apache-2.0). Its default TLS (reqwest's `rustls`) builds
+# aws-lc-rs with cmake: off, and handed a client of ours on ring instead (`model::http_client`).
+genai = { version = "0.7.7", default-features = false }
+reqwest = { workspace = true, features = ["rustls-no-provider", "json", "multipart"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+futures = "0.3"
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+tokio-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ron.workspace = true
+web-time.workspace = true
+# The assistant's markdown for the chat panel (`markdown`; MIT).
+pulldown-cmark = { version = "0.13", default-features = false }
+
+# The system keyring for API keys (`secrets`): pure Rust on every platform.
+# The microphone (the `mic` feature): on Linux the PulseAudio protocol in pure Rust (PipeWire
+# serves it too; no ALSA headers, MIT), elsewhere cpal (the version bevy_iroh's media uses).
+[target.'cfg(target_os = "linux")'.dependencies]
+pulseaudio = { version = "0.3", optional = true }
+keyring = { version = "3.6", default-features = false, features = ["async-secret-service", "tokio", "crypto-rust"] }
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+cpal = { version = "0.18", optional = true }
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
+
+[features]
+default = []
+mic = ["dep:cpal", "dep:pulseaudio"]

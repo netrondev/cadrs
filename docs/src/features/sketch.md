@@ -104,10 +104,11 @@ of everything in it, also what has no button of its own: polygons, the Bézier c
 
 While a shape is being drawn, you can type its size instead of clicking it. After the first
 click, its next value (a rectangle's width, a circle's diameter, a line's length) shows in a box
-by the shape: type a number and press <kbd>Enter</kbd> or <kbd>Tab</kbd>, and the shape keeps
-that size while you move the mouse to pick its side. The box moves on to the next value (the
+by the shape: type a number, which the shape shows as you type, and press <kbd>Enter</kbd> or
+<kbd>Tab</kbd>, and the shape keeps that size while you move the mouse to pick its side. The box moves on to the next value (the
 rectangle's height); <kbd>Enter</kbd> or <kbd>Tab</kbd> on the last value places the shape. A
-click places it at once, with the values typed so far and the mouse for the rest, and
+click places it at once, with the values typed so far (the one still in its box too) and the mouse
+for the rest; accepting the sketch keeps a shape you have typed a size for; and
 <kbd>Esc</kbd> in the box forgets the values typed. Each value you type becomes a dimension;
 a shape placed with clicks alone gets none.
 
@@ -175,7 +176,9 @@ that point is neither copied nor cut. Texts and sketch patterns in the selection
 yet. A whole sketch is copied with **Copy sketch** in the feature list's context menu.
 
 Drag a point or a line to move it, or a circle or arc to change its radius; constraints and
-dimensions hold while you drag.
+dimensions hold while you drag. Where following the pointer would leave a line or a circle no size
+at all (the center of a circle held through a point, dragged onto that point), it waits until the
+pointer is past.
 
 | Tool | What it does |
 | --- | --- |
@@ -310,7 +313,8 @@ pointer; click to place it. What it measures depends on the picks:
 - a circle or arc with another piece of geometry: the distance to its near or far side, by which
   side of the circle you clicked;
 - a point and a construction line, placed across the line: a diameter (twice the distance), as a
-  revolve about that line will have.
+  revolve about that line will have. (A part's edge is only ever measured to: its distance is the
+  distance, wherever the label goes.)
 
 A **Fillet** or **Chamfer** keeps the corner it took away as a small hollow point,
 the virtual sharp, where the two lines would still meet: pick it as a point to dimension to the

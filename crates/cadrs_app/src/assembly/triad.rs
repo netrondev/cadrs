@@ -610,7 +610,7 @@ struct Screen {
 }
 
 fn screen(view: &ViewState, rect: &ViewportRect, o: Vec3, axes: &[Vec3; 3]) -> Screen {
-    let s = view.scale;
+    let s = view.px_flat(o);
     let to = |p: Vec3| rect.to_screen(view.project(p));
     let tips = [0, 1, 2].map(|i| to(o + axes[i] * ARROW * s));
     let bases = [0, 1, 2].map(|i| to(o + axes[i] * ORIGIN_R * 1.4 * s));
@@ -679,7 +679,7 @@ fn begin_ring(
         .then(|| radial_at(view, rect, origin, axes[index], pos))
         .flatten()
         .unwrap_or_else(|| {
-            let point = rotation_arc(origin, axes, index, view.scale)
+            let point = rotation_arc(origin, axes, index, view.px_flat(origin))
                 .into_iter()
                 .min_by(|a, b| {
                     view.project(*a)
@@ -702,7 +702,8 @@ fn ring_degrees(
     pos: Vec2,
 ) -> Option<f64> {
     if drag.edge_on {
-        let tangent = view.project_vector(axis.cross(drag.zero) * ROTATION_RADIUS * view.scale);
+        let tangent =
+            view.project_vector(axis.cross(drag.zero) * ROTATION_RADIUS * view.px_flat(origin));
         return (tangent.length_squared() > 1e-6)
             .then(|| ((pos - start).dot(tangent) / tangent.length_squared()).to_degrees() as f64);
     }
@@ -1230,7 +1231,7 @@ fn draw_triad(
     };
     let (o, axes) = world_frame(&f, &pose);
     let v = view.view;
-    let s = v.scale;
+    let s = v.px_flat(o);
     let back = v.back();
     let active = triad.drag.as_ref().map(|d| d.handle);
     let color = |h: TriadHandle| {

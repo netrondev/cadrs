@@ -840,8 +840,8 @@ fn draw_connectors(
     if sketch.is_some() {
         return;
     }
-    let scale = view.view.scale;
     for (id, f) in &cache.connectors {
+        let scale = view.view.px_flat(v3(f.origin));
         let p = Pick::Feature(*id);
         // Hidden (K, or its own Hide), a connector still shows while its feature-list row is
         // hovered.
@@ -919,14 +919,14 @@ fn draw_connector_hover(
             for r in [0.8, 1.6, 2.4] {
                 g.circle(
                     Isometry3d::new(at, rot),
-                    r * v.scale,
+                    r * v.px_flat(at),
                     Color::srgb_u8(0xf4, 0xf4, 0xf4),
                 )
                 .resolution(16);
             }
             g.circle(
                 Isometry3d::new(at, rot),
-                3.2 * v.scale,
+                3.2 * v.px_flat(at),
                 Color::srgb_u8(0x5a, 0x60, 0x68),
             )
             .resolution(16);
@@ -938,7 +938,8 @@ fn draw_connector_hover(
     let Ok(frame) = cadrs_core::mate::origin_frame(&o, el.features(), &cache.parts) else {
         return;
     };
-    connector_glyph(&mut g, &frame, view.view.scale, Some(crate::parts::HOVER));
+    let px = view.view.px_flat(v3(frame.origin));
+    connector_glyph(&mut g, &frame, px, Some(crate::parts::HOVER));
 }
 
 /// A connector field outside the applied dialogs (P3.10 judge): the Revolve axis's mate
@@ -962,7 +963,7 @@ fn draw_connector_fields(
     };
     let features = el.features();
     // Larger than the connectors on the parts: the field's one connector, its triad readable.
-    let scale = view.view.scale * 2.2;
+    let scale = |f: &cadrs_sketch::PlaneFrame| view.view.px_flat(v3(f.origin)) * 2.2;
     let frame_of = |c: &ConnectorRef| {
         cadrs_core::mate::frame(c, features, &cache.parts, &cache.connectors).ok()
     };
@@ -984,11 +985,11 @@ fn draw_connector_fields(
         }
     }
     for (f, axis) in &picked {
-        connector_glyph(&mut g, f, scale, Some(crate::parts::SELECTED));
+        connector_glyph(&mut g, f, scale(f), Some(crate::parts::SELECTED));
         if *axis {
             // The revolve axis: the connector's Z, well past the part either way.
             let (o, z) = (v3(f.origin), v3(f.normal()).normalize_or_zero());
-            let reach = 120.0 * scale;
+            let reach = 120.0 * scale(f);
             g.line(o - z * reach, o + z * reach, crate::parts::SELECTED);
         }
     }
@@ -1002,7 +1003,7 @@ fn draw_connector_fields(
         return;
     };
     if let Some(f) = frame_of(&c) {
-        connector_glyph(&mut g, &f, scale, Some(crate::parts::HOVER));
+        connector_glyph(&mut g, &f, scale(&f), Some(crate::parts::HOVER));
     }
 }
 
@@ -1023,11 +1024,11 @@ fn draw_direction_arrows(
     let Some(arrows) = cache.arrows.get(&s.feature) else {
         return;
     };
-    let len = 90.0 * view.view.scale;
     for (o, d) in arrows {
         let (o, d) = (v3(*o), v3(*d).normalize_or_zero());
-        g.arrow(o, o + d * len, crate::parts::SELECTED)
-            .with_tip_length(14.0 * view.view.scale);
+        let px = view.view.px_flat(o);
+        g.arrow(o, o + d * 90.0 * px, crate::parts::SELECTED)
+            .with_tip_length(14.0 * px);
     }
 }
 
@@ -1084,12 +1085,12 @@ fn draw_instance_dots(
             Color::srgb_u8(0xd8, 0xdc, 0xe0)
         };
         for r in [0.8, 1.6, 2.4, 3.2, 4.0] {
-            g.circle(Isometry3d::new(at, rot), r * size * v.scale, fill)
+            g.circle(Isometry3d::new(at, rot), r * size * v.px_flat(at), fill)
                 .resolution(20);
         }
         g.circle(
             Isometry3d::new(at, rot),
-            4.8 * size * v.scale,
+            4.8 * size * v.px_flat(at),
             Color::srgb_u8(0x5a, 0x60, 0x68),
         )
         .resolution(20);

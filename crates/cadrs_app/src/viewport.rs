@@ -87,6 +87,7 @@ impl Plugin for ViewportPlugin {
             .gizmo_group::<OriginGizmos>()
             .gizmo_group::<GridAxisGizmos>()
             .gizmo_group::<EdgeOnGizmos>()
+            .gizmo_group::<PlaneEdgeGizmos>()
             .add_systems(
                 PostUpdate,
                 flag_pending_work.run_if(in_state(AppState::Document)),
@@ -297,6 +298,8 @@ impl ViewportView {
             self.drop_framed_pivot();
         }
         if self.view.approx_eq(&to) {
+            // (Already there: nothing begun before this takes it away again.)
+            self.animation = None;
             return;
         }
         let turn = Turn::between(self.view.rotation(), to.rotation());
@@ -817,6 +820,10 @@ pub struct HoverGizmos;
 /// Planes seen edge-on (the sketch axes in a normal-to view): 1.5 px lines.
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct EdgeOnGizmos;
+
+/// The default planes' outlines, neither hovered nor selected.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct PlaneEdgeGizmos;
 
 /// Pointer drag state for the viewport.
 #[derive(Resource, Debug, Default)]
@@ -1960,7 +1967,12 @@ fn apply_pick_requests(
     pick_override: Res<PickFilterOverride>,
     derived: Option<Res<crate::derived_ui::DerivedSession>>,
     mut row_click: ResMut<FeatureRowClick>,
+    #[cfg(not(target_arch = "wasm32"))] vr: Option<Res<crate::xr::VrMode>>,
 ) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let by_hand = vr.is_some_and(|m| m.on());
+    #[cfg(target_arch = "wasm32")]
+    let by_hand = false;
     // (The mate dialog takes the picks as connectors, P3B.2; the assembly's Mate connector
     // dialog its entities, P3B.7.)
     // The Insert dialog's Standard content tab takes holes from the selection (P3B.5).
@@ -2002,7 +2014,18 @@ fn apply_pick_requests(
                 selection.toggle(p);
                 row_click.anchor = Some(p);
             }
-            (Some(p), None) => selection.toggle(p),
+            (Some(p), None) => {
+                // (A shape of a sketch taken by hand is that shape, not it and all the sketch,
+                // which is still selected from when it was drawn.)
+                if by_hand
+                    && let Pick::Region(sketch, _)
+                    | Pick::SketchCurve(sketch, _)
+                    | Pick::SketchPoint(sketch, _) = p
+                {
+                    selection.0.retain(|s| *s != Pick::Feature(sketch));
+                }
+                selection.toggle(p)
+            }
             (None, _) => selection.0.clear(),
         }
     }
@@ -2413,7 +2436,7 @@ pub fn frame_sketch(world: &mut World, feature: FeatureId) {
 
 /// Where a sketch's dimensions are drawn at `ppm` pixels a millimetre, in the model: their
 /// lines' ends and the corners of their labels.
-fn dimension_points(
+pub(crate) fn dimension_points(
     g: &cadrs_sketch::Sketch,
     frame: &cadrs_sketch::PlaneFrame,
     ppm: f64,
@@ -2444,7 +2467,8 @@ fn dimension_points(
 }
 
 /// What a view of a sketch frames: its curves along their lengths and its points, in the
-/// model; a square the size of a default plane about its origin if it is empty.
+/// model; a square the size of a default plane about its origin if it is empty, or about its one
+/// point: that has no size to fill a view with.
 pub fn sketch_points(g: &cadrs_sketch::Sketch, frame: &cadrs_sketch::PlaneFrame) -> Vec<Vec3> {
     let world = |p: cadrs_sketch::Vec2| {
         let q = frame.to_world(p);
@@ -2457,11 +2481,16 @@ pub fn sketch_points(g: &cadrs_sketch::Sketch, frame: &cadrs_sketch::PlaneFrame)
         .chain(g.points.keys().map(|p| g.pos(p)))
         .map(world)
         .collect();
-    if pts.is_empty() {
+    if pts.iter().all(|p| *p == pts[0]) {
         let h = PLANE_HALF as f64;
+        let o = g
+            .points
+            .keys()
+            .next()
+            .map_or(cadrs_sketch::Vec2::ZERO, |p| g.pos(p));
         pts = [(-h, -h), (h, -h), (h, h), (-h, h)]
             .into_iter()
-            .map(|(x, y)| world(cadrs_sketch::Vec2::new(x, y)))
+            .map(|(x, y)| world(o + cadrs_sketch::Vec2::new(x, y)))
             .collect();
     }
     pts
@@ -3004,7 +3033,7 @@ fn style_planes(
 
 #[allow(clippy::too_many_arguments)]
 fn draw_plane_edges(
-    mut gizmos: Gizmos,
+    mut gizmos: Gizmos<PlaneEdgeGizmos>,
     mut hl_gizmos: Gizmos<HighlightGizmos>,
     mut hover_gizmos: Gizmos<HoverGizmos>,
     mut edge_on_gizmos: Gizmos<EdgeOnGizmos>,
@@ -3296,7 +3325,7 @@ pub fn origin_axis_name(axis: OriginAxis) -> String {
 /// The end of an origin axis as drawn: [`ORIGIN_AXIS_PX`] from the origin on screen.
 pub fn origin_axis_end(view: &ViewState, axis: OriginAxis) -> Vec3 {
     let [x, y, z] = axis.dir();
-    let len = ORIGIN_AXIS_PX * view.scale / view.magnification(Vec3::ZERO);
+    let len = ORIGIN_AXIS_PX * view.px_at(Vec3::ZERO);
     Vec3::new(x as f32, y as f32, z as f32) * len
 }
 
@@ -3962,6 +3991,23 @@ mod tests {
             prev = q;
         }
         panic!("the view never stopped");
+    }
+
+    /// Sent somewhere and at once back to where it is, the view stays.
+    #[test]
+    fn a_view_sent_back_to_where_it_is_stays() {
+        let at = ViewState::default();
+        let mut v = ViewportView {
+            view: at,
+            ..default()
+        };
+        v.animate_to(ViewState {
+            scale: at.scale / 10.0,
+            ..at
+        });
+        v.animate_to(at);
+        v.advance(10.0, true);
+        assert!(v.view.approx_eq(&at));
     }
 
     /// #91: a turn by the arrows (a tap, the view ball's) is animated about the screen axis it

@@ -1412,7 +1412,7 @@ fn compute_draw(world: &mut World) {
         .filter(|e| !e.instances.is_empty() && !e.rotate)
         && let Some(c) = centre_of(world.resource::<PartCache>(), &e.instances)
     {
-        let len = 70.0 * view.scale;
+        let len = 70.0 * view.px_flat(c);
         let colours = [
             Color::srgb_u8(0xe0, 0x2a, 0x2a),
             Color::srgb_u8(0x1f, 0xa8, 0x3c),

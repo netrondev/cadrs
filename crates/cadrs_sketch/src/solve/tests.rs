@@ -2782,3 +2782,47 @@ fn symmetric_axis_with_unused_part_vertices() {
     assert_eq!(symmetric_axis(&s, &[ax, va, vb]), Some(0));
     assert_eq!(symmetric_axis(&s, &[va, vb]), None);
 }
+
+/// A circle through the origin, dragged by its centre along any path right across the origin:
+/// it is through the origin all the way, as large as its centre is far from it, and never
+/// left at nothing.
+#[test]
+fn a_circle_through_the_origin_is_dragged_across_it() {
+    for off in [0.0, 1e-7, 0.01, 0.2] {
+        let mut base = Sketch::new();
+        let center = base.add_point(Vec2::new(-10.0, 0.0));
+        let c = base.curves.insert(crate::Curve {
+            kind: CurveKind::Circle {
+                center,
+                radius: 10.0,
+            },
+            construction: false,
+        });
+        base.constraints.insert(ConstraintOf::PointOnCurve(
+            PointRef::Origin,
+            CurveRef::Curve(c),
+        ));
+        let mut live = base.clone();
+        for i in 1..=20 {
+            let to = Vec2::new(-10.0 + f64::from(i), off * f64::from(i));
+            drag_from(
+                &base,
+                &mut live,
+                &Drag::Points(vec![(center, to)]),
+                &HashSet::new(),
+            );
+            let CurveKind::Circle { radius, .. } = live.curves[c].kind else {
+                unreachable!()
+            };
+            let at = live.pos(center);
+            assert!((radius - at.distance(Vec2::ZERO)).abs() < 1e-6, "{off} {i}");
+            // (Where the centre would be on the origin itself, the circle waits as it was.)
+            let to = if to == Vec2::ZERO {
+                Vec2::new(-1.0, 0.0)
+            } else {
+                to
+            };
+            assert!(at.distance(to) < 1e-6, "{off} {i}: {at:?} for {to:?}");
+        }
+    }
+}

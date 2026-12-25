@@ -47,7 +47,7 @@ impl Plugin for InputPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (fix_selection_end, grow_with_text)
+                (fix_selection_end, grow_with_text, grow_lines)
                     .in_set(bevy::ui::UiSystems::PostLayout)
                     .after(bevy::ui::widget::update_editable_text_layout),
             );
@@ -127,6 +127,18 @@ pub struct GrowWithText {
     pub max: f32,
 }
 
+/// On a field that sends with Enter ([`TextInput::grow_lines`]): Enter submits, Shift+Enter
+/// starts a new line.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct EnterSends;
+
+/// On a field that grows with its text ([`TextInput::grow_lines`]): from one line up to `max`,
+/// then it scrolls inside.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct GrowLines {
+    pub max: usize,
+}
+
 /// Overrides the caret blink period of every text input (the harness sets a very long period so
 /// screenshots always show the caret).
 #[derive(Resource, Debug, Clone, Copy)]
@@ -145,6 +157,8 @@ pub struct TextInput {
     autofocus: bool,
     max_characters: Option<usize>,
     lines: usize,
+    /// [`TextInput::grow_lines`]: the most lines it grows to.
+    grow: Option<usize>,
     font: Option<(f32, FontWeight)>,
     padding: Option<f32>,
     focus_border: Option<(f32, Color)>,
@@ -169,6 +183,7 @@ impl TextInput {
             autofocus: false,
             max_characters: None,
             lines: 1,
+            grow: None,
             font: None,
             padding: None,
             focus_border: None,
@@ -282,6 +297,13 @@ impl TextInput {
         self
     }
 
+    /// A message field (a chat's): one line that grows with its text up to `max` lines, its text
+    /// wrapping; Enter submits ([`TextSubmit`]) and Shift+Enter starts a new line.
+    pub fn grow_lines(mut self, max: usize) -> Self {
+        self.grow = Some(max.max(1));
+        self
+    }
+
     pub fn max_characters(mut self, n: usize) -> Self {
         self.max_characters = Some(n);
         self
@@ -333,6 +355,7 @@ impl TextInput {
             autofocus,
             max_characters,
             lines,
+            grow,
             font: _,
             padding: _,
             focus_border: _,
@@ -343,6 +366,7 @@ impl TextInput {
             border: _,
             radius,
         } = self;
+        let multi = lines > 1 || grow.is_some();
         let icon_size = (font_size + 3.0).round();
         let icon_color = theme.muted_foreground;
         // The placeholder and chips start where the text does.
@@ -366,19 +390,19 @@ impl TextInput {
             Node {
                 width,
                 // A field of several lines is as tall as they are.
-                height: if lines > 1 {
+                height: if multi {
                     Val::Auto
                 } else {
                     Val::Px(height.unwrap_or(theme.input_height))
                 },
-                padding: if lines > 1 {
+                padding: if multi {
                     UiRect::axes(Val::Px(pad), Val::Px(5.0))
                 } else {
                     UiRect::horizontal(Val::Px(pad))
                 },
                 border: UiRect::all(Val::Px(1.0)),
                 border_radius: BorderRadius::all(Val::Px(radius.unwrap_or(theme.radius))),
-                align_items: if lines > 1 {
+                align_items: if multi {
                     AlignItems::FlexStart
                 } else {
                     AlignItems::Center
@@ -411,13 +435,18 @@ impl TextInput {
                     editable.allow_newlines = true;
                     editable.visible_lines = Some(lines as f32);
                 }
-                p.spawn((
+                // (Enter is ours to read: Shift+Enter puts the new line in, `on_field_key`.)
+                if grow.is_some() {
+                    editable.allow_newlines = false;
+                    editable.visible_lines = Some(1.0);
+                }
+                let mut field = p.spawn((
                     Name::new(field_name),
                     TextInputField,
                     editable,
                     font.clone(),
                     TextColor(fg),
-                    if lines > 1 {
+                    if multi {
                         TextLayout::new(Justify::Left, LineBreak::WordBoundary)
                     } else {
                         TextLayout::no_wrap()
@@ -434,6 +463,9 @@ impl TextInput {
                         autofocus,
                     },
                 ));
+                if let Some(max) = grow {
+                    field.insert((EnterSends, GrowLines { max }));
+                }
                 if chips {
                     p.spawn((
                         TextInputChips {
@@ -544,18 +576,31 @@ fn on_init_field(mut world: DeferredWorld, ctx: HookContext) {
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn on_field_key(
     ev: On<FocusedInput<KeyboardInput>>,
-    q_field: Query<(&EditableText, Has<InteractionDisabled>), With<TextInputField>>,
+    mut q_field: Query<
+        (&mut EditableText, Has<InteractionDisabled>, Has<EnterSends>),
+        With<TextInputField>,
+    >,
+    keys: Option<Res<ButtonInput<KeyCode>>>,
     mut commands: Commands,
 ) {
-    let Ok((text, disabled)) = q_field.get(ev.focused_entity) else {
+    let Ok((mut text, disabled, enter_sends)) = q_field.get_mut(ev.focused_entity) else {
         return;
     };
     if disabled || ev.input.state != ButtonState::Pressed || text.is_composing() {
         return;
     }
     match ev.input.shortcut_code() {
+        KeyCode::Enter | KeyCode::NumpadEnter
+            if enter_sends
+                && keys
+                    .as_ref()
+                    .is_some_and(|k| k.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])) =>
+        {
+            text.queue_edit(bevy::text::TextEdit::Insert("\n".into()));
+        }
         KeyCode::Enter | KeyCode::NumpadEnter => {
             commands.trigger(TextSubmit {
                 entity: ev.focused_entity,
@@ -568,6 +613,28 @@ fn on_field_key(
             });
         }
         _ => {}
+    }
+}
+
+/// The lines a laid-out text takes: its glyphs' lines, and one more for a new line typed at its
+/// end (no glyph there yet).
+pub fn laid_out_lines(layout: &bevy::text::TextLayoutInfo, value: &str) -> usize {
+    let glyph_lines = layout
+        .glyphs
+        .iter()
+        .map(|g| g.line_index as usize + 1)
+        .max()
+        .unwrap_or(1);
+    glyph_lines + usize::from(value.ends_with('\n'))
+}
+
+/// Grows a [`GrowLines`] field to the lines its text takes, up to its max.
+fn grow_lines(mut q: Query<(&GrowLines, &bevy::text::TextLayoutInfo, &mut EditableText)>) {
+    for (g, layout, mut text) in &mut q {
+        let want = laid_out_lines(layout, &text.value()).clamp(1, g.max) as f32;
+        if text.visible_lines != Some(want) {
+            text.visible_lines = Some(want);
+        }
     }
 }
 
@@ -804,7 +871,9 @@ fn show_chips(
 /// Bevy draws a selected glyph in the selected-text color only if the glyph's bitmap lies
 /// entirely inside a selection rectangle. Glyphs such as a final "r" overhang their advance by a
 /// pixel, so the last selected glyph stayed dark (e.g. "Untitled folder"). When the caret sits at
-/// the end of the selection, extend the last rectangle under the caret so the glyph fits.
+/// the end of the selection, extend the last rectangle under the caret so the glyph fits. The
+/// first glyph's bitmap starts before the selection the same way (the 6 of "60 mm", dark on the
+/// blue): [`hold_glyphs`].
 #[allow(clippy::type_complexity)]
 fn fix_selection_end(
     mut q: Query<
@@ -819,6 +888,15 @@ fn fix_selection_end(
     >,
 ) {
     for mut info in &mut q {
+        if !info.selection_rects.is_empty() {
+            let info = info.bypass_change_detection();
+            let glyphs: Vec<Rect> = info
+                .glyphs
+                .iter()
+                .map(|g| Rect::from_center_size(g.position, g.atlas_info.rect.size()))
+                .collect();
+            hold_glyphs(&mut info.selection_rects, &glyphs);
+        }
         let Some((_, caret)) = info.cursor else {
             continue;
         };
@@ -830,6 +908,17 @@ fn fix_selection_end(
             let n = info.selection_rects.len();
             info.bypass_change_detection().selection_rects[n - 1].max.x = caret.max.x + 1.0;
         }
+    }
+}
+
+/// Grows each selection rectangle to hold the whole bitmap of every glyph it selects: those whose
+/// middle is in it.
+fn hold_glyphs(selection: &mut [Rect], glyphs: &[Rect]) {
+    for rect in selection {
+        *rect = glyphs
+            .iter()
+            .filter(|g| rect.contains(g.center()))
+            .fold(*rect, |held, g| held.union(*g));
     }
 }
 
@@ -879,6 +968,27 @@ fn apply_caret_blink(
 }
 
 /// Replaces the text of the text field whose editable text is named `name`.
+/// Types `text` into the field `field` at its caret (dictation), a space before it when it would
+/// run on from a word. False when `field` is not a text field (any more).
+pub fn insert_into_field(world: &mut World, field: Entity, text: &str) -> bool {
+    let Some(mut t) = world
+        .get_entity_mut(field)
+        .ok()
+        .filter(|e| e.contains::<TextInputField>())
+        .and_then(|e| e.into_mut::<EditableText>())
+    else {
+        return false;
+    };
+    let joins = t.value().chars().last().is_some_and(|c| !c.is_whitespace());
+    let text = if joins {
+        format!(" {}", text.trim())
+    } else {
+        text.trim().to_string()
+    };
+    t.queue_edit(TextEdit::Insert(text.into()));
+    true
+}
+
 pub fn set_field_text(world: &mut World, name: &str, value: &str) {
     let mut q = world.query_filtered::<(&Name, &mut EditableText), With<TextInputField>>();
     if let Some((_, mut t)) = q.iter_mut(world).find(|(n, _)| n.as_str() == name) {
@@ -889,7 +999,19 @@ pub fn set_field_text(world: &mut World, name: &str, value: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::chip_runs;
+    use super::{chip_runs, hold_glyphs};
+    use bevy::math::Rect;
+
+    #[test]
+    fn a_selection_holds_the_glyphs_it_selects() {
+        let glyph = |x0: f32, x1: f32| Rect::new(x0, 2.0, x1, 14.0);
+        // The first bitmap starts a pixel before the selection, the last is not selected.
+        let glyphs = [glyph(9.0, 19.0), glyph(19.0, 29.0), glyph(29.0, 39.0)];
+        let mut selection = [Rect::new(10.0, 0.0, 29.5, 16.0)];
+        hold_glyphs(&mut selection, &glyphs);
+        let holds = |g: &Rect| selection[0].contains(g.min) && selection[0].contains(g.max);
+        assert_eq!(glyphs.each_ref().map(holds), [true, true, false]);
+    }
 
     #[test]
     fn tokens_become_chip_runs() {

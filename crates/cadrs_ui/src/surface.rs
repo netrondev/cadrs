@@ -23,3 +23,8 @@ impl Default for RenderSurface {
         }
     }
 }
+
+/// Where screenshots are taken from when it isn't the render surface: in VR the interface draws
+/// into the virtual monitor's image, and a screenshot shows what the spectator sees.
+#[derive(Resource, Clone, Debug)]
+pub struct ShotTarget(pub RenderTarget);

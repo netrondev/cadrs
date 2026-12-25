@@ -18,6 +18,10 @@ Scenario(
         WaitFor("insert-dialog"),
         Click(ui("insert-part-dc-motor-mount-stand-in")),
         Click(ui("insert-dialog-accept")),
+        // The first instance placed is fixed: freed, to be moved.
+        RightClick(ui("instance-row-1")),
+        WaitFor("asm-unfix"),
+        Click(ui("asm-unfix")),
         Key("Numpad0"),
         Key("F"),
         Scroll(world(-51.3, 80.3), -2),

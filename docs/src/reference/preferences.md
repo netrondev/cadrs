@@ -185,6 +185,30 @@ Letting AI assistants on this computer work in cadrs.
 
   The server has no password. "This computer only" also refuses web pages of other sites. With the other two it listens on the network: "Anyone" lets every computer that can reach this one create, edit, read and write files through cadrs.
 
+### AI chat
+
+- **Provider:** Anthropic (Claude) · OpenAI · Google Gemini · Ollama · OpenAI-compatible server. Default: Anthropic (Claude).
+
+  Cloud providers need an API key; Ollama runs models on this computer or another on your network.
+- **Server**
+- **Model**
+- **API key**
+- **Thinking:** Off · Low · Medium · High. Default: Low.
+- **Ask before:** Never (except deleting, importing and exporting) · Changes to the document · Every tool. Default: Changes to the document.
+
+  Deleting, importing, exporting and restoring a version always ask.
+- **Tools:** Look only · Modelling · Machining · All. Default: All.
+- **Local models only:** Enabled, off by default.
+
+  Nothing is sent to a cloud provider: only Ollama or a server on your network.
+- **Instructions**
+
+### Voice
+
+- **Speech to text:** Off · OpenAI · Whisper server (OpenAI-compatible). Default: Off.
+
+  What you say to the chat is turned into text by this service: a Whisper server on your network keeps it local.
+
 ## Feature flags
 
 Features still being built. Each is off unless you turn it on, and may change or break in a later version.

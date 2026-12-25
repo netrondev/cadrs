@@ -115,6 +115,18 @@ impl Layout {
         }
     }
 
+    /// The rows wait for a number being typed when only the operation, chosen by itself, turned:
+    /// a depth shown at its first digits, -1 of -12, already cuts, and built anew the dialog lost
+    /// what was typed (the 2 after it was all of the depth).
+    fn waits_for(&self, next: &Self, s: &ExtrudeSession, typing: bool) -> bool {
+        typing
+            && s.op_auto
+            && Self {
+                op: next.op,
+                ..self.clone()
+            } == *next
+    }
+
     /// End types a first end offers with this layout (Symmetric: only Blind and Through all).
     fn end_types(&self) -> Vec<EndType> {
         EndType::ALL.to_vec()
@@ -718,6 +730,8 @@ pub(crate) fn static_card(
         // No selection field is waiting for picks.
         field: ExtrudeField::Axis,
         op_auto: false,
+        cuts: None,
+        way: false,
         direction_on: e.direction.is_some(),
         show_final: false,
         flip_check: None,
@@ -1009,6 +1023,20 @@ fn depth_refused(cache: &PartCache, feature: FeatureId, e: &ExtrudeFeature) -> b
             .is_some_and(|m| m.contains("depth"))
 }
 
+/// The operation's tabs show `op`, when it turned by itself.
+pub(crate) fn follow_op(
+    commands: &mut Commands,
+    tabs: Entity,
+    state: &cadrs_ui::TabStripState,
+    op: BooleanOp,
+) {
+    if let Some(i) = BooleanOp::ALL.iter().position(|o| *o == op)
+        && i != state.selected
+    {
+        commands.queue(move |world: &mut World| cadrs_ui::select_tab(world, tabs, i));
+    }
+}
+
 /// Spawns, updates and removes the dialog.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn sync_extrude_dialog(
@@ -1024,6 +1052,7 @@ pub(crate) fn sync_extrude_dialog(
     mut q_numbers: Query<(Entity, &Role, &mut NumberFieldState), Without<StaticCopy>>,
     mut q_selects: Query<(&Role, &mut SelectState), Without<StaticCopy>>,
     q_edit: Query<&cadrs_ui::NumberFieldEdit>,
+    q_tabs: Query<(Entity, &Role, &cadrs_ui::TabStripState), Without<StaticCopy>>,
     mut commands: Commands,
 ) {
     let (Some(doc), Some(s)) = (doc, session) else {
@@ -1053,8 +1082,10 @@ pub(crate) fn sync_extrude_dialog(
     let layout = Layout::of(e, &s);
     // A new dialog, or a new layout: (re)build it.
     let current = q_dialog.iter().next().map(|(ent, l, _)| (ent, l.0.clone()));
+    let editing = focus.get().and_then(|f| q_edit.get(f).ok()).map(|e| e.0);
+    let typing = editing.is_some_and(|e| q_numbers.contains(e));
     match current {
-        Some((_, ref l)) if *l == layout => {}
+        Some((_, ref l)) if *l == layout || l.waits_for(&layout, &s, typing) => {}
         other => {
             if let Some((ent, _)) = other {
                 commands.entity(ent).try_despawn();
@@ -1074,6 +1105,11 @@ pub(crate) fn sync_extrude_dialog(
                 .id();
             commands.entity(area).add_child(dialog);
             return;
+        }
+    }
+    for (tabs, role, state) in &q_tabs {
+        if *role == Role::Op {
+            follow_op(&mut commands, tabs, state, e.op);
         }
     }
     for (_, _, mut st) in &mut q_dialog {
@@ -1112,7 +1148,6 @@ pub(crate) fn sync_extrude_dialog(
             *l = want;
         }
     }
-    let editing = focus.get().and_then(|f| q_edit.get(f).ok()).map(|e| e.0);
     for (entity, role, mut n) in &mut q_numbers {
         let text = match role {
             Role::Depth => shown.depth_expr.clone(),
@@ -1378,6 +1413,28 @@ fn on_checkbox(ev: On<CheckboxChange>, q: Query<&Name>, mut commands: Commands) 
     }
 }
 
+/// Whether the depth being typed has turned the extrude over by its minus sign, while what is
+/// typed is taken as it goes (VR's number pad): it turns back when the minus goes. `None`: a
+/// value is taken once, when it is done.
+#[derive(Resource, Default)]
+struct TurnedByMinus(Option<bool>);
+
+/// A number begins to be typed that is taken as it goes ([`TurnedByMinus`]).
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn typing_begins(world: &mut World) {
+    world.insert_resource(TurnedByMinus(Some(false)));
+}
+
+/// It was turned over by hand: that stays, whatever is typed.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn turned_by_hand(world: &mut World) {
+    world.insert_resource(TurnedByMinus::default());
+}
+
+fn by_minus(world: &World) -> Option<bool> {
+    world.get_resource::<TurnedByMinus>()?.0
+}
+
 fn on_number(
     ev: On<NumberFieldCommit>,
     q: Query<&Role>,
@@ -1409,7 +1466,15 @@ fn on_number(
         end_preview(world);
         if let Some(mut e) = params(world) {
             let before = e.clone();
+            // The minus that turned it over is not in the text any more.
+            if role == Role::Depth && by_minus(world) == Some(true) {
+                e.flip = false;
+            }
+            let unturned = e.flip;
             f(&mut e);
+            if role == Role::Depth && by_minus(world).is_some() {
+                world.insert_resource(TurnedByMinus(Some(e.flip && !unturned)));
+            }
             if e != before {
                 set_params(world, e, label);
             }
@@ -1531,6 +1596,19 @@ fn number_change(
     );
     let v = match parsed {
         Ok(v) if v.is_finite() && (v > 0.0 || (zero_ok && v >= 0.0)) => v,
+        // A depth below 0 goes behind the sketch, whichever way it went (so that typing it, then
+        // leaving the field, says the same thing twice rather than turning it over and back).
+        Ok(v) if v.is_finite() && v < 0.0 && role == Role::Depth => {
+            let size = units.with_unit(-v, Quantity::Length);
+            return Some(Ok((
+                "Depth",
+                Box::new(move |e| {
+                    e.depth = -v;
+                    e.depth_expr = size;
+                    e.flip = true;
+                }),
+            )));
+        }
         _ => return Some(Err(())),
     };
     // A bare number gets its unit, as Onshape shows it ("30" → "30 mm").
@@ -1607,6 +1685,7 @@ type Change = Box<dyn FnOnce(&mut ExtrudeFeature) + Send>;
 fn on_button(a: On<Activate>, q: Query<&Role>, mut commands: Commands) {
     match q.get(a.entity) {
         Ok(Role::Flip) | Ok(Role::SecondFlip) => {
+            commands.insert_resource(TurnedByMinus::default());
             change(&mut commands, "Flip direction", |e| e.flip = !e.flip)
         }
         Ok(Role::OffsetFlip) => change(&mut commands, "Flip offset", |e| {

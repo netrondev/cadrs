@@ -26,6 +26,7 @@ use rmcp::transport::streamable_http_server::tower::StreamableHttpService;
 use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
 use tokio_util::sync::CancellationToken;
 
+pub mod in_process;
 pub mod tools;
 
 use tools::*;
@@ -71,6 +72,9 @@ pub enum Call {
     ListEdges(PartStudio),
     ListVertices(PartStudio),
     GetSelection,
+    GetPointerTarget,
+    PlaceInVr(PlaceInVr),
+    Highlight(Highlight),
     GetCamera,
     Undo,
     CreateVersion(CreateVersion),
@@ -1169,6 +1173,41 @@ impl Cadrs {
     )]
     async fn get_selection(&self) -> Result<CallToolResult, ErrorData> {
         self.call(Call::GetSelection).await
+    }
+
+    #[tool(
+        description = "In VR: what the user's hand points at, now or just before (\"make this hole 10 mm\" said \
+        while pointing): the face, with the same \"ref\" and geometry as get_selection gives a face, the \
+        point hit (mm), and how many seconds ago it was pointed at. Outside VR it says so (get_selection \
+        then gives what the user picked)."
+    )]
+    async fn get_pointer_target(&self) -> Result<CallToolResult, ErrorData> {
+        self.call(Call::GetPointerTarget).await
+    }
+
+    #[tool(
+        description = "In VR: puts the model on a table in front of the user (\"table\", made smaller if \
+        it is large) or life size ahead of them (\"life\"), or shows it `smaller` times smaller than life. \
+        Changes nothing in the document."
+    )]
+    async fn place_in_vr(
+        &self,
+        Parameters(p): Parameters<PlaceInVr>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(Call::PlaceInVr(p)).await
+    }
+
+    #[tool(
+        description = "Shows the user faces and edges (their refs, as get_selection, list_faces and \
+        list_edges give them) by selecting them in the 3D view, in place of what was selected: on the \
+        desktop and in VR round them, for \"this face here\". An empty list clears the selection. \
+        Changes nothing in the document."
+    )]
+    async fn highlight(
+        &self,
+        Parameters(p): Parameters<Highlight>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(Call::Highlight(p)).await
     }
 
     #[tool(

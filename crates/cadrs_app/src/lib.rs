@@ -92,6 +92,8 @@ pub mod soft_keyboard;
 pub mod solidworks_import;
 pub mod wrap_ui;
 // The MCP server listens on a port: not in the browser build (`tools/web`).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ai_chat;
 pub mod copy_part_numbers;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
@@ -132,6 +134,7 @@ pub mod publish_ui;
 pub mod rebuild_indicator;
 pub mod rebuild_rows;
 pub mod reference_manager;
+pub mod refusal;
 pub mod region_select;
 pub mod rename_key;
 pub mod render_area;
@@ -169,6 +172,7 @@ pub mod sketch_links;
 pub mod sketch_modify_tools;
 pub mod sketch_pattern;
 pub mod sketch_pattern_labels;
+pub(crate) mod sketch_release;
 pub mod sketch_text;
 pub mod sketch_tools;
 pub mod sketch_typed;
@@ -201,6 +205,8 @@ pub mod walk;
 mod wayland;
 pub mod window_title;
 pub mod workspaces;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod xr;
 
 use bevy::prelude::*;
 use cadrs_core::{Document, DocumentMeta, Element, ElementId, History, Store, Timestamp};
@@ -302,6 +308,8 @@ pub fn open_url(url: &str) {
         if let Err(e) = cmd.arg(url).spawn() {
             warn!("cannot open {url}: {e}");
         }
+        // In VR the browser opens on the desktop, out of sight: VR says so.
+        xr::opened_on_desktop(url);
     }
 }
 
@@ -1243,7 +1251,12 @@ impl Plugin for CadrsAppPlugin {
                 ),
             );
         #[cfg(not(target_arch = "wasm32"))]
-        app.add_plugins((mcp::McpPlugin, mcp_button::McpButtonPlugin));
+        app.add_plugins((
+            mcp::McpPlugin,
+            mcp_button::McpButtonPlugin,
+            ai_chat::AiChatPlugin,
+            xr::VrPlugin,
+        ));
     }
 
     fn finish(&self, app: &mut App) {
@@ -1432,5 +1445,16 @@ mod tests {
         assert_eq!(d.active, Some(ps));
         d.redo();
         assert_eq!(d.active, Some(id));
+    }
+}
+
+/// Whether the app is being used in VR.
+pub(crate) fn in_vr(world: &bevy::prelude::World) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return world.get_resource::<xr::VrMode>().is_some_and(|m| m.on());
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = world;
+        false
     }
 }

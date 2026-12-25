@@ -17,7 +17,7 @@ struct View {
     // The edges' colour (sRGB) and, in w, their width (px).
     edge: vec4<f32>,
     // The view's size (px); z the pixels a millimetre takes (in a perspective view at 1 mm
-    // from the eye).
+    // from the eye); w `DrawsPartBatches::lean`.
     size: vec4<f32>,
     // Which parts have their edges, by their size on screen (px;
     // `crate::part_batches::EdgeRule`): they begin at x and are all there at y; and, where
@@ -159,6 +159,11 @@ fn vertex(in: Corner) -> Varyings {
     var depth = clip.z;
     if (clip.z > 1e-12 && clip.w > 0.0) {
         depth = clip.z * exp2(BIAS * log2(max(clip.w / clip.z - EPSILON, 1e-12)));
+        // Nearer by its rim's distance from its middle times the lean of the faces beside it
+        // (`size.z` is the pixels in a millimetre at 1 mm, so its inverse a pixel's angle).
+        if (view.size.w > 0.0) {
+            depth = min(clip.z * (1.0 + view.size.w * half / view.size.z), clip.w);
+        }
     }
     out.position = vec4(clip.w * (2.0 * screen / size - 1.0), depth, clip.w);
     out.world = mix(wa, wb, in.corner.x);

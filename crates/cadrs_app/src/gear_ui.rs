@@ -1599,7 +1599,7 @@ pub(crate) fn draw_pair(
     let toward = v3(info.circles[1].0) - cv;
     let out = (toward - av * toward.dot(av)).normalize_or(av.any_orthonormal_vector());
     let knob_p = cv + out * r as f32;
-    let k = 6.0 * view.view.scale;
+    let k = 6.0 * view.view.px_flat(knob_p);
     g.sphere(
         Isometry3d::from_translation(knob_p),
         k,

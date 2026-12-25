@@ -585,7 +585,7 @@ fn handle_at(mode: &Mode, view: &ViewState, at: Vec2) -> Option<(OpKind, usize)>
     }
     let c = centre(&mode.selected);
     let from = view.project(c);
-    let len = ARROW * view.scale / view.magnification(c);
+    let len = ARROW * view.px_at(c);
     let to_segment = |a: Vec2, b: Vec2, least: f32| {
         let ab = b - a;
         let t = if ab.length_squared() > 1.0 {
@@ -1099,7 +1099,7 @@ fn draw(
     };
     let view = &view.view;
     let (right, up) = (view.right(), view.up());
-    let px = |p: Vec3| view.scale / view.magnification(p);
+    let px = |p: Vec3| view.px_at(p);
     let ink = cadrs_ui::by_scheme(
         Color::srgb_u8(0x20, 0x20, 0x20),
         Color::srgb_u8(0xe4, 0xe6, 0xea),

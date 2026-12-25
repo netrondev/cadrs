@@ -28,6 +28,7 @@ pub mod external;
 pub mod face_offset;
 pub mod geom;
 pub mod hit;
+pub mod hold;
 pub mod infer;
 pub mod modify;
 pub mod ops;
@@ -40,6 +41,7 @@ pub mod text;
 pub mod units;
 
 use serde::{Deserialize, Serialize};
+pub use slotmap;
 use slotmap::{SlotMap, new_key_type};
 
 pub use constraint::{
@@ -155,7 +157,7 @@ impl std::hash::Hash for FeaturePlane {
     }
 }
 
-pub use cadrs_kernel::naming::{EdgeName, FaceName, FaceOrigin, OpId, VertexName};
+pub use cadrs_kernel::naming::{EdgeName, FaceName, FaceOrigin, OpId, VertexName, edge_hash};
 
 /// Which face of an extruded solid, as schema v3 documents (and the prism mesh of
 /// `cadrs_core::solid`) name it. Documents now store [`FaceName`]s; [`FaceTag::to_name`] maps
@@ -1747,6 +1749,55 @@ impl Sketch {
             .map(|(k, _)| k)
     }
 
+    /// Where the run of curves that ends at `p` began: the other end of them, joined end to end
+    /// with no branch. `None` if none ends there, or it is closed.
+    pub fn run_start(&self, p: PointId) -> Option<PointId> {
+        let on = |p: PointId, but: Option<CurveId>| {
+            let mut it = self
+                .curves
+                .iter()
+                .filter(|(k, c)| !c.construction && Some(*k) != but)
+                .filter_map(|(k, _)| self.curve_ends(k).map(|(a, b)| (k, a, b)))
+                .filter(move |(_, a, b)| *a == p || *b == p);
+            let one = it.next();
+            one.filter(|_| it.next().is_none())
+        };
+        let (mut at, mut came) = (p, None);
+        // (At most every curve once.)
+        for _ in 0..self.curves.len() {
+            let Some((k, a, b)) = on(at, came) else { break };
+            at = if a == at { b } else { a };
+            came = Some(k);
+            if at == p {
+                return None;
+            }
+        }
+        (at != p).then_some(at)
+    }
+
+    /// Whether curves joined end to end lead from `a` to `b`: one more between them closes an
+    /// outline. (Construction curves bound nothing.)
+    pub fn joined(&self, a: PointId, b: PointId) -> bool {
+        let ends: Vec<(PointId, PointId)> = self
+            .curves
+            .iter()
+            .filter(|(_, c)| !c.construction)
+            .filter_map(|(k, _)| self.curve_ends(k))
+            .collect();
+        let mut reached = vec![a];
+        let mut at = 0;
+        while let Some(&p) = reached.get(at) {
+            at += 1;
+            for &(x, y) in &ends {
+                let next = if x == p { y } else { x };
+                if (x == p || y == p) && !reached.contains(&next) {
+                    reached.push(next);
+                }
+            }
+        }
+        a != b && reached.contains(&b)
+    }
+
     /// The point at `pos` (within `eps` mm), if there is one.
     pub fn point_at(&self, pos: Vec2, eps: f64) -> Option<PointId> {
         self.points
@@ -2061,26 +2112,35 @@ impl Sketch {
             self.constraints.remove(k);
         }
         let curves: Vec<CurveId> = self.curves_at(p).collect();
-        let pos = self.points[p].pos;
         for c in curves.into_iter().skip(1) {
-            let own = self.points.insert(Point { pos });
-            let swap = |q: PointId| if q == p { own } else { q };
-            if let Some(curve) = self.curves.get_mut(c) {
-                curve.kind = curve.kind.map_points(swap);
-            }
-            if let Some(d) = self.splines.get_mut(c) {
-                for q in &mut d.points {
-                    *q = swap(*q);
-                }
-            }
-            if let Some(d) = self.beziers.get_mut(c) {
-                for q in d {
-                    *q = swap(*q);
-                }
-            }
-            changed = true;
+            changed |= self.detach(c, p).is_some();
         }
         changed
+    }
+
+    /// Gives curve `c` a point of its own in the place of its point `p`, which others keep: the
+    /// new point. `None` if the curve has no such point.
+    pub fn detach(&mut self, c: CurveId, p: PointId) -> Option<PointId> {
+        if !self.curves_at(p).any(|k| k == c) {
+            return None;
+        }
+        let pos = self.points.get(p)?.pos;
+        let own = self.points.insert(Point { pos });
+        let swap = |q: PointId| if q == p { own } else { q };
+        if let Some(curve) = self.curves.get_mut(c) {
+            curve.kind = curve.kind.map_points(swap);
+        }
+        if let Some(d) = self.splines.get_mut(c) {
+            for q in &mut d.points {
+                *q = swap(*q);
+            }
+        }
+        if let Some(d) = self.beziers.get_mut(c) {
+            for q in d {
+                *q = swap(*q);
+            }
+        }
+        Some(own)
     }
 
     /// Replaces the point `gone` with `keep` everywhere (curves, constraints, dimensions) and
@@ -2220,6 +2280,32 @@ mod tests {
 
     /// #804: `map_refs` sends the origin an `OriginAligned` dimension measures from through the
     /// point mapper, and `map_ids` keeps it as before.
+    /// Lines end to end lead from one end of the chain to the other, whichever way each was
+    /// drawn; a construction line leads nowhere, and a point isn't an outline by itself.
+    #[test]
+    fn a_chain_of_lines_joins_its_ends() {
+        let mut s = Sketch::new();
+        let at = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(x, y)| Vec2::new(x, y));
+        let line = |s: &mut Sketch, a: usize, b: usize, construction| {
+            SketchOp::AddPolyline {
+                points: vec![at[a], at[b]],
+                closed: false,
+                construction,
+                label: "Add line",
+            }
+            .apply(s)
+            .unwrap();
+        };
+        line(&mut s, 0, 1, false);
+        line(&mut s, 2, 1, false);
+        line(&mut s, 2, 3, true);
+        let p = at.map(|q| s.point_at(q, MERGE_EPS).unwrap());
+        assert!(s.joined(p[0], p[2]) && s.joined(p[2], p[0]));
+        assert!(!s.joined(p[0], p[3]) && !s.joined(p[0], p[0]));
+        line(&mut s, 2, 3, false);
+        assert!(s.joined(p[0], p[3]));
+    }
+
     #[test]
     fn origin_and_axes_go_through_the_mappers() {
         let mut s = Sketch::new();

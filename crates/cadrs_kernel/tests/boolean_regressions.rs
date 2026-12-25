@@ -220,3 +220,48 @@ fn rods_of_one_radius_turned_a_hair_unite_within_the_size_box() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// A small hole in a large part reaches it: what a cut takes is weighed against the tool, not
+/// against the part (a pocket 12 across and 5 deep is under a millionth of a bed 2 m long). The
+/// two ways of telling agree, |a| − |a − b| = |b| for a tool all inside, and a tool that only
+/// stands on the bed takes nothing.
+#[test]
+fn a_small_cut_reaches_a_large_part() {
+    let rect = |w: f64, h: f64| {
+        let p = [(-w, -h), (w, -h), (w, h), (-w, h)].map(|(x, y)| Point2::new(x / 2.0, y / 2.0));
+        let side = |i: usize| Curve2::Line {
+            a: p[i],
+            b: p[(i + 1) % 4],
+            source: None,
+        };
+        region((0..4).map(side).collect())
+    };
+    let at = |z: f64| Plane {
+        origin: Point3::new(0.0, 0.0, z),
+        x_dir: Vector3::x_axis(),
+        normal: Vector3::z_axis(),
+    };
+    let circle = region(vec![Curve2::Circle {
+        center: Point2::new(700.0, 300.0),
+        radius: 6.0,
+        source: None,
+    }]);
+    let mut k = NativeKernel::new();
+    let bed = Profile::new(at(0.0), vec![rect(2000.0, 1200.0)]);
+    let bed = k.extrude(&bed, Extent::Blind(300.0)).unwrap().bodies[0];
+    let hole = Profile::new(at(295.0), vec![circle.clone()]);
+    let hole = k.extrude(&hole, Extent::Blind(5.0)).unwrap().bodies[0];
+    let post = Profile::new(at(300.0), vec![circle]);
+    let post = k.extrude(&post, Extent::Blind(5.0)).unwrap().bodies[0];
+    assert!(k.cut_reaches(bed, hole).unwrap());
+    assert!(k.overlaps(bed, hole).unwrap());
+    assert!(!k.cut_reaches(bed, post).unwrap());
+    assert!(!k.overlaps(bed, post).unwrap());
+    // The post stands on the bed, joined to it: the union kept tells that nothing is shared.
+    assert!(k.joins(bed, post).unwrap());
+    assert!(!k.overlaps(bed, post).unwrap());
+    let v = |k: &NativeKernel, b| k.mass_properties(b).unwrap().volume;
+    let cut = k.boolean(BoolOp::Subtract, bed, &[hole]).unwrap().bodies[0];
+    let taken = v(&k, bed) - v(&k, cut);
+    assert!((taken - v(&k, hole)).abs() < 1e-9 * v(&k, bed), "{taken}");
+}

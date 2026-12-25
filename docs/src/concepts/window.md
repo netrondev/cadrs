@@ -55,6 +55,11 @@ new.
 - **Assign to the first @mention** makes the comment a task for that person, who ticks its
   checkbox when it is done.
 - Right-click a feature and choose **Add comment** to tag the comment to that feature.
+- **Pin to this spot** pins the comment to the middle of the view (in VR, to the face you
+  point at) and the view it was seen from. **Show where** on a pinned comment turns your view to
+  look from there.
+- **Approve** and **Request changes** post the comment with your decision on the work (with no
+  words, the decision alone). Older versions of cadrs show the decision as the comment's text.
 - **Reply** answers a comment, and the filter at the top shows **All comments**, **All open
   tasks**, **Open tasks assigned to me** or **Completed tasks**.
 
@@ -83,7 +88,9 @@ from one computer to another, so sharing needs the network.
 
 - **Individuals**: paste someone's **cadrs ID** or pick one of your **Contacts**, choose **Can
   edit** or **Can view** and what else they may do (**Copy**, **Export**, **Share**,
-  **Comment**, **Link document**), then click **Share**.
+  **Comment**, **Link document**, **Approve**), then click **Share**. **Approve** lets them
+  post a review's decision (Approve or Request changes in the Comments panel): on for **Can
+  edit**, off for **Can view** until you tick it, so a reviewer who only views is given it.
 - **Link sharing**: **Turn on link sharing**, then **Copy to clipboard**. Anyone with the link
   can open the document until link sharing is turned off.
 - **Public**: **Publish** lists the document, as it is now, for anyone using cadrs to view and

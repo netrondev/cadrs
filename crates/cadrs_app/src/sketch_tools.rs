@@ -90,6 +90,7 @@ impl Plugin for SketchToolsPlugin {
                     reset_on_tool_change,
                     sync_external_snap,
                     sync_grid_snap,
+                    crate::sketch_typed::read_draft,
                     (sketch_pointer, sketch_edit_keys).run_if(in_state(PartStudioMode::Sketching)),
                     prune_selection,
                     sync_quick_dim,
@@ -582,6 +583,12 @@ pub enum DrawState {
     MidLine {
         mid: SVec2,
     },
+    /// A slot drawn by its ends: the middle line from `start` to the cursor, which is made with
+    /// the slot round it. (A click on a line or an arc makes the slot round that instead,
+    /// `sketch_entity_tools`.)
+    Slot {
+        start: SVec2,
+    },
     /// An aligned rectangle (S3.3): the first side from `p0` (to `p1` once placed), then the
     /// cursor sets the width.
     AlignedRect {
@@ -659,7 +666,28 @@ struct Press {
 /// The drawing state and the cursor on the sketch plane.
 #[derive(Resource, Debug, Default)]
 pub struct SketchDraw {
+    /// The hand that draws points elsewhere than at the sketch (VR): what is being drawn waits
+    /// where it was.
+    pub away: bool,
+    /// The sketch is on the drafting board (VR), where there is no right-click menu: what holds
+    /// a point is a mark like any other constraint's.
+    pub joins: bool,
+    /// The number pad placed a line, and the hand has not pointed at the board since (VR): which
+    /// way the chain's next one goes is not said yet.
+    pub unaimed: bool,
+    /// A hand in the air draws (VR). It crosses the board on its way to a button, so what a mouse
+    /// says by where it goes (a polygon's sides, a tangent arc) is not taken from it.
+    pub hand: bool,
     pub state: DrawState,
+    /// The ends that meet nothing are ringed: the outline was found open.
+    pub show_loose: bool,
+    /// The corners of the chain of lines being drawn, before the one it is at.
+    corners: Vec<SVec2>,
+    /// The dimension whose value a hand's trigger went down on: it is let go to change it.
+    value_pull: Option<cadrs_sketch::DimensionId>,
+    /// The size a hand's pull would change where it points now, with a tool on that takes none
+    /// (the shelf says so).
+    pub(crate) on_size: Option<cadrs_sketch::DimensionId>,
     /// The grid step (mm) points snap to where nothing else snaps, while Snap to grid is on
     /// ([`sync_grid_snap`]).
     pub grid: Option<f64>,
@@ -877,6 +905,17 @@ impl SketchSelection {
     }
 }
 
+/// How far (px) the pointer goes, the button held, before the shape begun there is drawn by a
+/// drag. A hand points no closer than it picks a point from: an end within that of the beginning
+/// is the hand slipping as it pulls the trigger, not a shape (it left one of 3 mm, and the board
+/// came twenty times closer to it).
+fn shape_drag() -> f32 {
+    match cadrs_sketch::hit::coarse_pointer() {
+        true => 2.0 * cadrs_sketch::hit::point_tolerance_px() as f32,
+        false => DRAG_THRESHOLD,
+    }
+}
+
 /// A click that moves less than this (px) is a click, not a drag.
 pub(crate) const DRAG_THRESHOLD: f32 = 4.0;
 
@@ -902,6 +941,7 @@ fn reset_tools(
     draw.drag_snap = None;
     draw.arc_gesture = ArcGesture::Placed;
     draw.last_click = None;
+    draw.show_loose = false;
     glyph_offsets.0.clear();
     glyph_memory.0.clear();
     draw.over_viewport = false;
@@ -1019,12 +1059,18 @@ pub fn places_points(tool: SketchTool) -> bool {
             | SketchTool::Point
             | SketchTool::Text
             | SketchTool::Spline
+            | SketchTool::Slot
     )
 }
 
 /// What inference needs to know about the shape in progress: its anchor (the point the piece
 /// being placed starts from) and whether that piece is a line (horizontal/vertical guides).
-pub fn tool_context(state: DrawState, draw: &SketchDraw, suppress: bool) -> ToolContext {
+pub fn tool_context(
+    state: DrawState,
+    draw: &SketchDraw,
+    suppress: bool,
+    sketch: &Sketch,
+) -> ToolContext {
     let (anchor, hv) = match state {
         DrawState::Line { start, tangent, .. } => (Some(start), !tangent),
         DrawState::Spline { last, .. } => (Some(last), false),
@@ -1040,6 +1086,7 @@ pub fn tool_context(state: DrawState, draw: &SketchDraw, suppress: bool) -> Tool
         // A midpoint line and an aligned rectangle's first side are lines from their first
         // point: horizontal and vertical inference applies (`entity_tools.md`).
         DrawState::MidLine { mid } => (Some(mid), true),
+        DrawState::Slot { start } => (Some(start), true),
         DrawState::AlignedRect { p0, p1: None } => (Some(p0), true),
         DrawState::Circle3 { p1, p2: None } => (Some(p1), false),
         DrawState::Ellipse {
@@ -1060,10 +1107,23 @@ pub fn tool_context(state: DrawState, draw: &SketchDraw, suppress: bool) -> Tool
         state,
         DrawState::Ellipse { major: Some(_), .. } | DrawState::Polygon { size: Some(_), .. }
     );
+    let mut woken = draw.woken.clone();
+    // An outline goes back to where it began: a hand's corners line up with that, which it has not
+    // passed over (a mouse's user does so to say it). Left out, the last side leaned by a degree.
+    if draw.hand
+        && let DrawState::Line { start, .. } = state
+        && let Some(first) = sketch
+            .point_at(start, cadrs_sketch::MERGE_EPS)
+            .and_then(|p| sketch.run_start(p))
+            .map(PointRef::Point)
+        && !woken.contains(&first)
+    {
+        woken.push(first);
+    }
     ToolContext {
         anchor,
         hv_from_anchor: hv,
-        woken: draw.woken.clone(),
+        woken,
         woken_curves: draw.woken_curves.clone(),
         woken_mids: draw.woken_mids.clone(),
         suppress: suppress || sizing,
@@ -1075,14 +1135,23 @@ pub fn tool_context(state: DrawState, draw: &SketchDraw, suppress: bool) -> Tool
 /// The grid step points snap to: the 3D view's grid's at its zoom
 /// ([`crate::ground_grid::step_for`]), while the preference is on and the grid shows (issue
 /// #140). The grid is in the sketch's own coordinates: on the Top plane it is the one drawn.
+/// On VR's drafting board it is on whatever the preference, by the round step nearest to what
+/// a hand can place ([`crate::extrude::snap_step`]): a shape drawn by hand has round sizes.
 fn sync_grid_snap(
     prefs: Res<crate::preferences_ui::LocalPreferences>,
     view: Res<crate::viewport::ViewportView>,
+    #[cfg(not(target_arch = "wasm32"))] board: Option<Res<crate::xr::board::Board>>,
     mut draw: ResMut<SketchDraw>,
 ) {
     // Only while the grid shows: no snapping to a grid one can't see.
     let grid = (prefs.0.snap_to_grid && prefs.0.grid != cadrs_core::preferences::GridStyle::Off)
         .then(|| crate::ground_grid::step_for(view.view.scale) as f64);
+    #[cfg(not(target_arch = "wasm32"))]
+    let grid = grid.or_else(|| {
+        board
+            .is_some_and(|b| b.shown())
+            .then(|| crate::extrude::snap_step(1.0 / view.view.scale))
+    });
     if draw.grid != grid {
         draw.grid = grid;
     }
@@ -1116,6 +1185,12 @@ fn snap_at(
 /// the other way round. Points, midpoints, intersections, curves and points on two guides stay
 /// where they are.
 fn candidate_on_grid(mut c: Candidate, step: f64) -> Candidate {
+    // (Square to the last line as well as level with a point, or on an axis, leaves neither
+    // coordinate free. Rounded, the corner was off its own guides; it went back to them when the
+    // sketch was solved, and the next line began beside it: the outline never closed.)
+    if c.constraints.len() > 1 {
+        return c;
+    }
     let (level, plumb) = match c.kind {
         Kind::OnCurve(cadrs_sketch::CurveRef::XAxis) => (true, false),
         Kind::OnCurve(cadrs_sketch::CurveRef::YAxis) => (false, true),
@@ -1155,7 +1230,7 @@ pub(crate) fn sketch_pointer(
         units,
         time,
         external,
-        (cache, view, rect),
+        (cache, view, rect, entity_tools, editor),
     ): (
         Res<crate::sketch_glyphs::SketchOverlay>,
         Res<crate::sketch_constrain::SketchAnalysis>,
@@ -1168,6 +1243,8 @@ pub(crate) fn sketch_pointer(
             Res<crate::parts::PartCache>,
             Res<crate::viewport::ViewportView>,
             Res<ViewportRect>,
+            Option<Res<crate::sketch_entity_tools::EntityTools>>,
+            Option<Res<crate::sketch_dimension::DimensionEditor>>,
         ),
     ),
     mut commands: Commands,
@@ -1224,11 +1301,24 @@ pub(crate) fn sketch_pointer(
             .flatten()
             .map(SketchEntity::Link)
     };
+    // What the constraint tool takes after what it has.
+    let chosen = selection.0.clone();
+    let fits = |e: SketchEntity| {
+        use cadrs_sketch::constraint::{Fit, fit};
+        let mut with = chosen.clone();
+        if !with.contains(&e) {
+            with.push(e);
+        }
+        // (A part's corner is a point once it is used.)
+        matches!(e, SketchEntity::Link(_))
+            || constraint_tool.is_none_or(|k| fit(k, snap_sketch, &with) != Fit::Invalid)
+    };
     // What is under the pointer for selecting: a constraint glyph (with no tool), a dimension
     // value (with no tool or the Dimension tool), else a point, a part vertex or a curve.
+    let in_air = draw.hand;
     let pick_at = |pos: Vec2| {
         select
-            .then(|| crate::sketch_glyphs::glyph_at(&overlay, pos))
+            .then(|| crate::sketch_glyphs::glyph_meant(&overlay, sketch, &map, pos))
             .flatten()
             .map(SketchEntity::Constraint)
             // A sketch pattern: its marker, or one of its numbers (`sketch_pattern_labels`).
@@ -1244,7 +1334,7 @@ pub(crate) fn sketch_pointer(
             })
             .or_else(|| {
                 (select || dimension_tool)
-                    .then(|| crate::sketch_dimension::dim_at(&overlay, pos))
+                    .then(|| crate::sketch_dimension::dim_meant(&overlay, sketch, &map, pos))
                     .flatten()
                     .map(SketchEntity::Dimension)
             })
@@ -1256,17 +1346,89 @@ pub(crate) fn sketch_pointer(
                 } else {
                     sketch
                 };
-                let hit = hit_test(on, SVec2::new(pos.x as f64, pos.y as f64), |p| {
-                    map.to_screen64(p)
-                })
+                let at = SVec2::new(pos.x as f64, pos.y as f64);
+                let screen = |p| map.to_screen64(p);
+                // (A hand takes the shape; a mouse, and a constraint that holds a point, the
+                // point marked on it.)
+                let holds_point = matches!(
+                    constraint_tool,
+                    Some(
+                        cadrs_sketch::ConstraintKind::Coincident
+                            | cadrs_sketch::ConstraintKind::Midpoint
+                    )
+                );
+                let hand = cadrs_sketch::hit::coarse_pointer();
+                let hit = if hand && !holds_point {
+                    cadrs_sketch::hit::hit_side(on, at, screen)
+                } else {
+                    hit_test(on, at, screen)
+                }
                 .map(|h| h.entity);
+                // A hand with a constraint tool takes what the constraint can be made of, if
+                // there is any beside what it points at (an axis, which runs right across the
+                // sketch, only well away from everything drawn); with a corner tool, the corner
+                // beside it.
+                let near = |reach| cadrs_sketch::hit::hit_where(on, at, screen, reach, fits);
+                let hit = match constraint_tool.filter(|_| hand) {
+                    Some(_) if hit.is_some_and(fits) => hit,
+                    Some(_) => near(1.0).or_else(|| near(BESIDE)).map(|h| h.entity).or(hit),
+                    None => {
+                        crate::sketch_entity_tools::corner_beside(sketch, tool.tool, at, screen)
+                            .or(hit)
+                    }
+                };
                 match hit {
                     Some(SketchEntity::Point(_) | SketchEntity::Origin) => hit,
                     _ => vertex_at(pos).or(hit),
                 }
             })
             .or_else(|| map.axis_at(pos))
+            // (A hand lets go of what is selected by a pull beside it, which an axis right across
+            // the board is in the way of: there is nothing to do with one that is selected.)
+            .filter(|e| {
+                !(select && in_air)
+                    || !matches!(
+                        e,
+                        SketchEntity::Origin | SketchEntity::XAxis | SketchEntity::YAxis
+                    )
+            })
     };
+    // The size a hand changes by a pull at `pos` while it draws or constrains.
+    let size_at = |pos: Vec2| {
+        let changes = cadrs_sketch::hit::coarse_pointer()
+            && (infers || constraint_tool.is_some())
+            && !select
+            && !dimension_tool;
+        // (A constraint is for lines: one the ray is on as a mouse would be is meant, though a
+        // size is written over it.)
+        let on_line = || {
+            let reach =
+                cadrs_sketch::hit::CURVE_TOLERANCE_PX / cadrs_sketch::hit::curve_tolerance_px();
+            let at = SVec2::new(pos.x as f64, pos.y as f64);
+            let screen = |p| map.to_screen64(p);
+            constraint_tool.is_some()
+                && cadrs_sketch::hit::hit_where(sketch, at, screen, reach, fits).is_some()
+        };
+        let taken = || {
+            matches!(
+                pick_at(pos),
+                Some(SketchEntity::Point(_) | SketchEntity::Curve(_))
+            )
+        };
+        changes
+            .then(|| crate::sketch_dimension::value_at(&overlay, pos, taken))
+            .flatten()
+            .filter(|_| !on_line())
+    };
+    let on_size = draw
+        .cursor_screen
+        .filter(|_| {
+            draw.state == DrawState::Idle && (constraint_tool.is_none() || selection.0.is_empty())
+        })
+        .and_then(size_at);
+    if draw.on_size != on_size {
+        draw.on_size = on_size;
+    }
     let mut drag_moved = false;
     for input in inputs.read() {
         if input.pointer_id != PointerId::Mouse {
@@ -1377,6 +1539,15 @@ pub(crate) fn sketch_pointer(
                 }
                 // A click in the viewport closes quick-dimension boxes.
                 close_quick_dims(&mut flow, &mut commands);
+                // A hand with a tool that waits for nothing changes the size it points at. (The
+                // next rectangle began on the "60" of the one just drawn.)
+                let waits = draw.state != DrawState::Idle
+                    || constraint_tool.is_some() && !selection.0.is_empty();
+                if !waits && let Some(id) = size_at(pos) {
+                    draw.value_pull = Some(id);
+                    draw.press = None;
+                    continue;
+                }
                 // The pattern dialog's own: a drag arrow, or one of its numbers on the sketch
                 // (`sketch_pattern`), not a pick for its fields.
                 if select && crate::sketch_pattern::takes_press(&overlay, pos) {
@@ -1394,9 +1565,16 @@ pub(crate) fn sketch_pointer(
                 }
                 let hit = pick_at(pos);
                 let mut began = false;
-                let ctx = tool_context(draw.state, &draw, suppress);
+                let ctx = tool_context(draw.state, &draw, suppress, snap_sketch);
+                // (The slot just made: this press shows its width.)
+                let widens = entity_tools
+                    .as_ref()
+                    .is_some_and(|t| t.width_open(editor.as_deref()));
                 if infers
+                    && !widens
                     && draw.state == DrawState::Idle
+                    && !(tool.tool == SketchTool::Slot
+                        && crate::sketch_entity_tools::slot_source(sketch, &map, pos).is_some())
                     && let Some((p, snap)) = snap_at(snap_sketch, &map, pos, &ctx)
                 {
                     began = begin(&mut draw, tool.tool, snap_sketch, p, snap);
@@ -1409,6 +1587,12 @@ pub(crate) fn sketch_pointer(
             }
             PointerAction::Release(PointerButton::Primary) => {
                 draw.cursor_screen = Some(pos);
+                if let Some(id) = draw.value_pull.take() {
+                    commands.queue(move |world: &mut World| {
+                        crate::sketch_dimension::edit_value(world, id)
+                    });
+                    continue;
+                }
                 if let Some(mut h) = draw.spline_handle.take() {
                     if let Some(p) = map.to_sketch(pos) {
                         h.pos = p;
@@ -1421,7 +1605,12 @@ pub(crate) fn sketch_pointer(
                 let Some(press) = draw.press.take() else {
                     continue;
                 };
-                let moved = press.screen.distance(pos) > DRAG_THRESHOLD;
+                let least = if press.began {
+                    shape_drag()
+                } else {
+                    DRAG_THRESHOLD
+                };
+                let moved = press.screen.distance(pos) > least;
                 if draw.glyph_drag.take().is_some() {
                     // The end of a glyph drag (only the view changes).
                     continue;
@@ -1497,7 +1686,12 @@ pub(crate) fn sketch_pointer(
                             ),
                             // Pierce's curve is outside the sketch (`sketch_links`).
                             None if kind != cadrs_sketch::ConstraintKind::Pierce => {
-                                selection.0.clear()
+                                // (A hand misses by a little and tries again: what it has
+                                // picked waits for that.)
+                                if !cadrs_sketch::hit::coarse_pointer() {
+                                    selection.0.clear();
+                                }
+                                nothing_there(&mut commands);
                             }
                             None => {}
                         }
@@ -1540,7 +1734,23 @@ pub(crate) fn sketch_pointer(
                         draw.state = DrawState::Idle;
                     } else if !moved {
                         match press.hit {
+                            // With Construction on, a hand's pull makes a drawn line a guide, or
+                            // a guide a line again.
+                            Some(SketchEntity::Curve(c)) if draw.hand && construction => {
+                                let was = sketch.curves.get(c).is_some_and(|c| c.construction);
+                                let op = SketchOp::SetConstruction {
+                                    curves: vec![c],
+                                    construction: !was,
+                                };
+                                execute(&mut commands, target, op);
+                            }
                             Some(e) => selection.toggle(e),
+                            // A hand lets go of what is selected by a pull beside it, inside a shape
+                            // as out of it.
+                            None if draw.hand && !selection.0.is_empty() => {
+                                selection.0.clear();
+                                region_sel.0.clear();
+                            }
                             None => {
                                 // Inside a closed region: select it (X2, the Area readout);
                                 // empty space clears the selection.
@@ -1590,7 +1800,7 @@ pub(crate) fn sketch_pointer(
                 }
                 // S10.1: the Point tool places a point per click.
                 if tool.tool == SketchTool::Point && !moved {
-                    let ctx = tool_context(draw.state, &draw, suppress);
+                    let ctx = tool_context(draw.state, &draw, suppress, snap_sketch);
                     if let Some((p, snap)) = snap_at(snap_sketch, &map, pos, &ctx) {
                         let placed = snap.map(|c| c.constraints).unwrap_or_default();
                         place_point(&mut commands, target, snap_sketch, p, &placed);
@@ -1601,10 +1811,17 @@ pub(crate) fn sketch_pointer(
                     // Click–click: the first click only started the shape.
                     continue;
                 }
-                let ctx = tool_context(draw.state, &draw, suppress);
+                let ctx = tool_context(draw.state, &draw, suppress, snap_sketch);
                 let Some((p, snap)) = snap_at(snap_sketch, &map, pos, &ctx) else {
                     continue;
                 };
+                // (What is typed for it can't be: that is told, and the shape waits.)
+                if let Some(Err(why)) = draw.typed.draft {
+                    commands.queue(move |world: &mut World| {
+                        crate::refusal::refuse(world, cadrs_ui::i18n::tr(why))
+                    });
+                    continue;
+                }
                 let drag = press.began && moved;
                 let placed = snap.map(|c| c.constraints).unwrap_or_default();
                 draw.square = alt && matches!(draw.state, DrawState::Rect { .. });
@@ -1616,10 +1833,10 @@ pub(crate) fn sketch_pointer(
                 let (p, placed) = match crate::sketch_typed::typed_point(
                     draw.state,
                     p,
-                    &draw.typed.current,
+                    &draw.typed.held(),
                     draw.square,
                 ) {
-                    Some(q) => (q, Vec::new()),
+                    Some(q) => (q, still_placed(snap_sketch, draw.state, placed, p, q)),
                     None => (p, placed),
                 };
                 complete(
@@ -1759,13 +1976,16 @@ pub(crate) fn sketch_pointer(
             // Not the point itself, its own curves or the points those curves already tie it
             // to (a drop there would collapse the curve).
             let own: Vec<CurveId> = sketch.curves_at(p).collect();
+            let tied = infer::tied_to(sketch, p);
             let mut exclude = vec![p];
-            for c in &own {
-                exclude.extend(sketch.curve_points(*c));
-            }
+            exclude.extend(tied.iter().filter_map(|q| match q {
+                PointRef::Point(q) => Some(*q),
+                PointRef::Origin => None,
+            }));
             let ctx = ToolContext {
                 woken,
                 exclude,
+                exclude_origin: tied.contains(&PointRef::Origin),
                 exclude_curves: own,
                 grid: draw.grid,
                 ..ToolContext::default()
@@ -1802,6 +2022,7 @@ pub(crate) fn sketch_pointer(
 
     // S4.6: back over the chain's end point and out again switches line <-> tangent arc.
     if over
+        && !draw.hand
         && let Some(c) = draw.cursor_screen
         && let DrawState::Line {
             start,
@@ -1823,9 +2044,11 @@ pub(crate) fn sketch_pointer(
     }
     // Cursor, inference and hover for the final pointer position.
     let cursor = draw.cursor_screen;
-    let ctx = tool_context(draw.state, &draw, suppress);
+    let ctx = tool_context(draw.state, &draw, suppress, snap_sketch);
     // Off the viewport (over a panel or the toolbar) the rubber band stays where it was.
-    if over && let Some(c) = cursor {
+    if draw.unaimed && matches!(draw.state, DrawState::Line { .. }) {
+        draw.inference = None;
+    } else if over && let Some(c) = cursor {
         if infers {
             if let Some((p, snap)) = snap_at(snap_sketch, &map, c, &ctx) {
                 draw.cursor = Some(p);
@@ -1875,15 +2098,25 @@ pub(crate) fn sketch_pointer(
         draw.cursor = Some(q);
         draw.inference = None;
     }
-    // Values typed for the shape hold the cursor where the shape has those sizes (nor does it
-    // infer anything there).
+    // Values typed for the shape hold the cursor where the shape has those sizes; of what it
+    // snapped to it keeps what is so there too (a line drawn level stays level at its length).
     if over
-        && let Some(q) = draw.cursor.and_then(|c| {
-            crate::sketch_typed::typed_point(draw.state, c, &draw.typed.current, draw.square)
-        })
+        && let Some(c) = draw.cursor
+        && let Some(q) =
+            crate::sketch_typed::typed_point(draw.state, c, &draw.typed.held(), draw.square)
     {
         draw.cursor = Some(q);
-        draw.inference = None;
+        let was = draw.inference.take().filter(|i| i.pos == c);
+        draw.inference = was.and_then(|i| {
+            let constraints = still_placed(snap_sketch, draw.state, i.constraints, c, q);
+            let there = c.distance(q) <= cadrs_sketch::MERGE_EPS;
+            (!constraints.is_empty()).then_some(Candidate {
+                pos: q,
+                kind: if there { i.kind } else { Kind::Guide },
+                constraints,
+                ..i
+            })
+        });
     }
     // Woken points that were deleted (undo) go.
     // Part edges' points and lines stay woken too (alignment and parallel guides from them).
@@ -1898,7 +2131,7 @@ pub(crate) fn sketch_pointer(
     track_sweep(&mut draw);
     track_sides(&mut draw);
     // A typed side count stays.
-    if let Some(n) = draw.typed.current.first().copied()
+    if let Some(n) = draw.typed.held().first().copied()
         && let DrawState::Polygon {
             size: Some(_),
             sides,
@@ -1910,6 +2143,8 @@ pub(crate) fn sketch_pointer(
     let dragged = draw.drag.as_ref().map(|d| d.entity);
     let new_hover = match (cursor, over, draw.state) {
         _ if dragged.is_some() => dragged,
+        // (Lit after the hand has gone to a button, it looked picked.)
+        _ if draw.away => None,
         (Some(_), true, DrawState::BoxSelect { .. }) | (_, false, _) | (None, ..) => None,
         (Some(c), true, _) => {
             if infers {
@@ -1935,12 +2170,35 @@ pub(crate) fn sketch_pointer(
             {
                 None
             } else {
+                // (What a constraint tool can't take doesn't light up under a hand.)
+                // (A line whose middle it takes does.)
+                let middle = |e: SketchEntity| {
+                    let with: Vec<_> = selection.0.iter().copied().chain([e]).collect();
+                    constraint_tool.is_some_and(|k| {
+                        cadrs_sketch::constraint::at_its_middle(k, snap_sketch, &with)
+                    })
+                };
                 pick_at(c)
+                    .filter(|e| !cadrs_sketch::hit::coarse_pointer() || fits(*e) || middle(*e))
             }
         }
     };
     if hover.0 != new_hover {
         hover.0 = new_hover;
+    }
+}
+
+/// A hand's pull with a tool that takes what is there was on nothing: it can't tell that from a
+/// pull that wasn't seen.
+pub(crate) fn nothing_there(commands: &mut Commands) {
+    not_that(commands, "vr-shelf-missed");
+}
+
+/// A hand's pull was on something the tool can't take: the shelf says `why`.
+pub(crate) fn not_that(commands: &mut Commands, why: &'static str) {
+    if cadrs_sketch::hit::coarse_pointer() {
+        commands
+            .queue(move |world: &mut World| crate::refusal::refuse(world, cadrs_ui::i18n::tr(why)));
     }
 }
 
@@ -1956,10 +2214,12 @@ fn begin(
         Some(Kind::Point(k)) => Some(k),
         _ => None,
     };
+    draw.corners.clear();
     draw.pending = vec![(p, snap.map(|c| c.constraints).unwrap_or_default())];
     draw.pending_specs.clear();
     draw.state = match tool {
         SketchTool::MidpointLine => DrawState::MidLine { mid: p },
+        SketchTool::Slot => DrawState::Slot { start: p },
         SketchTool::AlignedRectangle => DrawState::AlignedRect { p0: p, p1: None },
         SketchTool::ThreePointCircle => DrawState::Circle3 { p1: p, p2: None },
         SketchTool::Ellipse | SketchTool::EllipseAxes => DrawState::Ellipse {
@@ -2165,6 +2425,63 @@ fn rim_spec(sketch: &Sketch, placed: &[Placed], curve: CurveSpec) -> Vec<Constra
         .collect()
 }
 
+/// What a snap at `from` still says of the point once a typed size has put it at `to`: all of it
+/// where that is the same place, else which way a line runs (level, upright, along or square to
+/// another, on from an arc). A line snapped level and typed 60 long is a level line of 60: left
+/// free, it leaned as soon as another size changed.
+fn still_placed(
+    s: &Sketch,
+    state: DrawState,
+    mut placed: Vec<Placed>,
+    from: SVec2,
+    to: SVec2,
+) -> Vec<Placed> {
+    use cadrs_sketch::CurveRef;
+    use infer::Guide;
+    if from.distance(to) <= cadrs_sketch::MERGE_EPS {
+        return placed;
+    }
+    let DrawState::Line {
+        start,
+        tangent: false,
+        ..
+    } = state
+    else {
+        return Vec::new();
+    };
+    // (Tangent to the arc it starts from; one it would have ended on, it ends elsewhere now.)
+    let goes_on = |c: CurveRef| {
+        let (CurveRef::Curve(c), Some(p)) = (c, s.point_at(start, cadrs_sketch::MERGE_EPS)) else {
+            return false;
+        };
+        s.curves_at(p).any(|k| k == c)
+    };
+    placed.retain(|p| match *p {
+        Placed::Horizontal(Guide::Anchor)
+        | Placed::Vertical(Guide::Anchor)
+        | Placed::Parallel(_)
+        | Placed::Perpendicular(_) => true,
+        Placed::Tangent(c) => goes_on(c),
+        _ => false,
+    });
+    placed
+}
+
+/// Whether a piece from `start` to `p` closes an outline drawn by a finger or a hand: the chain
+/// of lines ends there. With a mouse it goes on until Esc or a double click; a hand has
+/// neither, and its next pull of the trigger, meant for something else, drew a stray line from
+/// the closed corner.
+fn closes_by_hand(sketch: &Sketch, start: SVec2, p: SVec2) -> bool {
+    let at = |q| sketch.point_at(q, cadrs_sketch::MERGE_EPS);
+    cadrs_sketch::hit::coarse_pointer()
+        && at(start)
+            .zip(at(p))
+            .is_some_and(|(a, b)| sketch.joined(a, b))
+}
+
+/// The shortest piece (mm) a typed size makes: below it a sketch's points are one.
+const TYPED_LEAST: f64 = 1e-9;
+
 /// Finishes the current piece at `p` (a click, or the release of a drag), adding the
 /// constraints inferred for its points (`placed` for `p`).
 #[allow(clippy::too_many_arguments)]
@@ -2178,8 +2495,12 @@ fn complete(
     drag: bool,
     construction: bool,
 ) {
-    // Ignore pieces shorter than 2 px.
-    let tiny = 2.0 / map.px_per_mm() as f64;
+    // Ignore pieces shorter than 2 px: a click that hardly moved. A size typed is meant, however
+    // small it shows (a 10 mm hole on a plate three metres across).
+    let clicked = 2.0 / map.px_per_mm() as f64;
+    let held = draw.typed.held().len();
+    let least = |value: usize| if value < held { TYPED_LEAST } else { clicked };
+    let tiny = least(0);
     // How many values the stage being placed takes (`sketch_typed`): what was typed for them
     // becomes the shape's dimensions once it is placed.
     let stage_fields = crate::sketch_typed::fields(draw.state, draw.square).len();
@@ -2224,15 +2545,21 @@ fn complete(
                 execute_with(commands, target, arc_op(arc, construction), specs);
                 let typed = draw.typed.take(stage_fields);
                 typed_arc_radius(commands, a, start, typed);
-                draw.state = DrawState::Line {
-                    start: p,
-                    prev: Some(arc.end_tangent()),
-                    from: Some(start),
-                    tangent: false,
+                draw.corners.push(start);
+                draw.state = if closes_by_hand(sketch, start, p) {
+                    DrawState::Idle
+                } else {
+                    DrawState::Line {
+                        start: p,
+                        prev: Some(arc.end_tangent()),
+                        from: Some(start),
+                        tangent: false,
+                    }
                 };
                 draw.arc_gesture = ArcGesture::Placed;
                 return;
             }
+            let closes = closes_by_hand(sketch, start, p);
             let mut specs = take_pending(draw, sketch);
             specs.extend(placed_specs(sketch, p, &placed, Some(start), true));
             execute_with(
@@ -2248,8 +2575,9 @@ fn complete(
             );
             let typed = draw.typed.take(stage_fields);
             typed_line_length(commands, start, p, typed);
+            draw.corners.push(start);
             draw.arc_gesture = ArcGesture::Placed;
-            draw.state = if drag {
+            draw.state = if drag || closes {
                 DrawState::Idle
             } else {
                 DrawState::Line {
@@ -2263,7 +2591,7 @@ fn complete(
         DrawState::Rect { first, centered } => {
             let corners = rect_corners(first, p, centered);
             let size = corners[2] - corners[0];
-            if size.x.abs() < tiny || size.y.abs() < tiny {
+            if size.x.abs() < tiny || size.y.abs() < least(usize::from(!draw.square)) {
                 return;
             }
             draw.state = DrawState::Idle;
@@ -2434,6 +2762,27 @@ fn complete(
                 if let Some(c) = find_arc(world, ccw) {
                     crate::sketch_typed::apply_typed(world, vec![QuickDimTarget::Radius(c)], typed);
                 }
+            });
+        }
+        DrawState::Slot { start } => {
+            if start.distance(p) < tiny {
+                return;
+            }
+            draw.state = DrawState::Idle;
+            let mut specs = take_pending(draw, sketch);
+            specs.extend(placed_specs(sketch, p, &placed, Some(start), true));
+            let line = SketchOp::Batch(vec![
+                SketchOp::AddPolyline {
+                    points: vec![start, p],
+                    closed: false,
+                    construction: true,
+                    label: "Add line",
+                },
+                SketchOp::AddConstraints(specs),
+            ]);
+            let typed = draw.typed.take(stage_fields);
+            commands.queue(move |world: &mut World| {
+                crate::sketch_entity_tools::draw_slot(world, target, line, (start, p), typed)
             });
         }
         DrawState::MidLine { mid } => {
@@ -2766,6 +3115,7 @@ pub fn polygon_sides(at: Vec2, cursor: Vec2) -> u32 {
 }
 
 fn track_sides(draw: &mut SketchDraw) {
+    let hand = draw.hand;
     if let (
         DrawState::Polygon {
             size: Some((_, at)),
@@ -2775,7 +3125,11 @@ fn track_sides(draw: &mut SketchDraw) {
         Some(c),
     ) = (&mut draw.state, draw.cursor_screen)
     {
-        *sides = polygon_sides(*at, c);
+        *sides = if hand {
+            cadrs_sketch::entity::DEFAULT_SIDES
+        } else {
+            polygon_sides(*at, c)
+        };
     }
 }
 
@@ -2881,6 +3235,10 @@ pub(crate) fn place_typed(world: &mut World) {
     };
     let p = crate::sketch_typed::typed_point(draw.state, cursor, &draw.typed.current, draw.square)
         .unwrap_or(cursor);
+    let snapped = draw.inference.as_ref().filter(|c| c.pos == cursor);
+    let placed = snapped.map_or_else(Vec::new, |c| {
+        still_placed(&sketch, draw.state, c.constraints.clone(), cursor, p)
+    });
     let mut queue = bevy::ecs::world::CommandQueue::default();
     {
         let mut commands = Commands::new(&mut queue, world);
@@ -2890,7 +3248,7 @@ pub(crate) fn place_typed(world: &mut World) {
             target,
             &sketch,
             &map,
-            (p, Vec::new()),
+            (p, placed),
             false,
             construction,
         );
@@ -2906,6 +3264,13 @@ pub(crate) fn place_typed(world: &mut World) {
     ) = (&mut draw.state, draw.cursor_screen)
     {
         *at = c;
+    }
+    // (Its next line is a point until the hand says where to: it went back over the last one.)
+    if draw.away
+        && let DrawState::Line { start, .. } = draw.state
+    {
+        draw.unaimed = true;
+        draw.cursor = Some(start);
     }
     *world.resource_mut::<SketchDraw>() = draw;
     queue.apply(world);
@@ -3398,6 +3763,127 @@ pub fn starts_value(ch: &str) -> bool {
     matches!((it.next(), it.next()), (Some(c), None) if c.is_ascii_digit() || ".,-(".contains(c))
 }
 
+/// After an undo, a chain of lines goes on from where it was before the segment taken back; with
+/// nothing left of it, nothing is being drawn.
+pub(crate) fn chain_after_undo(world: &mut World) {
+    let Some((DrawState::Line { start, from, .. }, mut corners)) = world
+        .get_resource::<SketchDraw>()
+        .map(|d| (d.state, d.corners.clone()))
+    else {
+        return;
+    };
+    let Some(sk) = world_sketch(world) else {
+        return;
+    };
+    let there = |q: SVec2| {
+        sk.points
+            .values()
+            .any(|p| p.pos.distance(q) < cadrs_sketch::MERGE_EPS)
+    };
+    // (Its first segment starts anywhere. The one before is still there: something else was
+    // taken back.)
+    let joined = |a: SVec2, b: SVec2| {
+        let at = |q| sk.point_at(q, cadrs_sketch::MERGE_EPS);
+        at(a).zip(at(b)).is_some_and(|ends| {
+            let of = |c| {
+                sk.curve_ends(c)
+                    .is_some_and(|(p, q)| (p, q) == ends || (q, p) == ends)
+            };
+            sk.curves.keys().any(of)
+        })
+    };
+    if from.is_none_or(|f| joined(f, start)) {
+        return;
+    }
+    // (The corner before that one too, for the next undo: the line hung from a corner that was
+    // gone.)
+    while corners
+        .pop_if(|c| !there(*c) || c.distance(start) < cadrs_sketch::MERGE_EPS)
+        .is_some()
+    {}
+    let back = corners.pop();
+    let mut draw = world.resource_mut::<SketchDraw>();
+    draw.state = back.map_or(DrawState::Idle, |start| DrawState::Line {
+        start,
+        prev: None,
+        from: corners.last().copied(),
+        tangent: false,
+    });
+    draw.corners = corners;
+    close_passive_quick_dim(world);
+}
+
+/// Whether a hand is in the middle of something Undo would jump over: a shape started (a chain
+/// of lines goes back a line at a time), or something picked for a constraint or a dimension
+/// that waits for more.
+pub(crate) fn started_by_hand(world: &World) -> bool {
+    let Some(draw) = world.get_resource::<SketchDraw>().filter(|d| d.hand) else {
+        return false;
+    };
+    let constrains = world
+        .get_resource::<ActiveSketchTool>()
+        .is_some_and(|t| matches!(t.tool, SketchTool::Constrain(_)));
+    match draw.state {
+        DrawState::Line { from: Some(_), .. } => false,
+        s if s.is_drawing() => true,
+        _ if constrains => world
+            .get_resource::<SketchSelection>()
+            .is_some_and(|s| !s.0.is_empty()),
+        _ => world
+            .get_resource::<crate::sketch_dimension::DimensionTool>()
+            .is_some_and(|d| !d.picks.is_empty()),
+    }
+}
+
+/// Drops it; the tool stays.
+pub(crate) fn drop_started(world: &mut World) {
+    let drawing = world.resource::<SketchDraw>().state.is_drawing();
+    if drawing {
+        drop_shape(world);
+        close_passive_quick_dim(world);
+        return;
+    }
+    if let Some(mut d) = world.get_resource_mut::<crate::sketch_dimension::DimensionTool>()
+        && !d.picks.is_empty()
+    {
+        d.picks.clear();
+        d.preview = None;
+    }
+    if let Some(mut s) = world.get_resource_mut::<SketchSelection>() {
+        s.0.clear();
+    }
+}
+
+/// How many curves the open sketch has.
+pub(crate) fn shape_count(world: &World) -> usize {
+    world_sketch(world).map_or(0, |s| s.curves.len())
+}
+
+/// Drops the shape being drawn, with what was typed for it.
+pub(crate) fn drop_shape(world: &mut World) {
+    let mut draw = world.resource_mut::<SketchDraw>();
+    draw.state = DrawState::Idle;
+    draw.pending.clear();
+    draw.typed.clear();
+}
+
+/// Leaves the tool, whatever it was in the middle of: the lines of a chain, a spline's points so
+/// far and a dimension already placed stay, the rest is dropped, and nothing is selected.
+pub fn stop_tool(world: &mut World) {
+    let state = world.resource::<SketchDraw>().state;
+    if matches!(state, DrawState::Spline { .. } | DrawState::Bezier { .. }) {
+        finish_spline_world(world);
+    }
+    world.resource_mut::<SketchDraw>().state = DrawState::Idle;
+    close_passive_quick_dim(world);
+    if let Some(mut d) = world.get_resource_mut::<crate::sketch_dimension::DimensionTool>() {
+        d.picks.clear();
+        d.preview = None;
+    }
+    world.resource_mut::<ActiveSketchTool>().tool = SketchTool::Select;
+    world.resource_mut::<SketchSelection>().0.clear();
+}
+
 /// Closes a line's or tangent arc's box (the chain it belongs to has ended).
 pub(crate) fn close_passive_quick_dim(world: &mut World) {
     let mut flow = world.resource_mut::<QuickDimFlow>();
@@ -3602,6 +4088,52 @@ fn open_next(world: &mut World) {
         .id();
     let at = world.resource::<SketchDraw>().cursor_screen;
     world.resource_mut::<QuickDimFlow>().open = Some(OpenQuickDim { entity, target, at });
+}
+
+/// How far (px) outside its circle a diameter is written.
+const DIAMETER_OFF: f64 = 24.0;
+
+/// Whether the diameter of another circle round `c`'s middle is written the way `angle` goes from
+/// it: how far apart two such are depends on the zoom, and they come to read "Ø12.7Ø40".
+fn beside_concentric(s: &Sketch, c: CurveId, angle: f64) -> bool {
+    let middle = |k: CurveId| match s.curves.get(k)?.kind {
+        CurveKind::Circle { center, .. } => Some(s.pos(center)),
+        _ => None,
+    };
+    let own = middle(c);
+    s.dimensions.values().any(|d| {
+        matches!(d.kind, DimensionKind::Diameter { curve } if curve != c
+            && middle(curve).zip(own).is_some_and(|(a, b)| a.distance(b) < DISTINCT)
+            && SVec2::from_angle(d.offset).dot(SVec2::from_angle(angle)) > SAME_WAY)
+    })
+}
+
+/// Middles nearer than this (mm) are one.
+const DISTINCT: f64 = 1e-6;
+
+/// The cosine of the angle within which two values written outward are in each other's way: half of
+/// the quarter turn between the diagonals they are put on.
+const SAME_WAY: f64 = std::f64::consts::FRAC_1_SQRT_2;
+
+/// Whether another circle's diameter is written about where `c`'s would be: two circles round one
+/// middle read "Ø20Ø40".
+fn beside_diameter(s: &Sketch, c: CurveId, at: SVec2, px_per_mm: f64) -> bool {
+    // (As wide as one of three figures.)
+    let wide = crate::sketch_draw::dim_text_width("Ø000") / px_per_mm;
+    let off = DIAMETER_OFF / px_per_mm;
+    s.dimensions.values().any(|d| {
+        let DimensionKind::Diameter { curve } = d.kind else {
+            return false;
+        };
+        curve != c
+            && s.curves.get(curve).is_some_and(|k| match k.kind {
+                CurveKind::Circle { center, radius } => {
+                    let there = s.pos(center) + SVec2::from_angle(d.offset) * (radius + off);
+                    at.distance(there) < wide
+                }
+                _ => false,
+            })
+    })
 }
 
 /// The value a box starts with.
@@ -3888,9 +4420,14 @@ pub(crate) fn apply_quick_dim(world: &mut World, target: QuickDimTarget, v: f64)
     let Some(sketch) = world_sketch(world) else {
         return false;
     };
-    let Some(op) = quick_dim_op(sketch, target, v, map.px_per_mm() as f64) else {
+    #[cfg(not(target_arch = "wasm32"))]
+    let closer = crate::xr::board::closer(world);
+    #[cfg(target_arch = "wasm32")]
+    let closer = 1.0;
+    let Some(mut op) = quick_dim_op(sketch, target, v, map.px_per_mm() as f64 * closer) else {
         return false;
     };
+    let follows = already_so(sketch, &mut op);
     // P3D.1 (IR5.3): an offset distance that can't be made is refused with a warning.
     if let QuickDimTarget::Dim(id) = target
         && crate::sketch_edit_tools::offset_value_fails(sketch, id, &op)
@@ -3927,7 +4464,32 @@ pub(crate) fn apply_quick_dim(world: &mut World, target: QuickDimTarget, v: f64)
             *start = new;
         }
     }
+    if follows {
+        crate::refusal::note(world, cadrs_ui::i18n::tr("sketch-typed-follows"));
+    }
     true
+}
+
+/// How many times further off than anything is picked a hand still means what its tool takes,
+/// where the tool takes nothing nearer.
+pub(crate) const BESIDE: f64 = 2.0;
+
+/// Whether a new dimension says what already follows from the sketch: a rectangle drawn from a
+/// corner of the part to its opposite one, and its width typed, is as wide as the part whatever
+/// is typed. It is made a driven one then (as the Dimension tool makes it): one more driving
+/// dimension would have nothing left to drive, and the sketch would be over-defined. One that
+/// asks for another size than the shape has is left to drive, and to conflict.
+fn already_so(s: &Sketch, op: &mut SketchOp) -> bool {
+    let SketchOp::SetDimension { dimension: d, .. } = op else {
+        return false;
+    };
+    let is_so = cadrs_sketch::dimension::measured_value(s, d)
+        .is_some_and(|now| (now - d.value).abs() <= cadrs_sketch::MERGE_EPS);
+    if is_so && !d.driven && cadrs_sketch::dimension::over_defines(s, d) {
+        d.driven = true;
+        return true;
+    }
+    false
 }
 
 /// The edit that gives `target` the value `v` (mm). `px_per_mm` places the dimension line a
@@ -4057,17 +4619,17 @@ pub fn quick_dim_op(
                         match s.curves.get(c).map(|k| k.kind) {
                             Some(CurveKind::Circle { center, .. }) => {
                                 let o = pos(center)?;
-                                let reach = v / 2.0 + 24.0 / px_per_mm;
-                                [Q, 3.0 * Q, -Q, -3.0 * Q]
+                                let reach = v / 2.0 + DIAMETER_OFF / px_per_mm;
+                                let at = |a: &f64| o + SVec2::from_angle(*a) * reach;
+                                let apart = |a: &f64| !beside_diameter(s, c, at(a), px_per_mm);
+                                let round = [Q, 3.0 * Q, -Q, -3.0 * Q];
+                                // (On another circle's line it can still be read; on its number not.)
+                                let alone = |a: &f64| apart(a) && !beside_concentric(s, c, *a);
+                                round
                                     .into_iter()
-                                    .find(|a| {
-                                        !label_crowded(
-                                            s,
-                                            o + SVec2::from_angle(*a) * reach,
-                                            &[c],
-                                            px_per_mm,
-                                        )
-                                    })
+                                    .find(|a| alone(a) && !label_crowded(s, at(a), &[c], px_per_mm))
+                                    .or_else(|| round.into_iter().find(alone))
+                                    .or_else(|| round.into_iter().find(apart))
                                     .unwrap_or(Q)
                             }
                             _ => Q,
@@ -4249,6 +4811,57 @@ mod tests {
     /// #346: Delete with a sketch pattern selected (by its marker or one of its numbers)
     /// deletes the pattern, not a hidden constraint: its copies go, its seed stays, in one
     /// undo step with whatever else was selected.
+    /// The width of a rectangle whose corners are held where they are is a fact, not a demand:
+    /// typed as it is, it is a driven dimension and nothing conflicts. On a free rectangle it
+    /// drives, and a width the held one doesn't have is left to conflict.
+    #[test]
+    fn a_size_that_follows_already_is_not_driven_twice() {
+        use cadrs_sketch::constraint::{FitOp, fit_op};
+        let v = SVec2::new;
+        let corners = [v(0.0, 0.0), v(80.0, 0.0), v(80.0, 50.0), v(0.0, 50.0)];
+        let mut free = Sketch::new();
+        SketchOp::AddPolyline {
+            points: corners.to_vec(),
+            closed: true,
+            construction: false,
+            label: "Add rectangle",
+        }
+        .apply(&mut free)
+        .unwrap();
+        let ids = corners.map(|c| free.point_at(c, cadrs_sketch::MERGE_EPS).unwrap());
+        let mut held = free.clone();
+        for (p, at) in ids.iter().zip(corners) {
+            let kind = cadrs_sketch::ConstraintKind::Fix;
+            let sel = [cadrs_sketch::SketchEntity::Point(*p)];
+            let FitOp::Complete(op) = fit_op(kind, &held, &sel, |_| None) else {
+                panic!("{at:?} can't be fixed");
+            };
+            op.apply(&mut held).unwrap();
+        }
+        let rect = RectRef {
+            corners: ids,
+            anchor: corners[0],
+            centered: false,
+        };
+        let typed = |s: &Sketch, w: f64| {
+            let mut op = quick_dim_op(s, QuickDimTarget::RectWidth(rect), w, 5.0).unwrap();
+            let follows = already_so(s, &mut op);
+            let mut s = s.clone();
+            op.apply(&mut s).unwrap();
+            let conflicts = !cadrs_sketch::solve::analyze(&s)
+                .conflicting_dimensions
+                .is_empty();
+            (
+                follows,
+                s.dimensions.values().next().unwrap().driven,
+                conflicts,
+            )
+        };
+        assert_eq!(typed(&held, 80.0), (true, true, false));
+        assert_eq!(typed(&free, 80.0), (false, false, false));
+        assert_eq!(typed(&held, 70.0), (false, false, true));
+    }
+
     #[test]
     fn delete_takes_a_selected_pattern_as_a_whole() {
         use cadrs_sketch::pattern::{Direction, PatternKind};
@@ -4333,6 +4946,77 @@ mod tests {
         // A point stays where it is.
         let origin = cand(0.4, 0.3, Kind::Origin, vec![]);
         assert_eq!(at(candidate_on_grid(origin, 5.0)), (0.4, 0.3));
+    }
+
+    /// A corner is put where what is inferred for it holds, on a grid too: solving moves none of
+    /// an outline's corners, and its last line ends where its first began. (Outlines of many
+    /// turns and sizes, drawn a little off square.)
+    #[test]
+    fn an_outline_drawn_off_square_closes() {
+        let corners = [
+            (0.0, 0.0),
+            (47.0, 3.0),
+            (44.0, 31.0),
+            (17.0, 27.0),
+            (19.0, 52.0),
+            (-2.0, 49.0),
+        ];
+        let mut both = 0;
+        for turn in 0..90 {
+            let dir = SVec2::from_angle(f64::from(turn).to_radians());
+            let from = SVec2::new(-9.14 + f64::from(turn) * 0.37, -4.08);
+            let mut s = Sketch::new();
+            let mut start: Option<SVec2> = None;
+            let mut pending = Vec::new();
+            for (x, y) in corners.into_iter().chain([corners[0]]) {
+                let aim = from + dir * x + dir.perp() * y;
+                let mut ctx = ToolContext {
+                    anchor: start,
+                    hv_from_anchor: start.is_some(),
+                    grid: Some(1.0),
+                    ..ToolContext::default()
+                };
+                let first = start
+                    .and_then(|q| s.point_at(q, cadrs_sketch::MERGE_EPS))
+                    .and_then(|p| s.run_start(p));
+                ctx.woken.extend(first.map(PointRef::Point));
+                // (About as far as a hand snaps from, at the zoom a new sketch has.)
+                let found = infer::infer(aim, 1.6, &s, &ctx).into_iter().next();
+                let found = found.map(|c| candidate_on_grid(c, 1.0));
+                let (p, placed) = found.map_or_else(
+                    || (infer::round_to_grid(aim, 1.0), Vec::new()),
+                    |c| (c.pos, c.constraints),
+                );
+                both += usize::from(placed.len() > 1);
+                let Some(a) = start.replace(p) else {
+                    pending = placed_specs(&s, p, &placed, None, false);
+                    continue;
+                };
+                let mut specs = std::mem::take(&mut pending);
+                specs.extend(placed_specs(&s, p, &placed, Some(a), true));
+                SketchOp::Batch(vec![
+                    SketchOp::AddPolyline {
+                        points: vec![a, p],
+                        closed: false,
+                        construction: false,
+                        label: "",
+                    },
+                    SketchOp::AddConstraints(specs),
+                ])
+                .apply(&mut s)
+                .unwrap();
+                assert!(
+                    s.point_at(p, cadrs_sketch::MERGE_EPS).is_some(),
+                    "{turn}: {placed:?}"
+                );
+            }
+            assert_eq!(infer::loose_ends(&s), [], "{turn}");
+            assert!(
+                !cadrs_sketch::region::regions_shared(&s).is_empty(),
+                "{turn}"
+            );
+        }
+        assert!(both > 0);
     }
 
     fn rect_sketch(first: SVec2, second: SVec2, centered: bool) -> (Sketch, RectRef) {

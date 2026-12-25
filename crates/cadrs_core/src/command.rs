@@ -169,6 +169,19 @@ impl Snapshot {
         }
     }
 
+    /// Both are copies of the same: of the document, or of one element's contents or name.
+    fn same_scope(&self, other: &Snapshot) -> bool {
+        match (self, other) {
+            (Snapshot::Document(_), Snapshot::Document(_)) => true,
+            (Snapshot::Whole(_), Snapshot::Whole(_)) => true,
+            (Snapshot::Element { element: x, .. }, Snapshot::Element { element: y, .. }) => {
+                x.id == y.id
+            }
+            (Snapshot::ElementName { id: x, .. }, Snapshot::ElementName { id: y, .. }) => x == y,
+            _ => false,
+        }
+    }
+
     /// The scope it was taken of.
     fn scope(&self) -> Scope {
         match self {
@@ -426,6 +439,13 @@ impl History {
         let Some(prev) = self.undo.last_mut() else {
             return false;
         };
+        // (Of one and the same: a single copy before it and one after it, as any step has, which
+        // [`Self::squash_since`] can take together with others.)
+        if prev.before.same_scope(&last.before) {
+            prev.after = last.after;
+            self.bump();
+            return true;
+        }
         // Undoing restores the later step's before first, so the earlier one's wins.
         let before = std::mem::replace(&mut prev.before, Snapshot::Several(Vec::new()));
         prev.before = Snapshot::Several(vec![last.before, before]);
@@ -525,19 +545,7 @@ impl History {
             return true;
         }
         let steps = &self.undo[mark..];
-        let same_scope = |a: &Snapshot, b: &Snapshot| match (a, b) {
-            (Snapshot::Document(_), Snapshot::Document(_)) => true,
-            (Snapshot::Whole(_), Snapshot::Whole(_)) => true,
-            (Snapshot::Element { element: x, .. }, Snapshot::Element { element: y, .. }) => {
-                x.id == y.id
-            }
-            (Snapshot::ElementName { id: x, .. }, Snapshot::ElementName { id: y, .. }) => x == y,
-            _ => false,
-        };
-        if !steps
-            .iter()
-            .all(|e| same_scope(&e.before, &steps[0].before))
-        {
+        if !steps.iter().all(|e| e.before.same_scope(&steps[0].before)) {
             return false;
         }
         let before = steps[0].before.clone();
@@ -727,6 +735,39 @@ mod scope_tests {
         h.redo(&mut doc);
         assert_eq!(doc.name, "B");
         assert_eq!(doc.elements[0].features().len(), 1);
+    }
+
+    /// A joined step squashes with the ones after it into one (a slot: its line and the length
+    /// typed for it, then the slot round it), which undoes and redoes them all.
+    #[test]
+    fn a_joined_step_squashes_with_the_next() {
+        let mut doc = Document::new("Doc");
+        let mut h = History::default();
+        let ps = doc.elements[0].id;
+        let mut add = |h: &mut History| {
+            let feature = FeatureId::new();
+            h.execute(
+                &mut doc,
+                &AddSketch {
+                    element: ps,
+                    feature,
+                    plane: None,
+                },
+            )
+            .unwrap();
+        };
+        add(&mut h);
+        let onto = h.last_step().unwrap();
+        add(&mut h);
+        assert!(h.join_last(onto));
+        assert_eq!(h.last_step(), Some(onto));
+        add(&mut h);
+        assert!(h.squash_since(0, "Slot"));
+        assert_eq!(h.undo_len(), 1);
+        h.undo(&mut doc);
+        assert!(doc.elements[0].features().is_empty());
+        h.redo(&mut doc);
+        assert_eq!(doc.elements[0].features().len(), 3);
     }
 
     /// Steps joined within one element (a shape and the sizes typed for it) are still that

@@ -1,0 +1,27 @@
+// The AI chat follows what comes while it is scrolled to its end. Scrolled up, it stays where it
+// is and a "New activity" pill shows when more arrives; the pill scrolls to the end and follows
+// again. The assistant answers from a script, slowly.
+Scenario(
+    start: Some("document"),
+    steps: [
+        Custom("ai-chat-scripted-long"),
+        WaitFor("mcp"),
+        Click(ui("mcp")),
+        WaitFor("mcp-chat"),
+        Click(ui("mcp-chat")),
+        WaitFor("ai-chat-panel"),
+        Click(ui("ai-chat-input-field")),
+        Type("Tell me a lot"),
+        Key("Enter"),
+        WaitFor("ai-chat-entry-2"),
+        Screenshot("01-followed-to-the-end"),
+        Scroll(ui("ai-chat-transcript"), 30.0),
+        Wait(5),
+        WaitFor("ai-chat-new-activity-button"),
+        ExpectText("ai-chat-list", "And the last part of it."),
+        Screenshot("02-scrolled-up-new-activity"),
+        Click(ui("ai-chat-new-activity-button")),
+        Wait(5),
+        Screenshot("03-back-at-the-end"),
+    ],
+)

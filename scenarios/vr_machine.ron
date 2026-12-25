@@ -1,0 +1,43 @@
+// The operator in VR, simulated, on the "CNC machines" sample's 5-axis mill: placed life size
+// the machine stands on the floor with its spindle at home an arm's length (0.6 m) ahead; the
+// right hand closes on the spindle, moves 10 mm left, 5 mm back and 3 mm down, and the slides
+// follow (the Machine Builder shows the jog, the wrist reads the axes); let go, the machine is
+// moved there in one undo step.
+Scenario(
+    start: Some("document"),
+    vr: true,
+    cursor: false,
+    steps: [
+        SetTimeout(120),
+        WaitFor("document-shell"),
+        WaitFor("vr-intro-done"),
+        Custom("xr-aim-ui vr-intro-done"),
+        Wait(10),
+        Custom("xr-button right select on"),
+        Wait(2),
+        Custom("xr-button right select off"),
+        Wait(5),
+        Custom("fixture cnc_machines"),
+        Wait(5),
+        Click(ui("tab-5-axis-mill")),
+        Wait(20),
+        Custom("xr-place life"),
+        Wait(10),
+        ExpectNear("vr-spindle-reach", 0.6, 0.001),
+        ExpectValue("undo-steps", 0.0),
+        Screenshot("machine"),
+        Custom("xr-hand-at spindle"),
+        Wait(10),
+        Custom("xr-button right squeeze on"),
+        Wait(3),
+        Custom("xr-hand-move -10 -5 -3"),
+        Wait(5),
+        WaitFor("machine-builder-panel"),
+        ExpectText("vr-wrist", "X "),
+        Screenshot("jogging"),
+        Custom("xr-button right squeeze off"),
+        Wait(5),
+        ExpectValue("undo-steps", 1.0),
+        Screenshot("jogged"),
+    ],
+)

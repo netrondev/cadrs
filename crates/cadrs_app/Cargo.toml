@@ -53,11 +53,23 @@ wasm-bindgen-futures.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 cadrs_mcp.workspace = true
+# The AI chat (`ai_chat`): providers, the agent loop, keys, speech to text.
+cadrs_ai.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
+base64.workspace = true
+# Pictures pasted into the AI chat (`ai_chat::paste_image`; not in the browser).
+bevy = { workspace = true, features = ["clipboard_image"] }
 # Updates from GitHub releases (`update`).
 ureq.workspace = true
 tar.workspace = true
 # The adapter's kind (`gpu_trouble`): Bevy re-exports the adapter's info without it.
 wgpu.workspace = true
+# The keys the VR keyboard types (`xr::keyboard`: the harness's character to key map).
+cadrs_harness.workspace = true
+# VR through OpenXR (`xr::openxr`, the `xr` feature): the cadrs ports in crates/.
+bevy_mod_xr = { path = "../bevy_mod_xr", optional = true }
+bevy_mod_openxr = { path = "../bevy_mod_openxr", optional = true }
+openxr = { version = "0.21", optional = true }
 
 [dev-dependencies]
 # The network button's icons exist (`network`).
@@ -86,3 +98,7 @@ default = []
 native-import = ["cadrs_core/native-import", "dep:cadrs_fusion"]
 # Voice while editing together (`collab::voice`; cadrs_net's `voice`).
 voice = ["cadrs_net/voice"]
+# Speaking to the AI chat (`ai_chat`; the microphone through cadrs_ai's `mic`).
+voice-input = ["cadrs_ai/mic"]
+# VR headsets through OpenXR (`xr::openxr`); without it `--xr-sim` still tries VR on the desktop.
+xr = ["dep:bevy_mod_xr", "dep:bevy_mod_openxr", "dep:openxr"]

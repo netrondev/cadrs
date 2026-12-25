@@ -167,9 +167,7 @@ Scenario(
         Wait(3),
         Screenshot("10b-components-in-group"),
         Click(ui("group-dialog-accept")),
-        RightClick(ui("instance-row-1")),
-        WaitFor("asm-fix"),
-        Click(ui("asm-fix")),
+        // (The first part placed is fixed.)
         Click(world(59.86, -30.32)),
         Screenshot("11-grouped-and-fixed"),
         // Steps 11–12: sync the assembly, same parameters.

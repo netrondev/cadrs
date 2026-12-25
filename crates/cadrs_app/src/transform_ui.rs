@@ -1370,7 +1370,7 @@ pub(crate) fn draw_rotate_ring(
         ring.hovered = false;
         return;
     };
-    let r = RING_PX * view.view.scale;
+    let r = RING_PX * view.view.px_flat(c);
     let side = axis.cross(zero);
     let at = |a: f32| c + (zero * a.cos() + side * a.sin()) * r;
     ring.screen = (0..=64)

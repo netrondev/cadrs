@@ -33,7 +33,7 @@ Scenario(
         Drag(world(15, -13.5), world(24, -21)),
         Key("Enter"),
         Wait(5),
-        DoubleClick(ui("tab-part-studio-1")),
+        DoubleClick(ui("tab-cad-studio-1")),
         Key("Ctrl+A"),
         Type("Plate"),
         Key("Enter"),

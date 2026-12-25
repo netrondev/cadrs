@@ -59,7 +59,7 @@ pub fn arrow(name: impl Into<String>, a: Arrow3d) -> impl Bundle {
 
 /// The arrow's foot and tip on screen (offsets from the viewport centre) for a view.
 pub fn screen_span(a: &Arrow3d, view: &crate::camera::ViewState) -> (Vec2, Vec2) {
-    let tip = a.base + a.dir.normalize_or_zero() * a.length_px * view.scale;
+    let tip = a.base + a.dir.normalize_or_zero() * a.length_px * view.px_flat(a.base);
     (view.project(a.base), view.project(tip))
 }
 
@@ -103,7 +103,7 @@ fn place_arrows(
         let want = Transform {
             translation: a.base,
             rotation: Quat::from_rotation_arc(Vec3::Y, dir),
-            scale: Vec3::splat(a.length_px * v.scale),
+            scale: Vec3::splat(a.length_px * v.px_flat(a.base)),
         };
         if *t != want {
             *t = want;
@@ -119,10 +119,52 @@ fn place_arrows(
     }
 }
 
-/// A unit arrow along +Y from the origin: a shaft to 0.66 and a cone to 1, its base a disc.
+/// The radii of an arrow's shaft and head and where the head begins, to its length.
+const SHAFT_RADIUS: f32 = 0.035;
+const HEAD_RADIUS: f32 = 0.11;
+const NECK: f32 = 0.66;
+
+/// Where along an arrow from `foot` to `foot + arrow` (0 to 1) the ray from `o` along the unit
+/// `d` passes nearest what is drawn of it, its shaft and its head, and how far off that is:
+/// negative through it.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub fn ray_passes(foot: Vec3, arrow: Vec3, (o, d): (Vec3, Vec3)) -> (f32, f32) {
+    // The ray is `sqrt(h² + k²(s − s0)²)` from the arrow's middle line at `s`.
+    let square = |v: Vec3| v - d * v.dot(d);
+    let (across, off) = (square(arrow), square(o - foot));
+    let k = across.length();
+    let s0 = if k > 0.0 {
+        off.dot(across) / (k * k)
+    } else {
+        0.0
+    };
+    let away = |s: f32| (off - across * s).length();
+    let h = away(s0);
+    let long = arrow.length();
+    let shaft = s0.clamp(0.0, NECK);
+    // The head's radius falls by `c` along it, so it is nearest the ray a little before `s0`:
+    // where `k²(s − s0) / sqrt(h² + k²(s − s0)²) = −c`. Seen from so near its end that there is
+    // no such place, its base is what is seen of it, or its tip is in front of it.
+    let c = long * HEAD_RADIUS / (1.0 - NECK);
+    let head = if k > c {
+        s0 - c * h / (k * (k * k - c * c).sqrt())
+    } else {
+        NECK
+    };
+    let head = head.clamp(NECK, 1.0);
+    let of_shaft = (shaft, away(shaft) - long * SHAFT_RADIUS);
+    let of_head = (head, away(head) - c * (1.0 - head));
+    if of_head.1 < of_shaft.1 {
+        of_head
+    } else {
+        of_shaft
+    }
+}
+
+/// A unit arrow along +Y from the origin: a shaft to [`NECK`] and a cone to 1, its base a disc.
 fn arrow_mesh(rgb: [u8; 3]) -> Mesh {
     const N: usize = 24;
-    let (shaft_r, head_r, neck) = (0.035, 0.11, 0.66);
+    let (shaft_r, head_r, neck) = (SHAFT_RADIUS, HEAD_RADIUS, NECK);
     let mut pos: Vec<[f32; 3]> = Vec::new();
     let mut nor: Vec<[f32; 3]> = Vec::new();
     let mut idx: Vec<u32> = Vec::new();
@@ -186,6 +228,49 @@ fn arrow_mesh(rgb: [u8; 3]) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How near a ray passes an arrow is the least over all of the arrow of how near it passes
+    /// each slice of it, and nothing where it goes through the rim of the head.
+    #[test]
+    fn a_ray_passes_an_arrow_as_near_as_its_nearest_slice() {
+        let foot = Vec3::new(3.0, -2.0, 7.0);
+        let radius = |s: f32| match s < NECK {
+            true => SHAFT_RADIUS,
+            false => HEAD_RADIUS * (1.0 - s) / (1.0 - NECK),
+        };
+        const SLICES: u32 = 20_000;
+        for arrow in [
+            Vec3::Z * 30.0,
+            Vec3::new(10.0, -20.0, 5.0),
+            Vec3::new(1.0, 20.0, -2.0),
+        ] {
+            let long = arrow.length();
+            let side = arrow.normalize().any_orthonormal_vector();
+            for eye in [Vec3::new(20.0, -150.0, 90.0), Vec3::new(-80.0, -30.0, 15.0)] {
+                for along in [-0.2, 0.0, 0.3, 0.6, 0.66, 0.7, 0.9, 1.0, 1.3] {
+                    for aside in [-0.3, -0.11, 0.0, 0.05, 0.11, 0.2] {
+                        let to = foot + arrow * along + side * (aside * long);
+                        let d = (to - eye).normalize();
+                        let least = (0..=SLICES)
+                            .map(|i| {
+                                let s = i as f32 / SLICES as f32;
+                                let v = foot + arrow * s - eye;
+                                (v - d * v.dot(d)).length() - long * radius(s)
+                            })
+                            .fold(f32::INFINITY, f32::min);
+                        let (_, gap) = ray_passes(foot, arrow, (eye, d));
+                        assert!(
+                            (gap - least).abs() < long * 1e-3,
+                            "{gap} {least} {along} {aside}"
+                        );
+                    }
+                }
+                let rim = foot + arrow * NECK + side * (HEAD_RADIUS * long);
+                let (_, gap) = ray_passes(foot, arrow, (eye, (rim - eye).normalize()));
+                assert!(gap < long * 1e-3, "{gap}");
+            }
+        }
+    }
 
     #[test]
     fn the_arrow_spans_its_length_on_screen() {

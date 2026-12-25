@@ -29,7 +29,7 @@ use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInp
 use bevy::prelude::*;
 use cadrs_core::commands::EditSketch;
 use cadrs_sketch::dimension::{accepts, propose_at};
-use cadrs_sketch::hit::hit_test;
+use cadrs_sketch::hit::hit_side;
 use cadrs_sketch::units;
 use cadrs_sketch::{Dimension, DimensionId, DimensionKind, SketchEntity, SketchOp};
 use cadrs_ui::i18n::{tr, tr_with};
@@ -85,6 +85,8 @@ pub struct DimensionTool {
     pub clicks: Vec<SVec2>,
     /// The dimension the picks make with the label at the cursor (drawn with a live value).
     pub preview: Option<Dimension>,
+    /// The dimension whose value the pointer is on, whatever the tool.
+    pub pointed: Option<DimensionId>,
 }
 
 /// The open value editor.
@@ -93,6 +95,9 @@ pub struct DimensionEditor {
     pub open: Option<OpenEdit>,
     /// The dimension just placed as the sketch's first: its typed value scales the sketch.
     pub first: Option<DimensionId>,
+    /// The dimension a hand has just placed and the undo step that did: the value typed for it
+    /// goes into that step, so that one Undo takes it away again.
+    pub placed: Option<(DimensionId, u64)>,
     /// Dimensions whose editor opens next, one after the other as each is committed (a
     /// chamfer's two distances, S9.2). Esc drops them.
     pub next: std::collections::VecDeque<DimensionId>,
@@ -112,19 +117,82 @@ pub struct OpenEdit {
     pub id: DimensionId,
 }
 
-/// A dimension label drawn this frame: its dimension and screen box (center, half size).
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// A dimension label drawn this frame: its dimension, its screen box (center, half size) and
+/// the dimension's lines.
+#[derive(Debug, Clone, PartialEq)]
 pub struct DimLabel {
     pub id: DimensionId,
     pub center: Vec2,
     pub half: Vec2,
+    pub lines: Vec<[Vec2; 2]>,
 }
 
 impl DimLabel {
     pub fn contains(&self, p: Vec2) -> bool {
-        let d = (p - self.center).abs();
-        d.x <= self.half.x && d.y <= self.half.y
+        // A finger or a hand takes it from a little outside, as far as it does a curve.
+        use cadrs_sketch::hit::{CURVE_TOLERANCE_PX, curve_tolerance_px};
+        let beside = Vec2::splat((curve_tolerance_px() - CURVE_TOLERANCE_PX) as f32);
+        (p - self.center).abs().cmple(self.half + beside).all()
     }
+
+    /// How far `p` is from the value's box (px).
+    fn beside(&self, p: Vec2) -> f32 {
+        ((p - self.center).abs() - self.half)
+            .max(Vec2::ZERO)
+            .length()
+    }
+
+    /// How far `p` is from the dimension's lines (px).
+    fn off_lines(&self, p: Vec2) -> f32 {
+        let off = |[a, b]: &[Vec2; 2]| {
+            let d = *b - *a;
+            let t = ((p - *a).dot(d) / d.length_squared().max(f32::EPSILON)).clamp(0.0, 1.0);
+            p.distance(*a + d * t)
+        };
+        self.lines.iter().map(off).fold(f32::INFINITY, f32::min)
+    }
+}
+
+/// The dimension a pointer at `p` means: the one whose value it is on or, for a hand, with
+/// nothing of the sketch there, the one whose value is beside it or whose lines it is on.
+pub fn dim_meant(
+    overlay: &SketchOverlay,
+    s: &cadrs_sketch::Sketch,
+    map: &crate::sketch_tools::ScreenMap,
+    p: Vec2,
+) -> Option<DimensionId> {
+    use crate::sketch_tools::BESIDE;
+    use cadrs_sketch::hit;
+    let on = dim_at(overlay, p);
+    let at = SVec2::new(p.x as f64, p.y as f64);
+    // (Beside a value, on a line as a mouse would be: that is meant. The top of a small hole
+    // was the size of the hole next to it.)
+    let on_line = || {
+        let text = |l: &DimLabel| Some(l.id) == on && l.beside(p) == 0.0;
+        let reach = hit::CURVE_TOLERANCE_PX / hit::curve_tolerance_px();
+        hit::coarse_pointer()
+            && !overlay.dims.iter().any(text)
+            && hit::hit_where(s, at, |q| map.to_screen64(q), reach, |_| true).is_some()
+    };
+    if on.is_some() && !on_line() || !hit::coarse_pointer() {
+        return on;
+    }
+    if hit::hit_test(s, at, |q| map.to_screen64(q)).is_some()
+        || crate::sketch_glyphs::glyph_at(overlay, p).is_some()
+    {
+        return None;
+    }
+    let nearest = |off: &dyn Fn(&DimLabel) -> f32, reach: f64| {
+        overlay
+            .dims
+            .iter()
+            .map(|l| (l.id, off(l)))
+            .filter(|(_, d)| f64::from(*d) <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id)
+    };
+    nearest(&|l| l.beside(p), BESIDE * hit::point_tolerance_px())
+        .or_else(|| nearest(&|l| l.off_lines(p), BESIDE * hit::curve_tolerance_px()))
 }
 
 /// The dimension whose value label is under a screen point.
@@ -135,6 +203,18 @@ pub fn dim_at(overlay: &SketchOverlay, p: Vec2) -> Option<DimensionId> {
         .rev()
         .find(|l| l.contains(p))
         .map(|l| l.id)
+}
+
+/// The dimension whose value a hand's pull at `p` is for while it draws or constrains: the one
+/// whose text it is on or, with nothing of the sketch there (`taken`), beside.
+pub fn value_at(
+    overlay: &SketchOverlay,
+    p: Vec2,
+    taken: impl FnOnce() -> bool,
+) -> Option<DimensionId> {
+    let id = dim_at(overlay, p)?;
+    let on = |l: &DimLabel| l.id == id && l.beside(p) == 0.0;
+    (overlay.dims.iter().any(on) || !taken()).then_some(id)
 }
 
 /// The text a dimension shows: "50", "Ø20", "R8", "30°", "⌒47.12" (an arc's length, ISO 129-1's
@@ -221,12 +301,28 @@ pub fn dimension_name(sketch: &cadrs_sketch::Sketch, id: DimensionId) -> Option<
         .map(|k| format!("D{}", k + 1))
 }
 
+/// Whether the last of `picks`, one of the sketch's axes, would make an angle of what can be
+/// measured without it. An axis runs right across the sketch, where a hand puts the length of a
+/// line down; the angle to it is had by picking the axis first.
+fn turns_into_angle(s: &cadrs_sketch::Sketch, picks: &[SketchEntity], at: SVec2) -> bool {
+    matches!(
+        picks.last(),
+        Some(SketchEntity::XAxis | SketchEntity::YAxis)
+    ) && cadrs_sketch::dimension::propose(s, picks, at)
+        .is_some_and(|d| matches!(d.kind, DimensionKind::Angle { .. }))
+}
+
 #[derive(Default)]
 struct PointerState {
     press: Option<Vec2>,
+    /// The value editor open when it was pressed. (One the click itself opened, the width of the
+    /// slot it finished, stays open.)
+    editing: Option<Entity>,
     cursor: Option<Vec2>,
     /// The last click on a dimension label, for double-clicks.
     last_label_click: Option<(DimensionId, f32)>,
+    /// The Dimension tool was on the frame before.
+    was_active: bool,
 }
 
 fn reset_dimension_tool(
@@ -257,6 +353,7 @@ fn dimension_pointer(
     q_edit: Query<(&ComputedNode, &UiGlobalTransform), With<DimEditBox>>,
     mut state: Local<PointerState>,
     external: Res<crate::sketch_tools::ExternalSnap>,
+    mut selection: ResMut<crate::sketch_tools::SketchSelection>,
     mut commands: Commands,
 ) {
     let (Some(map), Some(sketch)) = (
@@ -268,11 +365,25 @@ fn dimension_pointer(
     };
     // Picks and proposals are made on the copy with the face's part edges (a sketch on a
     // face measures to them; `place` uses the ones measured).
-    let sketch: &cadrs_sketch::Sketch = session
+    let copy = session
         .as_deref()
         .and_then(|s| external.get(s.feature))
-        .map_or(sketch, |(_, e)| &e.sketch);
+        .map(|(_, e)| e);
+    let sketch: &cadrs_sketch::Sketch = copy.map_or(sketch, |e| &e.sketch);
     let active = tool.tool == SketchTool::Dimension;
+    // Chosen by a hand with something selected that can be measured, it measures that, as a
+    // constraint tool takes what is selected.
+    if active
+        && !std::mem::replace(&mut state.was_active, active)
+        && cadrs_sketch::hit::coarse_pointer()
+        && dim.picks.is_empty()
+        && (1..=2).contains(&selection.0.len())
+        && accepts(sketch, &selection.0)
+    {
+        dim.picks = std::mem::take(&mut selection.0);
+        dim.clicks = vec![SVec2::new(f64::NAN, f64::NAN); dim.picks.len()];
+    }
+    state.was_active = active;
     if !active && (!dim.picks.is_empty() || dim.preview.is_some()) {
         dim.picks.clear();
         dim.preview = None;
@@ -320,26 +431,74 @@ fn dimension_pointer(
             PointerAction::Press(PointerButton::Primary) => {
                 state.cursor = Some(pos);
                 state.press = (over && !on_editor(pos)).then_some(pos);
+                state.editing = editor.open.map(|o| o.entity);
             }
             PointerAction::Release(PointerButton::Primary) => {
+                // (A hand's pull on the open value is to type it anew. The caret it put before the
+                // digits made 8070 of 80 typed over 70.)
+                if cadrs_sketch::hit::coarse_pointer() && on_editor(pos) {
+                    commands.queue(select_open_value);
+                }
                 let Some(press) = state.press.take() else {
                     continue;
                 };
                 if press.distance(pos) > crate::sketch_tools::DRAG_THRESHOLD {
                     continue;
                 }
+                let hit = hit_side(sketch, SVec2::new(pos.x as f64, pos.y as f64), |p| {
+                    map.to_screen64(p)
+                })
+                .map(|h| h.entity)
+                .or_else(|| map.axis_at(pos));
                 // A click elsewhere closes the editor (keeping a valid typed value).
-                if editor.open.is_some() {
-                    commands.queue(|world: &mut World| close_editor(world, true));
-                    if active {
+                if editor.open.is_some_and(|o| state.editing == Some(o.entity)) {
+                    let edited = editor.open.map(|o| o.id);
+                    let was = editor.open.map(|o| o.entity);
+                    commands.queue(move |world: &mut World| {
+                        // (The same pull may have opened another already.)
+                        if world.resource::<DimensionEditor>().open.map(|o| o.entity) != was {
+                            return;
+                        }
+                        close_editor(world, true);
+                        if let Some(id) = edited {
+                            deselect_edited(world, id);
+                        }
+                    });
+                    // (A hand's pull on another value is for that value.)
+                    let another = cadrs_sketch::hit::coarse_pointer()
+                        && dim_meant(&overlay, sketch, &map, pos)
+                            .is_some_and(|d| Some(d) != edited);
+                    // (And one on something to measure goes on to measure it: it lit up as what
+                    // the pull would take, and was only let go of the value for.)
+                    let measures = cadrs_sketch::hit::coarse_pointer()
+                        && hit.is_some_and(|e| {
+                            matches!(e, SketchEntity::Curve(_) | SketchEntity::Point(_))
+                                && accepts(sketch, &[e])
+                        });
+                    if active && !another && !measures {
                         continue;
                     }
                 }
                 // Double-clicking a value edits it.
-                if let Some(id) = dim_at(&overlay, pos) {
+                let placing =
+                    active && dim.preview.is_some() && cadrs_sketch::hit::coarse_pointer();
+                // (While a hand draws or constrains, a pull is for that: one beside a value began
+                // a shape and opened the value too, and the size typed went to the value.)
+                let for_tool =
+                    cadrs_sketch::hit::coarse_pointer() && !active && !tool.tool.selects();
+                let meant = (!placing && !for_tool)
+                    .then(|| dim_meant(&overlay, sketch, &map, pos))
+                    .flatten();
+                if let Some(id) = meant {
                     let now = time.elapsed_secs();
+                    // (A hand's click is on the value or not at all: one is enough.)
+                    let hand = cadrs_sketch::hit::coarse_pointer();
                     match state.last_label_click {
-                        Some((last, t)) if last == id && now - t <= DOUBLE_CLICK_TIME => {
+                        last if hand
+                            || last.is_some_and(|(last, t)| {
+                                last == id && now - t <= DOUBLE_CLICK_TIME
+                            }) =>
+                        {
                             state.last_label_click = None;
                             dim.picks.clear();
                             dim.preview = None;
@@ -353,17 +512,15 @@ fn dimension_pointer(
                 if !active {
                     continue;
                 }
-                let hit = hit_test(sketch, SVec2::new(pos.x as f64, pos.y as f64), |p| {
-                    map.to_screen64(p)
-                })
-                .map(|h| h.entity)
-                .or_else(|| map.axis_at(pos));
                 let click = map.to_sketch(pos).unwrap_or(SVec2::new(f64::NAN, f64::NAN));
                 let mut with = dim.picks.clone();
                 let fits = hit.is_some_and(|e| {
                     !dim.picks.contains(&e) && dim.picks.len() < 2 && {
                         with.push(e);
                         accepts(sketch, &with)
+                            && !(cadrs_sketch::hit::coarse_pointer()
+                                && dim.preview.is_some()
+                                && turns_into_angle(sketch, &with, click))
                     }
                 });
                 if fits {
@@ -375,18 +532,37 @@ fn dimension_pointer(
                     dim.clicks.clear();
                     commands.queue(move |world: &mut World| place(world, d));
                 } else {
+                    // (An axis alone has no size, and nothing said why the pull did nothing.)
+                    if cadrs_sketch::hit::coarse_pointer() && !dim.picks.is_empty() {
+                        commands.queue(|world: &mut World| {
+                            crate::refusal::refuse(world, tr("sketch-dim-measure-to"))
+                        });
+                    } else if hit.is_none() {
+                        crate::sketch_tools::nothing_there(&mut commands);
+                    }
                     dim.picks.clear();
                     dim.clicks.clear();
                     if let Some(e) = hit
                         && accepts(sketch, &[e])
                     {
                         dim.picks.push(e);
+                        // (What kept the last size from being set was marked.)
+                        if cadrs_sketch::hit::coarse_pointer() {
+                            selection.0.clear();
+                        }
                         dim.clicks.push(click);
                     }
                 }
             }
             _ => {}
         }
+    }
+    let pointed = state
+        .cursor
+        .filter(|_| over)
+        .and_then(|c| dim_at(&overlay, c));
+    if dim.pointed != pointed {
+        dim.pointed = pointed;
     }
     // The dimension follows the cursor: its value centered 5 px above the pointer's tip
     // (`screens/16a`: pointer at (355, 103), text center (354, 98)).
@@ -397,10 +573,18 @@ fn dimension_pointer(
             .enumerate()
             .map(|(i, e)| (*e, dim.clicks.get(i).copied().filter(|c| c.x.is_finite())))
             .collect();
+        let with = if cadrs_sketch::hit::coarse_pointer() {
+            cadrs_sketch::dimension::from_centres(sketch, &with)
+        } else {
+            with
+        };
         state
             .cursor
             .and_then(|c| map.to_sketch(c - Vec2::new(0.0, 5.0)))
-            .and_then(|c| propose_at(sketch, &with, c))
+            .and_then(|c| match copy {
+                Some(e) => e.propose_dimension(&with, c),
+                None => propose_at(sketch, &with, c),
+            })
     } else {
         None
     };
@@ -458,8 +642,17 @@ fn place(world: &mut World, mut d: Dimension) {
     let map = world.resource::<crate::sketch_tools::SketchScreen>().active;
     // The first dimension of a sketch scales it (S13.3), when its value is typed.
     let mut first = false;
+    // (Drawn by a hand on or about a part, everything is where it was put: of four holes on a plate
+    // the first one's size moved the other three off it.)
+    let placed = cadrs_sketch::hit::coarse_pointer()
+        && world
+            .get_resource::<crate::parts::PartCache>()
+            .is_some_and(|c| c.shown_bounds().is_some());
     if let Some(sk) = world_sketch(world) {
-        first = sk.dimensions.is_empty();
+        // (By a hand, only a size does: a hole put 12 from an edge shrank the plate.)
+        first = sk.dimensions.is_empty()
+            && !placed
+            && !(cadrs_sketch::hit::coarse_pointer() && between(sk, &d.kind));
         d.driven = cadrs_sketch::dimension::over_defines(sk, &d);
         // Placed where it was shown while following the cursor.
         if let Some(map) = map {
@@ -498,13 +691,36 @@ fn place(world: &mut World, mut d: Dimension) {
             .find(|(_, x)| x.kind.same(&d.kind))
             .map(|(k, _)| k)
     });
+    if d.driven {
+        crate::sketch_release::blocked(world, id, &d);
+    }
     if let Some(id) = id
         && !d.driven
     {
         open_editor(world, id);
+        let step = world.resource::<ActiveDocument>().history.last_step();
+        world.resource_mut::<DimensionEditor>().placed = step
+            .filter(|_| cadrs_sketch::hit::coarse_pointer())
+            .map(|step| (id, step));
         if first && d.kind.quantity() == units::Quantity::Length {
             world.resource_mut::<DimensionEditor>().first = Some(id);
         }
+    }
+}
+
+/// Whether a dimension says how far two things are apart, not how large one of them is.
+fn between(s: &cadrs_sketch::Sketch, kind: &DimensionKind) -> bool {
+    match *kind {
+        DimensionKind::Diameter { .. }
+        | DimensionKind::Radius { .. }
+        | DimensionKind::ArcLength { .. } => false,
+        DimensionKind::Aligned { a, b }
+        | DimensionKind::Horizontal { a, b }
+        | DimensionKind::Vertical { a, b } => !s.curves_at(a).any(|c| {
+            s.curve_ends(c)
+                .is_some_and(|(p, q)| (p, q) == (a, b) || (p, q) == (b, a))
+        }),
+        _ => true,
     }
 }
 
@@ -646,6 +862,15 @@ fn on_dimension_menu(
     });
 }
 
+/// Opens dimension `id`'s value, keeping what was typed in another.
+pub(crate) fn edit_value(world: &mut World, id: DimensionId) {
+    if let Some(was) = world.resource::<DimensionEditor>().open {
+        close_editor(world, true);
+        deselect_edited(world, was.id);
+    }
+    open_editor(world, id);
+}
+
 /// Opens the value editor on a dimension (closing any other).
 pub fn open_editor(world: &mut World, id: DimensionId) {
     close_editor(world, false);
@@ -705,6 +930,55 @@ fn editor_formula(
     shown_formula(world_sketch(world)?, id, d, u).map(str::to_string)
 }
 
+/// Deletes the dimension whose value is being edited (VR's Delete button).
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn delete_edited(world: &mut World) {
+    let Some(open) = world.resource::<DimensionEditor>().open else {
+        return;
+    };
+    let Some(target) = world
+        .get_resource::<crate::sketch::SketchSession>()
+        .map(|s| (s.element, s.feature))
+    else {
+        return;
+    };
+    world.resource_mut::<DimensionEditor>().next.clear();
+    close_editor(world, false);
+    world
+        .resource_mut::<crate::sketch_tools::SketchSelection>()
+        .0
+        .retain(|e| *e != cadrs_sketch::SketchEntity::Dimension(open.id));
+    let op = SketchOp::Delete {
+        curves: vec![],
+        points: vec![],
+        dimensions: vec![open.id],
+        constraints: vec![],
+    };
+    crate::sketch_tools::execute_now(world, target, op);
+}
+
+/// The open editor's value takes the focus, all of it selected.
+fn select_open_value(world: &mut World) {
+    let Some(open) = world.resource::<DimensionEditor>().open else {
+        return;
+    };
+    let mut stack = vec![open.entity];
+    while let Some(e) = stack.pop() {
+        if world.get::<cadrs_ui::DimEditField>(e).is_some() {
+            if let Some(mut t) = world.get_mut::<bevy::text::EditableText>(e) {
+                t.queue_edit(bevy::text::TextEdit::SelectAll);
+            }
+            world
+                .resource_mut::<bevy::input_focus::InputFocus>()
+                .set(e, bevy::input_focus::FocusCause::Pressed);
+            return;
+        }
+        if let Some(c) = world.get::<Children>(e) {
+            stack.extend(c.iter());
+        }
+    }
+}
+
 /// Closes the value editor; with `commit`, a valid typed value is set first.
 fn close_editor(world: &mut World, commit: bool) {
     let Some(open) = world.resource_mut::<DimensionEditor>().open.take() else {
@@ -726,7 +1000,8 @@ fn close_editor(world: &mut World, commit: bool) {
     if let Ok(e) = world.get_entity_mut(open.entity) {
         e.despawn();
     }
-    world.resource_mut::<DimensionEditor>().first = None;
+    let mut editor = world.resource_mut::<DimensionEditor>();
+    (editor.first, editor.placed) = (None, None);
     let frame = world.resource::<bevy::diagnostic::FrameCount>().0;
     world.resource_mut::<QuickDimFlow>().consumed_frame = Some(frame);
     world.resource_mut::<InputFocus>().clear();
@@ -793,6 +1068,11 @@ fn value_for(world: &World, id: DimensionId, text: &str) -> Result<f64, String> 
             }
             e => e.to_string(),
         })?;
+    // (To a hand a dimension is a size, as it is while a shape is drawn: a minus slipped in turned
+    // the sketch over or did nothing to be seen.)
+    if v < 0.0 && d.kind.signed() && cadrs_sketch::hit::coarse_pointer() {
+        return Err(tr("sketch-typed-not-a-size"));
+    }
     // The sketch's own rule (#96: a distance may be negative, the other side; an angle up to
     // 360°, round the outside past 180°), its first letter up.
     cadrs_sketch::ops::check_value(&d, v).map_err(|e| {
@@ -802,7 +1082,50 @@ fn value_for(world: &World, id: DimensionId, text: &str) -> Result<f64, String> 
             None => e,
         }
     })?;
+    if let Some(sk) = world_sketch(world) {
+        let first = world.resource::<DimensionEditor>().first == Some(id);
+        if let Some(limit) = fillet_without_room(sk, id, v, first) {
+            return Err(match limit {
+                Some(max) => tr_with(
+                    "sketch-dim-fillet-too-large",
+                    &[("size", &u.with_unit(max, units::Quantity::Length))],
+                ),
+                None => tr("sketch-dim-fillet-no-room"),
+            });
+        }
+    }
     Ok(v)
+}
+
+/// Whether the value `v` for dimension `id` leaves a fillet of the sketch no room, which would
+/// turn its outline over: the most its radius can be when it is the radius being typed, else
+/// none (a side made too short for its corners).
+fn fillet_without_room(
+    sk: &cadrs_sketch::Sketch,
+    id: DimensionId,
+    v: f64,
+    first: bool,
+) -> Option<Option<f64>> {
+    use cadrs_sketch::entity::{fillet_fits, fillet_limit};
+    let fitting: Vec<cadrs_sketch::CurveId> = sk
+        .curves
+        .keys()
+        .filter(|c| sk.fillet_sharp(*c).is_some() && fillet_fits(sk, *c))
+        .collect();
+    if fitting.is_empty() {
+        return None;
+    }
+    let mut then = sk.clone();
+    set_value_op(sk, id, v, first).apply(&mut then).ok()?;
+    if fitting.iter().all(|c| fillet_fits(&then, *c)) {
+        return None;
+    }
+    Some(match sk.dimensions.get(id)?.kind {
+        DimensionKind::Radius { curve } if fitting.contains(&curve) => {
+            fillet_limit(sk, curve).filter(|max| *max <= v)
+        }
+        _ => None,
+    })
 }
 
 /// The variables the sketch being edited can use: the Variable Studios' and those above it.
@@ -863,6 +1186,12 @@ fn on_new_variable(ev: On<NewVariable>, mut commands: Commands) {
     });
 }
 
+/// Sets a dimension to a value shown by pointing, not typed.
+pub(crate) fn set_to(world: &mut World, id: DimensionId, value: f64) {
+    close_editor(world, false);
+    set_value(world, id, value, "");
+}
+
 fn set_value(world: &mut World, id: DimensionId, value: f64, text: &str) {
     let Some(s) = world.get_resource::<SketchSession>() else {
         return;
@@ -897,15 +1226,36 @@ fn set_value(world: &mut World, id: DimensionId, value: f64, text: &str) {
     } else {
         SketchOp::Batch(vec![op, SketchOp::SetDimensionExpr { id, expr }])
     };
-    if let Some(mut doc) = world.get_resource_mut::<ActiveDocument>()
-        && let Err(e) = doc.execute(&EditSketch {
-            element,
-            feature,
-            op,
-        })
-    {
-        warn!("cannot set the dimension: {e}");
+    let placed = world.resource::<DimensionEditor>().placed;
+    let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
+        return;
+    };
+    match doc.execute(&EditSketch {
+        element,
+        feature,
+        op,
+    }) {
+        Ok(()) => {
+            if let Some((_, step)) = placed.filter(|(of, _)| *of == id) {
+                doc.join_last(step);
+            }
+        }
+        Err(e) => warn!("cannot set the dimension: {e}"),
     }
+}
+
+/// The open value is of a fillet and is too large for it: the most it can be (mm), itself too
+/// large.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn past_limit(world: &World) -> Option<(DimensionId, f64)> {
+    let editor = world.get_resource::<DimensionEditor>()?;
+    let open = editor.open?;
+    world.get::<DimEditBox>(open.entity)?.error.as_ref()?;
+    let units = world.resource::<crate::WorkspaceUnits>().0;
+    let typed = units.parse_length(&editor_text(world, open.entity)?)?;
+    let first = editor.first == Some(open.id);
+    let limit = fillet_without_room(world_sketch(world)?, open.id, typed, first)??;
+    Some((open.id, limit))
 }
 
 /// The edit that gives dimension `id` the value `value`, scaling the whole sketch for its first
@@ -940,18 +1290,77 @@ fn on_commit(ev: On<DimEditCommit>, mut commands: Commands) {
                 set_value(world, open.id, v, &typed);
                 finish_preview(world, true);
                 close_editor(world, false);
+                deselect_edited(world, open.id);
                 open_next_editor(world);
             }
-            Err(msg) => {
-                if let Some(mut b) = world.get_mut::<DimEditBox>(open.entity) {
-                    b.set_error(msg, text.clone());
-                }
-                let frame = world.resource::<bevy::diagnostic::FrameCount>().0;
-                world.resource_mut::<QuickDimFlow>().consumed_frame = Some(frame);
-                note_config_problem(world, open.id, &text);
-            }
+            Err(msg) => refuse_value(world, open, &text, msg),
         }
     });
+}
+
+/// The editor stays open and says what is wrong with `text`.
+fn refuse_value(world: &mut World, open: OpenEdit, text: &str, msg: String) {
+    if let Some(mut b) = world.get_mut::<DimEditBox>(open.entity) {
+        b.set_error(msg, text.to_string());
+    }
+    let frame = world.resource::<bevy::diagnostic::FrameCount>().0;
+    world.resource_mut::<QuickDimFlow>().consumed_frame = Some(frame);
+    note_config_problem(world, open.id, text);
+}
+
+/// A hand's pull opened the value, and with the value set that is done. (Left selected, the
+/// dimension was deleted with whatever was picked next.)
+fn deselect_edited(world: &mut World, id: DimensionId) {
+    if cadrs_sketch::hit::coarse_pointer() {
+        world
+            .resource_mut::<crate::sketch_tools::SketchSelection>()
+            .0
+            .retain(|e| *e != SketchEntity::Dimension(id));
+    }
+}
+
+/// The value open for a shape a hand has just drawn (a slot's width) is part of drawing it: typed,
+/// it is of the same undo step.
+pub(crate) fn typed_with_the_shape(world: &mut World) {
+    let step = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| d.history.last_step())
+        .filter(|_| cadrs_sketch::hit::coarse_pointer());
+    let mut editor = world.resource_mut::<DimensionEditor>();
+    editor.placed = editor.open.map(|o| o.id).zip(step);
+}
+
+/// The open value of a dimension there already is left as it was.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn leave_as_it_was(world: &mut World, id: DimensionId) {
+    drop_open_value(world);
+    deselect_edited(world, id);
+}
+
+/// Closes the open value as it was.
+pub(crate) fn drop_open_value(world: &mut World) {
+    world.resource_mut::<DimensionEditor>().next.clear();
+    close_editor(world, false);
+}
+
+/// The user goes on to something else with a dimension's value open: what is typed is set, as a
+/// click elsewhere sets it. False when it can't be: the editor stays open and says why.
+pub(crate) fn keep_open_value(world: &mut World) -> bool {
+    let Some(open) = world.get_resource::<DimensionEditor>().and_then(|e| e.open) else {
+        return true;
+    };
+    let text = editor_text(world, open.entity).unwrap_or_default();
+    // (Emptied: nothing typed in its place, so it stays what it was.)
+    if !text.trim().is_empty()
+        && let Err(msg) = value_for(world, open.id, &value_text(&text))
+    {
+        refuse_value(world, open, &text, msg);
+        return false;
+    }
+    world.resource_mut::<DimensionEditor>().next.clear();
+    close_editor(world, true);
+    deselect_edited(world, open.id);
+    true
 }
 
 /// The configuration's variable to blame when `text` is a value dimension `id` can't take: one
@@ -1135,6 +1544,22 @@ fn sync_dim_edit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How far a pull is from a value's box and from the dimension's lines.
+    #[test]
+    fn a_pull_beside_a_value_is_measured() {
+        let l = DimLabel {
+            id: DimensionId::default(),
+            center: Vec2::new(100.0, 50.0),
+            half: Vec2::new(20.0, 10.0),
+            lines: vec![[Vec2::new(0.0, 50.0), Vec2::new(80.0, 50.0)]],
+        };
+        assert_eq!(l.beside(Vec2::new(110.0, 55.0)), 0.0);
+        assert_eq!(l.beside(Vec2::new(123.0, 64.0)), 5.0);
+        assert_eq!(l.off_lines(Vec2::new(40.0, 53.0)), 3.0);
+        // Past its end.
+        assert_eq!(l.off_lines(Vec2::new(-3.0, 54.0)), 5.0);
+    }
 
     #[test]
     fn texts() {

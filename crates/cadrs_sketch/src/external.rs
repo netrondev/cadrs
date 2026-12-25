@@ -330,6 +330,15 @@ impl External {
         }
     }
 
+    /// [`crate::dimension::propose_at`] on [`Self::sketch`].
+    pub fn propose_dimension(
+        &self,
+        picks: &[(crate::SketchEntity, Option<Vec2>)],
+        cursor: Vec2,
+    ) -> Option<crate::Dimension> {
+        crate::dimension::propose_among(&self.sketch, picks, cursor, |k| self.is_edge(k))
+    }
+
     /// The part edges a dimension made against [`Self::sketch`] measures, or whose ends it
     /// measures from, to use (construction, linked) before it goes into `base`, the sketch the
     /// copy was made from. Empty when it measures only the sketch's own geometry.
@@ -776,6 +785,52 @@ mod tests {
             unreachable!()
         };
         assert!(s.point_is_linked(c) && s.pos(c).distance(Vec2::new(0.0, 40.0)) < 1e-9);
+    }
+
+    /// The distance from a hole or a line to the edge of a part is that distance wherever its
+    /// label is put, before the edge is used and after: beyond the edge it was doubled, as
+    /// across a centreline.
+    #[test]
+    fn a_distance_to_an_edge_is_never_doubled() {
+        use crate::{CurveRef, DimensionKind, SketchEntity, dimension};
+        let mut base = face();
+        let center = base.add_point(Vec2::new(11.0, 20.0));
+        let side = base.add_line(Vec2::new(11.0, 30.0), Vec2::new(11.0, 35.0));
+        let ext = External::of(&base).unwrap();
+        let at = Vec2::new(0.0, 20.0);
+        let left = ext
+            .curves
+            .keys()
+            .copied()
+            .find(|k| {
+                ext.sketch.curve_ends(*k).is_some_and(|(a, b)| {
+                    ext.sketch.pos(a).midpoint(ext.sketch.pos(b)).distance(at) < 1e-9
+                })
+            })
+            .unwrap();
+        for from in [SketchEntity::Point(center), SketchEntity::Curve(side)] {
+            for (label, y) in [(5.0, 10.0), (-15.0, 10.0), (-15.0, 60.0), (30.0, -5.0)] {
+                let cursor = Vec2::new(label, y);
+                let picks = [(from, None), (SketchEntity::Curve(left), None)];
+                let d = ext.propose_dimension(&picks, cursor).unwrap();
+                assert!((d.value - 11.0).abs() < 1e-9, "{d:?} at {cursor:?}");
+                let items = ext.dimension_uses(&base, &d.kind);
+                let mut used = base.clone();
+                SketchOp::UseConstruction { items }
+                    .apply(&mut used)
+                    .unwrap();
+                let kind = ext.relinked_dimension(&base, &used, d.kind).unwrap();
+                let DimensionKind::PointLine { line, .. } = kind else {
+                    panic!("{kind:?}")
+                };
+                let CurveRef::Curve(edge) = line else {
+                    unreachable!()
+                };
+                let picks = [from, SketchEntity::Curve(edge)];
+                let d = dimension::propose(&used, &picks, cursor).unwrap();
+                assert!((d.value - 11.0).abs() < 1e-9, "{d:?} used, at {cursor:?}");
+            }
+        }
     }
 
     /// Another sketch's line from (30, 0) to (30, 20), as references: its two points and the

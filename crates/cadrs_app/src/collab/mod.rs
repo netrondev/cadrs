@@ -24,6 +24,7 @@ use cadrs_ui::i18n::{tr, tr_with};
 
 use crate::{ActiveDocument, AppClock, AppState, DocumentStore};
 
+pub mod bodies;
 pub mod comments;
 pub mod live;
 pub mod locks;
@@ -43,6 +44,7 @@ impl Plugin for CollabPlugin {
         app.init_resource::<Joins>()
             .init_resource::<PendingJoin>()
             .add_systems(Update, poll_joins.run_if(resource_exists::<Iroh>));
+        bodies::plugin(app);
         comments::plugin(app);
         live::plugin(app);
         locks::plugin(app);

@@ -4,6 +4,8 @@
 //! Every edit ends by solving the sketch ([`crate::solve::solve`]), so geometry always satisfies
 //! its constraints and dimensions (conflicting ones are left unsolved, and drawn red).
 
+use std::collections::{HashMap, HashSet};
+
 use serde::{Deserialize, Serialize};
 
 use crate::constraint::{Constraint, ConstraintOf, CurveRef, PointRef};
@@ -188,6 +190,9 @@ pub enum SketchOp {
     /// and the curves that share it each get a point of their own there, free to come apart
     /// (see [`Sketch::split_point`]).
     SplitPoint { point: PointId },
+    /// Gives one curve a point of its own where it shares `point` with others
+    /// ([`Sketch::detach`]): what else is there stays joined.
+    Detach { curve: CurveId, point: PointId },
     /// An ellipse (S8): its center, the end of its major axis and its minor radius. With
     /// `axes` (#791), its major and minor axes too, as construction lines held to it (see
     /// [`crate::entity::ellipse_axes`]); off when not given, so edits recorded before it load.
@@ -413,7 +418,9 @@ impl SketchOp {
             SketchOp::Offset { .. } => "Offset".into(),
             SketchOp::Scale { .. } => "Scale sketch".into(),
             SketchOp::AddPoint { .. } => "Add point".into(),
-            SketchOp::SplitPoint { .. } => "Delete coincident constraint".into(),
+            SketchOp::SplitPoint { .. } | SketchOp::Detach { .. } => {
+                "Delete coincident constraint".into()
+            }
             SketchOp::AddEllipse { .. } => "Add ellipse".into(),
             SketchOp::AddEllipseArc { .. } => "Add elliptical arc".into(),
             SketchOp::AddBezier { .. } => "Add Bézier curve".into(),
@@ -553,6 +560,7 @@ impl SketchOp {
         match self {
             SketchOp::AddConstraint { constraints, .. } => {
                 for c in constraints {
+                    pre_place(s, c);
                     let ConstraintOf::Normal(CurveRef::Curve(l), CurveRef::Curve(k)) = *c else {
                         continue;
                     };
@@ -1147,6 +1155,10 @@ impl SketchOp {
                     Err("the point is not coincident with anything".into())
                 }
             }
+            SketchOp::Detach { curve, point } => s
+                .detach(*curve, *point)
+                .map(|_| ())
+                .ok_or_else(|| "the curve has no point there".into()),
             SketchOp::AddEllipseArc {
                 center,
                 major,
@@ -1488,6 +1500,7 @@ impl SketchOp {
         match self {
             SketchOp::Delete { .. }
             | SketchOp::SplitPoint { .. }
+            | SketchOp::Detach { .. }
             | SketchOp::Trim { .. }
             | SketchOp::FilletLines { .. }
             | SketchOp::ChamferLines { .. }
@@ -1495,6 +1508,153 @@ impl SketchOp {
             SketchOp::Batch(ops) => ops.iter().any(SketchOp::removes),
             _ => false,
         }
+    }
+}
+
+/// Whether nothing but curve `c` holds its point `p`: no other curve, no constraint, and no
+/// dimension but the length between its own ends.
+fn loose(s: &Sketch, c: CurveId, p: PointId) -> bool {
+    let own = |k: &crate::DimensionKind| {
+        matches!((*k, s.curve_ends(c)), (crate::DimensionKind::Aligned { a, b }, Some((x, y)))
+            if (a, b) == (x, y) || (a, b) == (y, x))
+    };
+    s.curves_at(p).all(|o| o == c)
+        && !s.constraints.values().any(|x| x.uses_point(p))
+        && !s
+            .dimensions
+            .values()
+            .any(|d| d.kind.uses_point(p) && !own(&d.kind))
+}
+
+/// Whether anything fixes how curve `c` lies: a constraint on it other than of its size.
+fn held(s: &Sketch, c: CurveId) -> bool {
+    s.constraints
+        .values()
+        .any(|x| x.uses_curve(c) && !matches!(x, ConstraintOf::Equal(..)))
+        || s.dimensions.values().any(|d| {
+            d.kind.uses_curve(c)
+                && !matches!(
+                    d.kind,
+                    crate::DimensionKind::Diameter { .. } | crate::DimensionKind::Radius { .. }
+                )
+        })
+}
+
+/// Puts a loose line or circle where the new constraint `c` holds, at the size it has: turned
+/// about its middle (or the end that is held), or moved the short way. The solver's own first step
+/// is along the constraint's slope, which for two lines far from square is a long one: it made
+/// both more than twice as long.
+fn pre_place(s: &mut Sketch, c: &Constraint) {
+    let curve = |c: CurveRef| match c {
+        CurveRef::Curve(k) => s.curves.get(k).map(|x| (k, x.kind)),
+        _ => None,
+    };
+    let along = |c: CurveRef| match c {
+        CurveRef::XAxis => Some(Vec2::new(1.0, 0.0)),
+        CurveRef::YAxis => Some(Vec2::new(0.0, 1.0)),
+        CurveRef::Curve(k) => {
+            let (a, b) = s.curve_ends(k)?;
+            matches!(s.curves[k].kind, CurveKind::Line { .. })
+                .then(|| (s.pos(b) - s.pos(a)).normalize())
+        }
+    };
+    let moves = match *c {
+        ConstraintOf::Perpendicular(a, b) | ConstraintOf::Parallel(a, b) => {
+            let square = matches!(c, ConstraintOf::Perpendicular(..));
+            // The line picked second turns to the first, or the first to it.
+            [(b, a), (a, b)].into_iter().find_map(|(line, to)| {
+                let (k, CurveKind::Line { a, b }) = curve(line)? else {
+                    return None;
+                };
+                let dir = along(to).filter(|d| d.length() > 0.0)?;
+                let dir = if square { dir.perp() } else { dir };
+                if held(s, k) {
+                    return None;
+                }
+                let (pa, pb) = (s.pos(a), s.pos(b));
+                let dir = if dir.dot(pb - pa) < 0.0 { -dir } else { dir };
+                let long = pa.distance(pb);
+                match (loose(s, k, a), loose(s, k, b)) {
+                    (true, true) => {
+                        let mid = pa.midpoint(pb);
+                        Some(vec![
+                            (a, mid - dir * (long / 2.0)),
+                            (b, mid + dir * (long / 2.0)),
+                        ])
+                    }
+                    (false, true) => Some(vec![(b, pa + dir * long)]),
+                    (true, false) => Some(vec![(a, pb - dir * long)]),
+                    (false, false) => None,
+                }
+            })
+        }
+        ConstraintOf::Tangent(a, b) => {
+            // The circle picked second moves to the first shape, or the first to it.
+            let circle = [(b, a), (a, b)].into_iter().find_map(|(round, to)| {
+                let (k, CurveKind::Circle { center, radius }) = curve(round)? else {
+                    return None;
+                };
+                if held(s, k) || !loose(s, k, center) {
+                    return None;
+                }
+                let at = s.pos(center);
+                // From what it is to touch: the way to its centre, how far that is and is to be.
+                let (from, far) = match curve(to)? {
+                    (
+                        _,
+                        CurveKind::Circle {
+                            center: o,
+                            radius: r,
+                        },
+                    ) => {
+                        let o = s.pos(o);
+                        let (outside, inside) = (r + radius, (r - radius).abs());
+                        let d = at.distance(o);
+                        let near = (d - outside).abs() <= (d - inside).abs();
+                        (o, if near { outside } else { inside })
+                    }
+                    (l, CurveKind::Line { .. }) => {
+                        let (p, _) = s.curve_ends(l)?;
+                        let dir = along(to)?;
+                        (s.pos(p) + dir * dir.dot(at - s.pos(p)), radius)
+                    }
+                    _ => return None,
+                };
+                let way = at - from;
+                (way.length() > crate::MERGE_EPS)
+                    .then(|| vec![(center, from + way.normalize() * far)])
+            });
+            // A circle that is held stays: a loose line moves up to it, as it lies. (Left to
+            // the solve, the circle grew to meet it, and with it those of its size.)
+            circle.or_else(|| {
+                [(b, a), (a, b)].into_iter().find_map(|(line, round)| {
+                    let (k, CurveKind::Line { a, b }) = curve(line)? else {
+                        return None;
+                    };
+                    let (center, radius) = match curve(round)?.1 {
+                        CurveKind::Circle { center, radius } => (center, radius),
+                        CurveKind::Arc { center, start, .. } => {
+                            (center, s.pos(center).distance(s.pos(start)))
+                        }
+                        _ => return None,
+                    };
+                    if held(s, k) || !loose(s, k, a) || !loose(s, k, b) {
+                        return None;
+                    }
+                    let dir = along(line)?;
+                    let (pa, pb, at) = (s.pos(a), s.pos(b), s.pos(center));
+                    let way = pa + dir * dir.dot(at - pa) - at;
+                    (way.length() > crate::MERGE_EPS).then(|| {
+                        let by = way.normalize() * (radius - way.length());
+                        vec![(a, pa + by), (b, pb + by)]
+                    })
+                })
+            })
+        }
+        _ => None,
+    };
+    if let Some(m) = moves {
+        move_points(s, &m);
     }
 }
 
@@ -1522,23 +1682,20 @@ fn solve_holding(s: &mut Sketch, held: &[Constraint]) {
         }
     }
     if solve::solve(&mut trial).conflicting.is_empty() {
-        for (k, p) in &trial.points {
-            if let Some(q) = s.points.get_mut(k) {
-                q.pos = p.pos;
-            }
-        }
-        for (k, c) in &trial.curves {
-            if let Some(d) = s.curves.get_mut(k) {
-                d.kind = c.kind;
-            }
-        }
+        take_places(s, &trial);
     }
 }
 
 /// Solves moving only the first of `order`'s points if that is enough, else the first two,
-/// else everything with `order`'s weights (the rest heavier), else leaves it to the normal
-/// solve.
+/// else what must with the drawing's beginning in its place ([`solve_from_beginning`]), else
+/// everything with `order`'s weights (the rest heavier), else leaves it to the normal solve.
+///
+/// One that lays a corner of the drawing flat, or turns it inside out, gives way to everything
+/// moving evenly, if that keeps them all; so does the weighted one if it all but does: a triangle's side made as short as its corner is far from
+/// the base's end would put the corner on the base.
 fn solve_moving_first(s: &mut Sketch, order: &[(PointId, f64)]) {
+    let corners = corners(s);
+    let mut flat: Option<Sketch> = None;
     for n in 1..=order.len().min(2) {
         let free: Vec<PointId> = order[..n].iter().map(|(p, _)| *p).collect();
         let held: Vec<Constraint> = s
@@ -1552,20 +1709,189 @@ fn solve_moving_first(s: &mut Sketch, order: &[(PointId, f64)]) {
             trial.constraints.insert(*c);
         }
         if solve::solve(&mut trial).conflicting.is_empty() {
-            for (k, p) in &trial.points {
-                if let Some(q) = s.points.get_mut(k) {
-                    q.pos = p.pos;
-                }
+            if keeps_corners(&trial, &corners) {
+                take_places(s, &trial);
+                return;
             }
-            for (k, c) in &trial.curves {
-                if let Some(d) = s.curves.get_mut(k) {
-                    d.kind = c.kind;
-                }
-            }
-            return;
+            flat.get_or_insert(trial);
         }
     }
-    solve::solve_weighted(s, order, 25.0);
+    if flat.is_none()
+        && let [(a, _), (b, _)] = *order
+        && let Some(there) = solve_from_beginning(s, a, b, &corners)
+    {
+        take_places(s, &there);
+        return;
+    }
+    let reached = flat.is_some();
+    let first = flat.unwrap_or_else(|| {
+        let mut all = s.clone();
+        solve::solve_weighted(&mut all, order, 25.0);
+        all
+    });
+    let mut even = s.clone();
+    if solve::solve(&mut even).conflicting.is_empty()
+        && keeps_corners(&even, &corners)
+        && (!keeps_corners(&first, &corners) || (!reached && squeezes(&first, &even, &corners)))
+    {
+        take_places(s, &even);
+    } else {
+        take_places(s, &first);
+    }
+}
+
+/// Solves the new distance of `a` and `b` with the point its drawing was begun from left where it
+/// was put, and of the two the one drawn before the other, as far as both can: a rectangle grows
+/// from its first corner, or about its middle if it was drawn from there. (With nothing held each
+/// side takes a share: a width of 800 put right to 80 left the rectangle 380 off.)
+fn solve_from_beginning(s: &Sketch, a: PointId, b: PointId, corners: &[Corner]) -> Option<Sketch> {
+    let linked = linked(s, a);
+    let begun = s.points.keys().find(|p| linked.contains(p))?;
+    let (older, newer) = match s.points.keys().find(|p| *p == a || *p == b)? {
+        p if p == a => (a, b),
+        _ => (b, a),
+    };
+    [
+        vec![begun, older],
+        vec![begun, newer],
+        vec![begun],
+        vec![older],
+        vec![newer],
+    ]
+    .into_iter()
+    .find_map(|held| {
+        let mut trial = s.clone();
+        for p in held {
+            trial
+                .constraints
+                .insert(ConstraintOf::FixPoint(PointRef::Point(p)));
+        }
+        let done = solve::solve(&mut trial).conflicting.is_empty();
+        (done && keeps_corners(&trial, corners)).then_some(trial)
+    })
+}
+
+/// The points that hang together with `from`, by curves, constraints or dimensions.
+fn linked(s: &Sketch, from: PointId) -> HashSet<PointId> {
+    let mut sets: Vec<Vec<PointId>> = Vec::new();
+    let of = |c: CurveRef| match c {
+        CurveRef::Curve(k) => s.curves.get(k).map(|c| s.kind_points(k, &c.kind)),
+        _ => None,
+    };
+    let points = |p: PointRef| match p {
+        PointRef::Point(p) => Some(p),
+        _ => None,
+    };
+    sets.extend(s.curves.iter().map(|(k, c)| s.kind_points(k, &c.kind)));
+    for c in s.constraints.values() {
+        let mut set: Vec<PointId> = c.points().into_iter().filter_map(points).collect();
+        set.extend(c.curves().into_iter().filter_map(of).flatten());
+        sets.push(set);
+    }
+    for d in s.dimensions.values().filter(|d| !d.driven) {
+        let mut set = d.kind.points();
+        set.extend(
+            s.curves
+                .iter()
+                .filter(|(k, _)| d.kind.uses_curve(*k))
+                .flat_map(|(k, c)| s.kind_points(k, &c.kind)),
+        );
+        sets.push(set);
+    }
+    let mut out = HashSet::from([from]);
+    loop {
+        let before = out.len();
+        for set in &sets {
+            if set.iter().any(|p| out.contains(p)) {
+                out.extend(set);
+            }
+        }
+        if out.len() == before {
+            return out;
+        }
+    }
+}
+
+/// Whether `first` closes a corner to less than half of what `even` leaves of it.
+fn squeezes(first: &Sketch, even: &Sketch, corners: &[Corner]) -> bool {
+    corners.iter().any(|c| {
+        let open = |s| corner_sine(s, c).map_or(0.0, f64::abs);
+        open(first) < open(even) / 2.0
+    })
+}
+
+/// The angle (degrees) below which two lines read as one: over a hundred pixels they part by less
+/// than two, about as wide as a line is drawn.
+const FLAT: f64 = 1.0;
+
+/// Two lines `a` and `b` from one point, and the way it turns from the one to the other there.
+struct Corner {
+    a: CurveId,
+    b: CurveId,
+    at: PointId,
+    turn: f64,
+}
+
+/// The corners of `s`. One that is flat already is none.
+fn corners(s: &Sketch) -> Vec<Corner> {
+    let mut at: HashMap<PointId, Vec<CurveId>> = HashMap::new();
+    for (k, c) in &s.curves {
+        if let CurveKind::Line { a, b } = c.kind {
+            at.entry(a).or_default().push(k);
+            at.entry(b).or_default().push(k);
+        }
+    }
+    let mut out = Vec::new();
+    for (p, lines) in at {
+        for (i, &x) in lines.iter().enumerate() {
+            for &y in &lines[i + 1..] {
+                let mut c = Corner {
+                    a: x,
+                    b: y,
+                    at: p,
+                    turn: 0.0,
+                };
+                if let Some(turn) = corner_turn(s, &c) {
+                    c.turn = turn;
+                    out.push(c);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The sine of the angle at `c`, by the way it turns.
+fn corner_sine(s: &Sketch, c: &Corner) -> Option<f64> {
+    Some(
+        s.direction_from(c.a, c.at)?
+            .cross(s.direction_from(c.b, c.at)?),
+    )
+}
+
+/// Which way `c` turns (±1), or `None` if it is [`FLAT`].
+fn corner_turn(s: &Sketch, c: &Corner) -> Option<f64> {
+    corner_sine(s, c)
+        .filter(|x| x.abs() > FLAT.to_radians().sin())
+        .map(f64::signum)
+}
+
+fn keeps_corners(s: &Sketch, corners: &[Corner]) -> bool {
+    corners.iter().all(|c| corner_turn(s, c) == Some(c.turn))
+}
+
+/// Puts the points and curves of `s` where they are in `from`, a copy of it solved.
+fn take_places(s: &mut Sketch, from: &Sketch) {
+    for (k, p) in &from.points {
+        if let Some(q) = s.points.get_mut(k) {
+            q.pos = p.pos;
+        }
+    }
+    for (k, c) in &from.curves {
+        if let Some(d) = s.curves.get_mut(k) {
+            d.kind = c.kind;
+        }
+    }
 }
 
 /// Whether `v` is a value dimension `d` can take: an angle any (a hinge's turn, #96), a
@@ -1950,6 +2276,170 @@ mod tests {
         assert!(s.pos(a).midpoint(s.pos(b)).distance(mid) < 1e-9);
     }
 
+    /// A side made just as short as the corner's way straight to the base still leaves a triangle
+    /// with that side, one shorter too, and its corner is where it is held.
+    #[test]
+    fn a_shorter_side_leaves_a_triangle() {
+        for (first, value) in [(true, 20.0), (false, 20.0), (true, 15.0), (false, 15.0)] {
+            let mut s = Sketch::new();
+            let at = [(-30.0, -20.0), (20.0, -20.0), (0.0, 20.0)].map(|(x, y)| Vec2::new(x, y));
+            SketchOp::AddPolyline {
+                points: at.to_vec(),
+                closed: true,
+                construction: false,
+                label: "",
+            }
+            .apply(&mut s)
+            .unwrap();
+            let [a, b, top] = at.map(|p| s.point_at(p, 1e-6).unwrap());
+            let base = s
+                .curves_at(a)
+                .find(|c| s.curves_at(b).any(|k| k == *c))
+                .unwrap();
+            s.add_constraint(ConstraintOf::Horizontal(crate::Orient::Line(
+                CurveRef::Curve(base),
+            )));
+            s.add_constraint(ConstraintOf::PointOnCurve(
+                PointRef::Point(top),
+                CurveRef::YAxis,
+            ));
+            s.dimensions
+                .insert(Dimension::new(DimensionKind::Aligned { a, b }, 50.0, -10.0));
+            let (p, q) = if first { (top, b) } else { (b, top) };
+            let side = s.pos(top).distance(s.pos(b));
+            let id = s.dimensions.insert(Dimension::new(
+                DimensionKind::Aligned { a: p, b: q },
+                side,
+                10.0,
+            ));
+            SketchOp::SetDimensionValue { id, value }
+                .apply(&mut s)
+                .unwrap();
+            assert!(crate::solve::conflicts(&s).is_empty());
+            let [pa, pb, pt] = [a, b, top].map(|k| s.pos(k));
+            assert!(
+                (pb.distance(pt) - value).abs() < 1e-6 && (pa.distance(pb) - 50.0).abs() < 1e-6
+            );
+            assert!(pt.x.abs() < 1e-6);
+            // Its height is what the side and the way left to the corner's line leave of it.
+            let height = (pb - pa).cross(pt - pa) / 50.0;
+            // (No side of it lies along another.)
+            assert!(
+                height > value / 4.0,
+                "{value} {first}: a height of {height}"
+            );
+            assert!((height * height + pb.x * pb.x - value * value).abs() < 1e-6);
+        }
+    }
+
+    /// A rectangle's size changed by any factor leaves the corner it was drawn from where it is,
+    /// and its other size.
+    #[test]
+    fn a_rectangle_made_much_smaller_stays_put() {
+        use crate::constraint::rectangle_constraints;
+        for (wide, now) in [(800.0, 80.0), (8000.0, 80.0), (60.0, 100.0), (80.0, 8000.0)] {
+            for flip in [false, true] {
+                let c = [
+                    (-30.0, -20.0),
+                    (wide - 30.0, -20.0),
+                    (wide - 30.0, 30.0),
+                    (-30.0, 30.0),
+                ]
+                .map(|(x, y)| Vec2::new(x, y));
+                let mut s = Sketch::new();
+                SketchOp::Batch(vec![
+                    SketchOp::AddPolyline {
+                        points: c.to_vec(),
+                        closed: true,
+                        construction: false,
+                        label: "",
+                    },
+                    SketchOp::AddConstraints(rectangle_constraints(c)),
+                ])
+                .apply(&mut s)
+                .unwrap();
+                let [p, q, _, r] = c.map(|p| s.point_at(p, 1e-6).unwrap());
+                let (a, b) = if flip { (q, p) } else { (p, q) };
+                let id = s.dimensions.insert(Dimension::new(
+                    DimensionKind::Aligned { a, b },
+                    wide,
+                    -10.0,
+                ));
+                s.dimensions.insert(Dimension::new(
+                    DimensionKind::Aligned { a: r, b: p },
+                    50.0,
+                    -10.0,
+                ));
+                SketchOp::SetDimensionValue { id, value: now }
+                    .apply(&mut s)
+                    .unwrap();
+                assert!(crate::solve::conflicts(&s).is_empty());
+                let to = |p, x: f64, y: f64| s.pos(p).distance(Vec2::new(x, y)) < 1e-6;
+                assert!(
+                    to(p, -30.0, -20.0) && to(q, now - 30.0, -20.0),
+                    "{wide} to {now}"
+                );
+                assert!(to(r, -30.0, 30.0), "{wide} to {now}: {:?}", s.pos(r));
+            }
+        }
+    }
+
+    /// A loose line comes to a circle that is held where it is, as it lies: neither the circle nor
+    /// the ones of its size change.
+    #[test]
+    fn a_loose_line_comes_to_a_held_circle() {
+        for first in [true, false] {
+            let mut s = Sketch::new();
+            let circle = |s: &mut Sketch, x: f64, y: f64, r: f64| {
+                let center = s.add_point(Vec2::new(x, y));
+                let kind = CurveKind::Circle { center, radius: r };
+                (
+                    center,
+                    s.curves.insert(crate::Curve {
+                        kind,
+                        construction: false,
+                    }),
+                )
+            };
+            let (c1, k1) = circle(&mut s, -20.0, 0.0, 8.0);
+            let (_, k2) = circle(&mut s, 18.0, 10.0, 8.0);
+            let (k1, k2) = (CurveRef::Curve(k1), CurveRef::Curve(k2));
+            s.add_constraint(ConstraintOf::PointOnCurve(
+                PointRef::Point(c1),
+                CurveRef::XAxis,
+            ));
+            s.add_constraint(ConstraintOf::Equal(k1, k2));
+            let line = s.add_line(Vec2::new(-30.0, -25.0), Vec2::new(30.0, -22.0));
+            let l = CurveRef::Curve(line);
+            let (p, q) = s.curve_ends(line).unwrap();
+            let was = s.pos(q) - s.pos(p);
+            let c = if first {
+                ConstraintOf::Tangent(l, k1)
+            } else {
+                ConstraintOf::Tangent(k1, l)
+            };
+            SketchOp::AddConstraint {
+                constraints: vec![c],
+                label: "",
+            }
+            .apply(&mut s)
+            .unwrap();
+            assert!(crate::solve::conflicts(&s).is_empty());
+            for (_, k) in &s.curves {
+                if let CurveKind::Circle { radius, .. } = k.kind {
+                    assert!((radius - 8.0).abs() < 1e-9, "{radius}");
+                }
+            }
+            assert!(s.pos(c1).distance(Vec2::new(-20.0, 0.0)) < 1e-9);
+            assert!((s.pos(q) - s.pos(p)).distance(was) < 1e-9);
+            let off = (s.pos(q) - s.pos(p))
+                .normalize()
+                .cross(s.pos(c1) - s.pos(p))
+                .abs();
+            assert!((off - 8.0).abs() < 1e-9, "{off}");
+        }
+    }
+
     #[test]
     fn a_new_dimension_moves_its_first_point() {
         let mut s = Sketch::new();
@@ -2145,6 +2635,116 @@ mod tests {
             ConstraintOf::Center(PointRef::Point(p), ..) if *p == center
         )));
         assert_eq!(crate::region::regions(&s).len(), 1);
+    }
+
+    /// Two lines far from square, made square or parallel, keep their lengths, and a circle made
+    /// tangent its size: the second one picked goes to the first.
+    #[test]
+    fn a_new_constraint_turns_and_moves_what_is_loose() {
+        let line = |s: &mut Sketch, a: Vec2, b: Vec2| {
+            let (a, b) = (s.add_point(a), s.add_point(b));
+            let kind = CurveKind::Line { a, b };
+            CurveRef::Curve(s.curves.insert(Curve {
+                kind,
+                construction: false,
+            }))
+        };
+        let along = |s: &Sketch, l: CurveRef| {
+            let CurveRef::Curve(l) = l else {
+                unreachable!()
+            };
+            let (a, b) = s.curve_ends(l).unwrap();
+            s.pos(b) - s.pos(a)
+        };
+        let add = |s: &mut Sketch, c: Constraint| {
+            SketchOp::AddConstraint {
+                constraints: vec![c],
+                label: "Add",
+            }
+            .apply(s)
+            .unwrap();
+        };
+        for square in [true, false] {
+            let mut s = Sketch::new();
+            let a = line(&mut s, Vec2::new(-40.0, 20.0), Vec2::new(-5.0, 27.0));
+            let b = line(&mut s, Vec2::new(5.0, -20.0), Vec2::new(35.0, -5.0));
+            let (was_a, was_b) = (along(&s, a), along(&s, b));
+            add(
+                &mut s,
+                if square {
+                    Constraint::Perpendicular(a, b)
+                } else {
+                    Constraint::Parallel(a, b)
+                },
+            );
+            let (now_a, now_b) = (along(&s, a), along(&s, b));
+            assert!((now_a - was_a).length() < 1e-9, "the first stays");
+            assert!((now_b.length() - was_b.length()).abs() < 1e-9, "{now_b:?}");
+            let off = if square {
+                now_a.dot(now_b)
+            } else {
+                now_a.perp().dot(now_b)
+            };
+            assert!(off.abs() < 1e-6, "{off}");
+        }
+        // A corner's second line turns about the corner, its typed length kept.
+        let mut s = Sketch::new();
+        let a = line(&mut s, Vec2::ZERO, Vec2::new(40.0, 0.0));
+        let b = line(&mut s, Vec2::new(40.0, 0.0), Vec2::new(70.0, 10.0));
+        let ends = |s: &Sketch, c: CurveRef| match c {
+            CurveRef::Curve(k) => s.curve_ends(k).unwrap(),
+            _ => unreachable!(),
+        };
+        let (corner, gone) = (ends(&s, a).1, ends(&s, b).0);
+        s.merge_points(corner, gone);
+        let (p, q) = ends(&s, b);
+        let long = along(&s, b).length();
+        let kind = crate::DimensionKind::Aligned { a: p, b: q };
+        s.dimensions.insert(crate::Dimension::new(kind, long, 5.0));
+        add(&mut s, Constraint::Perpendicular(a, b));
+        assert!(s.pos(corner).distance(Vec2::new(40.0, 0.0)) < 1e-9);
+        assert!(
+            s.pos(q).distance(Vec2::new(40.0, long)) < 1e-6,
+            "{:?}",
+            s.pos(q)
+        );
+        // Two circles, and a circle and a line.
+        let circle = |s: &mut Sketch, at: Vec2, radius: f64| {
+            let center = s.add_point(at);
+            let kind = CurveKind::Circle { center, radius };
+            (
+                center,
+                CurveRef::Curve(s.curves.insert(Curve {
+                    kind,
+                    construction: false,
+                })),
+            )
+        };
+        let mut s = Sketch::new();
+        let (_, a) = circle(&mut s, Vec2::ZERO, 10.0);
+        let (p, b) = circle(&mut s, Vec2::new(30.0, 40.0), 10.0);
+        add(&mut s, Constraint::Tangent(a, b));
+        assert!(
+            s.pos(p).distance(Vec2::new(12.0, 16.0)) < 1e-6,
+            "{:?}",
+            s.pos(p)
+        );
+        let l = line(&mut s, Vec2::new(-50.0, -40.0), Vec2::new(50.0, -40.0));
+        let (p, c) = circle(&mut s, Vec2::new(5.0, -60.0), 8.0);
+        add(&mut s, Constraint::Tangent(l, c));
+        assert!(
+            s.pos(p).distance(Vec2::new(5.0, -48.0)) < 1e-6,
+            "{:?}",
+            s.pos(p)
+        );
+        for c in s.curves.values() {
+            if let CurveKind::Circle { radius, .. } = c.kind {
+                assert!(
+                    (radius - 10.0).abs() < 1e-6 || (radius - 8.0).abs() < 1e-6,
+                    "{radius}"
+                );
+            }
+        }
     }
 
     #[test]

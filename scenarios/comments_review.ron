@@ -1,0 +1,27 @@
+// A reviewer's comment: pinned to the spot looked at, with a decision. "Approve" with words
+// posts them marked Approved; "Request changes" with none posts the decision alone. "Show where"
+// turns the view back to where the comment was pinned from.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Click(ui("document-comments")),
+        WaitFor("comment-text"),
+        Click(ui("comment-text")),
+        Type("The wall looks thin here."),
+        Click(ui("comment-pin")),
+        Click(ui("comment-request-changes")),
+        ExpectText("comments-list", "The wall looks thin here."),
+        ExpectText("comments-list", "Changes requested"),
+        // Turn the view away, then back to the pin.
+        Key("Shift+7"),
+        Wait(10),
+        Screenshot("turned-away"),
+        Click(ui("comment-show-at-0")),
+        Wait(30),
+        Screenshot("shown"),
+        Click(ui("comment-approve")),
+        ExpectText("comments-list", "Approved"),
+        Screenshot("approved"),
+    ],
+)

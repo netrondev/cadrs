@@ -561,7 +561,12 @@ pub fn begin_sketch(world: &mut World) {
         return;
     }
     // A selected plane, or a selected planar face (sketch on face), becomes the sketch plane.
-    let selection = world.resource::<Selection>().clone();
+    let mut selection = world.resource::<Selection>().clone();
+    // (In VR each pull adds to what is selected: the last one is what is meant, as it is for
+    // the shelf's Edit and Delete.)
+    if crate::in_vr(world) {
+        selection.0 = selection.0.last().copied().into_iter().collect();
+    }
     let face_plane = selection.face().and_then(|(f, tag)| {
         let doc = world.get_resource::<ActiveDocument>()?;
         let el = doc.active_element()?;
@@ -719,6 +724,9 @@ fn feature_name(world: &World, s: &SketchSession) -> String {
 
 /// ✓ / Enter: keeps the sketch. Does nothing while it has no plane.
 pub fn accept_sketch(world: &mut World) {
+    if !keep_typed(world) {
+        return;
+    }
     let Some(s) = world.get_resource::<SketchSession>().cloned() else {
         return;
     };
@@ -746,9 +754,31 @@ pub fn accept_sketch(world: &mut World) {
     doc.squash_element_since(s.mark, s.element, label);
     end_session(world);
     // The closed sketch stays selected, so Extrude, Revolve and the other part tools take it.
+    // (In VR not one a feature is made of already: there is nothing to do with it next, and its
+    // plane's outline would stand over the part.)
+    let used = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| d.doc.element(s.element))
+        .is_some_and(|el| {
+            el.features()
+                .iter()
+                .any(|f| f.parents().contains(&s.feature))
+        });
+    if used && crate::in_vr(world) {
+        return;
+    }
     if let Some(mut selection) = world.get_resource_mut::<Selection>() {
         selection.0 = vec![Pick::Feature(s.feature)];
     }
+}
+
+/// Whatever is typed in the sketch and not taken yet is taken: a dimension's open value and the
+/// sizes of the shape being drawn. False when one can't be: it has been said why, and the user
+/// stays with it.
+pub(crate) fn keep_typed(world: &mut World) -> bool {
+    use crate::sketch_typed::{Ended, end_shape};
+    !world.contains_resource::<SketchSession>()
+        || (crate::sketch_dimension::keep_open_value(world) && end_shape(world) != Ended::Refused)
 }
 
 /// ✕ / Esc: removes a new sketch or reverts an edit, as an undoable step.
@@ -825,6 +855,11 @@ pub fn cancel_sketch(world: &mut World) {
 /// Accepts the sketch if it is valid, otherwise cancels it (switching tabs, leaving the
 /// document, editing another sketch).
 pub fn finish_session(world: &mut World) {
+    // (What can't be kept doesn't hold the sketch: it was left by going elsewhere.)
+    if !keep_typed(world) {
+        crate::sketch_tools::drop_shape(world);
+        crate::sketch_dimension::drop_open_value(world);
+    }
     accept_sketch(world);
     if world.contains_resource::<SketchSession>() {
         cancel_sketch(world);
@@ -972,7 +1007,14 @@ fn follow_sketch(
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     mut view: ResMut<ViewportView>,
     mut seen: Local<Followed>,
+    #[cfg(not(target_arch = "wasm32"))] board: Option<Res<crate::xr::board::Board>>,
 ) {
+    // (VR's drafting board fits what is on it itself.)
+    #[cfg(not(target_arch = "wasm32"))]
+    if board.is_some_and(|b| b.shown()) {
+        *seen = Followed::default();
+        return;
+    }
     // A drag is judged when it ends, so the view never moves under a held pointer.
     if mouse.is_some_and(|m| m.get_pressed().len() > 0) {
         return;
@@ -1077,6 +1119,12 @@ pub fn accept_and_extrude(world: &mut World) {
     let Some(s) = world.get_resource::<SketchSession>().cloned() else {
         return;
     };
+    let shapes = crate::sketch_tools::shape_count(world);
+    if !keep_typed(world) {
+        return;
+    }
+    // (The regions selected are those of the sketch before the shape just placed.)
+    let added = crate::sketch_tools::shape_count(world) != shapes;
     let mut picks: Vec<Pick> = world
         .get_resource::<crate::region_select::SelectedRegions>()
         .map(|r| {
@@ -1086,6 +1134,9 @@ pub fn accept_and_extrude(world: &mut World) {
                 .collect()
         })
         .unwrap_or_default();
+    if added {
+        picks.clear();
+    }
     if picks.is_empty() {
         picks.push(Pick::Feature(s.feature));
     }
@@ -1473,6 +1524,12 @@ fn on_connector_button(
     if q.contains(ev.entity) {
         commands.queue(toggle_connector_pick);
     }
+}
+
+/// The sketch being edited lets go of its plane, to be given another.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn let_go_of_plane(world: &mut World) {
+    set_plane(world, None);
 }
 
 /// Turns the mate connector button on or off. On, a sketch that has a plane lets go of it for the

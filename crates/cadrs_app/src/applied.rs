@@ -806,6 +806,29 @@ fn instance_pattern_wanted(world: &World) -> bool {
         })
 }
 
+/// In VR, a new fillet's or chamfer's size where the usual 5 mm can't be: twice that is thicker
+/// than the part is somewhere, and the first edge picked would turn it all red. `None`: the usual.
+fn small_part_size(world: &World) -> Option<(f64, String)> {
+    let usual = FilletFeature::default().size;
+    let (lo, hi) = world
+        .get_resource::<PartCache>()
+        .filter(|_| crate::in_vr(world))?
+        .shown_bounds()?;
+    let thin = (0..3).map(|i| hi[i] - lo[i]).fold(f64::INFINITY, f64::min);
+    // (Two rounds that meet take half each.)
+    (thin > 0.0 && 2.0 * usual > thin).then(|| {
+        // (One figure, rounded down: 0.2 on a plate of 1, not 0.25005.)
+        let quarter = thin / 4.0;
+        let step = 10f64.powf(quarter.log10().floor());
+        let size = (quarter / step).floor() * step;
+        let units = world.resource::<crate::WorkspaceUnits>().0;
+        (
+            size,
+            units.with_unit(size, cadrs_sketch::units::Quantity::Length),
+        )
+    })
+}
+
 /// Starts a new applied feature in the active Part Studio (the toolbar's buttons).
 pub fn begin(world: &mut World, kind: AppliedKind) {
     // A studio of instances alone has the instances' Mate connector tool
@@ -906,6 +929,7 @@ pub fn begin(world: &mut World, kind: AppliedKind) {
         .or_else(|| crate::dome_ui::initial(world, kind, &picked))
         .or_else(|| crate::sketch3d_ui::initial(world, kind, &picked))
         .or_else(|| crate::wrap_ui::initial(world, kind, &picked));
+    let edge_size = small_part_size(world);
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
@@ -922,27 +946,36 @@ pub fn begin(world: &mut World, kind: AppliedKind) {
         .collect();
     let feature = FeatureId::new();
     let mark = doc.history.undo_len();
+    let edge = |default: f64, expr: String| edge_size.clone().unwrap_or((default, expr));
     let (add, field) = match kind {
         AppliedKind::Fillet => (
-            AddFeature::fillet(
-                element,
-                feature,
-                FilletFeature {
+            AddFeature::fillet(element, feature, {
+                let new = FilletFeature {
                     entities,
-                    ..FilletFeature::default()
-                },
-            ),
+                    ..default()
+                };
+                let (size, size_expr) = edge(new.size, new.size_expr.clone());
+                FilletFeature {
+                    size,
+                    size_expr,
+                    ..new
+                }
+            }),
             AppliedField::Entities,
         ),
         AppliedKind::Chamfer => (
-            AddFeature::chamfer(
-                element,
-                feature,
-                ChamferFeature {
+            AddFeature::chamfer(element, feature, {
+                let new = ChamferFeature {
                     entities,
-                    ..ChamferFeature::default()
-                },
-            ),
+                    ..default()
+                };
+                let (distance, distance_expr) = edge(new.distance, new.distance_expr.clone());
+                ChamferFeature {
+                    distance,
+                    distance_expr,
+                    ..new
+                }
+            }),
             AppliedField::Entities,
         ),
         AppliedKind::Shell => (
@@ -1229,6 +1262,18 @@ pub fn accept(world: &mut World) {
     };
     // A feature that doesn't rebuild is kept (red in the list with its reason, as Onshape keeps
     // the funnel's failing Shell, `ex4-step10.png`); an edit before it can fix it (PS21.11).
+    // Not in VR, where the list is far from the hand and small: its dialog stays, and the shelf
+    // says why.
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::xr::on() {
+        let features = world
+            .get_resource::<ActiveDocument>()
+            .and_then(|d| Some(d.doc.element(s.element)?.active_features()))
+            .unwrap_or_default();
+        if crate::accept::builds(world, "applied", features, f.id, accept) != Some(true) {
+            return;
+        }
+    }
     let label = if s.is_new {
         format!("Insert {}", f.name)
     } else {
@@ -2045,7 +2090,16 @@ fn show_references(
         }
         _ => Vec::new(),
     };
-    let want_failed = crate::parts::FailedReferences(fails, parts, ops, refs);
+    let body = match &f.kind {
+        FeatureKind::Fillet(x) if fails => {
+            crate::parts::FailedReferences::body(&cache, &ops, &x.entities)
+        }
+        FeatureKind::Chamfer(x) if fails => {
+            crate::parts::FailedReferences::body(&cache, &ops, &x.entities)
+        }
+        _ => Vec::new(),
+    };
+    let want_failed = crate::parts::FailedReferences(fails, parts, ops, refs, body);
     if *failed != want_failed {
         *failed = want_failed;
     }

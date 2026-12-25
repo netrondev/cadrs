@@ -128,7 +128,6 @@ fn route_drops(mut drops: MessageReader<FileDragAndDrop>, mut commands: Commands
 
 /// Puts each dropped file where it goes (see the module docs).
 pub fn dropped(world: &mut World, paths: Vec<PathBuf>) {
-    let Some(page) = page(world) else { return };
     // Where the drag last was (Wayland says; the window's cursor doesn't follow a drag there),
     // else the cursor, else the pointer that moved last (a scenario's).
     let at = world
@@ -146,6 +145,12 @@ pub fn dropped(world: &mut World, paths: Vec<PathBuf>) {
             .find(|(p, _)| **p == id)
             .and_then(|(_, l)| l.location.as_ref().map(|l| l.position))
     });
+    // Over the AI chat, the files go with the next message.
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::ai_chat::take_drop(world, at, &paths) {
+        return;
+    }
+    let Some(page) = page(world) else { return };
     let mut drawings = Vec::new();
     let mut pictures = Vec::new();
     let mut notes = Vec::new();

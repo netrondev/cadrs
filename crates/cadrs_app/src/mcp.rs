@@ -206,12 +206,20 @@ fn answer_built(world: &mut World) {
     world.resource_mut::<WaitingBuilds>().0.extend(still);
 }
 
+/// The calls of the assistant in the app's own chat (`crate::ai_chat`), which talks to the same
+/// tools without the port.
+#[derive(Resource)]
+pub struct InProcessMcp(pub cadrs_mcp::in_process::Requests);
+
 fn run_calls(world: &mut World) {
     answer_built(world);
-    let Some(server) = world.resource::<McpServer>().server.as_ref() else {
-        return;
+    let mut requests: Vec<_> = match world.resource::<McpServer>().server.as_ref() {
+        Some(server) => std::iter::from_fn(|| server.try_next()).collect(),
+        None => Vec::new(),
     };
-    let requests: Vec<_> = std::iter::from_fn(|| server.try_next()).collect();
+    if let Some(chat) = world.get_resource::<InProcessMcp>() {
+        requests.extend(std::iter::from_fn(|| chat.0.try_next()));
+    }
     for req in requests {
         if let Call::RunScenario(p) = &req.call {
             let ron = p.scenario.clone();
@@ -376,6 +384,9 @@ pub(crate) fn run(world: &mut World, call: &Call) -> Result<Value, String> {
         Call::ListEdges(p) => list_edges(world, p.part_studio.as_deref()),
         Call::ListVertices(p) => list_vertices(world, p.part_studio.as_deref()),
         Call::GetSelection => get_selection(world),
+        Call::GetPointerTarget => get_pointer_target(world),
+        Call::PlaceInVr(p) => place_in_vr(world, p),
+        Call::Highlight(p) => highlight(world, p),
         Call::GetCamera => get_camera(world),
         Call::Undo => {
             let mut d = doc_mut(world)?;
@@ -3557,6 +3568,110 @@ fn get_selection(world: &mut World) -> Result<Value, String> {
     })
 }
 
+/// get_pointer_target: the face the VR hand points at (or last did), as get_selection gives a
+/// face, with the point hit and how long ago.
+fn get_pointer_target(world: &mut World) -> Result<Value, String> {
+    use crate::xr::VrMode;
+    let mode = world.get_resource::<VrMode>().copied().unwrap_or_default();
+    if !mode.on() {
+        return Ok(json!({
+            "vr": false,
+            "note": "cadrs is not in VR: get_selection gives what the user picked",
+        }));
+    }
+    let pointed = world.resource::<crate::xr::input::PointedAt>().clone();
+    let ago = world.resource::<Time>().elapsed_secs_f64() - pointed.secs;
+    let mut head = json!({
+        "vr": true,
+        "headset": mode == VrMode::Headset,
+        // How many times smaller than life the model shows.
+        "smaller": world.resource::<crate::xr::VrStage>().stage.scale / crate::xr::stage::LIFE_SIZE,
+    });
+    let Some((part, face, at)) = pointed.hit else {
+        head["target"] = Value::Null;
+        head["note"] = json!("the hand has pointed at no face yet");
+        return Ok(head);
+    };
+    head["point"] = json!([at.x, at.y, at.z]);
+    head["seconds_ago"] = json!((ago * 10.0).round() / 10.0);
+    let d = doc(world)?;
+    let tab = d.active_element().ok_or("no tab is open")?;
+    if !matches!(tab.kind, ElementKind::PartStudio { .. }) {
+        head["target"] = json!({ "kind": "face", "part": part });
+        return Ok(head);
+    }
+    let features = if tab.cam().is_some() {
+        tab.active_part_features()
+    } else {
+        tab.active_features()
+    };
+    let props = tab.part_props().to_vec();
+    after_build(world, features, move |b| {
+        let mut out = head;
+        out["target"] = part_pick(&b.parts, &props, &crate::viewport::Pick::Face(part, face));
+        Ok(out)
+    })
+}
+
+/// place_in_vr: the model on the table, life size, or so many times smaller.
+/// highlight: the faces and edges of `p.refs` as the view's selection.
+fn highlight(world: &mut World, p: &cadrs_mcp::tools::Highlight) -> Result<Value, String> {
+    let picks = highlight_picks(&p.refs)?;
+    let n = picks.len();
+    world
+        .get_resource_mut::<crate::viewport::Selection>()
+        .ok_or("no view is open")?
+        .0 = picks;
+    Ok(json!({ "highlighted": n }))
+}
+
+/// The view's picks for face and edge refs (each as list_faces or list_edges gives it).
+fn highlight_picks(refs: &[Value]) -> Result<Vec<crate::viewport::Pick>, String> {
+    use crate::viewport::Pick;
+    refs.iter()
+        .map(|r| {
+            if let Ok(f) = serde_json::from_value::<cadrs_core::FaceRef>(r.clone()) {
+                Ok(Pick::Face(f.part, f.face))
+            } else if let Ok(e) = serde_json::from_value::<cadrs_core::EdgeRef>(r.clone()) {
+                Ok(Pick::Edge(e.part, e.edge))
+            } else {
+                Err(format!("{r} is not a face's or an edge's ref"))
+            }
+        })
+        .collect()
+}
+
+fn place_in_vr(world: &mut World, p: &cadrs_mcp::tools::PlaceInVr) -> Result<Value, String> {
+    use crate::xr::stage::LIFE_SIZE;
+    if !world
+        .get_resource::<crate::xr::VrMode>()
+        .is_some_and(|m| m.on())
+    {
+        return Err("cadrs is not in VR".into());
+    }
+    let life = match p.how.as_str() {
+        "table" => false,
+        "life" => true,
+        other => return Err(format!("how is \"table\" or \"life\", not {other:?}")),
+    };
+    if !crate::xr::place(world, life) {
+        return Err("there is no model shown to place".into());
+    }
+    if let Some(k) = p.smaller {
+        if !(k.is_finite() && k > 0.0) {
+            return Err(format!("smaller is a positive number, not {k}"));
+        }
+        let centre = crate::xr::model_centre(world);
+        let mut vr = world.resource_mut::<crate::xr::VrStage>();
+        let s = vr.stage;
+        let about = centre.map_or(Vec3::ZERO, |c| s.to_stage(c));
+        vr.stage = s.zoomed(s.scale / (LIFE_SIZE * k as f32), about);
+    }
+    world.resource_mut::<crate::xr::VrStage>().placed = true;
+    let s = world.resource::<crate::xr::VrStage>().stage;
+    Ok(json!({ "placed": p.how, "smaller": s.scale / LIFE_SIZE }))
+}
+
 /// A face, edge, vertex or part pick's kind.
 fn pick_kind(p: &crate::viewport::Pick) -> &'static str {
     use crate::viewport::Pick;
@@ -4333,6 +4448,52 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// get_pointer_target: outside VR it says so; in VR, the face the hand points at comes back
+    /// as get_selection gives a face (with its ref), with the point and how long ago.
+    #[test]
+    fn the_pointed_face_comes_back_with_its_ref() {
+        use crate::xr::input::PointedAt;
+        use crate::xr::{VrMode, VrStage};
+        let mut world = World::new();
+        world.insert_resource(ActiveDocument::new(Document::new("Doc")));
+        world.insert_resource(Time::<()>::default());
+        assert_eq!(get_pointer_target(&mut world).unwrap()["vr"], json!(false));
+        fn p<T: serde::de::DeserializeOwned>(v: Value) -> T {
+            serde_json::from_value(v).unwrap()
+        }
+        let sketch = add_sketch(
+            &mut world,
+            &p(json!({ "plane": "Top", "entities": [
+                { "type": "rectangle", "x0": 0, "y0": 0, "x1": 10, "y1": 10 },
+            ] })),
+        )
+        .unwrap();
+        super::extrude(
+            &mut world,
+            &p(json!({ "sketch": sketch["sketch"], "depth": 5 })),
+        )
+        .unwrap();
+        world.insert_resource(VrMode::Simulated);
+        world.insert_resource(VrStage::default());
+        world.insert_resource(PointedAt::default());
+        let v = get_pointer_target(&mut world).unwrap();
+        assert_eq!(
+            (v["vr"].clone(), v["target"].clone()),
+            (json!(true), Value::Null)
+        );
+        let b = cadrs_core::rebuild::build(&studio_features(&world, None).unwrap());
+        let part = &b.parts[0];
+        let face = part.solid.faces[0].name;
+        world.insert_resource(PointedAt {
+            hit: Some((part.id, face, Vec3::new(5.0, 5.0, 5.0))),
+            secs: 0.0,
+        });
+        let v = get_pointer_target(&mut world).unwrap();
+        assert_eq!(v["point"], json!([5.0, 5.0, 5.0]));
+        assert_eq!(v["target"]["kind"], "face");
+        assert!(v["target"]["ref"]["face"].is_object(), "{v}");
     }
 
     /// get_selection (issue #177): the picks in order, faces and edges with the refs list_faces
@@ -5502,5 +5663,45 @@ mod tests {
                 assert_eq!(patched(&make(), &d).unwrap(), make(), "{}", t.name);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod highlight_tests {
+    use super::*;
+    use crate::viewport::Pick;
+
+    /// A face's ref highlights that face and an edge's that edge, as get_selection gives them;
+    /// anything else is refused.
+    #[test]
+    fn refs_highlight_their_faces_and_edges() {
+        let part = cadrs_core::PartId::new(FeatureId::new(), 0);
+        let cap = |end| {
+            cadrs_sketch::FaceName::new(
+                uuid::Uuid::new_v4(),
+                cadrs_sketch::FaceOrigin::Cap { region: 0, end },
+            )
+        };
+        let face = cadrs_core::FaceRef {
+            part,
+            face: cap(false),
+            seed: [1.0, 2.0, 3.0],
+        };
+        let edge = cadrs_core::EdgeRef {
+            part,
+            edge: cadrs_sketch::EdgeName::new(cap(false), cap(true), 0),
+            seed: [0.0; 3],
+        };
+        let picks = highlight_picks(&[
+            serde_json::to_value(face).unwrap(),
+            serde_json::to_value(edge).unwrap(),
+        ])
+        .unwrap();
+        assert_eq!(
+            picks,
+            vec![Pick::Face(part, face.face), Pick::Edge(part, edge.edge)]
+        );
+        assert!(highlight_picks(&[json!({ "part": "nope" })]).is_err());
+        assert!(highlight_picks(&[]).unwrap().is_empty());
     }
 }

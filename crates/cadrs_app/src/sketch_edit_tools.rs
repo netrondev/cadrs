@@ -37,7 +37,7 @@ use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInp
 use bevy::prelude::*;
 use cadrs_sketch::edit::{OffsetOptions, OffsetShape, chain_of, offset_geometry};
 use cadrs_sketch::geom::dist_point_segment;
-use cadrs_sketch::hit::hit_test;
+use cadrs_sketch::hit::hit_side;
 use cadrs_sketch::{
     CurveId, CurveKind, CurveRef, DimensionKind, PlaneFrame, Sketch, SketchEntity, SketchOp,
 };
@@ -376,6 +376,9 @@ fn offset_operation(
 
 fn offset_selection_error(commands: &mut Commands, message: String) {
     commands.queue(move |world: &mut World| {
+        let mut letters = message.chars();
+        let first = letters.next().map(|c| c.to_uppercase().to_string());
+        crate::refusal::refuse(world, first.unwrap_or_default() + letters.as_str());
         let theme = world.resource::<cadrs_ui::Theme>().clone();
         cadrs_ui::show_notification(
             &mut world.commands(),
@@ -427,11 +430,13 @@ fn mirror_prompt(
     selection: Res<SketchSelection>,
     theme: Res<cadrs_ui::Theme>,
     q_prompt: Query<Entity, With<MirrorPrompt>>,
+    draw: Res<crate::sketch_tools::SketchDraw>,
     mut shown: Local<Option<&'static str>>,
     mut commands: Commands,
 ) {
     let want = match session_sketch(session.as_deref(), doc.as_deref()) {
-        Some(sketch) if tool.tool == SketchTool::Mirror => {
+        // (In VR the shelf says it, with no Enter or Esc to press.)
+        Some(sketch) if tool.tool == SketchTool::Mirror && !draw.hand => {
             Some(match mirror_axis(sketch, &selection) {
                 None => "sketch-mirror-select-line",
                 Some(_) => "sketch-mirror-select-entities",
@@ -722,7 +727,7 @@ fn edit_tools_pointer(
     let active = matches!(tool.tool, SketchTool::Mirror | SketchTool::Offset);
     let over = over_viewport(&hover_map, &q_area);
     let hit_at = |pos: Vec2| {
-        hit_test(sketch, SVec2::new(pos.x as f64, pos.y as f64), |p| {
+        hit_side(sketch, SVec2::new(pos.x as f64, pos.y as f64), |p| {
             map.to_screen64(p)
         })
         .map(|h| h.entity)
@@ -732,6 +737,12 @@ fn edit_tools_pointer(
                 .then(|| map.axis_at(pos))
                 .flatten()
         })
+    };
+    // What a hand's pull with Offset takes is a curve. A point beside the ray, or the origin in the
+    // middle of a shape, is none: the pull is on what is round it.
+    let hit_at = |pos: Vec2| {
+        let only_curves = tool.tool == SketchTool::Offset && cadrs_sketch::hit::coarse_pointer();
+        hit_at(pos).filter(|e| !only_curves || matches!(e, SketchEntity::Curve(_)))
     };
     for input in inputs.read() {
         if input.pointer_id != PointerId::Mouse || !active {
@@ -756,7 +767,9 @@ fn edit_tools_pointer(
                 }
                 let moved = down.distance(pos) > crate::sketch_tools::DRAG_THRESHOLD;
                 if tool.tool == SketchTool::Mirror {
-                    if !moved {
+                    if !moved && hit.is_none() {
+                        crate::sketch_tools::nothing_there(&mut commands);
+                    } else if !moved {
                         mirror_pick(sketch, hit, &mut selection, &mut commands, target);
                     }
                     continue;
@@ -786,6 +799,25 @@ fn edit_tools_pointer(
                 }
                 if off.chain.is_empty() {
                     let at = map.to_sketch(pos).unwrap_or_default();
+                    // A hand's pull inside a shape takes its outline, as one on a line takes the
+                    // line: it has no other way to say the whole of it but a drag along it.
+                    let inside = || {
+                        let regions = cadrs_sketch::region::regions_shared(sketch);
+                        let i = cadrs_sketch::region::region_at(&regions, at)?;
+                        Some(regions[i].curves.clone())
+                    };
+                    if cadrs_sketch::hit::coarse_pointer()
+                        && let Some(outline) = hit.is_none().then(inside).flatten()
+                    {
+                        if let Err(e) = off.pick(sketch, &outline, false, at) {
+                            offset_selection_error(&mut commands, e);
+                        }
+                        selection.0 = off
+                            .groups()
+                            .flat_map(|(c, _)| c.iter().map(|(c, _)| SketchEntity::Curve(*c)))
+                            .collect();
+                        continue;
+                    }
                     if !moved
                         && hit.is_none()
                         && let Some(items) = face_loop_items(doc.as_deref(), s, &cache)
@@ -801,6 +833,8 @@ fn edit_tools_pointer(
                             });
                             selection.0.clear();
                         }
+                    } else if hit.is_none() {
+                        crate::sketch_tools::nothing_there(&mut commands);
                     }
                     continue;
                 }
@@ -856,7 +890,19 @@ fn update_cursor_preview(sketch: &Sketch, map: &ScreenMap, off: &mut OffsetTool,
         .reference(sketch)
         .and_then(|id| sketch.dimensions.get(id))
         .map(|d| d.value)
-        .unwrap_or_else(|| distance_to_chain(sketch_for_chain, active, cursor).max(0.01));
+        .unwrap_or_else(|| {
+            let d = distance_to_chain(sketch_for_chain, active, cursor);
+            // (A hand sets no thousandths: by the step the extrude's arrow goes by, and not past
+            // where it points, for in the middle of a shape there is no room for the copy.)
+            let step = crate::extrude::snap_step(map.px_per_mm());
+            let d = match (d / step).floor() {
+                n if n > 0.0 && cadrs_sketch::hit::coarse_pointer() => {
+                    (n * step * 1e6).round() / 1e6
+                }
+                _ => d,
+            };
+            d.max(0.01)
+        });
     let sides: Vec<_> = groups
         .iter()
         .map(|(chain, left)| {
@@ -919,7 +965,11 @@ fn mirror_pick(
                 },
             );
         }
-        _ => {}
+        (None, Some(_)) => crate::sketch_tools::not_that(commands, "vr-shelf-not-a-line"),
+        // (The mirror line itself.)
+        (Some(axis), Some(e)) if mirror_line(sketch, e) == Some(axis) => {}
+        (Some(_), Some(_)) => crate::sketch_tools::not_that(commands, "vr-shelf-not-mirrored"),
+        (_, None) => {}
     }
 }
 
@@ -1262,6 +1312,7 @@ fn place_face_offset(
 /// P3D.1 (IR5.3): the yellow warning when an offset can't be made at the distance asked
 /// (`ex1-step10.png`).
 pub(crate) fn offset_failed_toast(world: &mut World) {
+    crate::refusal::refuse(world, tr("sketch-offset-failed"));
     let theme = world.resource::<cadrs_ui::Theme>().clone();
     let mut commands = world.commands();
     cadrs_ui::show_notification(

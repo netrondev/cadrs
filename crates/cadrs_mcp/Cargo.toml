@@ -8,8 +8,9 @@ repository.workspace = true
 # The MCP (Model Context Protocol) server that lets AI assistants drive cadrs: the protocol and
 # the tools' parameters, without Bevy. The app runs the calls (`cadrs_app::mcp`).
 [dependencies]
-rmcp.workspace = true
-tokio = { workspace = true, features = ["rt", "net", "sync", "time", "macros"] }
+# `client`: the in-process client the app's own chat uses (`in_process`).
+rmcp = { workspace = true, features = ["client"] }
+tokio = { workspace = true, features = ["rt", "net", "sync", "time", "macros", "io-util"] }
 tokio-util.workspace = true
 axum.workspace = true
 serde.workspace = true
