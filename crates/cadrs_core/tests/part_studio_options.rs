@@ -1762,6 +1762,233 @@ fn loft_from_a_curved_face() {
 }
 
 #[test]
+fn a_loft_from_a_curved_face_joins_the_body_it_starts_on() {
+    // As above with Add, which the dialog takes by itself when the loft touches a part: the
+    // half cylinder fills what the loft leaves of the block, so together they are 20·20·30.
+    let mut d = Doc::new();
+    let v = Vec2::new;
+    let half = d.sketch(
+        PlaneRef::Front,
+        vec![
+            SketchOp::AddArc {
+                center: v(0.0, 0.0),
+                start: v(10.0, 0.0),
+                end: v(-10.0, 0.0),
+                construction: false,
+            },
+            SketchOp::AddPolyline {
+                points: vec![v(-10.0, 0.0), v(10.0, 0.0)],
+                closed: false,
+                construction: false,
+                label: "Add line",
+            },
+        ],
+    );
+    d.extrude(half, &[v(0.0, 5.0)], 20.0, |_| {});
+    let body = d.parts()[0].clone();
+    let curved = curved_face(&body);
+    let plane = d.add(AddFeature {
+        element: d.el,
+        feature: FeatureId::new(),
+        base_name: "Plane".into(),
+        kind: FeatureKind::Plane(PlaneFeature {
+            kind: PlaneType::Offset,
+            entities: vec![PlaneEntity::Plane(PlaneRef::Top)],
+            offset: 30.0,
+            offset_expr: "30 mm".into(),
+            ..PlaneFeature::default()
+        }),
+    });
+    let plane_ref =
+        cadrs_core::parts::plane_feature_ref(&d.features(), plane).expect("the plane builds");
+    // The body lies at y 0..20 (Front's normal is −Y, so the extrude runs along +Y... or −Y):
+    // the square covers it either way below.
+    let ys: Vec<f64> = body.solid.positions.iter().map(|p| p[1]).collect();
+    let (y0, y1) = (
+        ys.iter().cloned().fold(f64::MAX, f64::min),
+        ys.iter().cloned().fold(f64::MIN, f64::max),
+    );
+    close(y1 - y0, 20.0, 1e-6);
+    // Top's plane coordinates are world x and y.
+    let s = d.sketch(plane_ref, vec![rect(-10.0, y0, 10.0, y1)]);
+    let g = d.geometry(s);
+    let loft = LoftFeature {
+        profiles: vec![
+            LoftProfile::Face(curved),
+            LoftProfile::Regions {
+                sketch: s,
+                regions: samples::region_refs(s, &g, &[v(0.0, (y0 + y1) / 2.0)]),
+            },
+        ],
+        op: BooleanOp::Add,
+        ..LoftFeature::default()
+    };
+    d.add(AddFeature {
+        element: d.el,
+        feature: FeatureId::new(),
+        base_name: "Loft".into(),
+        kind: FeatureKind::Loft(loft),
+    });
+    let parts = d.parts();
+    assert_eq!(parts.len(), 1);
+    close(parts[0].mass.unwrap().volume, 12_000.0, 1e-3);
+}
+
+#[test]
+fn a_loft_onto_a_curved_face_joins_the_body_it_ends_on() {
+    // The same profiles picked the other way round, the square first.
+    let mut d = Doc::new();
+    let v = Vec2::new;
+    let half = d.sketch(
+        PlaneRef::Front,
+        vec![
+            SketchOp::AddArc {
+                center: v(0.0, 0.0),
+                start: v(10.0, 0.0),
+                end: v(-10.0, 0.0),
+                construction: false,
+            },
+            SketchOp::AddPolyline {
+                points: vec![v(-10.0, 0.0), v(10.0, 0.0)],
+                closed: false,
+                construction: false,
+                label: "Add line",
+            },
+        ],
+    );
+    d.extrude(half, &[v(0.0, 5.0)], 20.0, |_| {});
+    let body = d.parts()[0].clone();
+    let curved = curved_face(&body);
+    let plane = d.add(AddFeature {
+        element: d.el,
+        feature: FeatureId::new(),
+        base_name: "Plane".into(),
+        kind: FeatureKind::Plane(PlaneFeature {
+            kind: PlaneType::Offset,
+            entities: vec![PlaneEntity::Plane(PlaneRef::Top)],
+            offset: 30.0,
+            offset_expr: "30 mm".into(),
+            ..PlaneFeature::default()
+        }),
+    });
+    let plane_ref =
+        cadrs_core::parts::plane_feature_ref(&d.features(), plane).expect("the plane builds");
+    // The body lies at y 0..20 (Front's normal is −Y, so the extrude runs along +Y... or −Y):
+    // the square covers it either way below.
+    let ys: Vec<f64> = body.solid.positions.iter().map(|p| p[1]).collect();
+    let (y0, y1) = (
+        ys.iter().cloned().fold(f64::MAX, f64::min),
+        ys.iter().cloned().fold(f64::MIN, f64::max),
+    );
+    close(y1 - y0, 20.0, 1e-6);
+    // Top's plane coordinates are world x and y.
+    let s = d.sketch(plane_ref, vec![rect(-10.0, y0, 10.0, y1)]);
+    let g = d.geometry(s);
+    let loft = LoftFeature {
+        profiles: vec![
+            LoftProfile::Regions {
+                sketch: s,
+                regions: samples::region_refs(s, &g, &[v(0.0, (y0 + y1) / 2.0)]),
+            },
+            LoftProfile::Face(curved),
+        ],
+        op: BooleanOp::Add,
+        ..LoftFeature::default()
+    };
+    d.add(AddFeature {
+        element: d.el,
+        feature: FeatureId::new(),
+        base_name: "Loft".into(),
+        kind: FeatureKind::Loft(loft),
+    });
+    let parts = d.parts();
+    assert_eq!(parts.len(), 1);
+    close(parts[0].mass.unwrap().volume, 12_000.0, 1e-3);
+}
+
+#[test]
+fn a_loft_to_a_profile_and_back_is_refused() {
+    // The square picked again after the curved face: the loft would run back over its own walls,
+    // and the kernel never finished intersecting them.
+    let mut d = Doc::new();
+    let v = Vec2::new;
+    let half = d.sketch(
+        PlaneRef::Front,
+        vec![
+            SketchOp::AddArc {
+                center: v(0.0, 0.0),
+                start: v(10.0, 0.0),
+                end: v(-10.0, 0.0),
+                construction: false,
+            },
+            SketchOp::AddPolyline {
+                points: vec![v(-10.0, 0.0), v(10.0, 0.0)],
+                closed: false,
+                construction: false,
+                label: "Add line",
+            },
+        ],
+    );
+    d.extrude(half, &[v(0.0, 5.0)], 20.0, |_| {});
+    let body = d.parts()[0].clone();
+    let curved = curved_face(&body);
+    let plane = d.add(AddFeature {
+        element: d.el,
+        feature: FeatureId::new(),
+        base_name: "Plane".into(),
+        kind: FeatureKind::Plane(PlaneFeature {
+            kind: PlaneType::Offset,
+            entities: vec![PlaneEntity::Plane(PlaneRef::Top)],
+            offset: 30.0,
+            offset_expr: "30 mm".into(),
+            ..PlaneFeature::default()
+        }),
+    });
+    let plane_ref =
+        cadrs_core::parts::plane_feature_ref(&d.features(), plane).expect("the plane builds");
+    // The body lies at y 0..20 (Front's normal is −Y, so the extrude runs along +Y... or −Y):
+    // the square covers it either way below.
+    let ys: Vec<f64> = body.solid.positions.iter().map(|p| p[1]).collect();
+    let (y0, y1) = (
+        ys.iter().cloned().fold(f64::MAX, f64::min),
+        ys.iter().cloned().fold(f64::MIN, f64::max),
+    );
+    close(y1 - y0, 20.0, 1e-6);
+    // Top's plane coordinates are world x and y.
+    let s = d.sketch(plane_ref, vec![rect(-10.0, y0, 10.0, y1)]);
+    let g = d.geometry(s);
+    let loft = LoftFeature {
+        profiles: vec![
+            LoftProfile::Regions {
+                sketch: s,
+                regions: samples::region_refs(s, &g, &[v(0.0, (y0 + y1) / 2.0)]),
+            },
+            LoftProfile::Face(curved),
+            LoftProfile::Regions {
+                sketch: s,
+                regions: samples::region_refs(s, &g, &[v(0.0, (y0 + y1) / 2.0)]),
+            },
+        ],
+        op: BooleanOp::New,
+        ..LoftFeature::default()
+    };
+    d.add(AddFeature {
+        element: d.el,
+        feature: FeatureId::new(),
+        base_name: "Loft".into(),
+        kind: FeatureKind::Loft(loft),
+    });
+    let b = cadrs_core::rebuild::build(&d.features());
+    assert_eq!(b.errors.len(), 1, "{:?}", b.errors);
+    assert!(
+        format!("{:?}", b.errors).contains("back to the one before it"),
+        "{:?}",
+        b.errors
+    );
+    assert_eq!(b.parts.len(), 1, "the half cylinder alone");
+}
+
+#[test]
 fn sweep_takes_a_whole_sketch_like_its_regions() {
     // PS1.6: a Ø10 circle on Top swept along a 50 mm vertical line (a sketch on Front): the
     // cylinder π·25·50, whether the sketch is picked whole or its region is.
