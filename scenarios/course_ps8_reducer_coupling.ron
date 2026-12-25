@@ -136,6 +136,8 @@ Scenario(
         // Step 3: Extrude 1, New, Blind 0.62 in, the whole sketch.
         Key("Numpad0"),
         Key("F"),
+        // (The sketch just drawn stays selected: let go of, for the picks below.)
+        Key("Escape"),
         Key("Shift+E"),
         WaitFor("extrude-dialog"),
         Click(ui("feature-sketch-1")),
@@ -278,6 +280,8 @@ Scenario(
         ClickWorld(0, -85.2),
         KeyUp("Shift"),
         Key("Escape"),
+        // (The circles sized and made construction stay selected: Equal would take them.)
+        Key("Escape"),
         Key("E"),
         Click(world(0, 85.725)),
         Click(world(85.2, 0)),
@@ -305,6 +309,7 @@ Scenario(
         // Step 7: Extrude 2, Add, Blind 0.75 in (ex2-step7).
         Key("Numpad0"),
         Key("F"),
+        Key("Escape"),
         Key("Shift+E"),
         WaitFor("extrude-dialog"),
         Click(ui("feature-sketch-3")),

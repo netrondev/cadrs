@@ -116,7 +116,7 @@ Scenario(
         // Step 6: Sweep 1, Add: the rectangle along the slot's outline.
         Click(ui("sweep")),
         WaitFor("sweep-dialog"),
-        Click(ui("feature-sketch-4")),
+        // (Sketch 4, just drawn, is its profile already.)
         Click(ui("sweep-operation-1")),
         Click(ui("sweep-path-field")),
         Click(ui("feature-sketch-3")),

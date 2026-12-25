@@ -191,21 +191,25 @@ fn watchdog(heartbeat: Arc<Heartbeat>, out_dir: PathBuf) {
                     continue;
                 }
                 let pid = std::process::id().to_string();
-                let stacks = std::process::Command::new("eu-stack")
-                    .args(["-p", &pid])
-                    .output()
-                    .ok()
-                    .filter(|o| o.status.success() || !o.stdout.is_empty())
-                    .or_else(|| {
-                        std::process::Command::new("gdb")
-                            .args(["-p", &pid, "-batch", "-ex", "thread apply all bt"])
-                            .output()
-                            .ok()
-                    })
-                    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-                    .unwrap_or_else(|| "(no eu-stack or gdb to dump the stacks)".into());
                 let path = out_dir.join("hang-stacks.txt");
-                let _ = cadrs_fs::write(&path, &stacks);
+                let _ = std::fs::create_dir_all(&out_dir);
+                // (Into the file itself: the debugger stops this whole process, so it would wait
+                // for ever on a pipe that nobody here empties.)
+                let dump = |program: &str, args: &[&str]| -> Option<String> {
+                    let file = std::fs::File::create(&path).ok()?;
+                    std::process::Command::new(program)
+                        .args(args)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(file)
+                        .stderr(std::process::Stdio::null())
+                        .status()
+                        .ok()?;
+                    let stacks = std::fs::read(&path).ok()?;
+                    (!stacks.is_empty()).then(|| String::from_utf8_lossy(&stacks).into_owned())
+                };
+                let stacks = dump("eu-stack", &["-p", &pid])
+                    .or_else(|| dump("gdb", &["-p", &pid, "-batch", "-ex", "thread apply all bt"]))
+                    .unwrap_or_else(|| "(no eu-stack or gdb to dump the stacks)".into());
                 eprintln!("{stacks}");
                 let msg = format!(
                     "the app ran no frame for {} s (hung); thread stacks in {}",

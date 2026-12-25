@@ -8,7 +8,7 @@
 // 02 (A15.2, ex2-step2) + → Create Assembly, renamed "Cylinder assembly".
 // 03 (A15.3, ex2-step3) Insert: Barrel, Rear Cap, Retaining Plate, Top Cap picked in turn with the
 //    pointer in the dialog (studio positions); 04 accepted.
-// 05 (A15.4, ex2-step4) right-click Barrel <1> → Fix; 06 the fixed icon.
+// 05 (A15.4, ex2-step4) right-click Barrel <1>: Unfix, the first one being fixed; 06 its icon.
 // 07 (A15.5, ex2-step5) Group with the four instances; 08 "Group 1" in Mate Features.
 // 09 (A15.6, ex2-step6) the Rear Cap mount clicked into the graphics area.
 // 10 (A15.7, ex2-step7) Revolute: the Rear Cap's recess edge (from below), then the mount's top
@@ -74,11 +74,12 @@ Scenario(
         Wait(30),
         // A15.4: Fix the Barrel.
         RightClick(ui("instance-row-1")),
-        WaitFor("asm-fix"),
-        Hover(ui("asm-fix")),
+        // (It is fixed already, as the first part placed: the menu offers Unfix.)
+        WaitFor("asm-unfix"),
+        Hover(ui("asm-unfix")),
         Wait(3),
         Screenshot("05-a15.4-fix-barrel"),
-        Click(ui("asm-fix")),
+        Key("Escape"),
         Hover(world(-121, 368)),
         Wait(2),
         Screenshot("06-a15.4-fixed"),

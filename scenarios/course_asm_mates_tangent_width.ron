@@ -69,9 +69,7 @@ Scenario(
         Type("Ball"),
         Click(ui("insert-part-ball")),
         Click(ui("insert-dialog-accept")),
-        RightClick(ui("instance-row-1")),
-        WaitFor("asm-fix"),
-        Click(ui("asm-fix")),
+        // (The first part placed is fixed.)
         RightClick(ui("instance-row-3")),
         WaitFor("asm-fix"),
         Click(ui("asm-fix")),

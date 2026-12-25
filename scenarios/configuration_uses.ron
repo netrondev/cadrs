@@ -72,7 +72,7 @@ Scenario(
         WaitFor("insert-dialog"),
         Click(ui("insert-mode-1")),
         WaitFor("derived-dialog"),
-        Click(ui("derived-studio-part-studio-1")),
+        Click(ui("derived-studio-cad-studio-1")),
         WaitFor("derived-config-1"),
         Click(ui("derived-config-preset")),
         Click(ui("derived-config-preset-option-1")),

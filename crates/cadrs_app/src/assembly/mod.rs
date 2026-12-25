@@ -818,13 +818,27 @@ pub fn flat_instance(doc: &ActiveDocument, id: InstanceId) -> Option<Instance> {
 }
 
 /// The instance of the open assembly an occurrence is, or is inside (a part of a
-/// subassembly's): `None` when it isn't known among the view's parts.
+/// subassembly's): `None` when it is no part of it.
 pub fn top_of(doc: &ActiveDocument, occurrence: InstanceId) -> Option<InstanceId> {
     let model = active_model(doc)?;
     if model.instance(occurrence).is_some() {
         return Some(occurrence);
     }
-    let top = InstanceId::of_part(occurrence_part(occurrence));
+    let shown = OCCURRENCES
+        .read()
+        .ok()
+        .and_then(|t| t.as_ref()?.1.get(&occurrence).copied());
+    let top = match shown {
+        Some(part) => InstanceId::of_part(part),
+        // (The view shows another assembly, or this one as it was before: the document says.
+        // Without it, a robot whose arm is dragged was not known to be a robot, and tipped.)
+        None => {
+            cadrs_core::assembly::structure::occurrences(&doc.doc, model)
+                .into_iter()
+                .find(|o| o.id == occurrence)?
+                .top
+        }
+    };
     model.instance(top).map(|i| i.id)
 }
 

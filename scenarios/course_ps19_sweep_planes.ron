@@ -67,7 +67,7 @@ Scenario(
         // Sweep 1.
         Click(ui("sweep")),
         WaitFor("sweep-dialog"),
-        Click(ui("feature-sketch-2")),
+        // (Sketch 2, just drawn, is its profile already.)
         Click(ui("sweep-path-field")),
         Click(ui("feature-sketch-1")),
         Hover(world(159.4, -6.7)),
@@ -114,7 +114,6 @@ Scenario(
         Click(ui("sketch-dialog-accept")),
         Click(ui("sweep")),
         WaitFor("sweep-dialog"),
-        Click(ui("feature-sketch-3")),
         Click(ui("sweep-path-field")),
         Click(ui("feature-sketch-1")),
         Key("F"),

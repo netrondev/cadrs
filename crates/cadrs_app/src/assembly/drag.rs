@@ -1391,6 +1391,18 @@ mod movement_tests {
         let of = |child: InstanceId| occ.iter().find(|o| o.child == Some(child)).unwrap();
         let (large, base) = (of(ss::LARGE), of(ss::BASE));
         assert!(large.base && !base.base);
+        // Whatever the view shows by then: another assembly's parts.
+        let mut other = ActiveDocument::new(ss::document().unwrap());
+        other.active = Some(ss::ASSEMBLY);
+        let shown = other.active_element().unwrap().clone();
+        super::super::update_assembly_parts(
+            &other,
+            &shown,
+            &mut PartCache::default(),
+            &mut super::super::AssemblyParts::default(),
+            None,
+        );
+        assert_eq!(super::super::top_of(&doc, base.id), Some(top));
         // The swinging frame grabbed at its origin and pulled towards -Y, down.
         let hit = base.pose.translation;
         let mut a = begin(

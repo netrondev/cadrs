@@ -179,6 +179,8 @@ Scenario(
         // Step 3: Extrude 1, New, Blind 40.
         Key("Numpad0"),
         Key("F"),
+        // (The sketch just drawn stays selected: let go of, for the picks below.)
+        Key("Escape"),
         Key("Shift+E"),
         WaitFor("extrude-dialog"),
         Key("F"),
@@ -206,6 +208,7 @@ Scenario(
         Click(ui("feature-show")),
         Hover(ui_at("viewport-area", 0.873, 0.943)),
         Wait(3),
+        Key("Escape"),
         Key("Shift+E"),
         WaitFor("extrude-dialog"),
         Key("F"),

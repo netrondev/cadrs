@@ -913,7 +913,9 @@ pub fn take_deferred() -> Vec<(crate::ids::ElementId, ContextSolids)> {
 
 /// The sketches of `element` a regeneration changed ([`take_deferred`]): those of `before`
 /// (its features as they were regenerated) that `after` (as regenerated) has otherwise, put in
-/// `doc` where the feature is still as it was. Whether any was.
+/// `doc` where the feature is still as it was. Whether any was. What follows them (a board's
+/// outline, a Derived feature, a CAM component, a configured copy) follows then too: the command
+/// brought it up to date with the sketches as they were.
 pub fn take_regenerated(
     doc: &mut crate::document::Document,
     element: crate::ids::ElementId,
@@ -934,6 +936,10 @@ pub fn take_regenerated(
             *f = now.clone();
             any = true;
         }
+    }
+    if any {
+        crate::derived::refresh(doc);
+        crate::configuration::refresh_copies(doc);
     }
     any
 }

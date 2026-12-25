@@ -10,6 +10,11 @@ Scenario(
         WaitFor("document-shell"),
         Custom("fixture cnc_machines"),
         Wait(5),
+        // (Beyond the tab bar's end: along to it.)
+        Click(ui("tab-strip-next")),
+        Wait(20),
+        Click(ui("tab-strip-next")),
+        Wait(20),
         Click(ui("tab-cam-5-axis")),
         WaitFor("cam-tree"),
         Wait(30),

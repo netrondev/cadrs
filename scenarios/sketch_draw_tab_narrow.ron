@@ -21,7 +21,8 @@ Scenario(
         Screenshot("02-scrolled-to-the-end"),
         Click(ui("sketch-dimension")),
         Wait(5),
-        MoveWorld(0, 0),
+        // (Beside the sketch's dialog, which reaches the origin in a window this narrow.)
+        MoveWorld(20, 20),
         Wait(3),
         ExpectValue("cursor-badge dimension", 1),
     ],

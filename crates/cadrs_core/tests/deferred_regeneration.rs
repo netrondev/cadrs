@@ -108,8 +108,12 @@ fn deeper(d: &Document, el: ElementId, ex: FeatureId) -> SetExtrude {
     }
 }
 
+/// The switch and what it leaves are the process's: one test at a time.
+static SWITCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn sketches_left_by_a_command_regenerated_after_as_at_once() {
+    let _one = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
     let (d0, h0, el, ex, s2) = box_with_face_sketch();
     assert!((height(&d0, el, s2) - 25.0).abs() < 1e-9);
     let cmd = deeper(&d0, el, ex);
@@ -151,4 +155,71 @@ fn sketches_left_by_a_command_regenerated_after_as_at_once() {
     assert_eq!(later, d0);
     kept.redo(&mut later);
     assert_eq!(later, d);
+}
+
+/// What follows a sketch on a part ends as it does when the sketch is regenerated at once: here
+/// a Derived feature of its Part Studio. (A board's outline did not follow the tube it was
+/// drawn in until the next command.)
+#[test]
+fn what_follows_a_sketch_follows_it_when_it_is_regenerated_after() {
+    use cadrs_core::derived::{AddDerived, DerivedFeature, derived_of, resolve};
+    use cadrs_core::external::{RefAt, Resolver, SourceRef};
+    let _one = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut d0, mut h0, el, ex, s2) = box_with_face_sketch();
+    let host = cadrs_core::document::Element::part_studio("Part Studio 2");
+    let (host_id, derived) = (host.id, FeatureId::new());
+    d0.elements.push(host);
+    let store = cadrs_core::Store::new(std::env::temp_dir().join("cadrs-deferred-none"));
+    let got = resolve(
+        &mut Resolver::new(store),
+        &d0,
+        None,
+        DerivedFeature::default(),
+        SourceRef {
+            document: None,
+            at: RefAt::Workspace,
+            element: el,
+            pinned: false,
+        },
+    )
+    .unwrap();
+    let add = AddDerived {
+        element: host_id,
+        feature: derived,
+        derived: got.derived,
+        links: got.links,
+    };
+    h0.execute(&mut d0, &add).unwrap();
+    let copied = |d: &Document| {
+        let of = derived_of(d, host_id, derived).unwrap();
+        let sketch = of.studio.iter().find(|f| f.id == s2).unwrap();
+        sketch.sketch().unwrap().plane.unwrap().frame().origin[2]
+    };
+    assert!((copied(&d0) - 25.0).abs() < 1e-9);
+    let cmd = deeper(&d0, el, ex);
+
+    let (mut d, mut h) = (d0.clone(), h0.clone());
+    cadrs_core::parts::defer_regeneration(true);
+    h.execute(&mut d, &cmd).unwrap();
+    cadrs_core::parts::defer_regeneration(false);
+    let left = cadrs_core::parts::take_deferred();
+    assert_eq!(left.len(), 1);
+    let revision = h.revision();
+    let before = d.element(el).unwrap().features().to_vec();
+    let mut after = before.clone();
+    cadrs_core::parts::regenerate_with(&mut after, &left[0].1);
+    assert!(cadrs_core::parts::take_regenerated(
+        &mut d, el, &before, &after
+    ));
+    assert!(h.amend_last(&d, revision));
+    assert!((copied(&d) - 40.0).abs() < 1e-9, "{}", copied(&d));
+
+    // As at once, and through undo and redo.
+    let (mut at_once, mut h1) = (d0.clone(), h0.clone());
+    h1.execute(&mut at_once, &cmd).unwrap();
+    assert_eq!(d, at_once);
+    h.undo(&mut d);
+    assert_eq!(d, d0);
+    h.redo(&mut d);
+    assert_eq!(d, at_once);
 }

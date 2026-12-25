@@ -12,7 +12,7 @@
 // 07 (A5.6, ex1-step6) right-click the triad origin: Move to origin; 08 moved.
 // 09 (A5.7, ex1-step7) right-click the Z arrow: Anti-align with Z; 10 (A5.8, ex1-step8) the
 //    bracket upside down, the base on top, the upright hanging below.
-// 11 (A5.9, ex1-step9) right-click the instance in the list: Fix; 12 the fixed icon.
+// 11 (A5.9, ex1-step9) right-click the instance in the list: Unfix, the first one being fixed; 12 its icon.
 // 13 (A5.10, ex1-step10) the top-level Mount Assembly → Mass properties: 0.866 lb, 8.876 in³,
 //    CoM (0.000, −0.380, −1.137) in (asserted in cadrs_core/tests/course_assemblies.rs).
 Scenario(
@@ -89,11 +89,12 @@ Scenario(
         Screenshot("10-a5.8-anti-aligned"),
         // A5.9: right-click the instance in the list → Fix.
         RightClick(ui("instance-row-1")),
-        WaitFor("asm-fix"),
-        Hover(ui("asm-fix")),
+        // (It is fixed already, as the first part placed: the menu offers Unfix.)
+        WaitFor("asm-unfix"),
+        Hover(ui("asm-unfix")),
         Wait(3),
         Screenshot("11-a5.9-instance-menu-fix"),
-        Click(ui("asm-fix")),
+        Key("Escape"),
         Hover(world(220.7, -27.2)),
         Wait(2),
         Screenshot("12-a5.9-fixed"),

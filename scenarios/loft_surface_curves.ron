@@ -46,6 +46,8 @@ Scenario(
         Key("F"),
         // Loft 1 through the curves, on its Surface tab: each sketch's two lines (which meet)
         // are one profile.
+        // (The sketch just drawn stays selected: let go of, for the picks below.)
+        Key("Escape"),
         Click(ui("loft")),
         WaitFor("loft-dialog"),
         Click(ui("loft-body-type-1")),
@@ -61,6 +63,7 @@ Scenario(
         ExpectValue("errors", 0),
         ExpectNear("area", 2262.74, 20),
         // Loft 2 between Loft 1's straight side edges.
+        Key("Escape"),
         Click(ui("loft")),
         WaitFor("loft-dialog"),
         Click(ui("loft-body-type-1")),

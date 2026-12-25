@@ -16,6 +16,11 @@ Scenario(
         Tap(world(90, -40)),
         Tap(ui("insert-dialog-accept")),
         ExpectValue("instances", 1),
+        // The first instance placed is fixed: freed, to be moved.
+        RightClick(ui("instance-row-1")),
+        WaitFor("asm-unfix"),
+        Click(ui("asm-unfix")),
+        Key("Escape"),
         // Seen from above, a pixel 0.2533784 mm.
         Key("Numpad7"),
         Hover(ui("viewport-area")),

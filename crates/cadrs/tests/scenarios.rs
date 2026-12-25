@@ -69,10 +69,6 @@ const KNOWN_FAILING: &[(&str, &str)] = &[
         "cam_studio_mill",
         "passes, in about 4 minutes (the preview's exact stock cuts): left out for speed",
     ),
-    (
-        "pcb_board_from_sketch",
-        "the board reads 38 × 38, not 28 × 38",
-    ),
 ];
 
 /// At most `CADRS_JOBS` scenario apps at once: a counting semaphore over the test threads.
