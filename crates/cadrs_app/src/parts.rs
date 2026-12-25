@@ -3057,12 +3057,19 @@ fn update_part_cache(
     };
     let mut hidden = hidden_sketches(el, &effective, over.editing);
     if over.shapes_left {
-        let (own, others): (Vec<Feature>, Vec<Feature>) =
-            effective.iter().cloned().partition(|f| Some(f.id) == over.editing);
+        let (own, others): (Vec<Feature>, Vec<Feature>) = effective
+            .iter()
+            .cloned()
+            .partition(|f| Some(f.id) == over.editing);
         hidden.retain(|id| {
-            let sketch = effective.iter().find(|f| f.id == *id).and_then(|f| f.sketch());
+            let sketch = effective
+                .iter()
+                .find(|f| f.id == *id)
+                .and_then(|f| f.sketch());
             // (Hidden by hand it stays so.)
-            let (Some(s), None) = (sketch, el.sketch_visibility(*id)) else { return true };
+            let (Some(s), None) = (sketch, el.sketch_visibility(*id)) else {
+                return true;
+            };
             let taken = own.iter().any(|f| f.input_sketches().contains(id));
             !taken && cadrs_core::rebuild::shapes_left(*id, &s.geometry, &others).is_empty()
         });
@@ -4388,20 +4395,23 @@ impl RetainedEdges {
     /// changes every frame in a headset, and with it where a cylinder's sides are.
     pub fn draw_outlines(&self, eye: Vec3, g: &mut Gizmos<RoomEdgeGizmos>) {
         let work = |p: &RoundPart| {
-            let points = p.solid.grids.iter().flat_map(|g| g.rows.iter().map(Vec::len));
+            let points = p
+                .solid
+                .grids
+                .iter()
+                .flat_map(|g| g.rows.iter().map(Vec::len));
             p.solid.rulings.len() + points.sum::<usize>()
         };
         if self.rounds.iter().map(work).sum::<usize>() > OUTLINE_WORK {
             return;
         }
         for p in &self.rounds {
-            let from = p
-                .place
-                .map_or(eye, |m| m.inverse().transform_point3(eye));
+            let from = p.place.map_or(eye, |m| m.inverse().transform_point3(eye));
             // How large a pixel is there: the nearest it comes to the eye.
-            let near = p.solid.bounds().map_or(0.0, |(lo, hi)| {
-                from.distance(from.clamp(v3(lo), v3(hi)))
-            });
+            let near = p
+                .solid
+                .bounds()
+                .map_or(0.0, |(lo, hi)| from.distance(from.clamp(v3(lo), v3(hi))));
             for line in silhouettes(&p.solid, Seen::From(from), near * EYE_PIXEL) {
                 let at = |q: &Vec3| p.place.map_or(*q, |m| m.transform_point3(*q));
                 strip(g, p.clip, line.iter().map(at), self.edge_color);
@@ -6529,7 +6539,12 @@ impl FailedReferences {
             let Some(p) = cache.parts.iter().find(|p| p.id == part) else {
                 continue;
             };
-            for e in p.solid.edges.iter().filter(|e| e.name.faces.contains(&face)) {
+            for e in p
+                .solid
+                .edges
+                .iter()
+                .filter(|e| e.name.faces.contains(&face))
+            {
                 e.name.faces.iter().for_each(|f| add(&mut out, part, *f));
             }
         }
@@ -7027,7 +7042,11 @@ pub fn edge_of_round(
     let cadrs_sketch::FaceOrigin::FromEdge { edge } = face.origin else {
         return None;
     };
-    let ghost = cache.ghost.iter().find(|g| g.id == part).filter(|_| face.op == op)?;
+    let ghost = cache
+        .ghost
+        .iter()
+        .find(|g| g.id == part)
+        .filter(|_| face.op == op)?;
     let made = ghost
         .solid
         .edges
@@ -8517,7 +8536,10 @@ mod tests {
                 volume += p[0].dot(p[1].cross(p[2])) / 6.0;
                 for i in t {
                     let n = v3(s.normals[*i as usize]).as_dvec3();
-                    assert!(n.is_finite() && n.dot(out) > 0.0, "r {r} h {h}: {p:?} {n:?}");
+                    assert!(
+                        n.is_finite() && n.dot(out) > 0.0,
+                        "r {r} h {h}: {p:?} {n:?}"
+                    );
                 }
             }
             let whole = std::f64::consts::PI * r * r * h;
@@ -8596,7 +8618,12 @@ mod tests {
         let v = cadrs_sketch::Vec2::new;
         let rect = cadrs_sketch::SketchOp::AddCenterRectangle {
             center: v(0.0, 0.0),
-            corners: [v(-40.0, -25.0), v(40.0, -25.0), v(40.0, 25.0), v(-40.0, 25.0)],
+            corners: [
+                v(-40.0, -25.0),
+                v(40.0, -25.0),
+                v(40.0, 25.0),
+                v(-40.0, 25.0),
+            ],
             construction: false,
         };
         let part = extruded(rect, &[5.0]).remove(0);
@@ -8613,7 +8640,10 @@ mod tests {
                 let view = crate::xr::picker::hand_view(o, d, o.distance(on));
                 let got = pick_edge_point(&cache, &view, Vec2::ZERO).unwrap();
                 let beside = (got - o).cross(d).length();
-                assert!(beside < 2.0 * 0.3, "x {x}, {off} beside: {got} is {beside} off the ray");
+                assert!(
+                    beside < 2.0 * 0.3,
+                    "x {x}, {off} beside: {got} is {beside} off the ray"
+                );
                 assert!(got.distance(on) < 2.0, "x {x}, {off} beside: {got}");
             }
         }

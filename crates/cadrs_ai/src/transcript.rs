@@ -372,21 +372,50 @@ mod tests {
         let turn = t.push_user("hi".into(), vec![], false);
         assert_eq!(t.apply(Event::TurnStarted { turn }), Change::None);
         assert_eq!(
-            t.apply(Event::ThinkingDelta { turn, text: "Let".into() }),
+            t.apply(Event::ThinkingDelta {
+                turn,
+                text: "Let".into()
+            }),
             Change::Appended(1)
         );
         assert_eq!(
-            t.apply(Event::ThinkingDelta { turn, text: " me".into() }),
+            t.apply(Event::ThinkingDelta {
+                turn,
+                text: " me".into()
+            }),
             Change::Updated(1)
         );
-        assert_eq!(t.apply(Event::TextDelta { turn, text: "Hel".into() }), Change::Appended(2));
-        assert_eq!(t.apply(Event::TextDelta { turn, text: "lo".into() }), Change::Updated(2));
-        assert!(matches!(&t.entries[1], Entry::Thinking { text, streaming: false, .. } if text == "Let me"));
+        assert_eq!(
+            t.apply(Event::TextDelta {
+                turn,
+                text: "Hel".into()
+            }),
+            Change::Appended(2)
+        );
+        assert_eq!(
+            t.apply(Event::TextDelta {
+                turn,
+                text: "lo".into()
+            }),
+            Change::Updated(2)
+        );
+        assert!(
+            matches!(&t.entries[1], Entry::Thinking { text, streaming: false, .. } if text == "Let me")
+        );
         assert!(matches!(&t.entries[2], Entry::Assistant { text, .. } if text == "Hello"));
         assert_eq!(t.busy, Some(turn));
-        t.apply(Event::TurnDone { turn, outcome: Outcome::Finished });
+        t.apply(Event::TurnDone {
+            turn,
+            outcome: Outcome::Finished,
+        });
         assert_eq!(t.busy, None);
-        assert!(matches!(t.entries[3], Entry::Ended { outcome: Outcome::Finished, .. }));
+        assert!(matches!(
+            t.entries[3],
+            Entry::Ended {
+                outcome: Outcome::Finished,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -395,7 +424,13 @@ mod tests {
         let turn = t.push_user("make a box".into(), vec![], true);
         assert_eq!(t.apply(tool(turn, "c1", true)), Change::Appended(1));
         assert_eq!(t.awaiting_confirm(), Some(("c1", "extrude")));
-        assert_eq!(t.apply(Event::ToolRunning { turn, id: "c1".into() }), Change::Updated(1));
+        assert_eq!(
+            t.apply(Event::ToolRunning {
+                turn,
+                id: "c1".into()
+            }),
+            Change::Updated(1)
+        );
         assert_eq!(t.awaiting_confirm(), None);
         t.apply(Event::ToolResult {
             turn,
@@ -403,7 +438,14 @@ mod tests {
             output: ToolOutput::text("ok"),
             millis: 12,
         });
-        assert!(matches!(&t.entries[1], Entry::Tool { status: ToolStatus::Done, millis: Some(12), .. }));
+        assert!(matches!(
+            &t.entries[1],
+            Entry::Tool {
+                status: ToolStatus::Done,
+                millis: Some(12),
+                ..
+            }
+        ));
         assert!(t.turn_edited(turn));
     }
 
@@ -413,10 +455,19 @@ mod tests {
         let turn = t.push_user("go".into(), vec![], false);
         t.apply(tool(turn, "c1", true));
         assert_eq!(
-            t.apply(Event::TurnDone { turn, outcome: Outcome::Stopped }),
+            t.apply(Event::TurnDone {
+                turn,
+                outcome: Outcome::Stopped
+            }),
             Change::Appended(2)
         );
-        assert!(matches!(&t.entries[1], Entry::Tool { status: ToolStatus::Denied, .. }));
+        assert!(matches!(
+            &t.entries[1],
+            Entry::Tool {
+                status: ToolStatus::Denied,
+                ..
+            }
+        ));
         assert!(!t.turn_edited(turn));
     }
 
@@ -424,10 +475,19 @@ mod tests {
     fn plain_history_keeps_only_the_words() {
         let mut t = Transcript::default();
         let turn = t.push_user("a".into(), vec![], false);
-        t.apply(Event::TextDelta { turn, text: "b".into() });
+        t.apply(Event::TextDelta {
+            turn,
+            text: "b".into(),
+        });
         t.apply(tool(turn, "c", false));
-        t.apply(Event::TextDelta { turn, text: "c".into() });
-        assert_eq!(t.plain_history(), vec![(true, "a".into()), (false, "b\n\nc".into())]);
+        t.apply(Event::TextDelta {
+            turn,
+            text: "c".into(),
+        });
+        assert_eq!(
+            t.plain_history(),
+            vec![(true, "a".into()), (false, "b\n\nc".into())]
+        );
     }
 
     #[test]

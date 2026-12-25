@@ -212,9 +212,7 @@ pub fn hit_side(s: &Sketch, cursor: Vec2, to_screen: impl Fn(Vec2) -> Vec2) -> O
     }
     let marks = |k: CurveId| match hit.entity {
         // (It is on the curve itself: a fillet's sharp corner is on none.)
-        Entity::Point(p) => {
-            curve_distance_px(s, k, to_screen(s.pos(p)), &to_screen) <= SAME_PX
-        }
+        Entity::Point(p) => curve_distance_px(s, k, to_screen(s.pos(p)), &to_screen) <= SAME_PX,
         _ => true,
     };
     let reach = match hit.entity {
@@ -260,7 +258,10 @@ fn rim_before_middle(
         .map(|k| (k, curve_distance_px(s, k, cursor, to_screen)))
         .filter(|(_, d)| *d < least)
         .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(k, distance)| Hit { entity: Entity::Curve(k), distance })
+        .map(|(k, distance)| Hit {
+            entity: Entity::Curve(k),
+            distance,
+        })
 }
 
 /// The point or curve under `cursor` (screen px). Points win over curves when both are in
@@ -432,13 +433,27 @@ mod tests {
             for center in [Vec2::new(40.0, 20.0), Vec2::ZERO] {
                 let mut s = Sketch::new();
                 let construction = false;
-                SketchOp::AddCircle { center, radius, construction }.apply(&mut s).unwrap();
+                SketchOp::AddCircle {
+                    center,
+                    radius,
+                    construction,
+                }
+                .apply(&mut s)
+                .unwrap();
                 let circle = s.curves.keys().next().unwrap();
                 for turn in [0.0, 1.0, 2.5, 4.0] {
                     let rim = screen(center + Vec2::new(f64::cos(turn), f64::sin(turn)) * radius);
                     let hit = |h: Option<Hit>| h.unwrap().entity;
-                    assert_eq!(hit(hit_test(&s, rim, screen)), Entity::Curve(circle), "{radius}");
-                    assert_eq!(hit(hit_side(&s, rim, screen)), Entity::Curve(circle), "{radius}");
+                    assert_eq!(
+                        hit(hit_test(&s, rim, screen)),
+                        Entity::Curve(circle),
+                        "{radius}"
+                    );
+                    assert_eq!(
+                        hit(hit_side(&s, rim, screen)),
+                        Entity::Curve(circle),
+                        "{radius}"
+                    );
                     let any = hit_where(&s, rim, screen, 1.0, |_| true);
                     assert_eq!(hit(any), Entity::Curve(circle), "{radius}");
                     let point = hit_where(&s, rim, screen, 9.0, |e| !matches!(e, Entity::Curve(_)));
@@ -449,7 +464,9 @@ mod tests {
             }
         }
         let s = sketch();
-        let end = hit_test(&s, screen(Vec2::new(19.7, 0.0)), screen).unwrap().entity;
+        let end = hit_test(&s, screen(Vec2::new(19.7, 0.0)), screen)
+            .unwrap()
+            .entity;
         assert!(matches!(end, Entity::Point(_)));
     }
 

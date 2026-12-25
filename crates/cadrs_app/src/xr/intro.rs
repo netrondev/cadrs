@@ -69,11 +69,7 @@ pub fn pointing_of(prefs: Option<&LocalPreferences>) -> Side {
 }
 
 /// Once, the first time in VR (when the preferences are in): the controls.
-fn first_time(
-    prefs: Option<Res<LocalPreferences>>,
-    mut done: Local<bool>,
-    mut commands: Commands,
-) {
+fn first_time(prefs: Option<Res<LocalPreferences>>, mut done: Local<bool>, mut commands: Commands) {
     let Some(prefs) = prefs else { return };
     if *done {
         return;

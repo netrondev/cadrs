@@ -376,8 +376,14 @@ pub fn glyph_meant(
         return Some(id);
     }
     // (A corner's mark is large enough to have some of it further off than that.)
-    let glyphs = overlay.glyphs.iter().filter(|g| g.constraint == Some(id) && g.contains(p));
-    let off = glyphs.map(|g| g.center.distance(p)).min_by(f32::total_cmp).unwrap_or(f32::INFINITY);
+    let glyphs = overlay
+        .glyphs
+        .iter()
+        .filter(|g| g.constraint == Some(id) && g.contains(p));
+    let off = glyphs
+        .map(|g| g.center.distance(p))
+        .min_by(f32::total_cmp)
+        .unwrap_or(f32::INFINITY);
     let at = SVec2::new(p.x as f64, p.y as f64);
     let screen = |q| map.to_screen64(q);
     // (Within the hand's reach, and no further off than the mark's middle is.)
@@ -389,8 +395,8 @@ pub fn glyph_meant(
         })
         .is_some()
     };
-    let drawn = on(nearer(hit::point_tolerance_px()), true)
-        || on(nearer(hit::curve_tolerance_px()), false);
+    let drawn =
+        on(nearer(hit::point_tolerance_px()), true) || on(nearer(hit::curve_tolerance_px()), false);
     (!drawn).then_some(id)
 }
 

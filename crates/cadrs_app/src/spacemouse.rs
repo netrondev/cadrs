@@ -654,11 +654,17 @@ mod tests {
         };
         assert_eq!(
             linux_backend::button(&frame([1, 1])),
-            Some(SpaceMouseButton { index: 1, pressed: true })
+            Some(SpaceMouseButton {
+                index: 1,
+                pressed: true
+            })
         );
         assert_eq!(
             linux_backend::button(&frame([2, 0])),
-            Some(SpaceMouseButton { index: 0, pressed: false })
+            Some(SpaceMouseButton {
+                index: 0,
+                pressed: false
+            })
         );
         // A motion is no button.
         assert_eq!(linux_backend::button(&frame([0, 5])), None);
@@ -670,8 +676,14 @@ mod tests {
         assert_eq!(
             changes,
             vec![
-                SpaceMouseButton { index: 0, pressed: false },
-                SpaceMouseButton { index: 1, pressed: true },
+                SpaceMouseButton {
+                    index: 0,
+                    pressed: false
+                },
+                SpaceMouseButton {
+                    index: 1,
+                    pressed: true
+                },
             ]
         );
         assert_eq!(buttons_changed(0b11, 0b11).count(), 0);

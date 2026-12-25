@@ -140,7 +140,11 @@ fn follow(
     *shown += (want - *shown) * (FOLLOW_RATE * dt).min(1.0);
     for (m, mut vis) in &mut vignettes {
         let on = *shown > 1.0 / 255.0;
-        let v = if on { Visibility::Inherited } else { Visibility::Hidden };
+        let v = if on {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
         if *vis != v {
             *vis = v;
         }

@@ -176,7 +176,9 @@ fn jog(world: &mut World) {
     let Ok(draft) = crate::mcp_machine::machine_draft(world, element) else {
         return;
     };
-    let Some(r) = draft.resolved.clone() else { return };
+    let Some(r) = draft.resolved.clone() else {
+        return;
+    };
     let start = draft.values();
     let (Some(tool), Some(table)) = r.mounts(&start) else {
         return;
@@ -233,7 +235,9 @@ fn hold(world: &mut World, mut j: VrJog) {
         .filter(|(h, _)| h.tracked && h.buttons.squeeze)
         .map(|(_, t)| (t.translation, t.rotation));
     let Some((at, rotation)) = held else {
-        let draft = world.get_resource::<MachineBuilder>().map(|b| b.draft.clone());
+        let draft = world
+            .get_resource::<MachineBuilder>()
+            .map(|b| b.draft.clone());
         if let Some(mut b) = world.get_resource_mut::<MachineBuilder>() {
             b.dragging = false;
         }
@@ -250,12 +254,13 @@ fn hold(world: &mut World, mut j: VrJog) {
     };
     let stage = world.resource::<VrStage>().stage;
     let moved = stage.to_world(at).as_dvec3() - j.from;
-    let want = j.start_rel
-        + DVec3::from_array(j.table.inverse().rotate(moved.to_array()));
+    let want = j.start_rel + DVec3::from_array(j.table.inverse().rotate(moved.to_array()));
     let Some(mut b) = world.get_resource_mut::<MachineBuilder>() else {
         return;
     };
-    let Some(r) = b.draft.resolved.clone() else { return };
+    let Some(r) = b.draft.resolved.clone() else {
+        return;
+    };
     // The hand's turn since it took the spindle, in the world (the stage turns the room).
     let turn = {
         let s = stage.rotation();
@@ -307,7 +312,11 @@ fn hold(world: &mut World, mut j: VrJog) {
 fn draw(jog: Option<Res<VrJog>>, stage: Res<VrStage>, mut gizmos: Gizmos<VrGizmos>) {
     let Some(j) = jog else { return };
     let radius = GRAB_REACH * stage.stage.scale / 4.0;
-    gizmos.sphere(Isometry3d::from_translation(j.nose), radius, Color::srgb(1.0, 0.6, 0.1));
+    gizmos.sphere(
+        Isometry3d::from_translation(j.nose),
+        radius,
+        Color::srgb(1.0, 0.6, 0.1),
+    );
 }
 
 #[cfg(test)]
@@ -321,9 +330,7 @@ mod tests {
     fn the_slides_take_the_tool_where_asked() {
         let rel = |q: &[f64]| {
             Some(
-                DVec3::new(10.0, 20.0, 30.0)
-                    + DVec3::X * q[0]
-                    + DVec3::new(2.0, 2.0, 0.0) * q[1]
+                DVec3::new(10.0, 20.0, 30.0) + DVec3::X * q[0] + DVec3::new(2.0, 2.0, 0.0) * q[1]
                     - DVec3::Z * q[2],
             )
         };
@@ -340,7 +347,10 @@ mod tests {
         let rel = |q: &[f64]| Some(DVec3::X * (q[0] + q[1]));
         let q = slide_tool(rel, &[0.0, 0.0], &[0, 1], DVec3::new(6.0, 5.0, 0.0)).unwrap();
         assert!((q[0] + q[1] - 6.0).abs() < 1e-9, "{q:?}");
-        assert!((q[0] - q[1]).abs() < 1e-9, "the least move shares it: {q:?}");
+        assert!(
+            (q[0] - q[1]).abs() < 1e-9,
+            "the least move shares it: {q:?}"
+        );
     }
 
     /// On the "CNC machines" sample's 5-axis mill: a hand closes on the spindle's nose, moves,
@@ -378,7 +388,11 @@ mod tests {
         held.was = held.buttons;
         w.get_mut::<Transform>(h).unwrap().translation = stage.to_stage(nose + moved);
         jog(&mut w);
-        assert_eq!(w.resource::<ActiveDocument>().history.undo_len(), 0, "a preview");
+        assert_eq!(
+            w.resource::<ActiveDocument>().history.undo_len(),
+            0,
+            "a preview"
+        );
         w.get_mut::<VrHand>(h).unwrap().buttons.squeeze = false;
         jog(&mut w);
         assert!(w.get::<Jogging>(h).is_none() && w.get_resource::<VrJog>().is_none());
@@ -386,8 +400,8 @@ mod tests {
         w.remove_resource::<MachineBuilder>();
         let after = crate::mcp_machine::machine_draft(&w, cnc::MILL_5).unwrap();
         let q1 = after.values();
-        let want = rel0
-            + DVec3::from_array(table.pose().inverse().rotate(moved.as_dvec3().to_array()));
+        let want =
+            rel0 + DVec3::from_array(table.pose().inverse().rotate(moved.as_dvec3().to_array()));
         let got = tool_over_table(after.resolved.as_ref().unwrap(), &q1).unwrap();
         // (The hand's move went through the stage in f32.)
         assert!((got - want).length() < 1e-3, "{got} != {want}");
@@ -437,11 +451,20 @@ mod tests {
         jog(&mut w);
         let q = w.resource::<MachineBuilder>().draft.values();
         let got = r.chain().locate(&q, 0.0);
-        let want = turned_axis(start.axis, &table, DQuat::from_rotation_x(30f64.to_radians()));
+        let want = turned_axis(
+            start.axis,
+            &table,
+            DQuat::from_rotation_x(30f64.to_radians()),
+        );
         let off = |a: [f64; 3], b: [f64; 3]| DVec3::from_array(a).distance(DVec3::from_array(b));
         // (The hand's turn went through the room in f32.)
         assert!(off(got.axis, want) < 1e-5, "{:?} != {want:?}", got.axis);
-        assert!(off(got.tip, start.tip) < 1e-3, "{:?} != {:?}", got.tip, start.tip);
+        assert!(
+            off(got.tip, start.tip) < 1e-3,
+            "{:?} != {:?}",
+            got.tip,
+            start.tip
+        );
     }
 
     /// No slides: nothing to move.

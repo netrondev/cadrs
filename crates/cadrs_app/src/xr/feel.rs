@@ -7,7 +7,7 @@ use bevy::picking::pointer::PointerId;
 use bevy::prelude::*;
 use bevy::ui_widgets::Button;
 
-use super::input::{Aim, Aiming, Side, VrHand, VrPointer, SIDE_POINTER};
+use super::input::{Aim, Aiming, SIDE_POINTER, Side, VrHand, VrPointer};
 use super::vr_on;
 use crate::viewport::Pick;
 
@@ -32,10 +32,8 @@ enum Target {
 pub struct Ticks(pub Vec<(Side, Tick)>);
 
 pub(super) fn build(app: &mut App) {
-    app.init_resource::<Ticks>().add_systems(
-        Update,
-        feel.after(super::input::Systems).run_if(vr_on),
-    );
+    app.init_resource::<Ticks>()
+        .add_systems(Update, feel.after(super::input::Systems).run_if(vr_on));
 }
 
 /// What a hand feels when its ray, on `was` before, is on `now`, and the trigger is pulled or not.

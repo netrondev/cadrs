@@ -103,11 +103,7 @@ pub const BUTTONS: [&str; 6] = [
     "vr-tool-move",
 ];
 
-fn on_tool_button(
-    a: On<bevy::ui_widgets::Activate>,
-    names: Query<&Name>,
-    mut commands: Commands,
-) {
+fn on_tool_button(a: On<bevy::ui_widgets::Activate>, names: Query<&Name>, mut commands: Commands) {
     let Ok(name) = names.get(a.entity).map(|n| n.as_str().to_owned()) else {
         return;
     };
@@ -413,7 +409,11 @@ mod tests {
         let one = VrTool::Measure(vec![Vec3::ZERO]);
         assert_eq!(one.readout(), Some(tr("vr-measure-hint")));
         let two = VrTool::Measure(vec![Vec3::ZERO, Vec3::new(3.0, 4.0, 0.0)]);
-        assert!(two.readout().unwrap().contains("5.000"), "{:?}", two.readout());
+        assert!(
+            two.readout().unwrap().contains("5.000"),
+            "{:?}",
+            two.readout()
+        );
         assert_eq!(VrTool::Select.readout(), None);
     }
 
@@ -421,10 +421,19 @@ mod tests {
     /// than a hand's millimetre, 1 mm); pushed back through the face, the other way.
     #[test]
     fn a_pulled_face_snaps_to_the_hand() {
-        assert_eq!(pulled_depth(5.0, 12.3, 1000.0, HAND_RESOLUTION), (17.0, false));
-        assert_eq!(pulled_depth(5.0, -9.0, 1000.0, HAND_RESOLUTION), (4.0, true));
+        assert_eq!(
+            pulled_depth(5.0, 12.3, 1000.0, HAND_RESOLUTION),
+            (17.0, false)
+        );
+        assert_eq!(
+            pulled_depth(5.0, -9.0, 1000.0, HAND_RESOLUTION),
+            (4.0, true)
+        );
         // On a table a tenth of life size, a hand's millimetre is 10 mm of the model.
-        assert_eq!(pulled_depth(5.0, 22.0, 10000.0, HAND_RESOLUTION), (30.0, false));
+        assert_eq!(
+            pulled_depth(5.0, 22.0, 10000.0, HAND_RESOLUTION),
+            (30.0, false)
+        );
     }
 
     /// Pulled an arm's reach towards the body an assembled view is all exploded; pushed away

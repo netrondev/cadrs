@@ -304,7 +304,11 @@ fn first_depth(world: &World, element: ElementId, e: &ExtrudeFeature) -> f64 {
     if !crate::in_vr(world) {
         return PRESELECTED_DEPTH;
     }
-    let sketches = e.sketches.iter().copied().chain(e.regions.iter().map(|r| r.sketch));
+    let sketches = e
+        .sketches
+        .iter()
+        .copied()
+        .chain(e.regions.iter().map(|r| r.sketch));
     let extent = world
         .get_resource::<ActiveDocument>()
         .and_then(|d| d.doc.element(element))
@@ -320,13 +324,9 @@ fn first_depth(world: &World, element: ElementId, e: &ExtrudeFeature) -> f64 {
                 .reduce(f64::max)
         });
     match extent {
-        Some(x) if x * THINNEST > PRESELECTED_DEPTH => {
-            crate::sketch_entity_tools::nice(x * SHOWS)
-        }
+        Some(x) if x * THINNEST > PRESELECTED_DEPTH => crate::sketch_entity_tools::nice(x * SHOWS),
         // (Nor a tower on a speck.)
-        Some(x) if x > 0.0 && x < PRESELECTED_DEPTH => {
-            crate::sketch_entity_tools::nice(x / 2.0)
-        }
+        Some(x) if x > 0.0 && x < PRESELECTED_DEPTH => crate::sketch_entity_tools::nice(x / 2.0),
         _ => PRESELECTED_DEPTH,
     }
 }
@@ -427,7 +427,12 @@ pub(crate) fn preselected(world: &World, picks: &[Pick]) -> Option<Preselected> 
         last(&|p| matches!(p, Pick::Region(s, _) if *s == r.sketch))
             > last(&|p| matches!(p, Pick::Feature(s) if *s == r.sketch))
     };
-    let single: Vec<FeatureId> = out.regions.iter().filter(|r| after(r)).map(|r| r.sketch).collect();
+    let single: Vec<FeatureId> = out
+        .regions
+        .iter()
+        .filter(|r| after(r))
+        .map(|r| r.sketch)
+        .collect();
     out.sketches.retain(|s| !single.contains(s));
     out.regions.retain(|r| !out.sketches.contains(&r.sketch));
     if out.faces.is_empty() && out.regions.is_empty() && out.sketches.is_empty() {
@@ -458,12 +463,20 @@ fn shapes_left(world: &World, sketch: FeatureId) -> Option<Vec<RegionRef>> {
     }
     let el = world.get_resource::<ActiveDocument>()?.active_element()?;
     let features = el.active_features();
-    if !features.iter().any(|f| f.input_sketches().contains(&sketch)) {
+    if !features
+        .iter()
+        .any(|f| f.input_sketches().contains(&sketch))
+    {
         return None;
     }
     let g = &el.feature(sketch)?.sketch()?.geometry;
     let left = cadrs_core::rebuild::shapes_left(sketch, g, &features);
-    Some(left.into_iter().filter(|(_, hole)| !hole).map(|(r, _)| r).collect())
+    Some(
+        left.into_iter()
+            .filter(|(_, hole)| !hole)
+            .map(|(r, _)| r)
+            .collect(),
+    )
 }
 
 /// Whether switching the open extrude to `to` should flip its direction (#72): a Remove cuts
@@ -486,10 +499,17 @@ pub(crate) fn op_flips(world: &World, e: &ExtrudeFeature, to: BooleanOp) -> bool
         let cache = world.resource::<PartCache>();
         world.get_resource::<ExtrudeSession>().is_none_or(|s| {
             !cache.errors.contains_key(&s.feature)
-                && cache.contacts.get(&s.feature).is_none_or(|c| !c.overlaps.is_empty())
+                && cache
+                    .contacts
+                    .get(&s.feature)
+                    .is_none_or(|c| !c.overlaps.is_empty())
         })
     };
-    if cuts_next { behind && !ahead } else { !behind && cuts() }
+    if cuts_next {
+        behind && !ahead
+    } else {
+        !behind && cuts()
+    }
 }
 
 /// Turns a Remove that got its first profile toward the material: flipped when there is none
@@ -501,8 +521,13 @@ fn aim_first(world: &mut World, was_empty: bool, e: &mut ExtrudeFeature) {
             BooleanOp::Remove => {
                 material_sides(world, e).is_some_and(|(behind, ahead)| behind && !ahead)
             }
-            BooleanOp::New | BooleanOp::Add if crate::in_vr(world) && solid_right_ahead(world, e) => {
-                let back = ExtrudeFeature { flip: !e.flip, ..e.clone() };
+            BooleanOp::New | BooleanOp::Add
+                if crate::in_vr(world) && solid_right_ahead(world, e) =>
+            {
+                let back = ExtrudeFeature {
+                    flip: !e.flip,
+                    ..e.clone()
+                };
                 !solid_right_ahead(world, &back)
             }
             _ => false,
@@ -585,7 +610,10 @@ pub(crate) fn adds_apart(world: &World) -> bool {
     e.op == BooleanOp::Add
         && !cache.rebuilding
         && !cache.errors.contains_key(&s.feature)
-        && cache.contacts.get(&s.feature).is_some_and(|c| c.touches.is_empty())
+        && cache
+            .contacts
+            .get(&s.feature)
+            .is_some_and(|c| c.touches.is_empty())
         && cache.parts.iter().any(|p| p.id.feature != s.feature)
 }
 
@@ -2443,7 +2471,11 @@ fn place_arrow(
     let target = session.as_ref().and_then(|s| {
         // (Pulled by a hand in the room it is what is previewed.)
         let pulled = over.extrude.as_ref().filter(|(f, _)| *f == s.feature);
-        let live = arrow.drag.as_ref().map(|d| &d.extrude).or(pulled.map(|(_, e)| e));
+        let live = arrow
+            .drag
+            .as_ref()
+            .map(|d| &d.extrude)
+            .or(pulled.map(|(_, e)| e));
         let e = live.cloned().or_else(|| {
             doc.as_ref()?
                 .doc
@@ -2748,7 +2780,10 @@ mod tests {
         };
         let (a, b) = (at(0.0), at(50.0));
         assert_eq!(each_but_an_only(vec![a.clone()], Some(&a)), vec![]);
-        assert_eq!(each_but_an_only(vec![a.clone(), b.clone()], None), vec![a.clone(), b.clone()]);
+        assert_eq!(
+            each_but_an_only(vec![a.clone(), b.clone()], None),
+            vec![a.clone(), b.clone()]
+        );
         // The plate about a disc, which the sketch taken whole leaves as a hole: there is the
         // disc to take, so a pull on the plate leaves the plate out.
         assert_eq!(each_but_an_only(vec![a.clone()], None), vec![a]);

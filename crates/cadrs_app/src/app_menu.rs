@@ -101,9 +101,13 @@ fn app_entries(vr: bool) -> Vec<MenuEntry> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     entries.push(if vr {
-        MenuItem::new("app-leave-vr", tr("shell-app-menu-leave-vr")).icon("vr-headset").into()
+        MenuItem::new("app-leave-vr", tr("shell-app-menu-leave-vr"))
+            .icon("vr-headset")
+            .into()
     } else {
-        MenuItem::new("app-enter-vr", tr("shell-app-menu-enter-vr")).icon("vr-headset").into()
+        MenuItem::new("app-enter-vr", tr("shell-app-menu-enter-vr"))
+            .icon("vr-headset")
+            .into()
     });
     #[cfg(target_arch = "wasm32")]
     let _ = vr;

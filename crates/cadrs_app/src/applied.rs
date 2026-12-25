@@ -822,7 +822,10 @@ fn small_part_size(world: &World) -> Option<(f64, String)> {
         let step = 10f64.powf(quarter.log10().floor());
         let size = (quarter / step).floor() * step;
         let units = world.resource::<crate::WorkspaceUnits>().0;
-        (size, units.with_unit(size, cadrs_sketch::units::Quantity::Length))
+        (
+            size,
+            units.with_unit(size, cadrs_sketch::units::Quantity::Length),
+        )
     })
 }
 
@@ -946,27 +949,33 @@ pub fn begin(world: &mut World, kind: AppliedKind) {
     let edge = |default: f64, expr: String| edge_size.clone().unwrap_or((default, expr));
     let (add, field) = match kind {
         AppliedKind::Fillet => (
-            AddFeature::fillet(
-                element,
-                feature,
-                {
-                    let new = FilletFeature { entities, ..default() };
-                    let (size, size_expr) = edge(new.size, new.size_expr.clone());
-                    FilletFeature { size, size_expr, ..new }
-                },
-            ),
+            AddFeature::fillet(element, feature, {
+                let new = FilletFeature {
+                    entities,
+                    ..default()
+                };
+                let (size, size_expr) = edge(new.size, new.size_expr.clone());
+                FilletFeature {
+                    size,
+                    size_expr,
+                    ..new
+                }
+            }),
             AppliedField::Entities,
         ),
         AppliedKind::Chamfer => (
-            AddFeature::chamfer(
-                element,
-                feature,
-                {
-                    let new = ChamferFeature { entities, ..default() };
-                    let (distance, distance_expr) = edge(new.distance, new.distance_expr.clone());
-                    ChamferFeature { distance, distance_expr, ..new }
-                },
-            ),
+            AddFeature::chamfer(element, feature, {
+                let new = ChamferFeature {
+                    entities,
+                    ..default()
+                };
+                let (distance, distance_expr) = edge(new.distance, new.distance_expr.clone());
+                ChamferFeature {
+                    distance,
+                    distance_expr,
+                    ..new
+                }
+            }),
             AppliedField::Entities,
         ),
         AppliedKind::Shell => (

@@ -839,10 +839,12 @@ fn fillet_lines(s: &Sketch, arc: CurveId) -> Option<(PointId, [(PointId, PointId
         return None;
     };
     let line = |p: PointId| {
-        s.curves_at(p).filter(|k| *k != arc).find_map(|k| match s.curves[k].kind {
-            CurveKind::Line { a, b } => Some((p, if a == p { b } else { a })),
-            _ => None,
-        })
+        s.curves_at(p)
+            .filter(|k| *k != arc)
+            .find_map(|k| match s.curves[k].kind {
+                CurveKind::Line { a, b } => Some((p, if a == p { b } else { a })),
+                _ => None,
+            })
     };
     Some((sharp, [line(start)?, line(end)?]))
 }

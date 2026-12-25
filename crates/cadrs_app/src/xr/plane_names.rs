@@ -5,8 +5,8 @@ use bevy::prelude::*;
 
 use super::input::quad_of;
 use super::keyboard::SidePanel;
-use super::panel::{ray_quad, Quad};
-use super::{vr_on, SideInterface, Station, VrHead, VrPanel, VrStage};
+use super::panel::{Quad, ray_quad};
+use super::{SideInterface, Station, VrHead, VrPanel, VrStage, vr_on};
 use crate::viewport::{PlaneKind, PlanesVisible};
 
 /// How wide a name looks (radians, 4°: its letters nearly a degree high), however far off its
@@ -32,9 +32,21 @@ const fn tag(name: &'static str, layer: usize, order: isize) -> SideInterface {
 }
 
 pub(super) const TAGS: [(PlaneKind, &str, SideInterface); 3] = [
-    (PlaneKind::Top, "vr-shelf-plane-top", tag("vr-name-top", 21, 6)),
-    (PlaneKind::Front, "vr-shelf-plane-front", tag("vr-name-front", 22, 7)),
-    (PlaneKind::Right, "vr-shelf-plane-right", tag("vr-name-right", 23, 8)),
+    (
+        PlaneKind::Top,
+        "vr-shelf-plane-top",
+        tag("vr-name-top", 21, 6),
+    ),
+    (
+        PlaneKind::Front,
+        "vr-shelf-plane-front",
+        tag("vr-name-front", 22, 7),
+    ),
+    (
+        PlaneKind::Right,
+        "vr-shelf-plane-right",
+        tag("vr-name-right", 23, 8),
+    ),
 ];
 
 #[derive(Component)]
@@ -64,7 +76,9 @@ fn spawn(world: &mut World) {
             .remove::<(super::VrPanel, super::keyboard::SidePanel, Station)>()
             .insert(PlaneName(plane));
         // (Drawn where it stands: a plane's corner may be behind the shelf.)
-        if let Some(MeshMaterial3d(m)) = world.get::<MeshMaterial3d<StandardMaterial>>(panel).cloned()
+        if let Some(MeshMaterial3d(m)) = world
+            .get::<MeshMaterial3d<StandardMaterial>>(panel)
+            .cloned()
             && let Some(mut m) = world.resource_mut::<Assets<StandardMaterial>>().get_mut(&m)
         {
             m.depth_bias = 0.0;
@@ -115,7 +129,11 @@ fn show(
         } else {
             None
         };
-        shown.set_if_neq(if to.is_some() { Visibility::Inherited } else { Visibility::Hidden });
+        shown.set_if_neq(if to.is_some() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
         if let Some(to) = to {
             at.set_if_neq(to);
         }
@@ -133,11 +151,17 @@ fn corners(plane: PlaneKind) -> impl Iterator<Item = Vec3> {
 /// Whether a name standing at `name` is seen from `eyes` against `panel`, in any part of it.
 fn over(name: &Transform, eyes: Vec3, panel: &Quad) -> bool {
     let half = name.rotation * Vec3::X * name.scale.x * ANGLE / 2.0;
-    let tall = name.rotation * Vec3::Y * name.scale.y * ANGLE / 2.0 * PIXELS.y as f32
-        / PIXELS.x as f32;
-    [half + tall, half - tall, -half + tall, -half - tall, Vec3::ZERO]
-        .iter()
-        .any(|to| ray_quad(eyes, name.translation + *to - eyes, panel).is_some())
+    let tall =
+        name.rotation * Vec3::Y * name.scale.y * ANGLE / 2.0 * PIXELS.y as f32 / PIXELS.x as f32;
+    [
+        half + tall,
+        half - tall,
+        -half + tall,
+        -half - tall,
+        Vec3::ZERO,
+    ]
+    .iter()
+    .any(|to| ray_quad(eyes, name.translation + *to - eyes, panel).is_some())
 }
 
 /// Whether the line from `eyes` through `at` meets the box `lo` to `hi`, before `at` or after.
@@ -186,7 +210,9 @@ mod tests {
         for plane in [PlaneKind::Top, PlaneKind::Front, PlaneKind::Right] {
             let label = plane.label_corner();
             assert_eq!(corners(plane).next(), Some(label));
-            let at = corners(plane).find(|c| !looks_through(eyes, *c, plate)).unwrap();
+            let at = corners(plane)
+                .find(|c| !looks_through(eyes, *c, plate))
+                .unwrap();
             assert!(!looks_through(eyes, at, plate));
             // (A corner of the same square.)
             assert!((at.length() - label.length()).abs() < 1e-3);

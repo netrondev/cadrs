@@ -13,9 +13,9 @@ use cadrs_sketch::solve::Source;
 use cadrs_sketch::{Dimension, DimensionId, PointId, SketchEntity, SketchOp};
 use cadrs_ui::i18n::tr;
 
+use crate::ActiveDocument;
 use crate::sketch::{ActiveSketchTool, SketchSession, SketchTool};
 use crate::sketch_tools::{SketchSelection, world_sketch};
-use crate::ActiveDocument;
 use cadrs_core::commands::EditSketch;
 
 /// The dimension placed last only measures, because of what holds this point.
@@ -142,7 +142,15 @@ pub(crate) fn settle(world: &mut World) {
     };
     world.resource_mut::<SketchSelection>().0.clear();
     let (curves, points) = (vec![], vec![]);
-    edit(world, SketchOp::Delete { curves, points, dimensions, constraints });
+    edit(
+        world,
+        SketchOp::Delete {
+            curves,
+            points,
+            dimensions,
+            constraints,
+        },
+    );
 }
 
 fn edit(world: &mut World, op: SketchOp) -> bool {
@@ -152,9 +160,11 @@ fn edit(world: &mut World, op: SketchOp) -> bool {
     else {
         return false;
     };
-    let done = world
-        .resource_mut::<ActiveDocument>()
-        .execute(&EditSketch { element, feature, op });
+    let done = world.resource_mut::<ActiveDocument>().execute(&EditSketch {
+        element,
+        feature,
+        op,
+    });
     if let Err(e) = &done {
         warn!("cannot let go of the point: {e}");
     }

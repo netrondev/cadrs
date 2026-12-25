@@ -93,5 +93,9 @@ fn a_side_at_the_rounds_own_radius() {
     let inset = ROUND * (10.0 - 3.0 * pi) / (12.0 - 3.0 * pi);
     let along = (y - ROUND) + (z - ROUND) + FRAC_PI_2 * (ROUND - inset);
     let gone = before - volume(&k, after);
-    assert!((gone - area * along).abs() < 1e-6 * gone, "{gone} for {}", area * along);
+    assert!(
+        (gone - area * along).abs() < 1e-6 * gone,
+        "{gone} for {}",
+        area * along
+    );
 }

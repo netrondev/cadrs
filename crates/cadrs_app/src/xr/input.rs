@@ -3,20 +3,20 @@
 //! the simulator) keeps each [`VrHand`]'s pose (its `Transform`, stage-local, −Z forward) and
 //! buttons; everything here works from those.
 
-use bevy::camera::RenderTarget;
 use bevy::camera::NormalizedRenderTarget;
+use bevy::camera::RenderTarget;
+use bevy::input::ButtonState;
 use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
 use bevy::input::touch::TouchPhase;
-use bevy::input::ButtonState;
 use bevy::picking::pointer::{Location, PointerAction, PointerButton, PointerId, PointerInput};
 use bevy::prelude::*;
 use bevy::window::{CursorMoved, PrimaryWindow};
 
-use super::panel::{ray_quad, Quad};
-use super::picker::{flat_distance, hand_view, snapped, Picker};
-use super::stage::{snap_turn, Stage};
-use super::steady::{Steady, DRAG_ANGLE, NUDGE_ANGLE};
-use super::{vr_on, VrGizmos, VrHead, VrMode, VrPanel, VrRoot, VrStage, VrSurfaces};
+use super::panel::{Quad, ray_quad};
+use super::picker::{Picker, flat_distance, hand_view, snapped};
+use super::stage::{Stage, snap_turn};
+use super::steady::{DRAG_ANGLE, NUDGE_ANGLE, Steady};
+use super::{VrGizmos, VrHead, VrMode, VrPanel, VrRoot, VrStage, VrSurfaces, vr_on};
 use crate::parts::PartCache;
 use crate::viewport::Pick;
 
@@ -165,7 +165,9 @@ pub struct Stick {
 /// The pointer on the side panels (the shelf, the number pad, the keyboard, the wrist). The
 /// monitor and the drafting board are the mouse's; a hand that goes to the number pad leaves the
 /// mouse where it was, on the shape being drawn, as reaching for a keypad does at a desk.
-pub const SIDE_POINTER: PointerId = PointerId::Custom(uuid::Uuid::from_u128(0x7c1d_5a1d_e0f0_4c0b_9a57_c4d2_5000_0001));
+pub const SIDE_POINTER: PointerId = PointerId::Custom(uuid::Uuid::from_u128(
+    0x7c1d_5a1d_e0f0_4c0b_9a57_c4d2_5000_0001,
+));
 
 type Spot = (NormalizedRenderTarget, Vec2);
 
@@ -291,7 +293,10 @@ pub(super) fn build(app: &mut App) {
 
 /// The ray of a pose in the room: its origin and (unit) direction.
 pub fn ray_of(local: &Transform) -> (Vec3, Vec3) {
-    (local.translation, (local.rotation * Vec3::NEG_Z).normalize())
+    (
+        local.translation,
+        (local.rotation * Vec3::NEG_Z).normalize(),
+    )
 }
 
 /// A panel's quad in the room, from its pose there.
@@ -397,7 +402,10 @@ fn aim(
             if let Aim::Panel { panel, pixel, at } = a
                 && room.bare.view_at(panel, pixel)
                 && (passes(o, at)
-                    || room.head.iter().any(|h| passes(in_room(&root, h).translation, at)))
+                    || room
+                        .head
+                        .iter()
+                        .any(|h| passes(in_room(&root, h).translation, at)))
             {
                 a = Aim::Nothing;
             }
@@ -429,7 +437,14 @@ fn on_panel(
             && best.is_none_or(|(b, _)| (!side.contains(e), t) < b)
         {
             let pixel = panel.pixel(uv);
-            best = Some(((!side.contains(e), t), Aim::Panel { panel: e, pixel, at: o + d * t }));
+            best = Some((
+                (!side.contains(e), t),
+                Aim::Panel {
+                    panel: e,
+                    pixel,
+                    at: o + d * t,
+                },
+            ));
         }
     }
     best.map_or(Aim::Nothing, |(_, a)| a)
@@ -441,10 +456,7 @@ impl Room<'_, '_> {
         let scale = self.stage.stage.scale;
         let face = crate::parts::pick_face_on_ray(cache, o, d);
         // (Pointed at no face, picks are as far off as what is shown is.)
-        let reach = face.map_or_else(
-            || super::board::TABLE_AWAY * scale,
-            |(.., t)| t,
-        );
+        let reach = face.map_or_else(|| super::board::TABLE_AWAY * scale, |(.., t)| t);
         let view = hand_view(o, d, reach);
         let edge = self.picker.asked_edge(cache, (o, d), reach);
         let pick = edge
@@ -456,7 +468,15 @@ impl Room<'_, '_> {
             let at = o + d * t;
             let desk = self.desk.shows(cache, &self.picker, at, pick);
             let dist = t / scale;
-            return Some((dist, Aim::Flat { at, dist, pick, desk }));
+            return Some((
+                dist,
+                Aim::Flat {
+                    at,
+                    dist,
+                    pick,
+                    desk,
+                },
+            ));
         }
         let on = edge
             .map(|(_, at)| at)
@@ -466,13 +486,32 @@ impl Room<'_, '_> {
             let (pick, at) = pick.zip(on)?;
             let desk = self.desk.shows(cache, &self.picker, at, pick);
             let dist = (at - o).dot(d) / scale;
-            return Some((dist, Aim::Flat { at, dist, pick, desk }));
+            return Some((
+                dist,
+                Aim::Flat {
+                    at,
+                    dist,
+                    pick,
+                    desk,
+                },
+            ));
         };
         let at = o + d * t;
         let mark = on.unwrap_or(at);
         let desk = pick.and_then(|p| self.desk.shows(cache, &self.picker, mark, p));
         let dist = t / scale;
-        Some((dist, Aim::Model { at, mark, part, face, dist, pick, desk }))
+        Some((
+            dist,
+            Aim::Model {
+                at,
+                mark,
+                part,
+                face,
+                dist,
+                pick,
+                desk,
+            },
+        ))
     }
 }
 
@@ -552,7 +591,10 @@ impl MonitorView<'_, '_> {
     /// Whether nothing to pick is at `pixel` of `panel`, in the view on the monitor.
     fn empty_at(&self, picker: &Picker, panel: Entity, pixel: Vec2) -> bool {
         self.bare.view_at(panel, pixel)
-            && self.cache.as_ref().is_some_and(|c| self.desk.is_empty_at(c, picker, pixel))
+            && self
+                .cache
+                .as_ref()
+                .is_some_and(|c| self.desk.is_empty_at(c, picker, pixel))
     }
 }
 
@@ -613,7 +655,11 @@ pub(super) fn point(
     }
     let ray = steady.ray().map_or(Vec3::NEG_Z, |r| r.1);
     let clicked = hand.rose(|b| b.select);
-    let aim = if clicked { steady.click(aiming.0) } else { aiming.0 };
+    let aim = if clicked {
+        steady.click(aiming.0)
+    } else {
+        aiming.0
+    };
     // The other tools take the trigger on the model (`tools`), and the pointer stays off it.
     let picks_model = *tool == super::tools::VrTool::Select;
     let spot = |(panel, pixel): (Entity, Vec2)| {
@@ -677,7 +723,11 @@ pub(super) fn point(
     };
     if !held {
         if let Some((id, to)) = &on {
-            let was = if *id == SIDE_POINTER { &mut pointer.side } else { &mut pointer.at };
+            let was = if *id == SIDE_POINTER {
+                &mut pointer.side
+            } else {
+                &mut pointer.at
+            };
             if was.as_ref() != Some(to) {
                 let delta = was.as_ref().map_or(Vec2::ZERO, |b| to.1 - b.1);
                 send(*id, to, PointerAction::Move { delta });
@@ -755,7 +805,11 @@ pub(super) fn point(
     if hand.fell(|b| b.select)
         && let Some((id, _)) = pointer.pressed.take()
     {
-        let at = if id == SIDE_POINTER { &pointer.side } else { &pointer.at };
+        let at = if id == SIDE_POINTER {
+            &pointer.side
+        } else {
+            &pointer.at
+        };
         if let Some(at) = at {
             send(id, at, PointerAction::Release(PointerButton::Primary));
         }
@@ -799,7 +853,9 @@ fn hover_side(
     for e in over.keys() {
         for b in std::iter::once(*e).chain(parents.iter_ancestors(*e)) {
             if buttons.contains(b) {
-                commands.entity(b).insert(bevy::picking::hover::Hovered(true));
+                commands
+                    .entity(b)
+                    .insert(bevy::picking::hover::Hovered(true));
             }
         }
     }
@@ -823,13 +879,14 @@ fn never_focused(
     roots: Query<(), With<super::keyboard::KeepsFocus>>,
     mut commands: Commands,
 ) {
-    if parents.iter_ancestors(added.entity).any(|e| roots.contains(e)) {
-        commands
-            .entity(added.entity)
-            .remove::<(
-                bevy::input_focus::Focusable,
-                bevy::input_focus::tab_navigation::TabIndex,
-            )>();
+    if parents
+        .iter_ancestors(added.entity)
+        .any(|e| roots.contains(e))
+    {
+        commands.entity(added.entity).remove::<(
+            bevy::input_focus::Focusable,
+            bevy::input_focus::tab_navigation::TabIndex,
+        )>();
     }
 }
 
@@ -847,7 +904,8 @@ pub(super) fn grab(
             && let Ok(p) = panels.get(panel)
         {
             let offset = pose.compute_affine().inverse() * p.compute_affine();
-            held.panels.push((e, panel, Transform::from_matrix(offset.into())));
+            held.panels
+                .push((e, panel, Transform::from_matrix(offset.into())));
         }
         if !hand.buttons.squeeze {
             held.panels.retain(|(h, ..)| *h != e);
@@ -860,7 +918,9 @@ pub(super) fn grab(
     }
     let grabbing: Vec<(Entity, Vec3)> = hands
         .iter()
-        .filter(|(e, h, ..)| h.tracked && h.buttons.squeeze && !held.panels.iter().any(|p| p.0 == *e))
+        .filter(|(e, h, ..)| {
+            h.tracked && h.buttons.squeeze && !held.panels.iter().any(|p| p.0 == *e)
+        })
         .map(|(e, _, pose, _)| (e, pose.translation))
         .collect();
     match grabbing.as_slice() {
@@ -997,7 +1057,10 @@ fn draw(
 ) {
     let root = root(&roots);
     let scale = stage.stage.scale;
-    let eye = heads.iter().next().map_or(root.translation(), |h| h.translation());
+    let eye = heads
+        .iter()
+        .next()
+        .map_or(root.translation(), |h| h.translation());
     for (hand, aiming, s, steady) in &hands {
         let Some((o, d)) = steady.ray().filter(|_| hand.tracked) else {
             continue;
@@ -1011,7 +1074,11 @@ fn draw(
             | Aim::Arrow { at, .. } => (at, true),
             Aim::Nothing => (o + d * RAY_LENGTH * scale, false),
         };
-        let colour = if hand.buttons.select { RAY_PULLED } else { RAY_BLUE };
+        let colour = if hand.buttons.select {
+            RAY_PULLED
+        } else {
+            RAY_BLUE
+        };
         // Simulated, the ray starts at the eye: only its dot shows.
         if *mode == VrMode::Headset {
             gizmos.line(o, end, colour);
@@ -1084,9 +1151,12 @@ fn buttons(world: &mut World) {
             }
             Do::Recenter => super::recenter(world, false),
             Do::Keyboard => {
-                let mut q = world.query_filtered::<&InheritedVisibility, With<super::keyboard::KeyboardPanel>>();
+                let mut q = world
+                    .query_filtered::<&InheritedVisibility, With<super::keyboard::KeyboardPanel>>();
                 let shown = q.iter(world).any(|v| v.get());
-                world.resource_mut::<super::keyboard::KeyboardShown>().by_hand = Some(!shown);
+                world
+                    .resource_mut::<super::keyboard::KeyboardShown>()
+                    .by_hand = Some(!shown);
             }
             Do::Undo => {
                 // (A thumb on it by accident took a feature away, and nothing said so.)
@@ -1198,8 +1268,8 @@ mod tests {
     fn a_teleport_lands_on_the_ground_ahead() {
         let stage = Stage::default();
         // A hand 1 m up pointing 45° down, forward (−Z on the stage, +Y in the world).
-        let hand = Transform::from_xyz(0.0, 1.0, 0.0)
-            .looking_to(Vec3::new(0.0, -1.0, -1.0), Vec3::Y);
+        let hand =
+            Transform::from_xyz(0.0, 1.0, 0.0).looking_to(Vec3::new(0.0, -1.0, -1.0), Vec3::Y);
         let to = teleport_target(&stage, &hand, Aim::Nothing).unwrap();
         assert!(to.z.abs() < 1e-2);
         assert!((to.y - 1000.0).abs() < 1e-1);

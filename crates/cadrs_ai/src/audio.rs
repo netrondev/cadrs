@@ -92,7 +92,10 @@ pub fn wav(samples: &[f32], rate: u32) -> Vec<u8> {
 
 /// A recording, as captured, made ready to send.
 pub fn to_speech_wav(samples: &[f32], channels: u16, rate: u32) -> Vec<u8> {
-    wav(&resample(&downmix(samples, channels), rate, SPEECH_RATE), SPEECH_RATE)
+    wav(
+        &resample(&downmix(samples, channels), rate, SPEECH_RATE),
+        SPEECH_RATE,
+    )
 }
 
 /// The recording's loudness: the root mean square of its samples, 0 to 1 (for the mic button's
@@ -153,7 +156,10 @@ mod tests {
     fn wav_has_a_valid_header() {
         let w = wav(&[0.0, 1.0, -1.0], 16_000);
         assert_eq!(&w[0..4], b"RIFF");
-        assert_eq!(u32::from_le_bytes(w[4..8].try_into().unwrap()) as usize, w.len() - 8);
+        assert_eq!(
+            u32::from_le_bytes(w[4..8].try_into().unwrap()) as usize,
+            w.len() - 8
+        );
         assert_eq!(u32::from_le_bytes(w[40..44].try_into().unwrap()), 6);
         assert_eq!(i16::from_le_bytes(w[46..48].try_into().unwrap()), i16::MAX);
         assert_eq!(i16::from_le_bytes(w[48..50].try_into().unwrap()), -i16::MAX);

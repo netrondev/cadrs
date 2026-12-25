@@ -759,7 +759,11 @@ pub fn accept_sketch(world: &mut World) {
     let used = world
         .get_resource::<ActiveDocument>()
         .and_then(|d| d.doc.element(s.element))
-        .is_some_and(|el| el.features().iter().any(|f| f.parents().contains(&s.feature)));
+        .is_some_and(|el| {
+            el.features()
+                .iter()
+                .any(|f| f.parents().contains(&s.feature))
+        });
     if used && crate::in_vr(world) {
         return;
     }
@@ -774,8 +778,7 @@ pub fn accept_sketch(world: &mut World) {
 pub(crate) fn keep_typed(world: &mut World) -> bool {
     use crate::sketch_typed::{Ended, end_shape};
     !world.contains_resource::<SketchSession>()
-        || (crate::sketch_dimension::keep_open_value(world)
-            && end_shape(world) != Ended::Refused)
+        || (crate::sketch_dimension::keep_open_value(world) && end_shape(world) != Ended::Refused)
 }
 
 /// ✕ / Esc: removes a new sketch or reverts an edit, as an undoable step.

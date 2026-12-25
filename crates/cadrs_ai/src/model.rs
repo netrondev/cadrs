@@ -184,7 +184,8 @@ impl Model for GenaiModel {
         if !m.text.is_empty() || parts.is_empty() {
             parts.push(ContentPart::from_text(m.text));
         }
-        self.history.push(ChatMessage::user(MessageContent::from_parts(parts)));
+        self.history
+            .push(ChatMessage::user(MessageContent::from_parts(parts)));
     }
 
     fn push_tool_results(&mut self, results: Vec<(ToolRequest, ToolOutput)>) {
@@ -206,10 +207,15 @@ impl Model for GenaiModel {
         if !images.is_empty() {
             let mut parts = vec![ContentPart::from_text(format!(
                 "The image(s) returned by {}:",
-                images.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")
+                images
+                    .iter()
+                    .map(|(n, _)| n.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ))];
             parts.extend(images.iter().map(|(_, i)| image_part(i)));
-            self.history.push(ChatMessage::user(MessageContent::from_parts(parts)));
+            self.history
+                .push(ChatMessage::user(MessageContent::from_parts(parts)));
         }
     }
 

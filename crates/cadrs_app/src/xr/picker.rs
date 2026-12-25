@@ -137,8 +137,7 @@ impl Picker<'_> {
         let skip = Some(s.feature.0);
         let near = |reach: f32| {
             let view = view_of(o, d, dist, HAND_PIXEL * reach);
-            let (part, edge, _) =
-                crate::parts::pick_edge_skipping(cache, &view, Vec2::ZERO, skip)?;
+            let (part, edge, _) = crate::parts::pick_edge_skipping(cache, &view, Vec2::ZERO, skip)?;
             let pick = Pick::Edge(part, edge);
             snapped(cache, pick, &view).map(|at| (pick, at))
         };
@@ -157,19 +156,22 @@ impl Picker<'_> {
             })?;
             Some((*chosen, at))
         };
-        near(1.0).or_else(round).or_else(|| near(EDGES_ASKED)).or_else(|| {
-            near(EDGES_ASKED * FACE_TO_SPARE).filter(|(_, at)| {
-                // The ray as far on over the face, away from the edge, as leaves the edge within
-                // a quarter of the way across.
-                let view = hand_view(o, d, dist);
-                let face = |offset| match self.by_hand(cache, &view, offset) {
-                    Some(Pick::Face(p, f)) => Some((p, f)),
-                    _ => None,
-                };
-                let here = face(Vec2::ZERO);
-                here.is_none() || here == face(view.project(*at) * -3.0)
+        near(1.0)
+            .or_else(round)
+            .or_else(|| near(EDGES_ASKED))
+            .or_else(|| {
+                near(EDGES_ASKED * FACE_TO_SPARE).filter(|(_, at)| {
+                    // The ray as far on over the face, away from the edge, as leaves the edge within
+                    // a quarter of the way across.
+                    let view = hand_view(o, d, dist);
+                    let face = |offset| match self.by_hand(cache, &view, offset) {
+                        Some(Pick::Face(p, f)) => Some((p, f)),
+                        _ => None,
+                    };
+                    let here = face(Vec2::ZERO);
+                    here.is_none() || here == face(view.project(*at) * -3.0)
+                })
             })
-        })
     }
 
     /// What a hand picks at `offset` from the middle of its `view`. (The desktop's origin is drawn

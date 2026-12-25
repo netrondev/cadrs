@@ -2,14 +2,14 @@
 //! so a user away from the monitor still hears back. Its own small interface, drawn into an
 //! image the panel shows. Simulated (no left hand), it stands beside the monitor.
 
-use bevy::camera::visibility::RenderLayers;
 use bevy::camera::RenderTarget;
+use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
-use cadrs_ui::{i18n::tr, Theme};
+use cadrs_ui::{Theme, i18n::tr};
 
 use super::input::VrHand;
-use super::{side_material, target_image, vr_on, VrMode, VrMonitor, VrPanel, VR_LAYER};
+use super::{VR_LAYER, VrMode, VrMonitor, VrPanel, side_material, target_image, vr_on};
 
 /// The panel's image (px): about a phone's screen, held at a hand's distance.
 pub const WRIST_PIXELS: UVec2 = UVec2::new(480, 360);
@@ -57,7 +57,10 @@ struct ConfirmText;
 
 fn confirm_row(theme: &Theme) -> impl Bundle {
     let button = |key: &'static str, label: &'static str| {
-        cadrs_ui::Button::new(key).label(tr(label)).small().build(theme)
+        cadrs_ui::Button::new(key)
+            .label(tr(label))
+            .small()
+            .build(theme)
     };
     (
         Name::new("vr-wrist-confirm"),
@@ -108,7 +111,11 @@ fn show_confirm(
     mut commands: Commands,
 ) {
     let awaiting = crate::ai_chat::awaiting(world);
-    let display = if awaiting.is_some() { Display::Flex } else { Display::None };
+    let display = if awaiting.is_some() {
+        Display::Flex
+    } else {
+        Display::None
+    };
     for (e, n) in &rows {
         if n.display != display {
             let mut n = n.clone();
@@ -261,7 +268,10 @@ fn attach(
 
 /// A tool's button: named, and labelled, as its catalog key.
 fn tool_button(theme: &Theme, key: &'static str) -> impl Bundle {
-    cadrs_ui::Button::new(key).label(tr(key)).small().build(theme)
+    cadrs_ui::Button::new(key)
+        .label(tr(key))
+        .small()
+        .build(theme)
 }
 
 /// The assistant's state, what it heard, its last reply, and the toasts on screen.
@@ -276,7 +286,10 @@ fn fill(
 ) {
     let status = match chat.as_deref() {
         // A jog in hand: the axes as they read.
-        _ if jog.is_some() => jog.as_deref().map(|j| j.readout.clone()).unwrap_or_default(),
+        _ if jog.is_some() => jog
+            .as_deref()
+            .map(|j| j.readout.clone())
+            .unwrap_or_default(),
         // Measuring or cutting: what the tool says.
         _ if tool.readout().is_some() => tool.readout().unwrap_or_default(),
         Some(c) if c.recording() => tr("vr-wrist-listening"),

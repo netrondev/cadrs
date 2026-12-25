@@ -626,7 +626,9 @@ fn read(world: &World, open: &OpenTyped, text: &str) -> Result<f64, &'static str
             .map(f64::from)
             .ok_or("sketch-typed-sides");
     }
-    let value = units.parse_length(text).ok_or("sketch-typed-not-a-number")?;
+    let value = units
+        .parse_length(text)
+        .ok_or("sketch-typed-not-a-number")?;
     if value <= 0.0 {
         return Err("sketch-typed-not-a-size");
     }
@@ -663,7 +665,9 @@ fn take(world: &mut World, open: &OpenTyped, value: f64, all: bool) -> bool {
     if all {
         let typed = &mut draw.typed;
         let from = typed.current.len();
-        typed.current.extend(typed.kept.iter().skip(from).map_while(|v| *v));
+        typed
+            .current
+            .extend(typed.kept.iter().skip(from).map_while(|v| *v));
     }
     if let (DrawState::Polygon { sides, .. }, Measure::Sides) = (&mut draw.state, open.measure) {
         *sides = value as u32;

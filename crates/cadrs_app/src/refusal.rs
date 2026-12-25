@@ -15,23 +15,37 @@ pub struct Refusal {
 
 /// Says why; the last one stands.
 pub fn refuse(world: &mut World, why: impl Into<String>) {
-    world.insert_resource(Refusal { why: Some(why.into()), ..default() });
+    world.insert_resource(Refusal {
+        why: Some(why.into()),
+        ..default()
+    });
 }
 
 /// Says what came of it.
 pub fn note(world: &mut World, what: impl Into<String>) {
-    world.insert_resource(Refusal { why: Some(what.into()), note: true, goes_on: false });
+    world.insert_resource(Refusal {
+        why: Some(what.into()),
+        note: true,
+        goes_on: false,
+    });
 }
 
 /// Says what came of it, and then what the tool that is on asks for next.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn note_and_go_on(world: &mut World, what: impl Into<String>) {
-    world.insert_resource(Refusal { why: Some(what.into()), note: true, goes_on: true });
+    world.insert_resource(Refusal {
+        why: Some(what.into()),
+        note: true,
+        goes_on: true,
+    });
 }
 
 /// Nothing is refused any more.
 pub fn clear(world: &mut World) {
-    if world.get_resource::<Refusal>().is_some_and(|r| r.why.is_some()) {
+    if world
+        .get_resource::<Refusal>()
+        .is_some_and(|r| r.why.is_some())
+    {
         world.insert_resource(Refusal::default());
     }
 }

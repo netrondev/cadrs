@@ -969,9 +969,7 @@ pub fn fit(kind: ConstraintKind, s: &Sketch, sel: &[crate::SketchEntity]) -> Fit
         ConstraintKind::Midpoint if picks.len() <= 2 => pairwise(&|a, b| match (a, b) {
             // (An axis goes on for ever: it has no middle.)
             (Pick::Point(p), Pick::Line(l @ CurveRef::Curve(_)))
-            | (Pick::Line(l @ CurveRef::Curve(_)), Pick::Point(p)) => {
-                Some(vec![C::Midpoint(p, l)])
-            }
+            | (Pick::Line(l @ CurveRef::Curve(_)), Pick::Point(p)) => Some(vec![C::Midpoint(p, l)]),
             // Halfway along an arc (a full circle has no middle).
             (Pick::Point(p), Pick::Round(c)) | (Pick::Round(c), Pick::Point(p)) if is_arc(s, c) => {
                 Some(vec![C::Midpoint(p, c)])
@@ -1270,7 +1268,10 @@ mod tests {
         assert_eq!(fits(&[p, SketchEntity::XAxis]), Fit::Invalid);
         assert_eq!(fits(&[SketchEntity::YAxis, p]), Fit::Invalid);
         assert_eq!(fits(&[SketchEntity::XAxis]), Fit::Invalid);
-        assert!(matches!(fits(&[p, SketchEntity::Curve(line)]), Fit::Complete(_)));
+        assert!(matches!(
+            fits(&[p, SketchEntity::Curve(line)]),
+            Fit::Complete(_)
+        ));
     }
 
     /// An axis has no length for a line to be equal to, whichever is picked first: the line was
@@ -1317,13 +1318,22 @@ mod tests {
         let alone = |kind, circle| fit(kind, &s, &[of(circle)]);
         use ConstraintKind as K;
         for kind in [K::Parallel, K::Perpendicular] {
-            assert_eq!((alone(kind, false), alone(kind, true)), (Fit::Partial, Fit::Invalid));
+            assert_eq!(
+                (alone(kind, false), alone(kind, true)),
+                (Fit::Partial, Fit::Invalid)
+            );
         }
         for kind in [K::Concentric] {
-            assert_eq!((alone(kind, false), alone(kind, true)), (Fit::Invalid, Fit::Partial));
+            assert_eq!(
+                (alone(kind, false), alone(kind, true)),
+                (Fit::Invalid, Fit::Partial)
+            );
         }
         for kind in [K::Tangent, K::Equal, K::Coincident] {
-            assert_eq!((alone(kind, false), alone(kind, true)), (Fit::Partial, Fit::Partial));
+            assert_eq!(
+                (alone(kind, false), alone(kind, true)),
+                (Fit::Partial, Fit::Partial)
+            );
         }
     }
 

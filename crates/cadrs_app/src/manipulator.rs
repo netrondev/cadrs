@@ -133,7 +133,11 @@ pub fn ray_passes(foot: Vec3, arrow: Vec3, (o, d): (Vec3, Vec3)) -> (f32, f32) {
     let square = |v: Vec3| v - d * v.dot(d);
     let (across, off) = (square(arrow), square(o - foot));
     let k = across.length();
-    let s0 = if k > 0.0 { off.dot(across) / (k * k) } else { 0.0 };
+    let s0 = if k > 0.0 {
+        off.dot(across) / (k * k)
+    } else {
+        0.0
+    };
     let away = |s: f32| (off - across * s).length();
     let h = away(s0);
     let long = arrow.length();
@@ -142,11 +146,19 @@ pub fn ray_passes(foot: Vec3, arrow: Vec3, (o, d): (Vec3, Vec3)) -> (f32, f32) {
     // where `k²(s − s0) / sqrt(h² + k²(s − s0)²) = −c`. Seen from so near its end that there is
     // no such place, its base is what is seen of it, or its tip is in front of it.
     let c = long * HEAD_RADIUS / (1.0 - NECK);
-    let head = if k > c { s0 - c * h / (k * (k * k - c * c).sqrt()) } else { NECK };
+    let head = if k > c {
+        s0 - c * h / (k * (k * k - c * c).sqrt())
+    } else {
+        NECK
+    };
     let head = head.clamp(NECK, 1.0);
     let of_shaft = (shaft, away(shaft) - long * SHAFT_RADIUS);
     let of_head = (head, away(head) - c * (1.0 - head));
-    if of_head.1 < of_shaft.1 { of_head } else { of_shaft }
+    if of_head.1 < of_shaft.1 {
+        of_head
+    } else {
+        of_shaft
+    }
 }
 
 /// A unit arrow along +Y from the origin: a shaft to [`NECK`] and a cone to 1, its base a disc.
@@ -227,7 +239,11 @@ mod tests {
             false => HEAD_RADIUS * (1.0 - s) / (1.0 - NECK),
         };
         const SLICES: u32 = 20_000;
-        for arrow in [Vec3::Z * 30.0, Vec3::new(10.0, -20.0, 5.0), Vec3::new(1.0, 20.0, -2.0)] {
+        for arrow in [
+            Vec3::Z * 30.0,
+            Vec3::new(10.0, -20.0, 5.0),
+            Vec3::new(1.0, 20.0, -2.0),
+        ] {
             let long = arrow.length();
             let side = arrow.normalize().any_orthonormal_vector();
             for eye in [Vec3::new(20.0, -150.0, 90.0), Vec3::new(-80.0, -30.0, 15.0)] {
@@ -243,7 +259,10 @@ mod tests {
                             })
                             .fold(f32::INFINITY, f32::min);
                         let (_, gap) = ray_passes(foot, arrow, (eye, d));
-                        assert!((gap - least).abs() < long * 1e-3, "{gap} {least} {along} {aside}");
+                        assert!(
+                            (gap - least).abs() < long * 1e-3,
+                            "{gap} {least} {along} {aside}"
+                        );
                     }
                 }
                 let rim = foot + arrow * NECK + side * (HEAD_RADIUS * long);

@@ -84,7 +84,11 @@ impl Connector {
 impl ToolClient {
     /// Every tool, with its JSON schema.
     pub async fn list(&self) -> Result<Vec<ToolInfo>, String> {
-        let tools = self.client.list_all_tools().await.map_err(|e| e.to_string())?;
+        let tools = self
+            .client
+            .list_all_tools()
+            .await
+            .map_err(|e| e.to_string())?;
         Ok(tools
             .into_iter()
             .map(|t| ToolInfo {
@@ -160,7 +164,9 @@ mod tests {
             let tools = client.list().await.unwrap();
             assert!(tools.iter().any(|t| t.name == "get_document"));
             assert!(tools.iter().all(|t| t.schema.is_object()));
-            let a = client.call("get_document".into(), serde_json::json!({})).await;
+            let a = client
+                .call("get_document".into(), serde_json::json!({}))
+                .await;
             assert!(!a.is_error, "{}", a.text);
             assert!(a.text.contains("GetDocument"), "{}", a.text);
         });

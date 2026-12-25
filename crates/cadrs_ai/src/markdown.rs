@@ -68,7 +68,11 @@ impl State {
             Block::Item(self.lists.len().saturating_sub(1) as u8, marker, runs)
         } else if !self.lists.is_empty() {
             // A list item's second paragraph: indented, without a marker.
-            Block::Item(self.lists.len().saturating_sub(1) as u8, String::new(), runs)
+            Block::Item(
+                self.lists.len().saturating_sub(1) as u8,
+                String::new(),
+                runs,
+            )
         } else {
             Block::Paragraph(runs)
         };
@@ -128,7 +132,8 @@ pub fn parse(md: &str) -> Vec<Block> {
             }
             Event::End(TagEnd::CodeBlock) => {
                 if let Some(c) = s.code.take() {
-                    s.blocks.push(Block::Code(c.trim_end_matches('\n').to_string()));
+                    s.blocks
+                        .push(Block::Code(c.trim_end_matches('\n').to_string()));
                 }
             }
             Event::Start(Tag::Strong) => s.bold += 1,
@@ -148,7 +153,8 @@ pub fn parse(md: &str) -> Vec<Block> {
     }
     // Streaming: what is still open.
     if let Some(c) = s.code.take() {
-        s.blocks.push(Block::Code(c.trim_end_matches('\n').to_string()));
+        s.blocks
+            .push(Block::Code(c.trim_end_matches('\n').to_string()));
     }
     s.flush();
     s.blocks
@@ -159,7 +165,10 @@ mod tests {
     use super::*;
 
     fn plain(t: &str) -> Run {
-        Run { text: t.into(), ..Run::default() }
+        Run {
+            text: t.into(),
+            ..Run::default()
+        }
     }
 
     #[test]
@@ -169,11 +178,23 @@ mod tests {
             b,
             vec![Block::Paragraph(vec![
                 plain("Make it "),
-                Run { text: "40 mm".into(), bold: true, ..Run::default() },
+                Run {
+                    text: "40 mm".into(),
+                    bold: true,
+                    ..Run::default()
+                },
                 plain(" with "),
-                Run { text: "extrude".into(), code: true, ..Run::default() },
+                Run {
+                    text: "extrude".into(),
+                    code: true,
+                    ..Run::default()
+                },
                 plain(", "),
-                Run { text: "then".into(), italic: true, ..Run::default() },
+                Run {
+                    text: "then".into(),
+                    italic: true,
+                    ..Run::default()
+                },
                 plain(" fillet."),
             ])]
         );
@@ -207,9 +228,12 @@ mod tests {
 
     #[test]
     fn an_open_fence_still_streaming_shows_its_code() {
-        assert_eq!(parse("Here:\n```\nfn a()"), vec![
-            Block::Paragraph(vec![plain("Here:")]),
-            Block::Code("fn a()".into()),
-        ]);
+        assert_eq!(
+            parse("Here:\n```\nfn a()"),
+            vec![
+                Block::Paragraph(vec![plain("Here:")]),
+                Block::Code("fn a()".into()),
+            ]
+        );
     }
 }

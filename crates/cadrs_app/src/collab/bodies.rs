@@ -28,10 +28,7 @@ const LOOK_LENGTH: f32 = 0.3;
 pub(super) fn plugin(app: &mut App) {
     app.add_message::<Received<HeadAndHands>>()
         .init_resource::<Bodies>()
-        .add_systems(
-            Update,
-            (hear.run_if(resource_exists::<Iroh>), draw).chain(),
-        );
+        .add_systems(Update, (hear.run_if(resource_exists::<Iroh>), draw).chain());
 }
 
 /// The others in VR in the shared document open now, by cadrs ID: what each last sent and
@@ -73,7 +70,9 @@ fn hear(
             bodies.by_id.remove(&l.id.to_string());
         }
     }
-    bodies.by_id.retain(|_, (_, heard)| t - *heard <= FORGET_AFTER);
+    bodies
+        .by_id
+        .retain(|_, (_, heard)| t - *heard <= FORGET_AFTER);
 }
 
 /// The marks of one body, in the model (mm).

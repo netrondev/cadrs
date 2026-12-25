@@ -1371,12 +1371,11 @@ pub(crate) fn sketch_pointer(
                 let near = |reach| cadrs_sketch::hit::hit_where(on, at, screen, reach, fits);
                 let hit = match constraint_tool.filter(|_| hand) {
                     Some(_) if hit.is_some_and(fits) => hit,
-                    Some(_) => near(1.0)
-                        .or_else(|| near(BESIDE))
-                        .map(|h| h.entity)
-                        .or(hit),
-                    None => crate::sketch_entity_tools::corner_beside(sketch, tool.tool, at, screen)
-                        .or(hit),
+                    Some(_) => near(1.0).or_else(|| near(BESIDE)).map(|h| h.entity).or(hit),
+                    None => {
+                        crate::sketch_entity_tools::corner_beside(sketch, tool.tool, at, screen)
+                            .or(hit)
+                    }
                 };
                 match hit {
                     Some(SketchEntity::Point(_) | SketchEntity::Origin) => hit,
@@ -1388,7 +1387,10 @@ pub(crate) fn sketch_pointer(
             // the board is in the way of: there is nothing to do with one that is selected.)
             .filter(|e| {
                 !(select && in_air)
-                    || !matches!(e, SketchEntity::Origin | SketchEntity::XAxis | SketchEntity::YAxis)
+                    || !matches!(
+                        e,
+                        SketchEntity::Origin | SketchEntity::XAxis | SketchEntity::YAxis
+                    )
             })
     };
     // The size a hand changes by a pull at `pos` while it draws or constrains.
@@ -1603,7 +1605,11 @@ pub(crate) fn sketch_pointer(
                 let Some(press) = draw.press.take() else {
                     continue;
                 };
-                let least = if press.began { shape_drag() } else { DRAG_THRESHOLD };
+                let least = if press.began {
+                    shape_drag()
+                } else {
+                    DRAG_THRESHOLD
+                };
                 let moved = press.screen.distance(pos) > least;
                 if draw.glyph_drag.take().is_some() {
                     // The end of a glyph drag (only the view changes).
@@ -2096,12 +2102,8 @@ pub(crate) fn sketch_pointer(
     // snapped to it keeps what is so there too (a line drawn level stays level at its length).
     if over
         && let Some(c) = draw.cursor
-        && let Some(q) = crate::sketch_typed::typed_point(
-            draw.state,
-            c,
-            &draw.typed.held(),
-            draw.square,
-        )
+        && let Some(q) =
+            crate::sketch_typed::typed_point(draw.state, c, &draw.typed.held(), draw.square)
     {
         draw.cursor = Some(q);
         let was = draw.inference.take().filter(|i| i.pos == c);
@@ -2195,9 +2197,8 @@ pub(crate) fn nothing_there(commands: &mut Commands) {
 /// A hand's pull was on something the tool can't take: the shelf says `why`.
 pub(crate) fn not_that(commands: &mut Commands, why: &'static str) {
     if cadrs_sketch::hit::coarse_pointer() {
-        commands.queue(move |world: &mut World| {
-            crate::refusal::refuse(world, cadrs_ui::i18n::tr(why))
-        });
+        commands
+            .queue(move |world: &mut World| crate::refusal::refuse(world, cadrs_ui::i18n::tr(why)));
     }
 }
 
@@ -3774,13 +3775,20 @@ pub(crate) fn chain_after_undo(world: &mut World) {
     let Some(sk) = world_sketch(world) else {
         return;
     };
-    let there = |q: SVec2| sk.points.values().any(|p| p.pos.distance(q) < cadrs_sketch::MERGE_EPS);
+    let there = |q: SVec2| {
+        sk.points
+            .values()
+            .any(|p| p.pos.distance(q) < cadrs_sketch::MERGE_EPS)
+    };
     // (Its first segment starts anywhere. The one before is still there: something else was
     // taken back.)
     let joined = |a: SVec2, b: SVec2| {
         let at = |q| sk.point_at(q, cadrs_sketch::MERGE_EPS);
         at(a).zip(at(b)).is_some_and(|ends| {
-            let of = |c| sk.curve_ends(c).is_some_and(|(p, q)| (p, q) == ends || (q, p) == ends);
+            let of = |c| {
+                sk.curve_ends(c)
+                    .is_some_and(|(p, q)| (p, q) == ends || (q, p) == ends)
+            };
             sk.curves.keys().any(of)
         })
     };
@@ -3789,7 +3797,10 @@ pub(crate) fn chain_after_undo(world: &mut World) {
     }
     // (The corner before that one too, for the next undo: the line hung from a corner that was
     // gone.)
-    while corners.pop_if(|c| !there(*c) || c.distance(start) < cadrs_sketch::MERGE_EPS).is_some() {}
+    while corners
+        .pop_if(|c| !there(*c) || c.distance(start) < cadrs_sketch::MERGE_EPS)
+        .is_some()
+    {}
     let back = corners.pop();
     let mut draw = world.resource_mut::<SketchDraw>();
     draw.state = back.map_or(DrawState::Idle, |start| DrawState::Line {
@@ -4837,8 +4848,14 @@ mod tests {
             let follows = already_so(s, &mut op);
             let mut s = s.clone();
             op.apply(&mut s).unwrap();
-            let conflicts = !cadrs_sketch::solve::analyze(&s).conflicting_dimensions.is_empty();
-            (follows, s.dimensions.values().next().unwrap().driven, conflicts)
+            let conflicts = !cadrs_sketch::solve::analyze(&s)
+                .conflicting_dimensions
+                .is_empty();
+            (
+                follows,
+                s.dimensions.values().next().unwrap().driven,
+                conflicts,
+            )
         };
         assert_eq!(typed(&held, 80.0), (true, true, false));
         assert_eq!(typed(&free, 80.0), (false, false, false));
@@ -4936,7 +4953,14 @@ mod tests {
     /// turns and sizes, drawn a little off square.)
     #[test]
     fn an_outline_drawn_off_square_closes() {
-        let corners = [(0.0, 0.0), (47.0, 3.0), (44.0, 31.0), (17.0, 27.0), (19.0, 52.0), (-2.0, 49.0)];
+        let corners = [
+            (0.0, 0.0),
+            (47.0, 3.0),
+            (44.0, 31.0),
+            (17.0, 27.0),
+            (19.0, 52.0),
+            (-2.0, 49.0),
+        ];
         let mut both = 0;
         for turn in 0..90 {
             let dir = SVec2::from_angle(f64::from(turn).to_radians());
@@ -4971,15 +4995,26 @@ mod tests {
                 let mut specs = std::mem::take(&mut pending);
                 specs.extend(placed_specs(&s, p, &placed, Some(a), true));
                 SketchOp::Batch(vec![
-                    SketchOp::AddPolyline { points: vec![a, p], closed: false, construction: false, label: "" },
+                    SketchOp::AddPolyline {
+                        points: vec![a, p],
+                        closed: false,
+                        construction: false,
+                        label: "",
+                    },
                     SketchOp::AddConstraints(specs),
                 ])
                 .apply(&mut s)
                 .unwrap();
-                assert!(s.point_at(p, cadrs_sketch::MERGE_EPS).is_some(), "{turn}: {placed:?}");
+                assert!(
+                    s.point_at(p, cadrs_sketch::MERGE_EPS).is_some(),
+                    "{turn}: {placed:?}"
+                );
             }
             assert_eq!(infer::loose_ends(&s), [], "{turn}");
-            assert!(!cadrs_sketch::region::regions_shared(&s).is_empty(), "{turn}");
+            assert!(
+                !cadrs_sketch::region::regions_shared(&s).is_empty(),
+                "{turn}"
+            );
         }
         assert!(both > 0);
     }

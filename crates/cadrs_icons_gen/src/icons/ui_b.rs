@@ -1243,7 +1243,11 @@ fn controller() -> Vec<String> {
     // A VR controller: a grip below a tracking ring, the trigger in accent.
     els![
         circle(12.0, 7.5, 4.5, "", ""),
-        path("M10 11.5 L9 20 A1.5 1.5 0 0 0 10.5 21.5 H13.5 A1.5 1.5 0 0 0 15 20 L14 11.5", "", ""),
+        path(
+            "M10 11.5 L9 20 A1.5 1.5 0 0 0 10.5 21.5 H13.5 A1.5 1.5 0 0 0 15 20 L14 11.5",
+            "",
+            ""
+        ),
         acc(circle(12.0, 7.5, 1.25, INK, "")),
     ]
 }

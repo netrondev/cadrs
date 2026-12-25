@@ -10,9 +10,9 @@ use bevy::ui::ComputedNode;
 
 use super::input::Aim;
 use super::{Stage, VrMonitor, VrPanel};
+use crate::ActiveDocument;
 use crate::sketch::SketchSession;
 use crate::viewport::{ViewportArea, ViewportRect, ViewportView};
-use crate::ActiveDocument;
 
 /// A ray nearly along the plane meets it nowhere: past this, |cos| of the angle between the
 /// ray and the plane's normal is taken as zero (a hand's ray is a unit vector).
@@ -78,18 +78,27 @@ impl Bare<'_, '_> {
     /// button is over it there.
     pub fn view_at(&self, panel: Entity, pixel: Vec2) -> bool {
         use bevy::camera::RenderTarget;
-        let Ok(panel) = self.monitor.get(panel) else { return false };
+        let Ok(panel) = self.monitor.get(panel) else {
+            return false;
+        };
         let on_it = |camera: Entity| matches!(self.cameras.get(camera), Ok(RenderTarget::Image(i)) if i.handle == panel.image);
-        let top = self.stack.partitions().rev().flat_map(|s| s.iter().rev()).find(|e| {
-            self.nodes.get(**e).is_ok_and(|(node, place, shown, clip, pickable, camera)| {
-                shown.get()
-                    && node.size() != Vec2::ZERO
-                    && pickable.is_none_or(|p| p.should_block_lower)
-                    && camera.get().is_some_and(on_it)
-                    && node.contains_point(*place, pixel)
-                    && clip.is_none_or(|c| c.contains_point(pixel))
-            })
-        });
+        let top = self
+            .stack
+            .partitions()
+            .rev()
+            .flat_map(|s| s.iter().rev())
+            .find(|e| {
+                self.nodes
+                    .get(**e)
+                    .is_ok_and(|(node, place, shown, clip, pickable, camera)| {
+                        shown.get()
+                            && node.size() != Vec2::ZERO
+                            && pickable.is_none_or(|p| p.should_block_lower)
+                            && camera.get().is_some_and(on_it)
+                            && node.contains_point(*place, pixel)
+                            && clip.is_none_or(|c| c.contains_point(pixel))
+                    })
+            });
         top.is_some_and(|e| self.view.contains(*e))
     }
 }
@@ -114,7 +123,9 @@ impl Desk<'_, '_> {
         pixel: Vec2,
     ) -> bool {
         self.view().is_some_and(|(view, rect, px, _)| {
-            picker.pick(cache, &view, pixel / px - rect.center()).is_none()
+            picker
+                .pick(cache, &view, pixel / px - rect.center())
+                .is_none()
         })
     }
 
@@ -212,7 +223,10 @@ mod tests {
     fn a_ray_meets_the_plane_ahead() {
         let n = Vec3::Z;
         let at = Vec3::new(0.0, 0.0, 2.0);
-        assert_eq!(plane_hit(Vec3::new(1.0, 1.0, 10.0), -Vec3::Z, at, n), Some(8.0));
+        assert_eq!(
+            plane_hit(Vec3::new(1.0, 1.0, 10.0), -Vec3::Z, at, n),
+            Some(8.0)
+        );
         let slant = Vec3::new(0.6, 0.0, -0.8);
         let t = plane_hit(Vec3::new(0.0, 0.0, 10.0), slant, at, n).unwrap();
         assert!((Vec3::new(0.0, 0.0, 10.0) + slant * t).z - 2.0 < 1e-6);

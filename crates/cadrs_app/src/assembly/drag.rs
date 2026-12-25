@@ -761,7 +761,10 @@ pub fn hand_move(world: &mut World, target: Vec3) {
 
 /// Let go: the moves as one undo step.
 pub fn hand_end(world: &mut World) {
-    let Some(a) = world.get_resource_mut::<HandDrag>().and_then(|mut d| d.0.take()) else {
+    let Some(a) = world
+        .get_resource_mut::<HandDrag>()
+        .and_then(|mut d| d.0.take())
+    else {
         return;
     };
     {
@@ -1326,7 +1329,12 @@ mod movement_tests {
         let delta = Vec3::new(10.0, 20.0, -20.0);
         hand_move(&mut world, grabbed + delta * 0.5);
         hand_move(&mut world, grabbed + delta);
-        assert!(!world.resource::<super::super::AssemblyParts>().preview.is_empty());
+        assert!(
+            !world
+                .resource::<super::super::AssemblyParts>()
+                .preview
+                .is_empty()
+        );
         let undo = world.resource::<ActiveDocument>().history.undo_len();
         hand_end(&mut world);
         let doc = world.resource::<ActiveDocument>();
@@ -1340,7 +1348,12 @@ mod movement_tests {
             assert!((got - want as f64).abs() < 1e-3, "{at:?} vs {want}");
         }
         assert_eq!(pose(ids[0]), Pose::translation([0.0, 0.0, 0.0]));
-        assert!(world.resource::<super::super::AssemblyParts>().preview.is_empty());
+        assert!(
+            world
+                .resource::<super::super::AssemblyParts>()
+                .preview
+                .is_empty()
+        );
     }
 
     /// A part of a flexible subassembly dragged (a robot posed before) turns about its joints:

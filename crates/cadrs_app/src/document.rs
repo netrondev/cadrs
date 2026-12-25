@@ -1876,7 +1876,10 @@ pub(crate) fn can_undo_redo(world: &World) -> (bool, bool) {
         .get_resource::<ActiveDocument>()
         .map(|d| {
             let started = crate::sketch_tools::started_by_hand(world);
-            (started || d.history.undo_len() > floor, d.history.can_redo())
+            (
+                started || d.history.undo_len() > floor,
+                d.history.can_redo(),
+            )
         })
         .unwrap_or((false, false))
 }

@@ -2483,7 +2483,11 @@ pub fn sketch_points(g: &cadrs_sketch::Sketch, frame: &cadrs_sketch::PlaneFrame)
         .collect();
     if pts.iter().all(|p| *p == pts[0]) {
         let h = PLANE_HALF as f64;
-        let o = g.points.keys().next().map_or(cadrs_sketch::Vec2::ZERO, |p| g.pos(p));
+        let o = g
+            .points
+            .keys()
+            .next()
+            .map_or(cadrs_sketch::Vec2::ZERO, |p| g.pos(p));
         pts = [(-h, -h), (h, -h), (h, h), (-h, h)]
             .into_iter()
             .map(|(x, y)| world(o + cadrs_sketch::Vec2::new(x, y)))

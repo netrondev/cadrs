@@ -944,7 +944,10 @@ fn vr_spot(world: &mut World) -> Option<(Vec3, Option<cadrs_core::PartId>, Vec3)
     }
     let (part, _, at) = world.get_resource::<crate::xr::input::PointedAt>()?.hit?;
     let head = crate::xr::head(world);
-    let eye = world.resource::<crate::xr::VrStage>().stage.to_world(head.translation);
+    let eye = world
+        .resource::<crate::xr::VrStage>()
+        .stage
+        .to_world(head.translation);
     Some((at, Some(part), eye))
 }
 
@@ -966,7 +969,11 @@ fn show_spot(world: &mut World, id: uuid::Uuid) {
         d.set_active(anchor.tab);
     }
     let point = Vec3::from_array(anchor.point);
-    let eye = anchor.camera.map_or(point + Vec3::from_array(anchor.normal), |c| Vec3::from_array(c.eye));
+    let eye = anchor
+        .camera
+        .map_or(point + Vec3::from_array(anchor.normal), |c| {
+            Vec3::from_array(c.eye)
+        });
     let mut view = world.resource_mut::<crate::viewport::ViewportView>();
     let to = crate::camera::ViewState {
         focus: point,

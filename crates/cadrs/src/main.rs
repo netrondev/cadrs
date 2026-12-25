@@ -319,7 +319,11 @@ fn main() -> AppExit {
         plugins
     };
     app.add_plugins(plugins);
-    let vr = vr_mode(&mut app, xr, xr_sim || scenario.as_ref().is_some_and(|s| s.vr));
+    let vr = vr_mode(
+        &mut app,
+        xr,
+        xr_sim || scenario.as_ref().is_some_and(|s| s.vr),
+    );
     if let Some(path) = &opts.open {
         if !path.is_file() {
             eprintln!("cannot open {}: no such file", path.display());
@@ -643,7 +647,11 @@ fn vr_mode(app: &mut App, xr: bool, sim: bool) -> cadrs_app::xr::VrMode {
     }
     let _ = app;
     if xr {
-        let key = if cfg!(feature = "xr") { "vr-no-headset" } else { "vr-no-build" };
+        let key = if cfg!(feature = "xr") {
+            "vr-no-headset"
+        } else {
+            "vr-no-build"
+        };
         eprintln!("cadrs --xr: {}", cadrs_ui::i18n::tr(key));
         app.insert_resource(cadrs_app::xr::VrRefused(cadrs_ui::i18n::tr(key)));
     }

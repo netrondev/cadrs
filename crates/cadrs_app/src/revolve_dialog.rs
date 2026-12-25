@@ -106,7 +106,12 @@ impl RevolveLayout {
     /// The rows wait for an angle being typed when only the operation, chosen by itself, turned
     /// (as an extrude's: `extrude_dialog`).
     fn waits_for(&self, next: &Self, op_auto: bool, typing: bool) -> bool {
-        typing && op_auto && Self { op: next.op, ..self.clone() } == *next
+        typing
+            && op_auto
+            && Self {
+                op: next.op,
+                ..self.clone()
+            } == *next
     }
 }
 

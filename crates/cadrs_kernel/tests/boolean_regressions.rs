@@ -229,7 +229,11 @@ fn rods_of_one_radius_turned_a_hair_unite_within_the_size_box() {
 fn a_small_cut_reaches_a_large_part() {
     let rect = |w: f64, h: f64| {
         let p = [(-w, -h), (w, -h), (w, h), (-w, h)].map(|(x, y)| Point2::new(x / 2.0, y / 2.0));
-        let side = |i: usize| Curve2::Line { a: p[i], b: p[(i + 1) % 4], source: None };
+        let side = |i: usize| Curve2::Line {
+            a: p[i],
+            b: p[(i + 1) % 4],
+            source: None,
+        };
         region((0..4).map(side).collect())
     };
     let at = |z: f64| Plane {

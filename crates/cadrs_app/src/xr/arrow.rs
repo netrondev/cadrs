@@ -10,8 +10,8 @@ use bevy::prelude::*;
 use super::input::{Aim, Aiming, VrHand, VrPointer};
 use super::picker::HAND_PIXEL;
 use super::steady::Steady;
-use super::{vr_on, SideInterface, Station, VrHead, VrStage, VR_OVERLAY_LAYER};
-use crate::extrude::{ArrowState, ExtrudeSession, ARROW_GRAB};
+use super::{SideInterface, Station, VR_OVERLAY_LAYER, VrHead, VrStage, vr_on};
+use crate::extrude::{ARROW_GRAB, ArrowState, ExtrudeSession};
 use crate::manipulator::Arrow3d;
 use crate::viewport::ViewportView;
 
@@ -116,7 +116,11 @@ fn read_out(world: &mut World) {
             );
         }
     }
-    let want = if place.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+    let want = if place.is_some() {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
     if let Some(mut v) = world.get_mut::<Visibility>(panel) {
         v.set_if_neq(want);
     }

@@ -896,7 +896,9 @@ fn update_cursor_preview(sketch: &Sketch, map: &ScreenMap, off: &mut OffsetTool,
             // where it points, for in the middle of a shape there is no room for the copy.)
             let step = crate::extrude::snap_step(map.px_per_mm());
             let d = match (d / step).floor() {
-                n if n > 0.0 && cadrs_sketch::hit::coarse_pointer() => (n * step * 1e6).round() / 1e6,
+                n if n > 0.0 && cadrs_sketch::hit::coarse_pointer() => {
+                    (n * step * 1e6).round() / 1e6
+                }
                 _ => d,
             };
             d.max(0.01)

@@ -175,8 +175,12 @@ mod backend {
             let stream = futures::executor::block_on(client.create_record_stream(
                 params,
                 move |buf: &[u8]| {
-                    let floats: Vec<f32> =
-                        buf.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+                    let floats: Vec<f32> = buf
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|b| f32::from_le_bytes(*b))
+                        .collect();
                     push(&s, &floats, cap, |x| x);
                 },
             ))

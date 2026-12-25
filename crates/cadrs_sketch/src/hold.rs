@@ -95,9 +95,7 @@ pub fn holds(s: &Sketch, p: PointId) -> Vec<Hold> {
     out.extend(
         s.curves
             .iter()
-            .filter(|(_, c)| {
-                matches!(c.kind, CurveKind::Circle { center, .. } if center == p)
-            })
+            .filter(|(_, c)| matches!(c.kind, CurveKind::Circle { center, .. } if center == p))
             .map(|(k, _)| k)
             .filter(|c| others(*c))
             .map(Hold::Centre),
@@ -168,7 +166,12 @@ pub fn release_for(
         },
         h.release(p),
         SketchOp::SetDimension {
-            dimension: Dimension { kind, value, driven: false, ..d },
+            dimension: Dimension {
+                kind,
+                value,
+                driven: false,
+                ..d
+            },
             moves: vec![],
             radii: vec![],
         },
@@ -179,8 +182,8 @@ pub fn release_for(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::constraint::Constraint;
     use crate::Vec2;
+    use crate::constraint::Constraint;
 
     /// A plate of 80 by 50 about its middle on the origin, and a hole at `hole`.
     fn plate(hole: Vec2) -> (Sketch, PointId, CurveId) {
@@ -207,17 +210,29 @@ mod tests {
         for (i, (c, a, b)) in sides.into_iter().enumerate() {
             let line = Orient::Line(CurveRef::Curve(c));
             let level = s.pos(a).y == s.pos(b).y;
-            s.add_constraint(if level { ConstraintOf::Horizontal(line) } else { ConstraintOf::Vertical(line) });
+            s.add_constraint(if level {
+                ConstraintOf::Horizontal(line)
+            } else {
+                ConstraintOf::Vertical(line)
+            });
             if i < 2 {
                 let long = s.pos(a).distance(s.pos(b));
-                s.dimensions.insert(Dimension::new(DimensionKind::Aligned { a, b }, long, 5.0));
+                s.dimensions
+                    .insert(Dimension::new(DimensionKind::Aligned { a, b }, long, 5.0));
             }
         }
         let middle = s.point_at(Vec2::ZERO, 1e-9).unwrap();
-        s.add_constraint(Constraint::Coincident(PointRef::Point(middle), PointRef::Origin));
-        SketchOp::AddCircle { center: hole, radius: 5.0, construction: false }
-            .apply(&mut s)
-            .unwrap();
+        s.add_constraint(Constraint::Coincident(
+            PointRef::Point(middle),
+            PointRef::Origin,
+        ));
+        SketchOp::AddCircle {
+            center: hole,
+            radius: 5.0,
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
         let at = s.point_at(hole, 1e-9).unwrap();
         let bottom = s
             .curves
@@ -232,7 +247,10 @@ mod tests {
 
     fn to_bottom(p: PointId, line: CurveId) -> Dimension {
         Dimension::new(
-            DimensionKind::PointLine { p: PointRef::Point(p), line: CurveRef::Curve(line) },
+            DimensionKind::PointLine {
+                p: PointRef::Point(p),
+                line: CurveRef::Curve(line),
+            },
             15.0,
             5.0,
         )
@@ -240,13 +258,18 @@ mod tests {
 
     /// Sets the released dimension to 15 and says where the hole's centre then is.
     fn height_at_15(s: &mut Sketch, p: PointId, bottom: CurveId, h: Hold) -> Vec2 {
-        let d = Dimension { driven: true, ..to_bottom(p, bottom) };
+        let d = Dimension {
+            driven: true,
+            ..to_bottom(p, bottom)
+        };
         let id = s.dimensions.insert(d);
         let (op, kind) = release_for(s, id, p, h).unwrap();
         op.apply(s).unwrap();
         let (id, d) = s.dimensions.iter().find(|(_, x)| x.kind == kind).unwrap();
         assert!(!d.driven && (d.value - 25.0).abs() < 1e-6, "{d:?}");
-        SketchOp::SetDimensionValue { id, value: 15.0 }.apply(s).unwrap();
+        SketchOp::SetDimensionValue { id, value: 15.0 }
+            .apply(s)
+            .unwrap();
         let circle = s
             .curves
             .values()
@@ -272,7 +295,10 @@ mod tests {
     #[test]
     fn a_hole_on_the_axis_is_let_go_for_its_height() {
         let (mut s, hole, bottom) = plate(Vec2::new(-25.0, 0.0));
-        s.add_constraint(Constraint::PointOnCurve(PointRef::Point(hole), CurveRef::XAxis));
+        s.add_constraint(Constraint::PointOnCurve(
+            PointRef::Point(hole),
+            CurveRef::XAxis,
+        ));
         let d = to_bottom(hole, bottom);
         assert!(crate::dimension::over_defines(&s, &d));
         let (p, h) = blocking(&s, &d).unwrap();
@@ -300,7 +326,10 @@ mod tests {
         let top = s
             .curves
             .keys()
-            .find(|c| s.curve_ends(*c).is_some_and(|(a, b)| s.pos(a).y == 25.0 && s.pos(b).y == 25.0))
+            .find(|c| {
+                s.curve_ends(*c)
+                    .is_some_and(|(a, b)| s.pos(a).y == 25.0 && s.pos(b).y == 25.0)
+            })
             .unwrap();
         let (a, b) = s.curve_ends(top).unwrap();
         let d = Dimension::new(DimensionKind::Aligned { a, b }, 80.0, 5.0);

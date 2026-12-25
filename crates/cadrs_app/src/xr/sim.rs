@@ -11,9 +11,9 @@ use bevy::picking::pointer::{Location, PointerAction, PointerId, PointerInput};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use super::intro::pointing_of;
 use super::input::{Aim, Aiming, Buttons, Side, VrHand, VrPointer};
-use super::{vr_on, VrHead, VrMode, VrRoot, VrStage};
+use super::intro::pointing_of;
+use super::{VrHead, VrMode, VrRoot, VrStage, vr_on};
 use crate::preferences_ui::LocalPreferences;
 
 /// How far ahead of the eye the simulated hand is (m): its ray starts there, and dragging with
@@ -49,11 +49,18 @@ impl Sweep {
         // (The head turned to see it is a frame behind: the same aim still.)
         const SAME: f32 = 1e-4;
         let from = if self.to.angle_between(to) > SAME {
-            Sweep { from: self.dir(), to, gone: 0 }
+            Sweep {
+                from: self.dir(),
+                to,
+                gone: 0,
+            }
         } else {
             Sweep { to, ..self }
         };
-        Sweep { gone: (from.gone + 1).min(SWEEP_FRAMES), ..from }
+        Sweep {
+            gone: (from.gone + 1).min(SWEEP_FRAMES),
+            ..from
+        }
     }
 }
 
@@ -110,7 +117,11 @@ fn spawn_hands(mut commands: Commands, roots: Query<Entity, With<VrRoot>>) {
     let mut right = VrHand::new(Side::Right);
     right.tracked = true;
     commands.spawn((Name::new("vr-hand-right"), right, ChildOf(root)));
-    commands.spawn((Name::new("vr-hand-left"), VrHand::new(Side::Left), ChildOf(root)));
+    commands.spawn((
+        Name::new("vr-hand-left"),
+        VrHand::new(Side::Left),
+        ChildOf(root),
+    ));
 }
 
 /// The mouse's buttons are the pointing hand's, the right button looks around, the wheel scrolls
@@ -219,19 +230,30 @@ fn aim_hand(
     let dir = head
         .aim
         .and_then(|p| camera.viewport_to_world(g, p).ok())
-        .map(|ray| root.affine().inverse().transform_vector3(*ray.direction).normalize())
+        .map(|ray| {
+            root.affine()
+                .inverse()
+                .transform_vector3(*ray.direction)
+                .normalize()
+        })
         .unwrap_or(local.rotation * Vec3::NEG_Z);
     // (A mouse is itself a hand moving.)
-    let mouse = windows.single().is_ok_and(|w| w.cursor_position().is_some());
+    let mouse = windows
+        .single()
+        .is_ok_and(|w| w.cursor_position().is_some());
     let next = match *sweep {
         Some(s) if !mouse => s.on(dir),
-        _ => Sweep { from: dir, to: dir, gone: SWEEP_FRAMES },
+        _ => Sweep {
+            from: dir,
+            to: dir,
+            gone: SWEEP_FRAMES,
+        },
     };
     *sweep = Some(next);
     let dir = next.dir();
-    let at = head
-        .hold
-        .map_or(local.translation + dir * SIM_REACH, |p| stage.stage.to_stage(p));
+    let at = head.hold.map_or(local.translation + dir * SIM_REACH, |p| {
+        stage.stage.to_stage(p)
+    });
     for (hand, mut t) in &mut hands {
         if hand.side == pointing_of(prefs.as_deref()) {
             *t = Transform::from_translation(at).looking_to(dir, Vec3::Y);
@@ -315,7 +337,9 @@ fn run(world: &mut World, words: &[String]) {
             }
         }
         "xr-aim-world" => {
-            let (Some(x), Some(y), Some(z)) = (num(1), num(2), num(3)) else { return };
+            let (Some(x), Some(y), Some(z)) = (num(1), num(2), num(3)) else {
+                return;
+            };
             aim_at(world, Vec3::new(x, y, z));
         }
         "xr-hand-at" => {
@@ -366,7 +390,12 @@ fn machine_spindle(world: &World) -> Option<Vec3> {
 /// Where in the world (mm) the middle of the UI element `name` shows: on the monitor, or on
 /// the panel (the wrist, the keyboard) whose image its interface is drawn into.
 fn ui_point(world: &mut World, name: &str) -> Option<Vec3> {
-    let mut q = world.query::<(Entity, &Name, &bevy::ui::UiGlobalTransform, &InheritedVisibility)>();
+    let mut q = world.query::<(
+        Entity,
+        &Name,
+        &bevy::ui::UiGlobalTransform,
+        &InheritedVisibility,
+    )>();
     let (node, pixel) = q
         .iter(world)
         .find(|(_, n, _, v)| n.as_str() == name && v.get())
@@ -403,7 +432,11 @@ fn ui_point(world: &mut World, name: &str) -> Option<Vec3> {
         })
         .min_by_key(|(.., is_monitor)| *is_monitor)?;
     let uv = (pixel - panel.shows.min) / panel.shows.size();
-    let local = Vec3::new((uv.x - 0.5) * panel.size.x, (0.5 - uv.y) * panel.size.y, 0.0);
+    let local = Vec3::new(
+        (uv.x - 0.5) * panel.size.x,
+        (0.5 - uv.y) * panel.size.y,
+        0.0,
+    );
     Some(g.transform_point(local))
 }
 
@@ -415,8 +448,8 @@ fn aim_at(world: &mut World, p: Vec3) {
     let Some((camera, at)) = q.iter(world).next() else {
         return;
     };
-    let from = Transform::from_translation(at.translation)
-        .with_rotation(bearing(head.yaw, head.pitch));
+    let from =
+        Transform::from_translation(at.translation).with_rotation(bearing(head.yaw, head.pitch));
     let to = stage.to_stage(p) - at.translation;
     // (The room is its own world here: the camera sees by angles, not by size.)
     let px = camera

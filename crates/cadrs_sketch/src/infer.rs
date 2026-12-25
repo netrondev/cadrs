@@ -255,8 +255,11 @@ pub fn loose_ends(s: &Sketch) -> Vec<PointId> {
         });
         // (A spline's body is no shape here; its ends are ends.)
         on || s.curves.keys().filter(|k| *k != own && drawn(k)).any(|k| {
-            s.curve_ends(k)
-                .is_some_and(|(a, b)| [a, b].iter().any(|q| s.pos(*q).distance(p) < crate::MERGE_EPS))
+            s.curve_ends(k).is_some_and(|(a, b)| {
+                [a, b]
+                    .iter()
+                    .any(|q| s.pos(*q).distance(p) < crate::MERGE_EPS)
+            })
         })
     };
     let mut out = Vec::new();
@@ -899,7 +902,10 @@ pub fn drag_candidate(mut c: Candidate) -> Candidate {
 /// the curve no size.
 pub fn tied_to(s: &Sketch, p: PointId) -> Vec<PointRef> {
     let own: Vec<CurveId> = s.curves_at(p).collect();
-    let others = own.iter().flat_map(|c| s.curve_points(*c)).map(PointRef::Point);
+    let others = own
+        .iter()
+        .flat_map(|c| s.curve_points(*c))
+        .map(PointRef::Point);
     let about = |c: &CurveRef| {
         matches!(c, CurveRef::Curve(c) if matches!(
             s.curves.get(*c).map(|c| c.kind),
@@ -1039,7 +1045,12 @@ mod tests {
         for w in at.windows(2) {
             line(&mut s, w[0], w[1]);
         }
-        let ends = |s: &Sketch| loose_ends(s).into_iter().map(|p| s.pos(p)).collect::<Vec<_>>();
+        let ends = |s: &Sketch| {
+            loose_ends(s)
+                .into_iter()
+                .map(|p| s.pos(p))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(ends(&s), [at[0], at[3]]);
         // The last side a hair short of the corner it seems to meet.
         line(&mut s, at[3], Vec2::new(0.0, 1e-3));
@@ -1060,11 +1071,18 @@ mod tests {
         let circle = |s: &mut Sketch, x: f64, radius: f64| {
             let center = s.ensure_point(Vec2::new(x, 500.0));
             let kind = CurveKind::Circle { center, radius };
-            s.curves.insert(crate::Curve { kind, construction: false });
+            s.curves.insert(crate::Curve {
+                kind,
+                construction: false,
+            });
         };
         circle(&mut s, 0.0, 2.0 * far / MIDDLE_OF_RADIUS);
         circle(&mut s, 5000.0, far);
-        for (x, r, caught) in [(0.0, reach, true), (0.0, 1.0, false), (5000.0, reach, false)] {
+        for (x, r, caught) in [
+            (0.0, reach, true),
+            (0.0, 1.0, false),
+            (5000.0, reach, false),
+        ] {
             let found = infer_from(Vec2::new(x + far, 500.0), 1.0, &s, &ctx, r)
                 .iter()
                 .any(|c| matches!(c.kind, Kind::Point(_)));

@@ -4,18 +4,18 @@
 
 use std::collections::VecDeque;
 
-use bevy::camera::visibility::RenderLayers;
 use bevy::camera::RenderTarget;
-use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::camera::visibility::RenderLayers;
 use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use bevy::window::PrimaryWindow;
-use cadrs_harness::keys::{char_key, parse_chord, KeySpec};
+use cadrs_harness::keys::{KeySpec, char_key, parse_chord};
 use cadrs_ui::prelude::*;
 
-use super::{side_material, target_image, vr_on, VrPanel, VR_LAYER};
+use super::{VR_LAYER, VrPanel, side_material, target_image, vr_on};
 
 /// The keyboard's image (px): four rows of eleven keys, and the space bar's.
 pub const KEYBOARD_PIXELS: UVec2 = UVec2::new(1100, 400);
@@ -114,7 +114,9 @@ fn send_keys(
     let Some((k, state)) = keys.0.pop_front() else {
         return;
     };
-    let text = (state == ButtonState::Pressed).then(|| k.text.clone()).flatten();
+    let text = (state == ButtonState::Pressed)
+        .then(|| k.text.clone())
+        .flatten();
     out.write(KeyboardInput {
         key_code: k.code,
         logical_key: k.logical,
@@ -239,7 +241,11 @@ fn on_key(
     mut keys: ResMut<VrKeys>,
     mut shown: ResMut<KeyboardShown>,
 ) {
-    let Some(id) = names.get(a.entity).ok().and_then(|n| n.as_str().strip_prefix("vr-key-")) else {
+    let Some(id) = names
+        .get(a.entity)
+        .ok()
+        .and_then(|n| n.as_str().strip_prefix("vr-key-"))
+    else {
         return;
     };
     let named = |code: KeyCode, logical: Key| KeySpec {

@@ -22,7 +22,7 @@ use bevy_mod_xr::spaces::{XrSpaceLocationFlags, XrSpaceSyncSet};
 
 use super::feel::{Tick, Ticks};
 use super::input::{Side, VrHand};
-use super::{room_layers, VrHead, VrRoot, EYE_ORDER};
+use super::{EYE_ORDER, VrHead, VrRoot, room_layers};
 
 /// A trigger or grip counts as pressed past half its travel, where runtimes put a click.
 pub const PRESSED: f32 = 0.5;
@@ -109,7 +109,10 @@ fn create_actions(instance: Res<OxrInstance>, mut commands: Commands) {
 }
 
 /// Where the controllers' motors are.
-const FEEL: [&str; 2] = ["/user/hand/left/output/haptic", "/user/hand/right/output/haptic"];
+const FEEL: [&str; 2] = [
+    "/user/hand/left/output/haptic",
+    "/user/hand/right/output/haptic",
+];
 
 /// How strong a tick is (0 to 1), and how long, by what it says: both short, so that a ray drawn
 /// across a row of buttons gives a tick for each and not a buzz.
@@ -145,7 +148,10 @@ type Profile = (&'static str, [(&'static str, &'static [&'static str]); 7]);
 
 /// Per controller profile, the input paths of each action.
 fn bindings() -> Vec<Profile> {
-    const AIM: &[&str] = &["/user/hand/left/input/aim/pose", "/user/hand/right/input/aim/pose"];
+    const AIM: &[&str] = &[
+        "/user/hand/left/input/aim/pose",
+        "/user/hand/right/input/aim/pose",
+    ];
     const TRIGGER: &[&str] = &[
         "/user/hand/left/input/trigger/value",
         "/user/hand/right/input/trigger/value",
@@ -165,8 +171,20 @@ fn bindings() -> Vec<Profile> {
                 ("aim", AIM),
                 ("select", TRIGGER),
                 ("grab", GRIP),
-                ("primary", &["/user/hand/left/input/x/click", "/user/hand/right/input/a/click"]),
-                ("secondary", &["/user/hand/left/input/y/click", "/user/hand/right/input/b/click"]),
+                (
+                    "primary",
+                    &[
+                        "/user/hand/left/input/x/click",
+                        "/user/hand/right/input/a/click",
+                    ],
+                ),
+                (
+                    "secondary",
+                    &[
+                        "/user/hand/left/input/y/click",
+                        "/user/hand/right/input/b/click",
+                    ],
+                ),
                 ("menu", &["/user/hand/left/input/menu/click"]),
                 ("stick", STICK),
             ],
@@ -176,9 +194,27 @@ fn bindings() -> Vec<Profile> {
             [
                 ("aim", AIM),
                 ("select", TRIGGER),
-                ("grab", &["/user/hand/left/input/squeeze/force", "/user/hand/right/input/squeeze/force"]),
-                ("primary", &["/user/hand/left/input/a/click", "/user/hand/right/input/a/click"]),
-                ("secondary", &["/user/hand/left/input/b/click", "/user/hand/right/input/b/click"]),
+                (
+                    "grab",
+                    &[
+                        "/user/hand/left/input/squeeze/force",
+                        "/user/hand/right/input/squeeze/force",
+                    ],
+                ),
+                (
+                    "primary",
+                    &[
+                        "/user/hand/left/input/a/click",
+                        "/user/hand/right/input/a/click",
+                    ],
+                ),
+                (
+                    "secondary",
+                    &[
+                        "/user/hand/left/input/b/click",
+                        "/user/hand/right/input/b/click",
+                    ],
+                ),
                 ("menu", &["/user/hand/left/input/system/click"]),
                 ("stick", STICK),
             ],
@@ -188,8 +224,20 @@ fn bindings() -> Vec<Profile> {
             [
                 ("aim", AIM),
                 ("select", TRIGGER),
-                ("grab", &["/user/hand/left/input/squeeze/click", "/user/hand/right/input/squeeze/click"]),
-                ("primary", &["/user/hand/left/input/trackpad/click", "/user/hand/right/input/trackpad/click"]),
+                (
+                    "grab",
+                    &[
+                        "/user/hand/left/input/squeeze/click",
+                        "/user/hand/right/input/squeeze/click",
+                    ],
+                ),
+                (
+                    "primary",
+                    &[
+                        "/user/hand/left/input/trackpad/click",
+                        "/user/hand/right/input/trackpad/click",
+                    ],
+                ),
                 ("secondary", &["/user/hand/right/input/thumbstick/click"]),
                 ("menu", &["/user/hand/left/input/menu/click"]),
                 ("stick", STICK),
@@ -200,22 +248,52 @@ fn bindings() -> Vec<Profile> {
             [
                 ("aim", AIM),
                 ("select", TRIGGER),
-                ("grab", &["/user/hand/left/input/squeeze/click", "/user/hand/right/input/squeeze/click"]),
-                ("primary", &["/user/hand/left/input/trackpad/click", "/user/hand/right/input/trackpad/click"]),
+                (
+                    "grab",
+                    &[
+                        "/user/hand/left/input/squeeze/click",
+                        "/user/hand/right/input/squeeze/click",
+                    ],
+                ),
+                (
+                    "primary",
+                    &[
+                        "/user/hand/left/input/trackpad/click",
+                        "/user/hand/right/input/trackpad/click",
+                    ],
+                ),
                 ("secondary", &["/user/hand/right/input/menu/click"]),
                 ("menu", &["/user/hand/left/input/menu/click"]),
-                ("stick", &["/user/hand/left/input/trackpad", "/user/hand/right/input/trackpad"]),
+                (
+                    "stick",
+                    &[
+                        "/user/hand/left/input/trackpad",
+                        "/user/hand/right/input/trackpad",
+                    ],
+                ),
             ],
         ),
         (
             "/interaction_profiles/khr/simple_controller",
             [
                 ("aim", AIM),
-                ("select", &["/user/hand/left/input/select/click", "/user/hand/right/input/select/click"]),
+                (
+                    "select",
+                    &[
+                        "/user/hand/left/input/select/click",
+                        "/user/hand/right/input/select/click",
+                    ],
+                ),
                 ("grab", &[]),
                 ("primary", &[]),
                 ("secondary", &[]),
-                ("menu", &["/user/hand/left/input/menu/click", "/user/hand/right/input/menu/click"]),
+                (
+                    "menu",
+                    &[
+                        "/user/hand/left/input/menu/click",
+                        "/user/hand/right/input/menu/click",
+                    ],
+                ),
                 ("stick", &[]),
             ],
         ),
@@ -358,7 +436,9 @@ fn read_hands(
             .state(&session, path)
             .ok()
             .filter(|s| s.is_active)
-            .map_or(Vec2::ZERO, |s| Vec2::new(s.current_state.x, s.current_state.y));
+            .map_or(Vec2::ZERO, |s| {
+                Vec2::new(s.current_state.x, s.current_state.y)
+            });
     }
 }
 
@@ -368,7 +448,10 @@ fn read_hands(
 /// them the eye's view, projection and late pose, so the three passes line up.
 fn eyes(
     mut commands: Commands,
-    mut added: Query<(Entity, &XrCamera, &mut Camera, &RenderTarget), (Added<XrCamera>, Without<super::EyePass>)>,
+    mut added: Query<
+        (Entity, &XrCamera, &mut Camera, &RenderTarget),
+        (Added<XrCamera>, Without<super::EyePass>),
+    >,
 ) {
     for (e, eye, mut camera, target) in &mut added {
         let order = EYE_ORDER + super::PASSES * eye.0 as isize;

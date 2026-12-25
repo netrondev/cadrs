@@ -54,17 +54,16 @@ pub fn here(world: &mut World) -> Option<HeadAndHands> {
 }
 
 fn tell(world: &mut World, mut last: Local<Option<(HeadAndHands, f64)>>) {
-    let Some((room, now)) = world.get_resource::<Live>().map(|l| {
-        (l.room(), world.resource::<Time<Real>>().elapsed_secs_f64())
-    }) else {
+    let Some((room, now)) = world
+        .get_resource::<Live>()
+        .map(|l| (l.room(), world.resource::<Time<Real>>().elapsed_secs_f64()))
+    else {
         return;
     };
     let Some(body) = here(world) else { return };
     let due = match &*last {
         None => true,
-        Some((prev, at)) => {
-            (*prev != body && now - at >= SEND_EVERY) || now - at >= RESEND_EVERY
-        }
+        Some((prev, at)) => (*prev != body && now - at >= SEND_EVERY) || now - at >= RESEND_EVERY,
     };
     if !due {
         return;

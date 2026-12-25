@@ -1096,9 +1096,8 @@ fn draw_sketches(
             let arm = CENTRE_MARK * crate::sketch_glyphs::mark_scale() as f64 / ppm;
             let round = ext.sketch.curves.iter().filter(|(k, _)| ext.is_edge(*k));
             let middles = round.filter_map(|(_, c)| match c.kind {
-                cadrs_sketch::CurveKind::Circle { center, .. } | cadrs_sketch::CurveKind::Arc { center, .. } => {
-                    Some(ext.sketch.pos(center))
-                }
+                cadrs_sketch::CurveKind::Circle { center, .. }
+                | cadrs_sketch::CurveKind::Arc { center, .. } => Some(ext.sketch.pos(center)),
                 _ => None,
             });
             for c in middles {
@@ -1497,7 +1496,9 @@ fn draw_sketches(
             let rot = Quat::from_rotation_arc(Vec3::Z, Vec3::from_array(n));
             for p in cadrs_sketch::infer::loose_ends(sketch) {
                 let at = Isometry3d::new(world(&frame, sketch.pos(p)), rot);
-                rings.circle(at, LOOSE / map.px_per_mm(), conflict()).resolution(32);
+                rings
+                    .circle(at, LOOSE / map.px_per_mm(), conflict())
+                    .resolution(32);
             }
         }
         if draw.snapped_origin() && draw.over_viewport {
@@ -3012,7 +3013,11 @@ pub(crate) fn clear_of_arrows(
             | K::ArcAngle { .. }
     ) {
         // (Its arrowheads; but not over another size.)
-        return if cadrs_sketch::hit::coarse_pointer() { clear_of_sizes(s, map, d, half_w) } else { d };
+        return if cadrs_sketch::hit::coarse_pointer() {
+            clear_of_sizes(s, map, d, half_w)
+        } else {
+            d
+        };
     }
     let ppm = map.px_per_mm() as f64;
     let st = LayoutStyle::new(ppm, (half_w, DIM_TEXT_HALF * dim_scale()));
@@ -3075,7 +3080,11 @@ pub(crate) fn clear_of_arrows(
         }
     }
     d.along += (t_new - t) / len;
-    if cadrs_sketch::hit::coarse_pointer() { clear_of_sizes(s, map, d, half_w) } else { d }
+    if cadrs_sketch::hit::coarse_pointer() {
+        clear_of_sizes(s, map, d, half_w)
+    } else {
+        d
+    }
 }
 
 /// `d`, its value `half_w` px to a side, moved across its line (one about a centre: away from it)
@@ -3110,10 +3119,20 @@ fn clear_of_sizes(
         .filter_map(|o| at(o, other_w))
         .collect();
     let round = matches!(d.kind, K::Radius { .. } | K::Diameter { .. });
-    let about = round || matches!(d.kind, K::Angle { .. } | K::ArcLength { .. } | K::ArcAngle { .. });
+    let about = round
+        || matches!(
+            d.kind,
+            K::Angle { .. } | K::ArcLength { .. } | K::ArcAngle { .. }
+        );
     let moved = |d: cadrs_sketch::Dimension, t: f64| match round {
-        true => cadrs_sketch::Dimension { along: d.along + t, ..d },
-        false => cadrs_sketch::Dimension { offset: d.offset + t, ..d },
+        true => cadrs_sketch::Dimension {
+            along: d.along + t,
+            ..d
+        },
+        false => cadrs_sketch::Dimension {
+            offset: d.offset + t,
+            ..d
+        },
     };
     let clear = |d: cadrs_sketch::Dimension| {
         let ((p, half), (q, _)) = (at(&d, half_w)?, at(&moved(d, 1.0), half_w)?);
@@ -3214,7 +3233,10 @@ fn pattern_fields(
             let Some(text) = crate::sketch_pattern_labels::field_text(kind, field) else {
                 continue;
             };
-            let st = LayoutStyle::new(ppm, (dim_text_width(&text) / 2.0, DIM_TEXT_HALF * dim_scale()));
+            let st = LayoutStyle::new(
+                ppm,
+                (dim_text_width(&text) / 2.0, DIM_TEXT_HALF * dim_scale()),
+            );
             if let Some(layout) = field_layout(s, kind, &seed, field, st) {
                 out.push(PatternFieldDraw {
                     owner,
@@ -3248,7 +3270,11 @@ fn dimension_obstacles(
     use cadrs_sketch::dimension::{LayoutStyle, layout};
     let width = dim_text_width(text);
     let ppm = map.px_per_mm() as f64;
-    let Some(lay) = layout(s, d, LayoutStyle::new(ppm, (width / 2.0, DIM_TEXT_HALF * dim_scale()))) else {
+    let Some(lay) = layout(
+        s,
+        d,
+        LayoutStyle::new(ppm, (width / 2.0, DIM_TEXT_HALF * dim_scale())),
+    ) else {
         return Vec::new();
     };
     let sc = |p: SVec2| map.to_screen64(p);
@@ -3367,9 +3393,17 @@ fn draw_dimension(
     let ppm = map.px_per_mm() as f64;
     let width = dim_text_width(&text);
     // The line keeps a 7 px gap around the value (`screens/17a`).
-    let lay = layout(s, d, LayoutStyle::new(ppm, (width / 2.0, DIM_TEXT_HALF * dim_scale())))?;
+    let lay = layout(
+        s,
+        d,
+        LayoutStyle::new(ppm, (width / 2.0, DIM_TEXT_HALF * dim_scale())),
+    )?;
     let (center, half) = draw_layout(map, &lay, text, style, knock, g, labels);
-    let lines = lay.lines.iter().map(|(a, b)| [map.to_screen(*a), map.to_screen(*b)]).collect();
+    let lines = lay
+        .lines
+        .iter()
+        .map(|(a, b)| [map.to_screen(*a), map.to_screen(*b)])
+        .collect();
     Some((center, half, lines))
 }
 
@@ -4396,9 +4430,15 @@ mod tests {
         let v = SVec2::new;
         let (up, half) = (v(0.0, 2.0), v(20.0, 10.0));
         let at = |x: f64, y: f64| (v(x, y), half);
-        assert_eq!(by_the_least(at(0.0, 0.0), up, &[at(50.0, 0.0)], false), None);
+        assert_eq!(
+            by_the_least(at(0.0, 0.0), up, &[at(50.0, 0.0)], false),
+            None
+        );
         // 5 px above its middle: 15 px on, which is 7.5 steps.
-        assert_eq!(by_the_least(at(0.0, 5.0), up, &[at(0.0, 0.0)], false), Some(7.5));
+        assert_eq!(
+            by_the_least(at(0.0, 5.0), up, &[at(0.0, 0.0)], false),
+            Some(7.5)
+        );
         // (One stands there: back the other way, 25 px.)
         let two = [at(0.0, 0.0), at(10.0, 25.0)];
         assert_eq!(by_the_least(at(0.0, 5.0), up, &two, false), Some(-12.5));
@@ -4424,13 +4464,24 @@ mod tests {
         let ends = [v(40.0, 0.0), v(25.0, 20.0)];
         for to in ends {
             let points = vec![SVec2::ZERO, to];
-            let op = SketchOp::AddPolyline { points, closed: false, construction: false, label: "" };
+            let op = SketchOp::AddPolyline {
+                points,
+                closed: false,
+                construction: false,
+                label: "",
+            };
             op.apply(&mut s).unwrap();
         }
         let lines: Vec<_> = s.curves.keys().collect();
         let [a, b] = [SVec2::ZERO, ends[0]].map(|p| s.point_at(p, 1e-9).unwrap());
         let kind = DimensionKind::Horizontal { a, b };
-        s.dimensions.insert(Dimension { kind, value: 40.0, offset: 6.0, along: 0.0, driven: false });
+        s.dimensions.insert(Dimension {
+            kind,
+            value: 40.0,
+            offset: 6.0,
+            along: 0.0,
+            driven: false,
+        });
         let (one, two) = (SketchEntity::Curve(lines[0]), SketchEntity::Curve(lines[1]));
         let mut moved = 0;
         for r in 4..60 {
@@ -4438,7 +4489,11 @@ mod tests {
             let d = cadrs_sketch::dimension::propose(&s, &[one, two], at).unwrap();
             let half_w = dim_text_width("38.66°") / 2.0;
             let put = clear_of_sizes(&s, &map, d, half_w);
-            assert_eq!(clear_of_sizes(&s, &map, put, half_w), put, "put down at {r}");
+            assert_eq!(
+                clear_of_sizes(&s, &map, put, half_w),
+                put,
+                "put down at {r}"
+            );
             assert!(put.offset >= d.offset);
             moved += usize::from(put != d);
         }

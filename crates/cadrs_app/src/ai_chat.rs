@@ -75,10 +75,7 @@ impl Plugin for AiChatPlugin {
                 )
                     .chain(),
             )
-            .add_systems(
-                PostUpdate,
-                follow_end.after(bevy::ui::UiSystems::Layout),
-            )
+            .add_systems(PostUpdate, follow_end.after(bevy::ui::UiSystems::Layout))
             .add_message::<crate::spacemouse::SpaceMouseButton>()
             .add_systems(Update, (script_commands, push_to_talk))
             .add_observer(on_activate)
@@ -140,7 +137,9 @@ impl AiSettings {
     pub fn stt_key(&self) -> Option<String> {
         let kind = self.config.stt.kind;
         let env = match kind {
-            cadrs_ai::config::SttKind::OpenAi | cadrs_ai::config::SttKind::Off => Some("OPENAI_API_KEY"),
+            cadrs_ai::config::SttKind::OpenAi | cadrs_ai::config::SttKind::Off => {
+                Some("OPENAI_API_KEY")
+            }
             cadrs_ai::config::SttKind::OpenAiCompatible => None,
         };
         self.secrets()?.get(kind.secret_name(), env).map(|(k, _)| k)
@@ -247,7 +246,10 @@ pub fn forget_key(world: &mut World, config: &AiConfig, stt: bool) {
 /// Where a key is kept now, said for Preferences.
 pub fn key_status(world: &World, config: &AiConfig, stt: bool) -> String {
     use cadrs_ai::secrets::KeySource;
-    let Some(secrets) = world.get_resource::<AiSettings>().and_then(AiSettings::secrets) else {
+    let Some(secrets) = world
+        .get_resource::<AiSettings>()
+        .and_then(AiSettings::secrets)
+    else {
         return String::new();
     };
     let found = if stt {
@@ -453,10 +455,13 @@ fn dictation_field(world: &mut World) -> Option<Entity> {
     if let Some(value) = crate::xr::keypad::dictate_into(world) {
         return Some(value);
     }
-    let focused = world.get_resource::<bevy::input_focus::InputFocus>()?.get()?;
+    let focused = world
+        .get_resource::<bevy::input_focus::InputFocus>()?
+        .get()?;
     let e = world.get_entity(focused).ok()?;
     (e.contains::<cadrs_ui::input::TextInputField>()
-        && e.get::<Name>().is_none_or(|n| n.as_str() != "ai-chat-input-field"))
+        && e.get::<Name>()
+            .is_none_or(|n| n.as_str() != "ai-chat-input-field"))
     .then_some(focused)
 }
 
@@ -547,7 +552,9 @@ pub fn send(world: &mut World, text: String, spoken: bool) {
                 shown_images.push(image.clone());
             }
             Attachment::Text { name, text } => {
-                message.text.push_str(&format!("\n\nAttached file {name}:\n```\n{text}\n```"));
+                message
+                    .text
+                    .push_str(&format!("\n\nAttached file {name}:\n```\n{text}\n```"));
             }
         }
     }
@@ -570,7 +577,7 @@ pub fn send(world: &mut World, text: String, spoken: bool) {
     let n = chat.transcript.entries.len() - 1;
     chat.dirty.push(Change::Appended(n));
     chat.stick = true;
-        chat.scrolled_to = None;
+    chat.scrolled_to = None;
     chat.unseen = false;
     chat.status = None;
     if let Some(m) = mark {
@@ -612,7 +619,8 @@ fn ensure_agent(world: &mut World, config: &AiConfig, key: Option<String>) -> Re
     }
     let history = world.resource::<AiChat>().transcript.plain_history();
     let model = GenaiModel::new(config, key)?.with_history(&history);
-    let tools: Arc<dyn ToolHost> = Arc::new(McpTools::new(world.resource::<AiChat>().connector.clone()));
+    let tools: Arc<dyn ToolHost> =
+        Arc::new(McpTools::new(world.resource::<AiChat>().connector.clone()));
     let agent = Agent::start(Box::new(model), tools, cadrs_ai::agent_settings(config))
         .map_err(|e| e.to_string())?;
     let mut chat = world.resource_mut::<AiChat>();
@@ -644,7 +652,7 @@ pub fn new_chat(world: &mut World) {
     chat.status = None;
     chat.rebuild = true;
     chat.stick = true;
-        chat.scrolled_to = None;
+    chat.scrolled_to = None;
     chat.unseen = false;
 }
 
@@ -832,7 +840,9 @@ fn sessions_dir(world: &World) -> Option<PathBuf> {
 }
 
 fn save_session(world: &World) {
-    let Some(dir) = sessions_dir(world) else { return };
+    let Some(dir) = sessions_dir(world) else {
+        return;
+    };
     let _ = cadrs_fs::create_dir_all(&dir);
     let t = &world.resource::<AiChat>().transcript;
     if let Ok(json) = serde_json::to_string(t)
@@ -843,7 +853,9 @@ fn save_session(world: &World) {
 }
 
 fn archive_session(world: &World) {
-    let Some(dir) = sessions_dir(world) else { return };
+    let Some(dir) = sessions_dir(world) else {
+        return;
+    };
     let current = dir.join("current.json");
     if world.resource::<AiChat>().transcript.entries.is_empty() || !current.exists() {
         return;
@@ -854,7 +866,9 @@ fn archive_session(world: &World) {
 
 /// Reopens the last conversation (at the first opening).
 fn restore_session(world: &mut World) {
-    let Some(dir) = sessions_dir(world) else { return };
+    let Some(dir) = sessions_dir(world) else {
+        return;
+    };
     let Ok(text) = cadrs_fs::read_to_string(dir.join("current.json")) else {
         return;
     };
@@ -1058,11 +1072,7 @@ fn paste_image(
             return;
         };
         let Ok(img) = clip.fetch_image() else { return };
-        let Some(rgba) = img
-            .try_into_dynamic()
-            .ok()
-            .map(|d| d.to_rgba8())
-        else {
+        let Some(rgba) = img.try_into_dynamic().ok().map(|d| d.to_rgba8()) else {
             return;
         };
         let mut png = Vec::new();
@@ -1113,7 +1123,10 @@ fn thumb(world: &mut World, img: &AiImage) -> Option<Handle<Image>> {
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::RENDER_WORLD,
     ));
-    world.resource_mut::<ChatThumbs>().0.insert(key, handle.clone());
+    world
+        .resource_mut::<ChatThumbs>()
+        .0
+        .insert(key, handle.clone());
     Some(handle)
 }
 
@@ -1241,7 +1254,10 @@ fn push_to_talk(
 /// Push-to-talk let go: what was said is sent (a recording the mic button started goes on).
 pub fn release_to_talk(world: &mut World) {
     #[cfg(feature = "voice-input")]
-    if matches!(world.resource::<AiChat>().voice, Voice::Recording { push: true, .. }) {
+    if matches!(
+        world.resource::<AiChat>().voice,
+        Voice::Recording { push: true, .. }
+    ) {
         stop_listening(world);
     }
     #[cfg(not(feature = "voice-input"))]
@@ -1271,10 +1287,7 @@ fn mute_collab(world: &mut World, on: bool) {
 
 /// Words that act at once without the model: "stop" (or "cancel") while it works stops it.
 fn spoken_command(world: &mut World, text: &str) -> bool {
-    let word: String = text
-        .trim()
-        .trim_end_matches(['.', '!', '?'])
-        .to_lowercase();
+    let word: String = text.trim().trim_end_matches(['.', '!', '?']).to_lowercase();
     let busy = world.resource::<AiChat>().busy();
     if busy && matches!(word.as_str(), "stop" | "cancel" | "stop it" | "never mind") {
         stop(world);
@@ -1416,12 +1429,21 @@ struct FooterKey {
 fn footer_key(world: &World) -> FooterKey {
     let chat = world.resource::<AiChat>();
     let config = &world.resource::<AiSettings>().config;
-    let banner = config.blocked().filter(|_| !chat.scripted).map(blocked_text).or_else(|| {
-        (config.provider.needs_key()
-            && !chat.scripted
-            && world.resource::<AiSettings>().provider_key().is_none())
-            .then(|| tr_with("ai-chat-needs-key", &[("provider", config.provider.label())]))
-    });
+    let banner = config
+        .blocked()
+        .filter(|_| !chat.scripted)
+        .map(blocked_text)
+        .or_else(|| {
+            (config.provider.needs_key()
+                && !chat.scripted
+                && world.resource::<AiSettings>().provider_key().is_none())
+            .then(|| {
+                tr_with(
+                    "ai-chat-needs-key",
+                    &[("provider", config.provider.label())],
+                )
+            })
+        });
     FooterKey {
         busy: chat.busy(),
         recording: chat.recording(),
@@ -1439,7 +1461,9 @@ fn footer_key(world: &World) -> FooterKey {
 /// The tool call waiting for the user's yes, if one is: its name.
 pub fn awaiting(world: &World) -> Option<String> {
     let chat = world.get_resource::<AiChat>()?;
-    chat.transcript.awaiting_confirm().map(|(_, name)| name.to_string())
+    chat.transcript
+        .awaiting_confirm()
+        .map(|(_, name)| name.to_string())
 }
 
 /// Answers the tool call waiting for the user's yes (the panel's Allow and Deny, and the VR
@@ -1494,7 +1518,10 @@ fn spawn_panel(world: &mut World) {
     let (width, model) = {
         let chat = world.resource::<AiChat>();
         let c = &world.resource::<AiSettings>().config;
-        (chat.width, format!("{} · {}", c.provider.label(), c.model()))
+        (
+            chat.width,
+            format!("{} · {}", c.provider.label(), c.model()),
+        )
     };
     let panel = world
         .spawn((
@@ -1547,15 +1574,35 @@ fn spawn_panel(world: &mut World) {
                 ..default()
             })
             .with_children(|c| {
-                c.spawn(t.text(tr("ai-chat-title"), t.font_lg, FontWeight::BOLD, t.foreground));
+                c.spawn(t.text(
+                    tr("ai-chat-title"),
+                    t.font_lg,
+                    FontWeight::BOLD,
+                    t.foreground,
+                ));
                 c.spawn((
                     Name::new("ai-chat-model"),
                     t.text(model, t.font_xs, FontWeight::NORMAL, t.muted_foreground),
                 ));
             });
-            h.spawn(header_button(t, "ai-chat-new", "file-new", tr("ai-chat-new")));
-            h.spawn(header_button(t, "ai-chat-settings", "settings", tr("ai-chat-settings")));
-            h.spawn(header_button(t, "ai-chat-close", "close", tr("ai-chat-close")));
+            h.spawn(header_button(
+                t,
+                "ai-chat-new",
+                "file-new",
+                tr("ai-chat-new"),
+            ));
+            h.spawn(header_button(
+                t,
+                "ai-chat-settings",
+                "settings",
+                tr("ai-chat-settings"),
+            ));
+            h.spawn(header_button(
+                t,
+                "ai-chat-close",
+                "close",
+                tr("ai-chat-close"),
+            ));
         });
         // The transcript, with the pill over its bottom.
         p.spawn(Node {
@@ -1652,7 +1699,12 @@ fn spawn_panel(world: &mut World) {
                 ..default()
             })
             .with_children(|row| {
-                row.spawn(header_button(t, "ai-chat-attach", "plus", tr("ai-chat-attach")));
+                row.spawn(header_button(
+                    t,
+                    "ai-chat-attach",
+                    "plus",
+                    tr("ai-chat-attach"),
+                ));
                 row.spawn(Node {
                     flex_grow: 1.0,
                     ..default()
@@ -1733,9 +1785,20 @@ fn sync_footer(world: &mut World) {
                 .with_children(|r| {
                     let config = &world_config_hint(b);
                     if config.consent {
-                        r.spawn(Button::new("ai-chat-consent").label(tr("ai-chat-agree")).primary().small().build(t));
+                        r.spawn(
+                            Button::new("ai-chat-consent")
+                                .label(tr("ai-chat-agree"))
+                                .primary()
+                                .small()
+                                .build(t),
+                        );
                     }
-                    r.spawn(Button::new("ai-chat-settings-banner").label(tr("ai-chat-open-settings")).small().build(t));
+                    r.spawn(
+                        Button::new("ai-chat-settings-banner")
+                            .label(tr("ai-chat-open-settings"))
+                            .small()
+                            .build(t),
+                    );
                 });
             });
         }
@@ -1752,11 +1815,30 @@ fn sync_footer(world: &mut World) {
             ))
             .with_children(|r| {
                 r.spawn((
-                    wrapped(t, tr_with("ai-chat-confirm", &[("tool", name)]), t.font_sm, t.foreground),
-                    Node { flex_grow: 1.0, ..default() },
+                    wrapped(
+                        t,
+                        tr_with("ai-chat-confirm", &[("tool", name)]),
+                        t.font_sm,
+                        t.foreground,
+                    ),
+                    Node {
+                        flex_grow: 1.0,
+                        ..default()
+                    },
                 ));
-                r.spawn(Button::new("ai-chat-allow").label(tr("ai-chat-allow")).primary().small().build(t));
-                r.spawn(Button::new("ai-chat-deny").label(tr("ai-chat-deny")).small().build(t));
+                r.spawn(
+                    Button::new("ai-chat-allow")
+                        .label(tr("ai-chat-allow"))
+                        .primary()
+                        .small()
+                        .build(t),
+                );
+                r.spawn(
+                    Button::new("ai-chat-deny")
+                        .label(tr("ai-chat-deny"))
+                        .small()
+                        .build(t),
+                );
             });
         }
         if !pending.is_empty() {
@@ -1793,7 +1875,12 @@ fn sync_footer(world: &mut World) {
                                 ));
                             }
                             None => {
-                                c.spawn(t.text(short(a.name(), 24), t.font_xs, FontWeight::NORMAL, t.foreground));
+                                c.spawn(t.text(
+                                    short(a.name(), 24),
+                                    t.font_xs,
+                                    FontWeight::NORMAL,
+                                    t.foreground,
+                                ));
                             }
                         }
                         c.spawn(
@@ -1852,9 +1939,19 @@ fn sync_footer(world: &mut World) {
         }
         b.spawn(mic.build(t));
         if key.busy {
-            b.spawn(IconButton::new("ai-chat-stop", "stop").icon_size(14.0).tooltip(tr("ai-chat-stop")).build(t));
+            b.spawn(
+                IconButton::new("ai-chat-stop", "stop")
+                    .icon_size(14.0)
+                    .tooltip(tr("ai-chat-stop"))
+                    .build(t),
+            );
         } else {
-            b.spawn(IconButton::new("ai-chat-send", "send").icon_size(16.0).tooltip(tr("ai-chat-send")).build(t));
+            b.spawn(
+                IconButton::new("ai-chat-send", "send")
+                    .icon_size(16.0)
+                    .tooltip(tr("ai-chat-send"))
+                    .build(t),
+            );
         }
     });
 }
@@ -1866,9 +1963,10 @@ struct BannerHint {
 
 fn world_config_hint(banner: &str) -> BannerHint {
     // The consent banner's text is the one that asks to agree.
-    let consent = ProviderKind::ALL.iter().any(|p| {
-        banner == tr_with("ai-chat-consent", &[("provider", p.label())])
-    }) || banner == tr("ai-chat-stt-consent");
+    let consent = ProviderKind::ALL
+        .iter()
+        .any(|p| banner == tr_with("ai-chat-consent", &[("provider", p.label())]))
+        || banner == tr("ai-chat-stt-consent");
     BannerHint { consent }
 }
 
@@ -1889,10 +1987,15 @@ fn sync_entries(world: &mut World) {
         return;
     }
     let mut q = world.query_filtered::<Entity, With<EntryList>>();
-    let Some(list) = q.iter(world).next() else { return };
+    let Some(list) = q.iter(world).next() else {
+        return;
+    };
     let (rebuild, dirty) = {
         let mut chat = world.resource_mut::<AiChat>();
-        (std::mem::take(&mut chat.rebuild), std::mem::take(&mut chat.dirty))
+        (
+            std::mem::take(&mut chat.rebuild),
+            std::mem::take(&mut chat.dirty),
+        )
     };
     if rebuild {
         world.entity_mut(list).despawn_related::<Children>();
@@ -1916,7 +2019,11 @@ fn sync_entries(world: &mut World) {
         let views: Vec<(Entity, usize)> = world
             .entity(list)
             .get::<Children>()
-            .map(|c| c.iter().filter_map(|e| world.get::<EntryView>(e).map(|v| (e, v.0))).collect())
+            .map(|c| {
+                c.iter()
+                    .filter_map(|e| world.get::<EntryView>(e).map(|v| (e, v.0)))
+                    .collect()
+            })
             .unwrap_or_default();
         let e = spawn_entry(world, i);
         match views.iter().position(|(_, k)| *k == i) {
@@ -1931,10 +2038,19 @@ fn sync_entries(world: &mut World) {
     }
 }
 
-fn runs_spans(t: &Theme, runs: &[Run], size: f32, color: Color) -> Vec<(TextSpan, TextFont, TextColor)> {
+fn runs_spans(
+    t: &Theme,
+    runs: &[Run],
+    size: f32,
+    color: Color,
+) -> Vec<(TextSpan, TextFont, TextColor)> {
     runs.iter()
         .map(|r| {
-            let weight = if r.bold { FontWeight::BOLD } else { FontWeight::NORMAL };
+            let weight = if r.bold {
+                FontWeight::BOLD
+            } else {
+                FontWeight::NORMAL
+            };
             let mut font = t.font(size, weight);
             if r.italic {
                 font.style = bevy::text::FontStyle::Italic;
@@ -1984,9 +2100,23 @@ fn spawn_markdown(p: &mut ChildSpawner, t: &Theme, md: &str, color: Color) {
                 .with_children(|r| {
                     r.spawn((
                         t.text(marker, t.font_base, FontWeight::NORMAL, t.muted_foreground),
-                        Node { flex_shrink: 0.0, ..default() },
+                        Node {
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
                     ));
-                    spawn_runs(r, t, &runs, t.font_base, color, Node { flex_grow: 1.0, flex_shrink: 1.0, ..default() });
+                    spawn_runs(
+                        r,
+                        t,
+                        &runs,
+                        t.font_base,
+                        color,
+                        Node {
+                            flex_grow: 1.0,
+                            flex_shrink: 1.0,
+                            ..default()
+                        },
+                    );
                 });
             }
             Block::Code(code) => {
@@ -2033,9 +2163,9 @@ fn spawn_entry(world: &mut World, i: usize) -> Entity {
     let expanded = world.resource::<AiChat>().expanded(i);
     let images: Vec<Option<Handle<Image>>> = match &entry {
         Entry::User { images, .. } => images.iter().map(|im| thumb(world, im)).collect(),
-        Entry::Tool { output: Some(o), .. } if expanded => {
-            o.images.iter().map(|im| thumb(world, im)).collect()
-        }
+        Entry::Tool {
+            output: Some(o), ..
+        } if expanded => o.images.iter().map(|im| thumb(world, im)).collect(),
         _ => Vec::new(),
     };
     let edited = match &entry {
@@ -2118,13 +2248,23 @@ fn spawn_entry(world: &mut World, i: usize) -> Entity {
             });
         }
         Entry::Assistant { text, .. } => spawn_markdown(p, t, &text, t.foreground),
-        Entry::Thinking { text, streaming, .. } => {
-            let label = if streaming { tr("ai-chat-thinking") } else { tr("ai-chat-thought") };
+        Entry::Thinking {
+            text, streaming, ..
+        } => {
+            let label = if streaming {
+                tr("ai-chat-thinking")
+            } else {
+                tr("ai-chat-thought")
+            };
             p.spawn(Node::default()).with_children(|r| {
                 r.spawn(
                     Button::new(format!("ai-chat-toggle-{i}"))
                         .label(label)
-                        .icon(if expanded { "chevron-down" } else { "chevron-right" })
+                        .icon(if expanded {
+                            "chevron-down"
+                        } else {
+                            "chevron-right"
+                        })
                         .ghost()
                         .small()
                         .build(t),
@@ -2144,7 +2284,14 @@ fn spawn_entry(world: &mut World, i: usize) -> Entity {
                 });
             }
         }
-        Entry::Tool { name, args, status, output, millis, .. } => {
+        Entry::Tool {
+            name,
+            args,
+            status,
+            output,
+            millis,
+            ..
+        } => {
             p.spawn((
                 Node {
                     flex_direction: FlexDirection::Column,
@@ -2173,7 +2320,11 @@ fn spawn_entry(world: &mut World, i: usize) -> Entity {
                     h.spawn(
                         Button::new(format!("ai-chat-toggle-{i}"))
                             .label(name.clone())
-                            .icon(if expanded { "chevron-down" } else { "chevron-right" })
+                            .icon(if expanded {
+                                "chevron-down"
+                            } else {
+                                "chevron-right"
+                            })
                             .ghost()
                             .small()
                             .build(t),
@@ -2191,24 +2342,47 @@ fn spawn_entry(world: &mut World, i: usize) -> Entity {
                 });
                 if expanded {
                     let args = serde_json::to_string_pretty(&args).unwrap_or_default();
-                    card.spawn(t.text(tr("ai-chat-tool-input"), t.font_xs, FontWeight::SEMIBOLD, t.muted_foreground));
+                    card.spawn(t.text(
+                        tr("ai-chat-tool-input"),
+                        t.font_xs,
+                        FontWeight::SEMIBOLD,
+                        t.muted_foreground,
+                    ));
                     card.spawn((
-                        Node { padding: UiRect::all(Val::Px(6.0)), border_radius: BorderRadius::all(Val::Px(t.radius_sm)), ..default() },
+                        Node {
+                            padding: UiRect::all(Val::Px(6.0)),
+                            border_radius: BorderRadius::all(Val::Px(t.radius_sm)),
+                            ..default()
+                        },
                         BackgroundColor(t.secondary),
                     ))
                     .with_children(|c| {
                         c.spawn(wrapped(t, args, t.font_xs, t.foreground));
                     });
                     if let Some(o) = &output {
-                        card.spawn(t.text(tr("ai-chat-tool-output"), t.font_xs, FontWeight::SEMIBOLD, t.muted_foreground));
+                        card.spawn(t.text(
+                            tr("ai-chat-tool-output"),
+                            t.font_xs,
+                            FontWeight::SEMIBOLD,
+                            t.muted_foreground,
+                        ));
                         if !o.text.is_empty() {
                             let shown: String = o.text.chars().take(TOOL_TEXT_SHOWN).collect();
                             card.spawn((
-                                Node { padding: UiRect::all(Val::Px(6.0)), border_radius: BorderRadius::all(Val::Px(t.radius_sm)), ..default() },
+                                Node {
+                                    padding: UiRect::all(Val::Px(6.0)),
+                                    border_radius: BorderRadius::all(Val::Px(t.radius_sm)),
+                                    ..default()
+                                },
                                 BackgroundColor(t.secondary),
                             ))
                             .with_children(|c| {
-                                c.spawn(wrapped(t, shown, t.font_xs, if o.is_error { t.danger } else { t.foreground }));
+                                c.spawn(wrapped(
+                                    t,
+                                    shown,
+                                    t.font_xs,
+                                    if o.is_error { t.danger } else { t.foreground },
+                                ));
                             });
                         }
                         for h in images.iter().flatten() {
@@ -2227,7 +2401,11 @@ fn spawn_entry(world: &mut World, i: usize) -> Entity {
             });
         }
         Entry::Error { message, .. } => {
-            p.spawn(Node { column_gap: Val::Px(6.0), ..default() }).with_children(|r| {
+            p.spawn(Node {
+                column_gap: Val::Px(6.0),
+                ..default()
+            })
+            .with_children(|r| {
                 r.spawn(cadrs_ui::icon("close", 13.0, t.danger));
                 r.spawn(wrapped(t, message, t.font_sm, t.danger));
             });
@@ -2313,7 +2491,11 @@ fn follow_end(
         let want = if show { Display::Flex } else { Display::None };
         if n.display != want {
             n.display = want;
-            *vis = if show { Visibility::Inherited } else { Visibility::Hidden };
+            *vis = if show {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
         }
     }
 }
@@ -2322,18 +2504,20 @@ fn follow_end(
 // Input
 
 fn on_submit(ev: On<TextSubmit>, names: Query<&Name>, mut commands: Commands) {
-    if names.get(ev.entity).is_ok_and(|n| n.as_str() == "ai-chat-input-field") {
+    if names
+        .get(ev.entity)
+        .is_ok_and(|n| n.as_str() == "ai-chat-input-field")
+    {
         let text = ev.value.clone();
         commands.queue(move |w: &mut World| send(w, text, false));
     }
 }
 
-fn on_resize_drag(
-    ev: On<PointerDrag>,
-    names: Query<&Name>,
-    mut chat: ResMut<AiChat>,
-) {
-    if names.get(ev.entity).is_ok_and(|n| n.as_str() == "ai-chat-resize") {
+fn on_resize_drag(ev: On<PointerDrag>, names: Query<&Name>, mut chat: ResMut<AiChat>) {
+    if names
+        .get(ev.entity)
+        .is_ok_and(|n| n.as_str() == "ai-chat-resize")
+    {
         // Dragging left widens the panel (it sits on the right).
         chat.width = (chat.width - ev.delta.x).clamp(MIN_WIDTH, MAX_WIDTH);
     }
@@ -2448,7 +2632,12 @@ mod tests {
         let a = image_for_model(&png, "image/png").unwrap();
         assert_eq!(a.mime, "image/png");
         use base64::Engine;
-        assert_eq!(base64::engine::general_purpose::STANDARD.decode(&a.base64).unwrap(), png);
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(&a.base64)
+                .unwrap(),
+            png
+        );
 
         let big = image::RgbaImage::new(IMAGE_SEND_MAX_SIDE * 2, 100);
         let mut png = Vec::new();
@@ -2457,7 +2646,9 @@ mod tests {
             .unwrap();
         let a = image_for_model(&png, "image/png").unwrap();
         let back = image::load_from_memory(
-            &base64::engine::general_purpose::STANDARD.decode(&a.base64).unwrap(),
+            &base64::engine::general_purpose::STANDARD
+                .decode(&a.base64)
+                .unwrap(),
         )
         .unwrap();
         assert_eq!(back.width(), IMAGE_SEND_MAX_SIDE);
@@ -2470,7 +2661,9 @@ mod tests {
         cadrs_fs::create_dir_all(&dir).unwrap();
         let txt = dir.join("notes.txt");
         cadrs_fs::write(&txt, "hole 6 mm").unwrap();
-        assert!(matches!(attachment_of(&txt), Ok(Attachment::Text { text, .. }) if text == "hole 6 mm"));
+        assert!(
+            matches!(attachment_of(&txt), Ok(Attachment::Text { text, .. }) if text == "hole 6 mm")
+        );
         let bin = dir.join("blob.bin");
         cadrs_fs::write(&bin, [0xff, 0xfe, 0x00, 0x80]).unwrap();
         assert!(attachment_of(&bin).is_err());

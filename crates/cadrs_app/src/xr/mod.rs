@@ -11,33 +11,33 @@
 
 pub mod arrow;
 pub mod board;
-pub mod feel;
 pub mod comfort;
-pub mod keypad;
-mod plane_names;
+pub mod feel;
 mod fits;
-pub mod picker;
-pub mod scrub;
-pub mod shelf;
-pub mod steady;
-pub mod sketch_ray;
 pub mod input;
 pub mod intro;
 pub mod jog;
 pub mod keyboard;
+pub mod keypad;
 pub mod lines;
 #[cfg(feature = "xr")]
 pub mod openxr;
 pub mod panel;
+pub mod picker;
+mod plane_names;
 pub mod presence;
+pub mod scrub;
+pub mod shelf;
 pub mod sim;
+pub mod sketch_ray;
 pub mod stage;
+pub mod steady;
 pub mod tools;
 pub mod wrist;
 
 use bevy::asset::RenderAssetUsages;
-use bevy::camera::visibility::RenderLayers;
 use bevy::camera::RenderTarget;
+use bevy::camera::visibility::RenderLayers;
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
@@ -275,11 +275,7 @@ impl SideInterface {
 
     /// Spawns the camera, the interface's root (named `name`, laid out by `node`) and the
     /// panel (named `name-panel`, hidden); the root and the panel.
-    pub fn spawn(
-        &self,
-        world: &mut World,
-        node: Node,
-    ) -> Option<(Entity, Entity)> {
+    pub fn spawn(&self, world: &mut World, node: Node) -> Option<(Entity, Entity)> {
         let root = world
             .query_filtered::<Entity, With<VrRoot>>()
             .iter(world)
@@ -415,7 +411,12 @@ impl Plugin for VrPlugin {
             )
             .add_systems(
                 Update,
-                (place_for_model, follow_head_until_placed, tell_opened, headset_pixel)
+                (
+                    place_for_model,
+                    follow_head_until_placed,
+                    tell_opened,
+                    headset_pixel,
+                )
                     .run_if(vr_on),
             )
             .add_systems(
@@ -425,10 +426,7 @@ impl Plugin for VrPlugin {
                     .after(input::Systems)
                     .run_if(vr_on),
             )
-            .add_systems(
-                Update,
-                tell_refused.run_if(resource_exists::<VrRefused>),
-            )
+            .add_systems(Update, tell_refused.run_if(resource_exists::<VrRefused>))
             .add_systems(
                 PostUpdate,
                 apply_stage
@@ -570,7 +568,12 @@ fn setup(
     let root = match roots.iter().next() {
         Some(r) => r,
         None => commands
-            .spawn((Name::new("vr-root"), VrRoot, Transform::default(), Visibility::default()))
+            .spawn((
+                Name::new("vr-root"),
+                VrRoot,
+                Transform::default(),
+                Visibility::default(),
+            ))
             .id(),
     };
     let eyes = Vec3::new(0.0, SEATED_EYES, 0.0);
@@ -581,23 +584,25 @@ fn setup(
         far: f32::MAX.sqrt(),
         ..default()
     });
-    let spectator = commands.spawn((
-        Name::new("vr-spectator"),
-        VrHead,
-        ChildOf(root),
-        Camera3d::default(),
-        surfaces.spectator.clone(),
-        Camera {
-            order: SPECTATOR_ORDER,
-            ..default()
-        },
-        projection.clone(),
-        room_layers(),
-        lines::draws_batches(),
-        Tonemapping::None,
-        DebandDither::Disabled,
-        Transform::from_translation(eyes),
-    )).id();
+    let spectator = commands
+        .spawn((
+            Name::new("vr-spectator"),
+            VrHead,
+            ChildOf(root),
+            Camera3d::default(),
+            surfaces.spectator.clone(),
+            Camera {
+                order: SPECTATOR_ORDER,
+                ..default()
+            },
+            projection.clone(),
+            room_layers(),
+            lines::draws_batches(),
+            Tonemapping::None,
+            DebandDither::Disabled,
+            Transform::from_translation(eyes),
+        ))
+        .id();
     for pass in eye_passes(surfaces.spectator.clone(), projection, SPECTATOR_ORDER) {
         commands.spawn((pass, ChildOf(spectator)));
     }
@@ -611,7 +616,11 @@ fn setup(
         Mesh3d(meshes.add(Rectangle::from_size(size))),
         MeshMaterial3d(materials.add(panel_material(surfaces.monitor.clone()))),
         RenderLayers::layer(VR_LAYER),
-        in_front_of(Transform::from_translation(eyes), MONITOR_DISTANCE, MONITOR_DROP),
+        in_front_of(
+            Transform::from_translation(eyes),
+            MONITOR_DISTANCE,
+            MONITOR_DROP,
+        ),
     ));
 }
 
@@ -651,7 +660,9 @@ pub fn in_front_of(head: Transform, distance: f32, drop: f32) -> Transform {
 /// down.
 pub fn level_forward(rotation: Quat) -> Vec3 {
     let f = rotation * Vec3::NEG_Z;
-    Vec3::new(f.x, 0.0, f.z).try_normalize().unwrap_or(Vec3::NEG_Z)
+    Vec3::new(f.x, 0.0, f.z)
+        .try_normalize()
+        .unwrap_or(Vec3::NEG_Z)
 }
 
 fn apply_stage(stage: Res<VrStage>, mut roots: Query<&mut Transform, With<VrRoot>>) {
@@ -773,7 +784,9 @@ fn keep_on_table(
     if !studio && secs - *edited > EDIT_SHOWN {
         return;
     }
-    let Some(shown) = shown_box(world) else { return };
+    let Some(shown) = shown_box(world) else {
+        return;
+    };
     if !fits_table(&on, shown) {
         put_on_table(world, on.seat, on.turn, on.over);
     }
@@ -802,9 +815,7 @@ pub fn on_the_table(world: &World) -> Option<(f32, f32, f32)> {
 /// The middle of the table's top (stage m) for a head at `seat`.
 fn table_top(seat: &Transform) -> Vec3 {
     let floor = Vec3::new(seat.translation.x, 0.0, seat.translation.z);
-    floor
-        + level_forward(seat.rotation) * TABLE_REACH
-        + Vec3::Y * table_height(seat.translation.y)
+    floor + level_forward(seat.rotation) * TABLE_REACH + Vec3::Y * table_height(seat.translation.y)
 }
 
 /// The stage that shows the box `lo` to `hi` (mm) on the table in front of `seat`, its front
@@ -936,7 +947,12 @@ fn shown_box(world: &World) -> Option<(Vec3, Vec3)> {
         cache
             .regions
             .iter()
-            .flat_map(|r| r.regions.iter().flat_map(|g| &g.outer).map(|p| v(r.frame.to_world(*p))))
+            .flat_map(|r| {
+                r.regions
+                    .iter()
+                    .flat_map(|g| &g.outer)
+                    .map(|p| v(r.frame.to_world(*p)))
+            })
             .fold((lo, hi), |(lo, hi), w| (lo.min(w), hi.max(w)))
     };
     if let Some((lo, hi)) = cache.shown_bounds() {
@@ -956,11 +972,13 @@ fn shown_box(world: &World) -> Option<(Vec3, Vec3)> {
 /// Where the active assembly's machine has its tool mount (the spindle's nose) at home, if
 /// the tab is a working machine.
 pub fn machine_tool_at_home(world: &World) -> Option<Vec3> {
-    let element = world.get_resource::<crate::ActiveDocument>().and_then(|d| {
-        let e = d.active_element()?;
-        e.assembly_model()?.machine.as_ref()?;
-        Some(e.id)
-    })?;
+    let element = world
+        .get_resource::<crate::ActiveDocument>()
+        .and_then(|d| {
+            let e = d.active_element()?;
+            e.assembly_model()?.machine.as_ref()?;
+            Some(e.id)
+        })?;
     let mut draft = crate::mcp_machine::machine_draft(world, element).ok()?;
     draft.go_home();
     let (tool, _) = draft.resolved.as_ref()?.mounts(&draft.values());
@@ -985,13 +1003,20 @@ fn headset_pixel(
     heads: Query<&Transform, With<VrHead>>,
     cameras: Query<&Camera>,
 ) {
-    let order = if *mode == VrMode::Headset { EYE_ORDER } else { SPECTATOR_ORDER };
+    let order = if *mode == VrMode::Headset {
+        EYE_ORDER
+    } else {
+        SPECTATOR_ORDER
+    };
     let viewer = cameras.iter().find(|c| c.order == order);
     let per = viewer.and_then(|c| {
         let height = c.physical_viewport_size()?.y as f32;
         pixel_per_distance(c.clip_from_view(), height)
     });
-    let eye = heads.iter().next().map(|h| stage.stage.to_world(h.translation));
+    let eye = heads
+        .iter()
+        .next()
+        .map(|h| stage.stage.to_world(h.translation));
     crate::camera::set_headset_pixel(eye.zip(per));
 }
 
@@ -1064,7 +1089,9 @@ fn tell_refused(world: &mut World) {
     cadrs_ui::toast::show_notification(
         &mut c,
         &theme,
-        cadrs_ui::toast::Notification::warning(why).seconds(8.0).name("vr-refused-toast"),
+        cadrs_ui::toast::Notification::warning(why)
+            .seconds(8.0)
+            .name("vr-refused-toast"),
     );
 }
 
@@ -1083,9 +1110,17 @@ pub fn relaunch(world: &mut World, into: bool) {
         }
         if into {
             // A build without OpenXR tries VR in the simulator.
-            args.push(if cfg!(feature = "xr") { "--xr" } else { "--xr-sim" }.into());
+            args.push(
+                if cfg!(feature = "xr") {
+                    "--xr"
+                } else {
+                    "--xr-sim"
+                }
+                .into(),
+            );
         }
-        let started = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(&args).spawn());
+        let started = std::env::current_exe()
+            .and_then(|exe| std::process::Command::new(exe).args(&args).spawn());
         match started {
             Ok(_) => {
                 world.write_message(AppExit::Success);
@@ -1197,7 +1232,10 @@ mod tests {
         let boxes = [
             (Vec3::splat(-50.0), Vec3::splat(50.0)),
             (Vec3::ZERO, Vec3::new(150.0, 80.0, 10.0)),
-            (Vec3::new(-200.0, -125.0, -100.0), Vec3::new(200.0, 125.0, 0.0)),
+            (
+                Vec3::new(-200.0, -125.0, -100.0),
+                Vec3::new(200.0, 125.0, 0.0),
+            ),
             (Vec3::new(900.0, 0.0, 30.0), Vec3::new(906.0, 4.0, 33.0)),
             (Vec3::splat(3.0), Vec3::splat(3.01)),
             (Vec3::ZERO, Vec3::new(4000.0, 1800.0, 9000.0)),
@@ -1220,8 +1258,8 @@ mod tests {
                 let long = lo + (hi - lo) * Vec3::new(2.0, 1.0, 1.0);
                 // (A speck is as large as it can be shown, and there is room for two.)
                 let size = hi - lo;
-                let fills = size.max_element() == size.x
-                    && size.x / on.stage.scale > TABLE_SIZES.0 * 0.99;
+                let fills =
+                    size.max_element() == size.x && size.x / on.stage.scale > TABLE_SIZES.0 * 0.99;
                 assert!(!fills || !fits_table(&on, (lo, long)));
             }
         }
@@ -1257,7 +1295,10 @@ mod tests {
         let (middle, was) = (on.stage.to_stage(model.0), on.stage.to_stage(front));
         input::table_stick(&mut vr, Vec2::X, 0.1, None, model);
         assert!(vr.stage.to_stage(model.0).distance(middle) < 1e-4);
-        assert!(vr.stage.to_stage(front).x > was.x, "the near side goes with the thumb");
+        assert!(
+            vr.stage.to_stage(front).x > was.x,
+            "the near side goes with the thumb"
+        );
         assert!(vr.untouched().is_some_and(|t| t.turn != 0.0));
         let at = vr.stage.to_stage(hi);
         let scale = vr.stage.scale;
@@ -1273,7 +1314,8 @@ mod tests {
 
     #[test]
     fn the_monitor_faces_the_head() {
-        let head = Transform::from_xyz(0.2, 1.3, 0.1).looking_to(Vec3::new(1.0, -0.3, -1.0), Vec3::Y);
+        let head =
+            Transform::from_xyz(0.2, 1.3, 0.1).looking_to(Vec3::new(1.0, -0.3, -1.0), Vec3::Y);
         let m = in_front_of(head, 0.8, 0.1);
         // Level with the head's gaze, `distance` away on the floor plane, `drop` lower.
         let flat = Vec3::new(m.translation.x - 0.2, 0.0, m.translation.z - 0.1);
@@ -1306,7 +1348,8 @@ mod tests {
         };
         let model = Vec3::new(100.0, 200.0, 0.0);
         let before = s.to_stage(model);
-        let after = cap_moved(s, &head, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0], Some(model)).to_stage(model);
+        let after =
+            cap_moved(s, &head, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0], Some(model)).to_stage(model);
         // A second at full deflection: the model half a metre to the user's right (+X).
         assert!((after - before - Vec3::X * CAP_METRES_PER_SEC).length() < 1e-4);
         // Twisting turns it about its own middle: it stays where it is.

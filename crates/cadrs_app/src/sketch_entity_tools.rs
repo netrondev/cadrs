@@ -392,7 +392,9 @@ pub(crate) fn draw_slot(
 /// the line or arc in its middle.
 fn slot_width_at(s: &Sketch, source: CurveId, at: SVec2) -> Option<f64> {
     let half = match s.curves.get(source)?.kind {
-        CurveKind::Line { a, b } => cadrs_sketch::dimension::foot(at, s.pos(a), s.pos(b)).distance(at),
+        CurveKind::Line { a, b } => {
+            cadrs_sketch::dimension::foot(at, s.pos(a), s.pos(b)).distance(at)
+        }
         CurveKind::Arc { .. } => {
             let g = s.arc_geom(source)?;
             let half = (at.distance(g.center) - g.radius).abs();
@@ -782,7 +784,9 @@ pub(crate) fn corner_beside(
     to_screen: impl Fn(SVec2) -> SVec2,
 ) -> Option<SketchEntity> {
     use cadrs_sketch::hit;
-    let lines = CornerKind::of(tool).filter(|_| hit::coarse_pointer())?.lines_only();
+    let lines = CornerKind::of(tool)
+        .filter(|_| hit::coarse_pointer())?
+        .lines_only();
     let corner = |e| matches!(e, SketchEntity::Point(p) if corner_ok(s, p, lines));
     hit::hit_where(s, at, to_screen, crate::sketch_tools::BESIDE, corner).map(|h| h.entity)
 }
@@ -882,7 +886,9 @@ fn entity_tools_pointer(
     }
     let over = over_viewport(&hover_map, &q_area);
     let hit_at = |pos: Vec2| {
-        let (at, screen) = (SVec2::new(pos.x as f64, pos.y as f64), |p| map.to_screen64(p));
+        let (at, screen) = (SVec2::new(pos.x as f64, pos.y as f64), |p| {
+            map.to_screen64(p)
+        });
         corner_beside(sketch, tool.tool, at, screen)
             .or_else(|| hit_test(sketch, at, screen).map(|h| h.entity))
     };
@@ -957,8 +963,8 @@ fn entity_tools_pointer(
                         if let (Some((id, source)), Some(at)) = (t.slot_width, map.to_sketch(pos)) {
                             let step = crate::extrude::snap_step(map.x.length());
                             commands.queue(move |world: &mut World| {
-                                let width = world_sketch(world)
-                                    .and_then(|s| slot_width_at(s, source, at));
+                                let width =
+                                    world_sketch(world).and_then(|s| slot_width_at(s, source, at));
                                 // (To the step a hand can place it to.)
                                 let width = width.map(|w| ((w / step).round() * step).max(step));
                                 if let Some(w) = width {

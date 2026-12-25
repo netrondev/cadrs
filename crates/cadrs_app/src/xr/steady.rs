@@ -50,7 +50,10 @@ pub struct Rest<T> {
 
 impl<T> Default for Rest<T> {
     fn default() -> Self {
-        Rest { lately: VecDeque::new(), clicked: None }
+        Rest {
+            lately: VecDeque::new(),
+            clicked: None,
+        }
     }
 }
 
@@ -58,7 +61,11 @@ impl<T: Clone> Rest<T> {
     /// The ray points along `d` at `at`, `now` (s).
     pub fn point(&mut self, now: f32, d: Vec3, at: T) {
         self.lately.push_back((now, d, at));
-        while self.lately.front().is_some_and(|(t, ..)| now - t > LONGEST_WAY) {
+        while self
+            .lately
+            .front()
+            .is_some_and(|(t, ..)| now - t > LONGEST_WAY)
+        {
             self.lately.pop_front();
         }
     }
@@ -76,7 +83,11 @@ impl<T: Clone> Rest<T> {
         let mut from = 0;
         let mut turned = Vec::with_capacity(self.lately.len());
         for (now, d, _) in &self.lately {
-            while self.lately.get(from + 1).is_some_and(|(t, ..)| now - t >= SPEED_TIME) {
+            while self
+                .lately
+                .get(from + 1)
+                .is_some_and(|(t, ..)| now - t >= SPEED_TIME)
+            {
                 from += 1;
             }
             let (then, was, at) = &self.lately[from];

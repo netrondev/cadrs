@@ -71,7 +71,8 @@ impl Agent {
                             Command::Settings(s) => settings = s,
                             Command::Send { turn, msg, context } => {
                                 let token = {
-                                    let mut c = turn_cancel.lock().unwrap_or_else(|p| p.into_inner());
+                                    let mut c =
+                                        turn_cancel.lock().unwrap_or_else(|p| p.into_inner());
                                     if c.is_cancelled() {
                                         *c = CancellationToken::new();
                                     }
@@ -385,13 +386,30 @@ mod tests {
         .unwrap();
         let mut t = Transcript::default();
         let turn = t.push_user("make it".into(), vec![], false);
-        agent.send(turn, UserMessage { text: "make it".into(), images: vec![] }, String::new());
+        agent.send(
+            turn,
+            UserMessage {
+                text: "make it".into(),
+                images: vec![],
+            },
+            String::new(),
+        );
         let events = until_done(&agent, &mut t, WAIT);
         assert_eq!(*ran.lock().unwrap(), vec!["get_document", "extrude"]);
-        assert!(matches!(events.last(), Some(Event::TurnDone { outcome: Outcome::Finished, .. })));
+        assert!(matches!(
+            events.last(),
+            Some(Event::TurnDone {
+                outcome: Outcome::Finished,
+                ..
+            })
+        ));
         assert_eq!(
             *seen.lock().unwrap(),
-            vec!["user: make it", "tool get_document: get_document {}", "tool extrude: extrude {}"]
+            vec![
+                "user: make it",
+                "tool get_document: get_document {}",
+                "tool extrude: extrude {}"
+            ]
         );
         assert!(t.turn_edited(turn));
     }
@@ -401,27 +419,48 @@ mod tests {
         let ran = Arc::new(Mutex::new(Vec::new()));
         let model = ScriptedModel {
             steps: [
-                ScriptStep { thinking: String::new(), text: String::new(), calls: vec![call("a", "extrude")] },
-                ScriptStep { thinking: String::new(), text: String::new(), calls: vec![call("b", "delete_feature")] },
+                ScriptStep {
+                    thinking: String::new(),
+                    text: String::new(),
+                    calls: vec![call("a", "extrude")],
+                },
+                ScriptStep {
+                    thinking: String::new(),
+                    text: String::new(),
+                    calls: vec![call("b", "delete_feature")],
+                },
             ]
             .into(),
             ..Default::default()
         };
         let seen = model.seen.clone();
-        let agent = Agent::start(Box::new(model), Arc::new(Echo(ran.clone())), settings(ConfirmPolicy::Edits, 10)).unwrap();
+        let agent = Agent::start(
+            Box::new(model),
+            Arc::new(Echo(ran.clone())),
+            settings(ConfirmPolicy::Edits, 10),
+        )
+        .unwrap();
         let mut t = Transcript::default();
         let turn = t.push_user("x".into(), vec![], false);
         agent.send(turn, UserMessage::default(), String::new());
         // Wait for the first call to ask.
         let start = std::time::Instant::now();
         while t.awaiting_confirm().is_none() && start.elapsed() < WAIT {
-            if let Some(e) = agent.try_event() { t.apply(e); } else { std::thread::sleep(Duration::from_millis(2)); }
+            if let Some(e) = agent.try_event() {
+                t.apply(e);
+            } else {
+                std::thread::sleep(Duration::from_millis(2));
+            }
         }
         assert_eq!(t.awaiting_confirm(), Some(("a", "extrude")));
         assert!(ran.lock().unwrap().is_empty());
         agent.confirm("a", true);
         while t.awaiting_confirm() != Some(("b", "delete_feature")) && start.elapsed() < WAIT {
-            if let Some(e) = agent.try_event() { t.apply(e); } else { std::thread::sleep(Duration::from_millis(2)); }
+            if let Some(e) = agent.try_event() {
+                t.apply(e);
+            } else {
+                std::thread::sleep(Duration::from_millis(2));
+            }
         }
         agent.confirm("b", false);
         until_done(&agent, &mut t, WAIT);
@@ -432,11 +471,21 @@ mod tests {
     #[test]
     fn stop_ends_the_turn_within_a_second() {
         let model = ScriptedModel {
-            steps: [ScriptStep { thinking: String::new(), text: "slow".into(), calls: vec![] }].into(),
+            steps: [ScriptStep {
+                thinking: String::new(),
+                text: "slow".into(),
+                calls: vec![],
+            }]
+            .into(),
             delay: Duration::from_secs(30),
             ..Default::default()
         };
-        let agent = Agent::start(Box::new(model), Arc::new(Echo(Default::default())), settings(ConfirmPolicy::Never, 10)).unwrap();
+        let agent = Agent::start(
+            Box::new(model),
+            Arc::new(Echo(Default::default())),
+            settings(ConfirmPolicy::Never, 10),
+        )
+        .unwrap();
         let mut t = Transcript::default();
         let turn = t.push_user("x".into(), vec![], false);
         agent.send(turn, UserMessage::default(), String::new());
@@ -445,7 +494,13 @@ mod tests {
         agent.stop();
         let events = until_done(&agent, &mut t, Duration::from_secs(1));
         assert!(t0.elapsed() < Duration::from_secs(1));
-        assert!(matches!(events.last(), Some(Event::TurnDone { outcome: Outcome::Stopped, .. })));
+        assert!(matches!(
+            events.last(),
+            Some(Event::TurnDone {
+                outcome: Outcome::Stopped,
+                ..
+            })
+        ));
         // The next message gets a fresh stop: it runs until stopped again, not at once.
         let turn = t.push_user("y".into(), vec![], false);
         agent.send(turn, UserMessage::default(), String::new());
@@ -458,17 +513,30 @@ mod tests {
         assert!(early.iter().any(|e| matches!(e, Event::TurnStarted { .. })));
         assert!(!early.iter().any(|e| matches!(e, Event::TurnDone { .. })));
         agent.stop();
-        assert!(matches!(until_done(&agent, &mut t, Duration::from_secs(1)).last(), Some(Event::TurnDone { outcome: Outcome::Stopped, .. })));
+        assert!(matches!(
+            until_done(&agent, &mut t, Duration::from_secs(1)).last(),
+            Some(Event::TurnDone {
+                outcome: Outcome::Stopped,
+                ..
+            })
+        ));
     }
 
     #[test]
     fn a_model_that_keeps_calling_tools_is_stopped_at_the_limit() {
         let steps = (0..10)
-            .map(|i| ScriptStep { thinking: String::new(), text: String::new(), calls: vec![call(&i.to_string(), "get_document")] })
+            .map(|i| ScriptStep {
+                thinking: String::new(),
+                text: String::new(),
+                calls: vec![call(&i.to_string(), "get_document")],
+            })
             .collect();
         let ran = Arc::new(Mutex::new(Vec::new()));
         let agent = Agent::start(
-            Box::new(ScriptedModel { steps, ..Default::default() }),
+            Box::new(ScriptedModel {
+                steps,
+                ..Default::default()
+            }),
             Arc::new(Echo(ran.clone())),
             settings(ConfirmPolicy::Never, 3),
         )
@@ -478,17 +546,33 @@ mod tests {
         agent.send(turn, UserMessage::default(), String::new());
         let events = until_done(&agent, &mut t, WAIT);
         assert_eq!(ran.lock().unwrap().len(), 3);
-        assert!(matches!(events.last(), Some(Event::TurnDone { outcome: Outcome::TurnLimit, .. })));
+        assert!(matches!(
+            events.last(),
+            Some(Event::TurnDone {
+                outcome: Outcome::TurnLimit,
+                ..
+            })
+        ));
     }
 
     #[test]
     fn an_unknown_tool_is_refused_without_running() {
         let ran = Arc::new(Mutex::new(Vec::new()));
         let model = ScriptedModel {
-            steps: [ScriptStep { thinking: String::new(), text: String::new(), calls: vec![call("1", "format_disk")] }].into(),
+            steps: [ScriptStep {
+                thinking: String::new(),
+                text: String::new(),
+                calls: vec![call("1", "format_disk")],
+            }]
+            .into(),
             ..Default::default()
         };
-        let agent = Agent::start(Box::new(model), Arc::new(Echo(ran.clone())), settings(ConfirmPolicy::Never, 5)).unwrap();
+        let agent = Agent::start(
+            Box::new(model),
+            Arc::new(Echo(ran.clone())),
+            settings(ConfirmPolicy::Never, 5),
+        )
+        .unwrap();
         let mut t = Transcript::default();
         let turn = t.push_user("x".into(), vec![], false);
         agent.send(turn, UserMessage::default(), String::new());

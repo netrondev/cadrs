@@ -92,11 +92,11 @@ pub mod soft_keyboard;
 pub mod solidworks_import;
 pub mod wrap_ui;
 // The MCP server listens on a port: not in the browser build (`tools/web`).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ai_chat;
 pub mod copy_part_numbers;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod ai_chat;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp_assembly;
 #[cfg(not(target_arch = "wasm32"))]

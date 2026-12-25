@@ -12,8 +12,8 @@ use std::collections::HashSet;
 
 use bevy::prelude::*;
 
-use super::sketch_ray::{plane_hit, Desk};
-use super::{vr_on, Stage, Station, VrPanel, VrStage, VrSurfaces, VR_LAYER};
+use super::sketch_ray::{Desk, plane_hit};
+use super::{Stage, Station, VR_LAYER, VrPanel, VrStage, VrSurfaces, vr_on};
 use crate::camera::ViewState;
 use crate::viewport::ViewportView;
 
@@ -184,7 +184,13 @@ fn show(
                 Affine2::from_scale_angle_translation(shows.size() / image, 0.0, shows.min / image);
         }
     }
-    let docked = dock(&plane.view, plane.rect.width(), plane.origin, plane.normal, at);
+    let docked = dock(
+        &plane.view,
+        plane.rect.width(),
+        plane.origin,
+        plane.normal,
+        at,
+    );
     if stage.stage != docked {
         stage.stage = docked;
     }
@@ -201,11 +207,13 @@ fn away(
     use super::input::Aim;
     let Some(mut draw) = draw else { return };
     let hand = pointer.hand.filter(|_| board.shown() && pointer.by_hand());
-    let away = hand.and_then(|h| hands.get(h).ok()).is_some_and(|a| match a.0 {
-        Aim::Panel { panel, .. } => !panels.contains(panel),
-        Aim::Sketch { .. } => false,
-        _ => true,
-    });
+    let away = hand
+        .and_then(|h| hands.get(h).ok())
+        .is_some_and(|a| match a.0 {
+            Aim::Panel { panel, .. } => !panels.contains(panel),
+            Aim::Sketch { .. } => false,
+            _ => true,
+        });
     if draw.away != away {
         draw.away = away;
     }
@@ -229,7 +237,11 @@ fn stand(world: &mut World) {
         .get_resource::<crate::sketch::SketchSession>()
         .and_then(|s| {
             let doc = world.get_resource::<crate::ActiveDocument>()?;
-            doc.doc.element(s.element)?.feature(s.feature)?.sketch()?.plane
+            doc.doc
+                .element(s.element)?
+                .feature(s.feature)?
+                .sketch()?
+                .plane
         })
         .map(|p| (p.frame(), matches!(p, cadrs_sketch::PlaneRef::Face(_))))
     else {
@@ -260,7 +272,11 @@ fn standing(view: ViewState, (u, v): (Vec3, Vec3), face: bool, away: Vec3) -> Vi
     let n = u.cross(v).normalize();
     let from_behind = !face && n.dot(away) > FRAC_1_SQRT_2;
     let back = if from_behind { -n } else { n };
-    let wish = if n.z.abs() > FRAC_1_SQRT_2 { away } else { Vec3::Z };
+    let wish = if n.z.abs() > FRAC_1_SQRT_2 {
+        away
+    } else {
+        Vec3::Z
+    };
     let up = [v, u, -v, -u]
         .map(Vec3::normalize)
         .into_iter()
@@ -282,7 +298,9 @@ fn frame(world: &mut World, fill: f32) {
         return;
     };
     viewport::frame_sketch(world, feature);
-    let Some((to, _)) = fitted(world, fill) else { return };
+    let Some((to, _)) = fitted(world, fill) else {
+        return;
+    };
     let mut view = world.resource_mut::<ViewportView>();
     view.drop_framed_pivot();
     view.animate_to(to);
@@ -303,11 +321,13 @@ pub(super) fn fit(world: &mut World) {
     // (Moved by the grip, it goes back to where it stands.)
     let mut boards = world.query_filtered::<&mut Station, With<BoardPanel>>();
     boards.iter_mut(world).for_each(|mut s| s.set_changed());
-    let Some((to, _)) = fitted(world, FILL) else { return };
+    let Some((to, _)) = fitted(world, FILL) else {
+        return;
+    };
     let now = world.resource::<ViewportView>().target();
     let high = to.scale * world.resource::<crate::viewport::ViewportRect>().0.height();
-    let there = (now.scale / to.scale - 1.0).abs() < THERE
-        && now.focus.distance(to.focus) < THERE * high;
+    let there =
+        (now.scale / to.scale - 1.0).abs() < THERE && now.focus.distance(to.focus) < THERE * high;
     let feature = world
         .get_resource::<crate::sketch::SketchSession>()
         .map(|s| s.feature);
@@ -323,7 +343,9 @@ pub(super) fn fit(world: &mut World) {
 /// The board's view with the sketch and the parts in it, `fill` of it theirs, and how long the longest side
 /// of the box round them is (mm).
 fn fitted(world: &World, fill: f32) -> Option<(crate::camera::ViewState, f32)> {
-    let feature = world.get_resource::<crate::sketch::SketchSession>()?.feature;
+    let feature = world
+        .get_resource::<crate::sketch::SketchSession>()?
+        .feature;
     let sketch = world
         .get_resource::<crate::ActiveDocument>()?
         .active_element()?
@@ -354,7 +376,9 @@ fn fitted(world: &World, fill: f32) -> Option<(crate::camera::ViewState, f32)> {
     let view = world.resource::<ViewportView>().target();
     let (lo, hi) = corners
         .iter()
-        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(*p), hi.max(*p))
+        });
     let longest = (hi - lo).max_element();
     // (Its dimensions stand off the shapes by so many pixels: where they are at the zoom the
     // shapes alone would get, near enough.)
@@ -375,7 +399,10 @@ fn fitted(world: &World, fill: f32) -> Option<(crate::camera::ViewState, f32)> {
 /// Whether any of `points` is off a board of `size` (px) seen in `view`.
 fn off_board(view: &crate::camera::ViewState, size: Vec2, points: &[Vec3]) -> bool {
     let half = size / 2.0;
-    points.iter().map(|p| view.project(*p).abs()).any(|p| p.x > half.x || p.y > half.y)
+    points
+        .iter()
+        .map(|p| view.project(*p).abs())
+        .any(|p| p.x > half.x || p.y > half.y)
 }
 
 /// How many times larger the board is about to show the sketch: 1, unless all there is on it is
@@ -449,7 +476,9 @@ fn refit(
     };
     let looked = world.resource::<Board>().looked_at(&seen);
     let fits_again = |view: &crate::camera::ViewState| {
-        let (Some(was), Some(now)) = (was, now) else { return false };
+        let (Some(was), Some(now)) = (was, now) else {
+            return false;
+        };
         was.union(now) == was
             && view.scale < seen.scale
             && !looked
@@ -500,7 +529,12 @@ fn geometry(
 }
 
 fn corners_of(r: Rect) -> [Vec2; 4] {
-    [r.min, Vec2::new(r.max.x, r.min.y), r.max, Vec2::new(r.min.x, r.max.y)]
+    [
+        r.min,
+        Vec2::new(r.max.x, r.min.y),
+        r.max,
+        Vec2::new(r.min.x, r.max.y),
+    ]
 }
 
 /// The box round what is drawn in a sketch, without what it only refers to: an edge of the part
@@ -636,7 +670,12 @@ pub fn dock(view: &ViewState, width: f32, origin: Vec3, normal: Vec3, at: &Trans
     // (The view's right, up and back are the board's.)
     let rotation = view.rotation() * at.rotation.inverse();
     let mm_per_px = view.scale / view.magnification(middle);
-    Stage::showing(middle, at.translation, rotation, mm_per_px * width / BOARD_WIDTH)
+    Stage::showing(
+        middle,
+        at.translation,
+        rotation,
+        mm_per_px * width / BOARD_WIDTH,
+    )
 }
 
 /// A hand in the air points less exactly than a mouse: a sketch is picked and drawn for it as for
@@ -699,12 +738,16 @@ mod tests {
     /// from a corner of the part does.
     #[test]
     fn a_picked_edge_is_not_drawn() {
-        use cadrs_sketch::{projection::Projected, Vec2 as V};
+        use cadrs_sketch::{Vec2 as V, projection::Projected};
         let mut s = cadrs_sketch::Sketch::new();
         let circle = |s: &mut cadrs_sketch::Sketch, at, radius| {
-            cadrs_sketch::SketchOp::AddCircle { center: at, radius, construction: false }
-                .apply(s)
-                .unwrap();
+            cadrs_sketch::SketchOp::AddCircle {
+                center: at,
+                radius,
+                construction: false,
+            }
+            .apply(s)
+            .unwrap();
         };
         circle(&mut s, V::new(10.0, 10.0), 2.0);
         let was = drawn_extent(&s);
@@ -715,7 +758,7 @@ mod tests {
             curve: cadrs_sketch::CurveId::default(),
         };
         s.add_projected(Projected::Line(V::new(0.0, 0.0), V::new(400.0, 0.0)), link)
-        .unwrap();
+            .unwrap();
         assert_ne!(extent(&s), was);
         assert_eq!(drawn_extent(&s), was);
         circle(&mut s, V::new(0.0, 0.0), 5.0);

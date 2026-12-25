@@ -6057,7 +6057,10 @@ fn curve_stops(g: &Sketch) -> Vec<Vec2> {
 pub fn shapes_left(sketch: FeatureId, g: &Sketch, features: &[Feature]) -> Vec<(RegionRef, bool)> {
     let mut whole = false;
     let mut taken: Vec<&RegionRef> = Vec::new();
-    for f in features.iter().filter(|f| f.input_sketches().contains(&sketch)) {
+    for f in features
+        .iter()
+        .filter(|f| f.input_sketches().contains(&sketch))
+    {
         let (regions, sketches) = f.input_regions();
         whole |= sketches.contains(&sketch);
         let of = regions.iter().filter(|r| r.sketch == sketch);
@@ -6068,8 +6071,16 @@ pub fn shapes_left(sketch: FeatureId, g: &Sketch, features: &[Feature]) -> Vec<(
         }
     }
     let all = cadrs_sketch::region::regions_shared(g);
-    let mut used = if whole { whole_sketch_regions(g) } else { Vec::new() };
-    used.extend(all.iter().filter(|r| taken.iter().any(|t| r.contains(t.seed))).cloned());
+    let mut used = if whole {
+        whole_sketch_regions(g)
+    } else {
+        Vec::new()
+    };
+    used.extend(
+        all.iter()
+            .filter(|r| taken.iter().any(|t| r.contains(t.seed)))
+            .cloned(),
+    );
     let filled: Vec<Region> = used
         .iter()
         .map(|r| {
@@ -8161,13 +8172,29 @@ mod tests {
         let mut g = Sketch::default();
         // A plate with a disc in it, and a disc beside it.
         let v = Vec2::new;
-        let points = vec![v(-40.0, -25.0), v(40.0, -25.0), v(40.0, 25.0), v(-40.0, 25.0)];
+        let points = vec![
+            v(-40.0, -25.0),
+            v(40.0, -25.0),
+            v(40.0, 25.0),
+            v(-40.0, 25.0),
+        ];
         let (closed, construction) = (true, false);
-        SketchOp::AddPolyline { points, closed, construction, label: "Add rectangle" }
+        SketchOp::AddPolyline {
+            points,
+            closed,
+            construction,
+            label: "Add rectangle",
+        }
+        .apply(&mut g)
+        .unwrap();
+        for center in [v(0.0, 0.0), v(80.0, 0.0)] {
+            SketchOp::AddCircle {
+                center,
+                radius: 12.0,
+                construction,
+            }
             .apply(&mut g)
             .unwrap();
-        for center in [v(0.0, 0.0), v(80.0, 0.0)] {
-            SketchOp::AddCircle { center, radius: 12.0, construction }.apply(&mut g).unwrap();
         }
         let sketch = FeatureId::new();
         let of = |p: Vec2| region_refs(sketch, &g, &[p]).remove(0);
@@ -8184,10 +8211,18 @@ mod tests {
         // The disc in the plate is told from the one beside it: it is what the plate's hole left.
         let after = left(vec![one(&plate)]);
         assert_eq!(after.len(), 2);
-        assert!(after.contains(&(within.clone(), true)) && after.contains(&(beside.clone(), false)));
-        assert_eq!(left(vec![one(&plate), one(&beside)]), vec![(within.clone(), true)]);
+        assert!(
+            after.contains(&(within.clone(), true)) && after.contains(&(beside.clone(), false))
+        );
+        assert_eq!(
+            left(vec![one(&plate), one(&beside)]),
+            vec![(within.clone(), true)]
+        );
         // Taken whole, its hole is left; each shape taken, nothing is.
-        let whole = ExtrudeFeature { sketches: vec![sketch], ..Default::default() };
+        let whole = ExtrudeFeature {
+            sketches: vec![sketch],
+            ..Default::default()
+        };
         assert_eq!(left(vec![whole]), vec![(within.clone(), true)]);
         assert!(left(vec![one(&plate), one(&beside), one(&within)]).is_empty());
     }

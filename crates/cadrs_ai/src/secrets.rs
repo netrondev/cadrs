@@ -152,7 +152,8 @@ mod tests {
     use super::*;
 
     fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("cadrs-ai-secrets-{name}-{}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("cadrs-ai-secrets-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
     }
@@ -163,11 +164,17 @@ mod tests {
         let s = Secrets::file_only(&d);
         assert_eq!(s.get("anthropic", None), None);
         assert_eq!(s.set("anthropic", " sk-test ").unwrap(), KeySource::File);
-        assert_eq!(s.get("anthropic", None), Some(("sk-test".into(), KeySource::File)));
+        assert_eq!(
+            s.get("anthropic", None),
+            Some(("sk-test".into(), KeySource::File))
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(d.join("ai-keys.ron")).unwrap().permissions().mode();
+            let mode = std::fs::metadata(d.join("ai-keys.ron"))
+                .unwrap()
+                .permissions()
+                .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
         s.set("anthropic", "").unwrap();
@@ -182,7 +189,10 @@ mod tests {
         let var = "CADRS_AI_TEST_KEY_ENV";
         // SAFETY: this test alone uses this variable.
         unsafe { std::env::set_var(var, "from-env") };
-        assert_eq!(s.get("x", Some(var)), Some(("from-env".into(), KeySource::Env)));
+        assert_eq!(
+            s.get("x", Some(var)),
+            Some(("from-env".into(), KeySource::Env))
+        );
         s.set("x", "from-file").unwrap();
         assert_eq!(s.get("x", Some(var)).unwrap().1, KeySource::File);
         unsafe { std::env::remove_var(var) };

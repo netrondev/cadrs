@@ -136,7 +136,10 @@ pub fn in_profile(name: &str, profile: ToolProfile) -> bool {
 
 /// The tools a profile shows, in their order.
 pub fn filter(tools: Vec<ToolSpec>, profile: ToolProfile) -> Vec<ToolSpec> {
-    tools.into_iter().filter(|t| in_profile(&t.name, profile)).collect()
+    tools
+        .into_iter()
+        .filter(|t| in_profile(&t.name, profile))
+        .collect()
 }
 
 #[cfg(test)]

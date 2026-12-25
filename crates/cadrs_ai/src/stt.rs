@@ -60,7 +60,10 @@ mod tests {
 
     #[test]
     fn the_answer_text_is_trimmed() {
-        assert_eq!(parse_text(r#"{"text":" make it 40 millimetres "}"#).unwrap(), "make it 40 millimetres");
+        assert_eq!(
+            parse_text(r#"{"text":" make it 40 millimetres "}"#).unwrap(),
+            "make it 40 millimetres"
+        );
         assert!(parse_text(r#"{"error":"x"}"#).is_err());
     }
 
@@ -72,7 +75,8 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
             let (mut s, _) = listener.accept().unwrap();
-            s.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+            s.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
             let mut req = Vec::new();
             let mut buf = [0u8; 4096];
             // Read until the multipart body's closing boundary (bounded by the timeout).
@@ -97,9 +101,14 @@ mod tests {
             language: "en".into(),
             ..SttConfig::default()
         };
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         let wav = crate::audio::wav(&[0.0; 160], crate::audio::SPEECH_RATE);
-        let text = rt.block_on(transcribe(&config, Some("k".into()), wav)).unwrap();
+        let text = rt
+            .block_on(transcribe(&config, Some("k".into()), wav))
+            .unwrap();
         assert_eq!(text, "hello");
         let req = server.join().unwrap();
         assert!(req.starts_with("POST /v1/audio/transcriptions"));

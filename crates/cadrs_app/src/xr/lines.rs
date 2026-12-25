@@ -4,18 +4,18 @@
 //! needs. The room draws its own beside them ([`ROOM_LAYER`], [`DESK_LAYER`]).
 
 use bevy::camera::visibility::RenderLayers;
+use bevy::gizmos::GizmoMeshSystems;
 use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore, GizmoLineJoint};
 use bevy::gizmos::gizmos::GizmoStorage;
-use bevy::gizmos::GizmoMeshSystems;
 use bevy::prelude::*;
 
 use super::{VrHead, VrMode, VrStage};
+use crate::GizmoGroups;
 use crate::parts::{
     EdgeHighlightGizmos, FaceHoverGizmos, PartCache, PartEdgeGizmos, PartOutlineGizmos, PartsSet,
     ReferenceEdgeGizmos, RetainedEdges, RoomEdgeGizmos,
 };
 use crate::viewport::{EdgeOnGizmos, MainCamera, PlaneEdgeGizmos, PlaneKind};
-use crate::GizmoGroups;
 
 /// What only the desktop's view of the model draws, not the room.
 pub const DESK_LAYER: usize = 18;
@@ -61,12 +61,15 @@ pub(super) fn build(app: &mut App) {
     }
     app.gizmo_group::<RoomHighlightGizmos>()
         .gizmo_group::<RoomReferenceGizmos>()
-        .add_systems(Update, (
+        .add_systems(
+            Update,
+            (
                 desk_layer,
                 tune.before(PartsSet),
                 outlines.after(PartsSet),
                 planes,
-            ))
+            ),
+        )
         .add_systems(
             Last,
             (
@@ -101,7 +104,11 @@ fn tune(
     let Some(per) = crate::camera::headset_pixel_angle() else {
         return;
     };
-    let near = if *mode == VrMode::Headset { EYE_NEAR } else { super::SPECTATOR_NEAR };
+    let near = if *mode == VrMode::Headset {
+        EYE_NEAR
+    } else {
+        super::SPECTATOR_NEAR
+    };
     let distance = heads
         .iter()
         .next()
@@ -128,8 +135,16 @@ fn tune(
     lines(store.config_mut::<RoomEdgeGizmos>().0, EDGE_PX, edge);
     // (Wider, so nearer: over the edges.)
     let highlight = bias(HIGHLIGHT_PX, per, distance, near);
-    lines(store.config_mut::<RoomHighlightGizmos>().0, HIGHLIGHT_PX, highlight);
-    lines(store.config_mut::<RoomReferenceGizmos>().0, REFERENCE_PX, highlight * 1.2);
+    lines(
+        store.config_mut::<RoomHighlightGizmos>().0,
+        HIGHLIGHT_PX,
+        highlight,
+    );
+    lines(
+        store.config_mut::<RoomReferenceGizmos>().0,
+        REFERENCE_PX,
+        highlight * 1.2,
+    );
     store.config_mut::<PartEdgeGizmos>().0.render_layers = RenderLayers::layer(DESK_LAYER);
 }
 
@@ -207,7 +222,10 @@ mod tests {
                     let face = |lean: f32| near / (distance - rim * lean);
                     for deg in [1.0_f32, 20.0, 45.0, 60.0, 80.0, 89.0] {
                         let lean = deg.to_radians().tan();
-                        assert!(line > face(lean.min(1.0 / lean)), "{per} {distance} {px} {deg}");
+                        assert!(
+                            line > face(lean.min(1.0 / lean)),
+                            "{per} {distance} {px} {deg}"
+                        );
                         if lean < LEAN * 0.98 {
                             assert!(line > face(lean), "{per} {distance} {px} {deg}");
                         }

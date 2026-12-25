@@ -5,10 +5,10 @@
 //! Run/Pause and Next collision; pointing at the wrist and pushing a thumbstick sideways scrubs.
 
 use bevy::prelude::*;
-use cadrs_ui::{i18n::tr, Theme};
+use cadrs_ui::{Theme, i18n::tr};
 
-use super::input::{Aim, Aiming, VrHand, STICK_OFF};
-use super::wrist::{WristPanel, WRIST_PAD};
+use super::input::{Aim, Aiming, STICK_OFF, VrHand};
+use super::wrist::{WRIST_PAD, WristPanel};
 
 /// How much of a run a thumbstick pushed all the way scrubs a second: the whole run in four.
 pub const SCRUB_PER_SEC: f64 = 0.25;
@@ -70,7 +70,12 @@ pub(super) fn build(app: &mut App) {
 
 /// The wrist's run row (hidden until a run is previewed).
 pub(super) fn row(theme: &Theme) -> impl Bundle {
-    let button = |key: &'static str| cadrs_ui::Button::new(key).label(tr(key)).small().build(theme);
+    let button = |key: &'static str| {
+        cadrs_ui::Button::new(key)
+            .label(tr(key))
+            .small()
+            .build(theme)
+    };
     (
         Name::new("vr-run"),
         RunRow,
@@ -180,7 +185,11 @@ fn show(
         return;
     }
     last.clone_from(&run.shown);
-    let display = if run.shown.is_some() { Display::Flex } else { Display::None };
+    let display = if run.shown.is_some() {
+        Display::Flex
+    } else {
+        Display::None
+    };
     for mut n in &mut rows {
         n.display = display;
     }
@@ -227,7 +236,11 @@ fn show(
         }
     }
     // Run or Pause, as it is.
-    let label = tr(if s.playing { "vr-run-pause" } else { "vr-run-play" });
+    let label = tr(if s.playing {
+        "vr-run-pause"
+    } else {
+        "vr-run-play"
+    });
     for (name, children) in &mut buttons {
         if name.as_str() != "vr-run-play" {
             continue;

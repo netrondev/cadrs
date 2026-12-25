@@ -980,7 +980,11 @@ pub fn insert_into_field(world: &mut World, field: Entity, text: &str) -> bool {
         return false;
     };
     let joins = t.value().chars().last().is_some_and(|c| !c.is_whitespace());
-    let text = if joins { format!(" {}", text.trim()) } else { text.trim().to_string() };
+    let text = if joins {
+        format!(" {}", text.trim())
+    } else {
+        text.trim().to_string()
+    };
     t.queue_edit(TextEdit::Insert(text.into()));
     true
 }

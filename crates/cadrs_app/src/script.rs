@@ -332,7 +332,7 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         let at = stage.to_stage(tool);
         return Ok(f64::from(at.with_y(0.0).distance(head.with_y(0.0))));
     }
-        if what == "section-planes" {
+    if what == "section-planes" {
         // How many planes cut the active tab (0: no section).
         let tab = world
             .get_resource::<crate::ActiveDocument>()
@@ -346,7 +346,7 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
             })
             .map_or(0, |s| s.planes.len()) as f64);
     }
-        if what == "document-tab" {
+    if what == "document-tab" {
         return Ok(f64::from(crate::document::active_tab_place(world)));
     }
     if what == "cursor-badge" {
@@ -551,7 +551,12 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
     }
     // (Millimetres to a pixel, where the view is going.)
     if what == "view-scale" {
-        return Ok(f64::from(world.resource::<crate::viewport::ViewportView>().target().scale));
+        return Ok(f64::from(
+            world
+                .resource::<crate::viewport::ViewportView>()
+                .target()
+                .scale,
+        ));
     }
     if let "sketch-min-x" | "sketch-max-x" | "sketch-min-y" | "sketch-max-y" = what {
         let s = crate::sketch_tools::session_sketch(

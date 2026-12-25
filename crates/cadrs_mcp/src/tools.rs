@@ -1690,4 +1690,3 @@ mod tests {
         assert!(matches!(e, SketchEntity::Spline { closed: false, .. }));
     }
 }
-

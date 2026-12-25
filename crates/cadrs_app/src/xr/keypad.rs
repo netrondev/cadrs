@@ -15,10 +15,12 @@ use cadrs_harness::keys::KeySpec;
 use cadrs_sketch::DimensionKind;
 use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::prelude::*;
-use cadrs_ui::{DimEditField, FeatureDialogAccept, FeatureDialogState, NumberFieldEdit, QuickDimField};
+use cadrs_ui::{
+    DimEditField, FeatureDialogAccept, FeatureDialogState, NumberFieldEdit, QuickDimField,
+};
 
 use super::keyboard::{KeyboardShown, VrKeys};
-use super::{vr_on, SideInterface, Station};
+use super::{SideInterface, Station, vr_on};
 use crate::sketch_typed::{Measure, TypedBox};
 
 /// The pad: its image's size gives a key 90 px, nearly 4 cm in the room, wider than a hand's
@@ -287,10 +289,10 @@ fn numbers(world: &World, dialog: Entity) -> impl Iterator<Item = Entity> {
     let mut stack = vec![dialog];
     std::iter::from_fn(move || {
         while let Some(e) = stack.pop() {
-            let shown = world
-                .get::<InheritedVisibility>(e)
-                .is_none_or(|v| v.get())
-                && world.get::<Node>(e).is_none_or(|n| n.display != Display::None);
+            let shown = world.get::<InheritedVisibility>(e).is_none_or(|v| v.get())
+                && world
+                    .get::<Node>(e)
+                    .is_none_or(|n| n.display != Display::None);
             if !shown {
                 continue;
             }
@@ -379,7 +381,14 @@ fn title(world: &mut World, on: Option<Entity>) -> String {
                 _ => None,
             }
         })
-        .and_then(|id| Some(crate::sketch_tools::world_sketch(world)?.dimensions.get(id)?.kind));
+        .and_then(|id| {
+            Some(
+                crate::sketch_tools::world_sketch(world)?
+                    .dimensions
+                    .get(id)?
+                    .kind,
+            )
+        });
     if let Some(kind) = edited {
         return tr(match kind {
             DimensionKind::Radius { .. } => "model-radius",
@@ -405,7 +414,11 @@ fn title(world: &mut World, on: Option<Entity>) -> String {
     // (How far off a copy goes.)
     let offset = world.resource::<crate::sketch::ActiveSketchTool>().tool
         == crate::sketch::SketchTool::Offset;
-    tr(if offset { "common-distance" } else { "common-dimension" })
+    tr(if offset {
+        "common-distance"
+    } else {
+        "common-dimension"
+    })
 }
 
 /// A measured number to the micrometre: "4.99999" is 5 to a hand.
@@ -464,7 +477,11 @@ fn show(world: &mut World) {
         Value::Size(_) => rounded(text),
         // (Nor is what a field opened with.)
         Value::Focused(_)
-            if world.resource::<Pad>().was.as_ref().is_some_and(|(_, w)| *w == text) =>
+            if world
+                .resource::<Pad>()
+                .was
+                .as_ref()
+                .is_some_and(|(_, w)| *w == text) =>
         {
             rounded(text)
         }
@@ -474,7 +491,9 @@ fn show(world: &mut World) {
     // While a number is typed it is lit too, until the dialog has seen it and can't take it.
     let seen = |t: &str| {
         let typed = &world.resource::<Pad>().typed;
-        typed.as_ref().is_some_and(|(s, at)| s == t && at.is_infinite())
+        typed
+            .as_ref()
+            .is_some_and(|(s, at)| s == t && at.is_infinite())
     };
     let ok = match value {
         Value::Dialog(d, _) => super::shelf::acceptable(world, d),
@@ -499,7 +518,11 @@ fn show(world: &mut World) {
     }
     let refused = super::shelf::refused_value(world);
     let theme = world.resource::<Theme>();
-    let colour = if refused.is_some() { theme.danger } else { theme.muted_foreground };
+    let colour = if refused.is_some() {
+        theme.danger
+    } else {
+        theme.muted_foreground
+    };
     if let Some(mut c) = world.get_mut::<TextColor>(title_line) {
         c.set_if_neq(TextColor(colour));
     }
@@ -567,9 +590,7 @@ fn remember(world: &mut World, value: Value, on: Entity, text: &str) {
                 if after != before {
                     let onto = world.resource::<Pad>().step.filter(|s| Some(*s) == before);
                     let joined = onto.is_some_and(|s| {
-                        world
-                            .resource_mut::<crate::ActiveDocument>()
-                            .join_last(s)
+                        world.resource_mut::<crate::ActiveDocument>().join_last(s)
                     });
                     if !joined {
                         world.resource_mut::<Pad>().step = after;
@@ -781,7 +802,11 @@ fn press(world: &mut World, id: &str) {
                 .get::<EditableText>(f)
                 .map(|t| t.value().to_string())
                 .unwrap_or_default();
-            let text = if matches!(value, Value::Size(_)) { rounded(text) } else { text };
+            let text = if matches!(value, Value::Size(_)) {
+                rounded(text)
+            } else {
+                text
+            };
             take_up(world, value);
             retype(world, f, &in_unit(&text, id), false);
             return;
@@ -856,7 +881,8 @@ pub(super) fn follow(world: &mut World, text: &str) {
 
 /// `text` with its number in `unit`, in place of the unit it had.
 fn in_unit(text: &str, unit: &str) -> String {
-    let number = text.trim_end_matches(|c: char| c.is_alphabetic() || matches!(c, '°' | '"' | '\'' | ' '));
+    let number =
+        text.trim_end_matches(|c: char| c.is_alphabetic() || matches!(c, '°' | '"' | '\'' | ' '));
     format!("{number} {unit}")
 }
 
@@ -987,7 +1013,10 @@ pub(super) fn waits(world: &World) -> bool {
     let left = || {
         let was = world.get_resource::<Pad>()?.was.as_ref()?.0;
         let NumberFieldEdit(row) = *world.get::<NumberFieldEdit>(was)?;
-        world.get::<cadrs_ui::NumberFieldState>(row)?.error.then_some(was)
+        world
+            .get::<cadrs_ui::NumberFieldState>(row)?
+            .error
+            .then_some(was)
     };
     on.or_else(left).is_some_and(blank)
 }

@@ -6,16 +6,16 @@
 
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
-use cadrs_core::document::{BodyType, BooleanOp, EndType};
 use cadrs_core::FeatureId;
+use cadrs_core::document::{BodyType, BooleanOp, EndType};
 use cadrs_harness::keys::KeySpec;
 use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::prelude::*;
 use cadrs_ui::{FeatureDialogAccept, FeatureDialogCancel, FeatureDialogState};
 
 use super::keyboard::VrKeys;
-use super::{vr_on, SideInterface, Station};
-use crate::search_tools::{gather, launch_tool, toolbar_tools, Launch, ToolEntry};
+use super::{SideInterface, Station, vr_on};
+use crate::search_tools::{Launch, ToolEntry, gather, launch_tool, toolbar_tools};
 use crate::sketch::{ActiveSketchTool, SketchSession, SketchTool};
 use crate::sketch_tools::{DrawState, SketchDraw, SketchSelection};
 use crate::viewport::{ActiveKind, Selection};
@@ -58,14 +58,41 @@ enum Doing {
 }
 
 const MODELLING: &[&str] = &[
-    "sketch", "extrude", "revolve", "sweep", "fillet", "chamfer", "hole", "shell",
-    "draft", "rib", "linear-pattern", "circular-pattern", "mirror", "boolean", "split",
+    "sketch",
+    "extrude",
+    "revolve",
+    "sweep",
+    "fillet",
+    "chamfer",
+    "hole",
+    "shell",
+    "draft",
+    "rib",
+    "linear-pattern",
+    "circular-pattern",
+    "mirror",
+    "boolean",
+    "split",
     // (Turn over goes with the last part: after Undo and Redo, which stay where they are when an
     // Undo takes it. Redo came to stand in Undo's place, and the next pull undid the Undo.)
-    "transform", "plane", "move-face", "fit", "undo", "redo", "turn-over", "delete",
+    "transform",
+    "plane",
+    "move-face",
+    "fit",
+    "undo",
+    "redo",
+    "turn-over",
+    "delete",
 ];
 const ASSEMBLING: &[&str] = &[
-    "insert", "mate-fastened", "mate-revolute", "mate-slider", "fit", "undo", "redo", "delete",
+    "insert",
+    "mate-fastened",
+    "mate-revolute",
+    "mate-slider",
+    "fit",
+    "undo",
+    "redo",
+    "delete",
 ];
 /// The heading over a sketch tool: the first of its group, each of which fills its rows.
 fn heading(id: &str) -> Option<&'static str> {
@@ -163,7 +190,12 @@ fn smaller(room: Vec2, size: Vec2) -> Option<f32> {
 fn fit_labels(
     mut shelf: ResMut<Shelf>,
     mut labels: Query<
-        (&mut Label, &bevy::text::TextLayoutInfo, &Text, &mut TextFont),
+        (
+            &mut Label,
+            &bevy::text::TextLayoutInfo,
+            &Text,
+            &mut TextFont,
+        ),
         Changed<bevy::text::TextLayoutInfo>,
     >,
 ) {
@@ -174,7 +206,9 @@ fn fit_labels(
         };
         label.font *= by;
         font.font_size = TextFont::from_font_size(label.font).font_size;
-        shelf.fitted.insert((text.0.clone(), label.room.x as u32), label.font);
+        shelf
+            .fitted
+            .insert((text.0.clone(), label.room.x as u32), label.font);
     }
 }
 
@@ -211,9 +245,7 @@ pub(super) fn build(app: &mut App) {
         )
         .add_systems(
             Update,
-            fit_labels
-                .run_if(resource_exists::<Shelf>)
-                .before(show),
+            fit_labels.run_if(resource_exists::<Shelf>).before(show),
         )
         // (A new pull of the trigger asks for something else.)
         .add_systems(
@@ -264,8 +296,8 @@ fn spawn(world: &mut World) {
 
 /// The feature dialog open over the view, not the sketch's own (the shelf is that).
 pub(super) fn dialog(world: &mut World) -> Option<Entity> {
-    let mut q = world
-        .query_filtered::<(Entity, &Name, &InheritedVisibility), With<FeatureDialogState>>();
+    let mut q =
+        world.query_filtered::<(Entity, &Name, &InheritedVisibility), With<FeatureDialogState>>();
     q.iter(world)
         .find(|(_, n, v)| v.get() && n.as_str() != "sketch-dialog")
         .map(|(e, ..)| e)
@@ -315,7 +347,11 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
                     .get_resource::<crate::ActiveDocument>()
                     .and_then(|d| d.active_element()?.feature(sketch)?.sketch())
                     .is_some_and(|s| s.geometry.curves.values().all(|c| c.construction));
-                return Some(tr(if guides { "vr-why-construction" } else { "vr-why-open" }));
+                return Some(tr(if guides {
+                    "vr-why-construction"
+                } else {
+                    "vr-why-open"
+                }));
             }
             let (_, feature) = crate::variables_ui::edited_feature(world)?;
             // (Nothing is wrong while it waits for what it is to be made of, or for its size.)
@@ -328,7 +364,11 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
             let why = failed(world, feature).filter(|why| !asks(why))?;
             if let Some((size, fits)) = super::fits::instead(world) {
                 // (The size may be wrong only for the rest of the face's edges.)
-                let says = if takes_a_face(world) { "vr-why-too-large-face" } else { "vr-why-too-large" };
+                let says = if takes_a_face(world) {
+                    "vr-why-too-large-face"
+                } else {
+                    "vr-why-too-large"
+                };
                 return Some(tr_with(says, &[("size", &size), ("fits", &fits)]));
             }
             // (The kernel's word for it is what the operation found, not what to do.)
@@ -336,9 +376,15 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
                 return Some(tr("vr-why-misses"));
             }
             // (A pull beside an edge takes the face; the size is not what is wrong then.)
-            let face = matches!(world.get::<Name>(d).map(Name::as_str), Some("fillet-dialog" | "chamfer-dialog"))
-                && takes_a_face(world);
-            Some(if face { tr("vr-why-face") } else { tr_with("vr-why-failed", &[("reason", &why)]) })
+            let face = matches!(
+                world.get::<Name>(d).map(Name::as_str),
+                Some("fillet-dialog" | "chamfer-dialog")
+            ) && takes_a_face(world);
+            Some(if face {
+                tr("vr-why-face")
+            } else {
+                tr_with("vr-why-failed", &[("reason", &why)])
+            })
         }
         Doing::Sketching => {
             let editor = world.get_resource::<crate::sketch_dimension::DimensionEditor>()?;
@@ -353,7 +399,10 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
                 };
                 let units = world.resource::<crate::WorkspaceUnits>().0;
                 let size = units.with_unit(mm, cadrs_sketch::units::Quantity::Length);
-                return Some(tr_with("vr-why-corner-fits", &[("reason", &why), ("fits", &size)]));
+                return Some(tr_with(
+                    "vr-why-corner-fits",
+                    &[("reason", &why), ("fits", &size)],
+                ));
             }
             let (source, name) = crate::sketch_release::conflict(world)?;
             // (Told already, and another tool chosen since: what that asks for is said too.)
@@ -367,7 +416,10 @@ fn trouble(world: &World, doing: Doing) -> Option<String> {
         }
         Doing::Modelling => {
             let (_, name, why) = failing(world)?;
-            Some(tr_with("vr-why-feature", &[("name", &name), ("reason", &why)]))
+            Some(tr_with(
+                "vr-why-feature",
+                &[("name", &name), ("reason", &why)],
+            ))
         }
         _ => None,
     }
@@ -379,7 +431,10 @@ const NO_PART: &str = "no part lies in the extrude direction";
 /// Why `feature` doesn't build, as the parts shown have it.
 fn failed(world: &World, feature: FeatureId) -> Option<String> {
     let cache = world.get_resource::<crate::parts::PartCache>()?;
-    cache.errors.get(&feature).map(|why| in_short(why).to_string())
+    cache
+        .errors
+        .get(&feature)
+        .map(|why| in_short(why).to_string())
 }
 
 /// Whether what a feature says is no fault but what is still to be picked for it ("Select the
@@ -405,7 +460,10 @@ fn asked_for(world: &World, doing: Doing) -> Option<String> {
     if is_hole(world, feature) {
         return Some(tr("vr-shelf-hint-hole"));
     }
-    Some(tr_with("vr-shelf-asks", &[("what", what.trim_end_matches('.'))]))
+    Some(tr_with(
+        "vr-shelf-asks",
+        &[("what", what.trim_end_matches('.'))],
+    ))
 }
 
 fn is_hole(world: &World, feature: FeatureId) -> bool {
@@ -485,7 +543,9 @@ fn failing(world: &World) -> Option<(FeatureId, String, String)> {
     // (A sketch whose face is gone is why what is made of it fails: it comes first.)
     let lost = world.get_resource::<crate::sketch_constrain::SketchFacesLost>();
     let why = |f: FeatureId| {
-        let lost = lost.is_some_and(|l| l.0.contains(&f)).then(|| tr("vr-why-face-gone"));
+        let lost = lost
+            .is_some_and(|l| l.0.contains(&f))
+            .then(|| tr("vr-why-face-gone"));
         failed(world, f).or(lost)
     };
     el.features()
@@ -527,8 +587,7 @@ fn open_outline(world: &World) -> Option<(FeatureId, String)> {
             .filter_map(|f| Some((f, &f.sketch()?.geometry)))
             .filter(|(f, _)| e.sketches.is_empty() || e.sketches.contains(&f.id))
     };
-    let closed =
-        |s: &cadrs_sketch::Sketch| !cadrs_sketch::region::regions_shared(s).is_empty();
+    let closed = |s: &cadrs_sketch::Sketch| !cadrs_sketch::region::regions_shared(s).is_empty();
     if sketches().any(|(_, s)| closed(s)) {
         return None;
     }
@@ -543,11 +602,24 @@ fn no_shapes(world: &World) -> bool {
     let empty = |id: FeatureId| {
         world
             .get_resource::<crate::ActiveDocument>()
-            .and_then(|d| Some(d.active_element()?.feature(id)?.sketch()?.geometry.curves.is_empty()))
+            .and_then(|d| {
+                Some(
+                    d.active_element()?
+                        .feature(id)?
+                        .sketch()?
+                        .geometry
+                        .curves
+                        .is_empty(),
+                )
+            })
             .unwrap_or(false)
     };
     crate::extrude::params(world).is_some_and(|e| {
-        let of = e.sketches.iter().copied().chain(e.regions.iter().map(|r| r.sketch));
+        let of = e
+            .sketches
+            .iter()
+            .copied()
+            .chain(e.regions.iter().map(|r| r.sketch));
         let mut of = of.peekable();
         e.faces.is_empty() && of.peek().is_some() && of.all(empty)
     })
@@ -574,7 +646,9 @@ fn opened_again(world: &World) -> bool {
 
 /// A curved face is what is selected: Sketch, which would be on a flat one, asks for another.
 fn curved_picked(world: &World) -> bool {
-    let picked = world.get_resource::<Selection>().and_then(|s| s.0.last().copied());
+    let picked = world
+        .get_resource::<Selection>()
+        .and_then(|s| s.0.last().copied());
     let (Some(crate::viewport::Pick::Face(part, face)), Some(cache)) =
         (picked, world.get_resource::<crate::parts::PartCache>())
     else {
@@ -620,7 +694,10 @@ fn picked(world: &World, doing: Doing) -> Option<String> {
         && doing == Doing::Sketching
         && let Some(name) = mark_picked(world)
     {
-        return Some(tr_with("vr-shelf-hint-picked-mark", &[("constraint", &name)]));
+        return Some(tr_with(
+            "vr-shelf-hint-picked-mark",
+            &[("constraint", &name)],
+        ));
     }
     let least = if doing == Doing::Sketching { 1 } else { 2 };
     (count >= least && !edits_dimension(world))
@@ -790,7 +867,10 @@ fn takes_a_face(world: &World) -> bool {
     use cadrs_core::FeatureKind;
     let entities = crate::variables_ui::edited_feature(world)
         .and_then(|(_, f)| {
-            world.get_resource::<crate::ActiveDocument>()?.active_element()?.feature(f)
+            world
+                .get_resource::<crate::ActiveDocument>()?
+                .active_element()?
+                .feature(f)
         })
         .and_then(|f| match &f.kind {
             FeatureKind::Fillet(f) => Some(&f.entities),
@@ -798,7 +878,8 @@ fn takes_a_face(world: &World) -> bool {
             _ => None,
         });
     entities.is_some_and(|e| {
-        e.iter().any(|e| matches!(e, cadrs_core::applied::EdgeOrFace::Face(_)))
+        e.iter()
+            .any(|e| matches!(e, cadrs_core::applied::EdgeOrFace::Face(_)))
     })
 }
 
@@ -818,7 +899,12 @@ fn replaces_plane(world: &World) -> bool {
 /// The extrude being edited goes through all: there is no depth to type.
 fn goes_through(world: &World) -> bool {
     crate::variables_ui::edited_feature(world)
-        .and_then(|(_, f)| world.get_resource::<crate::ActiveDocument>()?.active_element()?.feature(f))
+        .and_then(|(_, f)| {
+            world
+                .get_resource::<crate::ActiveDocument>()?
+                .active_element()?
+                .feature(f)
+        })
         .and_then(|f| f.extrude())
         .is_some_and(|e| e.end == EndType::ThroughAll)
 }
@@ -826,14 +912,18 @@ fn goes_through(world: &World) -> bool {
 /// What to do next.
 fn hint(world: &World, doing: Doing) -> &'static str {
     match doing {
-        Doing::Modelling if sketch_to_use(world) && in_conflict(world) => "vr-shelf-hint-sketch-conflict",
+        Doing::Modelling if sketch_to_use(world) && in_conflict(world) => {
+            "vr-shelf-hint-sketch-conflict"
+        }
         Doing::Modelling if sketch_to_use(world) => "vr-shelf-hint-sketch-done",
         Doing::Modelling if !made_by(world).is_empty() => "vr-shelf-hint-selected",
         Doing::Modelling if nothing_left(world) => "vr-shelf-hint-nothing-left",
         Doing::Modelling => "vr-shelf-hint-model",
         Doing::Assembling => "vr-shelf-hint-assembly",
         Doing::ChoosingPlane if on_curved(world) => "vr-shelf-hint-plane-curved",
-        Doing::ChoosingPlane if crate::document::can_undo_redo(world).1 && !replaces_plane(world) => {
+        Doing::ChoosingPlane
+            if crate::document::can_undo_redo(world).1 && !replaces_plane(world) =>
+        {
             "vr-shelf-hint-plane-undone"
         }
         Doing::ChoosingPlane if on_flat(world) => "vr-shelf-hint-plane-face",
@@ -875,13 +965,20 @@ fn hint(world: &World, doing: Doing) -> &'static str {
             Some("revolve-dialog") => {
                 let shape = crate::variables_ui::edited_feature(world)
                     .and_then(|(_, f)| {
-                        world.get_resource::<crate::ActiveDocument>()?.active_element()?.feature(f)
+                        world
+                            .get_resource::<crate::ActiveDocument>()?
+                            .active_element()?
+                            .feature(f)
                     })
                     .is_some_and(|f| match &f.kind {
                         cadrs_core::FeatureKind::Revolve(r) => !r.is_empty(),
                         _ => false,
                     });
-                if shape { "vr-shelf-hint-revolve-axis" } else { "vr-shelf-hint-revolve" }
+                if shape {
+                    "vr-shelf-hint-revolve-axis"
+                } else {
+                    "vr-shelf-hint-revolve"
+                }
             }
             _ => "vr-shelf-hint-dialog",
         },
@@ -899,7 +996,11 @@ fn hint(world: &World, doing: Doing) -> &'static str {
                 return "vr-shelf-hint-value-again";
             }
             if editing {
-                return if scales_all(world) { "vr-shelf-hint-value-first" } else { "vr-shelf-hint-value" };
+                return if scales_all(world) {
+                    "vr-shelf-hint-value-first"
+                } else {
+                    "vr-shelf-hint-value"
+                };
             }
             let state = world.get_resource::<SketchDraw>().map(|d| d.state);
             let drawing = state.is_some_and(|s| s != DrawState::Idle);
@@ -1165,7 +1266,9 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
         .get_resource::<SketchDraw>()
         .is_some_and(|d| d.state != DrawState::Idle);
     let to_use = doing == Doing::Modelling && sketch_to_use(world);
-    let deletes = (doing == Doing::Modelling).then(|| deleted(world)).flatten();
+    let deletes = (doing == Doing::Modelling)
+        .then(|| deleted(world))
+        .flatten();
     let selected = match doing {
         // (The origin and the axes are there for good.)
         Doing::Sketching => world.resource::<SketchSelection>().0.iter().any(|e| {
@@ -1269,7 +1372,10 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
     }
     if let Some((_, name, _)) = gone {
         out.push(Item {
-            label: tr_with("vr-shelf-delete-named", &[("name", &name.replace(' ', "\u{a0}"))]),
+            label: tr_with(
+                "vr-shelf-delete-named",
+                &[("name", &name.replace(' ', "\u{a0}"))],
+            ),
             ..plain("delete-failing", "common-delete", "delete", true, false)
         });
     }
@@ -1304,10 +1410,22 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
     } else if doing == Doing::Sketching && crate::sketch_release::offered(world) {
         // (A point that looks free is held by what it lies on. In Extrude's place: there is no
         // room for a row more.)
-        out.push(plain("let-go", "vr-shelf-let-go", "constraint-coincident", true, true));
+        out.push(plain(
+            "let-go",
+            "vr-shelf-let-go",
+            "constraint-coincident",
+            true,
+            true,
+        ));
     } else if doing == Doing::Sketching {
         // (Not for one that is something already: opened to be changed, it is finished.)
-        out.push(plain("extrude", "common-extrude", "extrude", true, !in_use(world)));
+        out.push(plain(
+            "extrude",
+            "common-extrude",
+            "extrude",
+            true,
+            !in_use(world),
+        ));
     }
     out
 }
@@ -1346,7 +1464,11 @@ fn keep_shape(world: &mut World) -> bool {
         && now != before
     {
         // (It was typed and not said to be done: the first size changes all that is drawn.)
-        let says = if first { "vr-shelf-size-kept-first" } else { "vr-shelf-size-kept" };
+        let says = if first {
+            "vr-shelf-size-kept-first"
+        } else {
+            "vr-shelf-size-kept"
+        };
         crate::refusal::note_and_go_on(world, tr_with(says, &[("size", &text)]));
     }
     kept
@@ -1446,7 +1568,9 @@ fn open_drawing(world: &World) -> Option<String> {
 
 /// The ends that keep the sketch's outline open are ringed.
 fn shows_loose(world: &World) -> bool {
-    world.get_resource::<SketchDraw>().is_some_and(|d| d.show_loose)
+    world
+        .get_resource::<SketchDraw>()
+        .is_some_and(|d| d.show_loose)
         && sketch_drawn(world).is_some_and(|(_, g)| !cadrs_sketch::infer::loose_ends(g).is_empty())
 }
 
@@ -1478,20 +1602,41 @@ fn undone(
     if drawn(after, before) {
         return Some(tr("vr-undone-delete"));
     }
-    if let Some((_, d)) = before.dimensions.iter().find(|(k, _)| !after.dimensions.contains_key(*k)) {
-        return Some(tr_with("vr-undone-named", &[("name", &dimension_text(d, &units))]));
-    }
-    let again = after
+    if let Some((_, d)) = before
         .dimensions
         .iter()
-        .find(|(k, d)| before.dimensions.get(*k).is_some_and(|b| b.value != d.value && !d.driven));
-    if let Some((_, d)) = again {
-        return Some(tr_with("vr-undone-value", &[("size", &dimension_text(d, &units))]));
+        .find(|(k, _)| !after.dimensions.contains_key(*k))
+    {
+        return Some(tr_with(
+            "vr-undone-named",
+            &[("name", &dimension_text(d, &units))],
+        ));
     }
-    let gone = before.constraints.keys().find(|k| !after.constraints.contains_key(*k));
+    let again = after.dimensions.iter().find(|(k, d)| {
+        before
+            .dimensions
+            .get(*k)
+            .is_some_and(|b| b.value != d.value && !d.driven)
+    });
+    if let Some((_, d)) = again {
+        return Some(tr_with(
+            "vr-undone-value",
+            &[("size", &dimension_text(d, &units))],
+        ));
+    }
+    let gone = before
+        .constraints
+        .keys()
+        .find(|k| !after.constraints.contains_key(*k));
     let name = gone.and_then(|k| crate::sketch_release::constraint_name(before, k));
-    let back = after.constraints.keys().any(|k| !before.constraints.contains_key(k))
-        || after.dimensions.keys().any(|k| !before.dimensions.contains_key(k));
+    let back = after
+        .constraints
+        .keys()
+        .any(|k| !before.constraints.contains_key(k))
+        || after
+            .dimensions
+            .keys()
+            .any(|k| !before.dimensions.contains_key(k));
     Some(match name {
         Some(name) => tr_with("vr-undone-named", &[("name", &name)]),
         None if back => tr("vr-undone-delete"),
@@ -1504,7 +1649,12 @@ fn feature_names(world: &World) -> Vec<(FeatureId, String)> {
     world
         .get_resource::<crate::ActiveDocument>()
         .and_then(|d| d.active_element())
-        .map(|el| el.features().iter().map(|f| (f.id, f.name.clone())).collect())
+        .map(|el| {
+            el.features()
+                .iter()
+                .map(|f| (f.id, f.name.clone()))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -1584,7 +1734,9 @@ fn show(world: &mut World) {
         true => (tr("vr-shelf-cut-made"), wrong),
         false => (what, wrong),
     });
-    let goes_on = world.get_resource::<crate::refusal::Refusal>().is_some_and(|r| r.goes_on)
+    let goes_on = world
+        .get_resource::<crate::refusal::Refusal>()
+        .is_some_and(|r| r.goes_on)
         && match doing {
             Doing::Sketching => world.resource::<ActiveSketchTool>().tool != SketchTool::Select,
             Doing::Dialog(_) => true,
@@ -1602,7 +1754,10 @@ fn show(world: &mut World) {
         said
     } else if let (Doing::ChoosingPlane, Some(k)) = (doing, plane_pointed_at(world)) {
         let name = tr(plane_button(k).1);
-        (tr_with("vr-shelf-hint-plane-named", &[("name", &name)]), false)
+        (
+            tr_with("vr-shelf-hint-plane-named", &[("name", &name)]),
+            false,
+        )
     } else {
         let says = asked_for(world, doing).or_else(|| picked(world, doing));
         (says.unwrap_or_else(|| tr(hint(world, doing))), false)
@@ -1635,7 +1790,11 @@ fn show(world: &mut World) {
         Name::new("vr-shelf-hint"),
         Text::new(hint),
         TextFont::from_font_size(HINT_FONT),
-        TextColor(if wrong { theme.danger } else { theme.foreground }),
+        TextColor(if wrong {
+            theme.danger
+        } else {
+            theme.foreground
+        }),
         Node {
             width: Val::Percent(100.0),
             ..default()
@@ -1691,7 +1850,11 @@ fn show(world: &mut World) {
             n.height = Val::Px(size.y);
         }
         let room = size - Vec2::new(GAP, icon);
-        let font = world.resource::<Shelf>().fitted.get(&(i.label, room.x as u32)).copied();
+        let font = world
+            .resource::<Shelf>()
+            .fitted
+            .get(&(i.label, room.x as u32))
+            .copied();
         let font = font.unwrap_or(if wide { HINT_FONT } else { LABEL_FONT });
         super::label_size(world, e, font);
         // A long name goes on a second line.
@@ -1860,7 +2023,9 @@ fn press(world: &mut World, id: &str) {
             // (What the shape waited for goes with it.)
             let asked = [tr("sketch-typed-unfinished"), tr("sketch-typed-aim")];
             let of_shape = |why: &String| asked.contains(why);
-            let said = world.get_resource::<crate::refusal::Refusal>().and_then(|r| r.why.as_ref());
+            let said = world
+                .get_resource::<crate::refusal::Refusal>()
+                .and_then(|r| r.why.as_ref());
             if said.is_some_and(of_shape) {
                 crate::refusal::clear(world);
             }
@@ -1875,7 +2040,9 @@ fn press(world: &mut World, id: &str) {
         }
         // (A shape that isn't what its sizes say went on to a part without a word.)
         ("finish", _) if !warned && crate::sketch_release::conflict(world).is_some() => {
-            let name = crate::sketch_release::conflict(world).map(|c| c.1).unwrap_or_default();
+            let name = crate::sketch_release::conflict(world)
+                .map(|c| c.1)
+                .unwrap_or_default();
             world.resource_mut::<Shelf>().warned = true;
             crate::refusal::refuse(world, tr_with("vr-why-conflict-finish", &[("name", &name)]));
         }
@@ -1890,7 +2057,10 @@ fn press(world: &mut World, id: &str) {
             } else if let Some(name) = empty
                 && !world.contains_resource::<SketchSession>()
             {
-                crate::refusal::note(world, tr_with("vr-shelf-finished-empty", &[("name", &name)]));
+                crate::refusal::note(
+                    world,
+                    tr_with("vr-shelf-finished-empty", &[("name", &name)]),
+                );
             }
         }
         ("leave-sketch", _) => crate::sketch::cancel_sketch(world),
@@ -1921,7 +2091,8 @@ fn press(world: &mut World, id: &str) {
             {
                 let told = crate::sketch_release::conflict(world).map(|(s, _)| s);
                 world.resource_mut::<Shelf>().told = told;
-                let curved = doing == Some(Doing::Modelling) && id == "sketch" && curved_picked(world);
+                let curved =
+                    doing == Some(Doing::Modelling) && id == "sketch" && curved_picked(world);
                 let_go(world);
                 launch_tool(world, t.launch);
                 if curved {
@@ -1976,10 +2147,15 @@ mod tests {
         );
         // (What to do about it comes first.)
         assert_eq!(
-            in_short("the size is too large for the face between two of the edges: their blends overlap"),
+            in_short(
+                "the size is too large for the face between two of the edges: their blends overlap"
+            ),
             "the size is too large for the face between two of the edges"
         );
         // (Only a number of an edge is left out.)
-        assert_eq!(in_short("no room beside edge loop"), "no room beside edge loop");
+        assert_eq!(
+            in_short("no room beside edge loop"),
+            "no room beside edge loop"
+        );
     }
 }

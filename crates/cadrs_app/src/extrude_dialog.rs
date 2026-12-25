@@ -119,7 +119,12 @@ impl Layout {
     /// a depth shown at its first digits, -1 of -12, already cuts, and built anew the dialog lost
     /// what was typed (the 2 after it was all of the depth).
     fn waits_for(&self, next: &Self, s: &ExtrudeSession, typing: bool) -> bool {
-        typing && s.op_auto && Self { op: next.op, ..self.clone() } == *next
+        typing
+            && s.op_auto
+            && Self {
+                op: next.op,
+                ..self.clone()
+            } == *next
     }
 
     /// End types a first end offers with this layout (Symmetric: only Blind and Through all).

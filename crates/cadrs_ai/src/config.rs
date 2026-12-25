@@ -113,7 +113,12 @@ pub enum Thinking {
 }
 
 impl Thinking {
-    pub const ALL: [Thinking; 4] = [Thinking::Off, Thinking::Low, Thinking::Medium, Thinking::High];
+    pub const ALL: [Thinking; 4] = [
+        Thinking::Off,
+        Thinking::Low,
+        Thinking::Medium,
+        Thinking::High,
+    ];
 
     pub fn code(self) -> &'static str {
         match self {
@@ -138,8 +143,11 @@ pub enum ConfirmPolicy {
 }
 
 impl ConfirmPolicy {
-    pub const ALL: [ConfirmPolicy; 3] =
-        [ConfirmPolicy::Never, ConfirmPolicy::Edits, ConfirmPolicy::Always];
+    pub const ALL: [ConfirmPolicy; 3] = [
+        ConfirmPolicy::Never,
+        ConfirmPolicy::Edits,
+        ConfirmPolicy::Always,
+    ];
 
     pub fn code(self) -> &'static str {
         match self {
@@ -164,8 +172,12 @@ pub enum ToolProfile {
 }
 
 impl ToolProfile {
-    pub const ALL: [ToolProfile; 4] =
-        [ToolProfile::View, ToolProfile::Model, ToolProfile::Cam, ToolProfile::All];
+    pub const ALL: [ToolProfile; 4] = [
+        ToolProfile::View,
+        ToolProfile::Model,
+        ToolProfile::Cam,
+        ToolProfile::All,
+    ];
 
     pub fn code(self) -> &'static str {
         match self {
@@ -452,7 +464,10 @@ mod tests {
     #[test]
     fn cloud_providers_need_consent_and_are_refused_when_local_only() {
         let mut c = AiConfig::default();
-        assert_eq!(c.blocked(), Some(Blocked::NeedsConsent(ProviderKind::Anthropic)));
+        assert_eq!(
+            c.blocked(),
+            Some(Blocked::NeedsConsent(ProviderKind::Anthropic))
+        );
         c.consented.push(ProviderKind::Anthropic);
         assert_eq!(c.blocked(), None);
         c.local_only = true;

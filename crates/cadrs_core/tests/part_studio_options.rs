@@ -2510,7 +2510,12 @@ fn a_whole_sketch_of_overlapping_shapes_is_all_of_it() {
     // One part, and no two of its faces have one name.
     let parts = d.parts();
     assert_eq!(parts.len(), 1);
-    let mut names: Vec<_> = parts[0].solid.faces.iter().map(|f| format!("{:?}", f.name)).collect();
+    let mut names: Vec<_> = parts[0]
+        .solid
+        .faces
+        .iter()
+        .map(|f| format!("{:?}", f.name))
+        .collect();
     names.sort();
     let count = names.len();
     names.dedup();

@@ -42,7 +42,9 @@ struct Given(Option<(FeatureId, f64)>);
 
 /// The size the edited feature has, while it is the one the program gave it.
 fn given(world: &World) -> Option<(FeatureId, f64)> {
-    let s = world.get_resource::<crate::applied::AppliedSession>().filter(|s| s.is_new)?;
+    let s = world
+        .get_resource::<crate::applied::AppliedSession>()
+        .filter(|s| s.is_new)?;
     let doc = world.get_resource::<crate::ActiveDocument>()?;
     let mm = size(&doc.active_element()?.feature(s.feature)?.kind)?;
     match world.resource::<Given>().0 {
@@ -65,7 +67,10 @@ fn give_way(world: &mut World) {
     let Some((feature, _)) = now else { return };
     let fits = world.resource::<Fits>();
     let done = fits.sizes.is_empty() && fits.job.is_none();
-    if let Some(mm) = fits.found.filter(|_| done && fits.of.is_some_and(|(f, _)| f == feature)) {
+    if let Some(mm) = fits
+        .found
+        .filter(|_| done && fits.of.is_some_and(|(f, _)| f == feature))
+    {
         // (Found once: the rebuild it starts begins the search again if it must.)
         world.resource_mut::<Fits>().found = None;
         world.insert_resource(Given(Some((feature, mm))));
@@ -81,7 +86,9 @@ pub(super) fn settling(world: &World) -> bool {
 
 /// The largest round number under `mm`, in the workspace's unit (mm).
 pub(super) fn round_under(mm: f64, units: Units) -> Option<f64> {
-    round_below(units.to_unit(mm)).last().map(|r| units.to_mm(*r))
+    round_below(units.to_unit(mm))
+        .last()
+        .map(|r| units.to_mm(*r))
 }
 
 /// The one size (mm) `kind` is made by.
@@ -114,7 +121,13 @@ fn round_below(size: f64) -> Vec<f64> {
     (decade - DECADES..=decade)
         .flat_map(|d| {
             // (Divided for the small ones: 3 / 10 is 0.3, and 3 × 0.1 isn't.)
-            ROUND.map(|r| if d < 0 { r / 10f64.powi(-d) } else { r * 10f64.powi(d) })
+            ROUND.map(|r| {
+                if d < 0 {
+                    r / 10f64.powi(-d)
+                } else {
+                    r * 10f64.powi(d)
+                }
+            })
         })
         .filter(|r| (least..size).contains(r))
         .collect()
@@ -201,7 +214,9 @@ fn look(
 /// that is known.
 pub(super) fn instead(world: &World) -> Option<(String, String)> {
     let fits = world.get_resource::<Fits>()?;
-    let mm = fits.found.filter(|_| fits.sizes.is_empty() && fits.job.is_none())?;
+    let mm = fits
+        .found
+        .filter(|_| fits.sizes.is_empty() && fits.job.is_none())?;
     let units = world.get_resource::<crate::WorkspaceUnits>()?.0;
     let large = size(&fits.features.last()?.kind)?;
     Some((
@@ -234,7 +249,11 @@ mod tests {
             let tried = round_below(size);
             assert!(tried.is_sorted_by(|a, b| a < b), "{tried:?}");
             assert!(tried.iter().all(|t| *t < size && *t >= size / 100.0));
-            assert_eq!(tried.len(), ROUND.len() * DECADES as usize, "{size}: {tried:?}");
+            assert_eq!(
+                tried.len(),
+                ROUND.len() * DECADES as usize,
+                "{size}: {tried:?}"
+            );
         }
         assert!(round_below(5.0).ends_with(&[2.5, 3.0, 4.0]));
         assert!(round_below(5.0).contains(&0.3));

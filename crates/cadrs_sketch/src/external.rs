@@ -816,12 +816,16 @@ mod tests {
                 assert!((d.value - 11.0).abs() < 1e-9, "{d:?} at {cursor:?}");
                 let items = ext.dimension_uses(&base, &d.kind);
                 let mut used = base.clone();
-                SketchOp::UseConstruction { items }.apply(&mut used).unwrap();
+                SketchOp::UseConstruction { items }
+                    .apply(&mut used)
+                    .unwrap();
                 let kind = ext.relinked_dimension(&base, &used, d.kind).unwrap();
                 let DimensionKind::PointLine { line, .. } = kind else {
                     panic!("{kind:?}")
                 };
-                let CurveRef::Curve(edge) = line else { unreachable!() };
+                let CurveRef::Curve(edge) = line else {
+                    unreachable!()
+                };
                 let picks = [from, SketchEntity::Curve(edge)];
                 let d = dimension::propose(&used, &picks, cursor).unwrap();
                 assert!((d.value - 11.0).abs() < 1e-9, "{d:?} used, at {cursor:?}");

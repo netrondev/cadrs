@@ -190,7 +190,6 @@ pub fn snap_turn(stick: Vec2, threshold: f32, step: f32) -> Option<f32> {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,8 +222,14 @@ mod tests {
     fn the_stage_stands_y_up_on_z_up_at_a_thousand_mm_per_metre() {
         let s = Stage::default();
         // A head 1.6 m up is 1600 mm up the world's Z; a step forward (−Z on the stage) is +Y.
-        assert!(near(s.to_world(Vec3::new(0.0, 1.6, 0.0)), Vec3::new(0.0, 0.0, 1600.0)));
-        assert!(near(s.to_world(Vec3::new(0.0, 0.0, -1.0)), Vec3::new(0.0, 1000.0, 0.0)));
+        assert!(near(
+            s.to_world(Vec3::new(0.0, 1.6, 0.0)),
+            Vec3::new(0.0, 0.0, 1600.0)
+        ));
+        assert!(near(
+            s.to_world(Vec3::new(0.0, 0.0, -1.0)),
+            Vec3::new(0.0, 1000.0, 0.0)
+        ));
         // The root's transform maps as `to_world` does.
         let p = Vec3::new(0.3, 1.2, -0.7);
         assert!(near(s.root().transform_point(p), s.to_world(p)));
@@ -319,7 +324,10 @@ mod tests {
         // Pulled apart to twice the span, turned 40° about the vertical and carried aside.
         let turn = Quat::from_rotation_y(0.7);
         let mid = Vec3::new(0.1, 1.1, -0.4);
-        let to = (mid + turn * Vec3::new(-0.3, 0.0, 0.0), mid + turn * Vec3::new(0.3, 0.0, 0.0));
+        let to = (
+            mid + turn * Vec3::new(-0.3, 0.0, 0.0),
+            mid + turn * Vec3::new(0.3, 0.0, 0.0),
+        );
         let s = Stage::two_handed(&start, from, to);
         assert!((s.scale - 3000.0).abs() < 1e-2);
         // Each hand still holds the world point it grabbed.

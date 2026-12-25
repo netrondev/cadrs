@@ -1,7 +1,14 @@
 use crate::{session::XrTracker, spaces::XrSpaceLocationFlags};
 use bevy_camera::visibility::Visibility;
 use bevy_derive::{Deref, DerefMut};
-use bevy_ecs::{bundle::Bundle, component::Component, entity::Entity, resource::Resource, system::{Command, Commands}, world::World};
+use bevy_ecs::{
+    bundle::Bundle,
+    component::Component,
+    entity::Entity,
+    resource::Resource,
+    system::{Command, Commands},
+    world::World,
+};
 use bevy_log::warn;
 // cadrs port: upstream imported `bevy_math::bool`, which no longer exists and was unused.
 use bevy_transform::components::Transform;

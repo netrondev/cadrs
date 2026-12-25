@@ -593,11 +593,16 @@ fn a_hole_whose_side_lies_on_the_outline() {
     let make = |k: &mut NativeKernel, z: f64, h: f64, r: Region| {
         let mut plane = Plane::top();
         plane.origin.z = z;
-        k.extrude(&Profile::new(plane, vec![r]), Extent::Blind(h)).unwrap().bodies[0]
+        k.extrude(&Profile::new(plane, vec![r]), Extent::Blind(h))
+            .unwrap()
+            .bodies[0]
     };
     let block = make(&mut k, 0.0, 10.0, rect(-40.0, -25.0, 40.0, 25.0));
     let pocket = make(&mut k, 4.0, 6.0, rect(-25.0, -15.0, 25.0, 15.0));
-    let b = k.boolean(BoolOp::Subtract, block, &[pocket]).unwrap().bodies[0];
+    let b = k
+        .boolean(BoolOp::Subtract, block, &[pocket])
+        .unwrap()
+        .bodies[0];
     let edges: Vec<EdgeId> = [-25.0, -15.0]
         .map(|y| {
             let at = Point3::new(0.0, y, 10.0);

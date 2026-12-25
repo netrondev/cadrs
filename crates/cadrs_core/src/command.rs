@@ -545,10 +545,7 @@ impl History {
             return true;
         }
         let steps = &self.undo[mark..];
-        if !steps
-            .iter()
-            .all(|e| e.before.same_scope(&steps[0].before))
-        {
+        if !steps.iter().all(|e| e.before.same_scope(&steps[0].before)) {
             return false;
         }
         let before = steps[0].before.clone();
@@ -749,8 +746,15 @@ mod scope_tests {
         let ps = doc.elements[0].id;
         let mut add = |h: &mut History| {
             let feature = FeatureId::new();
-            h.execute(&mut doc, &AddSketch { element: ps, feature, plane: None })
-                .unwrap();
+            h.execute(
+                &mut doc,
+                &AddSketch {
+                    element: ps,
+                    feature,
+                    plane: None,
+                },
+            )
+            .unwrap();
         };
         add(&mut h);
         let onto = h.last_step().unwrap();

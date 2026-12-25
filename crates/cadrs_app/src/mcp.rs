@@ -3643,7 +3643,10 @@ fn highlight_picks(refs: &[Value]) -> Result<Vec<crate::viewport::Pick>, String>
 
 fn place_in_vr(world: &mut World, p: &cadrs_mcp::tools::PlaceInVr) -> Result<Value, String> {
     use crate::xr::stage::LIFE_SIZE;
-    if !world.get_resource::<crate::xr::VrMode>().is_some_and(|m| m.on()) {
+    if !world
+        .get_resource::<crate::xr::VrMode>()
+        .is_some_and(|m| m.on())
+    {
         return Err("cadrs is not in VR".into());
     }
     let life = match p.how.as_str() {
@@ -4467,12 +4470,19 @@ mod tests {
             ] })),
         )
         .unwrap();
-        super::extrude(&mut world, &p(json!({ "sketch": sketch["sketch"], "depth": 5 }))).unwrap();
+        super::extrude(
+            &mut world,
+            &p(json!({ "sketch": sketch["sketch"], "depth": 5 })),
+        )
+        .unwrap();
         world.insert_resource(VrMode::Simulated);
         world.insert_resource(VrStage::default());
         world.insert_resource(PointedAt::default());
         let v = get_pointer_target(&mut world).unwrap();
-        assert_eq!((v["vr"].clone(), v["target"].clone()), (json!(true), Value::Null));
+        assert_eq!(
+            (v["vr"].clone(), v["target"].clone()),
+            (json!(true), Value::Null)
+        );
         let b = cadrs_core::rebuild::build(&studio_features(&world, None).unwrap());
         let part = &b.parts[0];
         let face = part.solid.faces[0].name;
@@ -5682,10 +5692,15 @@ mod highlight_tests {
             edge: cadrs_sketch::EdgeName::new(cap(false), cap(true), 0),
             seed: [0.0; 3],
         };
-        let picks =
-            highlight_picks(&[serde_json::to_value(face).unwrap(), serde_json::to_value(edge).unwrap()])
-                .unwrap();
-        assert_eq!(picks, vec![Pick::Face(part, face.face), Pick::Edge(part, edge.edge)]);
+        let picks = highlight_picks(&[
+            serde_json::to_value(face).unwrap(),
+            serde_json::to_value(edge).unwrap(),
+        ])
+        .unwrap();
+        assert_eq!(
+            picks,
+            vec![Pick::Face(part, face.face), Pick::Edge(part, edge.edge)]
+        );
         assert!(highlight_picks(&[json!({ "part": "nope" })]).is_err());
         assert!(highlight_picks(&[]).unwrap().is_empty());
     }

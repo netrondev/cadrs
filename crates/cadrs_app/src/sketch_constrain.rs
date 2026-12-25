@@ -77,7 +77,10 @@ impl SketchAnalysis {
     /// without a conflict.
     pub fn culprit(&self) -> Option<Source> {
         use cadrs_sketch::slotmap::Key;
-        let (_, now) = self.key.as_ref().filter(|_| self.analysis.has_conflicts())?;
+        let (_, now) = self
+            .key
+            .as_ref()
+            .filter(|_| self.analysis.has_conflicts())?;
         let set = &self.analysis.conflict_set;
         let brought = self.sound.as_ref().and_then(|was| {
             set.iter().rfind(|s| match **s {

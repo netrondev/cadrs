@@ -137,7 +137,9 @@ impl DimLabel {
 
     /// How far `p` is from the value's box (px).
     fn beside(&self, p: Vec2) -> f32 {
-        ((p - self.center).abs() - self.half).max(Vec2::ZERO).length()
+        ((p - self.center).abs() - self.half)
+            .max(Vec2::ZERO)
+            .length()
     }
 
     /// How far `p` is from the dimension's lines (px).
@@ -303,9 +305,11 @@ pub fn dimension_name(sketch: &cadrs_sketch::Sketch, id: DimensionId) -> Option<
 /// measured without it. An axis runs right across the sketch, where a hand puts the length of a
 /// line down; the angle to it is had by picking the axis first.
 fn turns_into_angle(s: &cadrs_sketch::Sketch, picks: &[SketchEntity], at: SVec2) -> bool {
-    matches!(picks.last(), Some(SketchEntity::XAxis | SketchEntity::YAxis))
-        && cadrs_sketch::dimension::propose(s, picks, at)
-            .is_some_and(|d| matches!(d.kind, DimensionKind::Angle { .. }))
+    matches!(
+        picks.last(),
+        Some(SketchEntity::XAxis | SketchEntity::YAxis)
+    ) && cadrs_sketch::dimension::propose(s, picks, at)
+        .is_some_and(|d| matches!(d.kind, DimensionKind::Angle { .. }))
 }
 
 #[derive(Default)]
@@ -361,12 +365,16 @@ fn dimension_pointer(
     };
     // Picks and proposals are made on the copy with the face's part edges (a sketch on a
     // face measures to them; `place` uses the ones measured).
-    let copy = session.as_deref().and_then(|s| external.get(s.feature)).map(|(_, e)| e);
+    let copy = session
+        .as_deref()
+        .and_then(|s| external.get(s.feature))
+        .map(|(_, e)| e);
     let sketch: &cadrs_sketch::Sketch = copy.map_or(sketch, |e| &e.sketch);
     let active = tool.tool == SketchTool::Dimension;
     // Chosen by a hand with something selected that can be measured, it measures that, as a
     // constraint tool takes what is selected.
-    if active && !std::mem::replace(&mut state.was_active, active)
+    if active
+        && !std::mem::replace(&mut state.was_active, active)
         && cadrs_sketch::hit::coarse_pointer()
         && dim.picks.is_empty()
         && (1..=2).contains(&selection.0.len())
@@ -458,7 +466,8 @@ fn dimension_pointer(
                     });
                     // (A hand's pull on another value is for that value.)
                     let another = cadrs_sketch::hit::coarse_pointer()
-                        && dim_meant(&overlay, sketch, &map, pos).is_some_and(|d| Some(d) != edited);
+                        && dim_meant(&overlay, sketch, &map, pos)
+                            .is_some_and(|d| Some(d) != edited);
                     // (And one on something to measure goes on to measure it: it lit up as what
                     // the pull would take, and was only let go of the value for.)
                     let measures = cadrs_sketch::hit::coarse_pointer()
@@ -471,12 +480,12 @@ fn dimension_pointer(
                     }
                 }
                 // Double-clicking a value edits it.
-                let placing = active
-                    && dim.preview.is_some()
-                    && cadrs_sketch::hit::coarse_pointer();
+                let placing =
+                    active && dim.preview.is_some() && cadrs_sketch::hit::coarse_pointer();
                 // (While a hand draws or constrains, a pull is for that: one beside a value began
                 // a shape and opened the value too, and the size typed went to the value.)
-                let for_tool = cadrs_sketch::hit::coarse_pointer() && !active && !tool.tool.selects();
+                let for_tool =
+                    cadrs_sketch::hit::coarse_pointer() && !active && !tool.tool.selects();
                 let meant = (!placing && !for_tool)
                     .then(|| dim_meant(&overlay, sketch, &map, pos))
                     .flatten();
@@ -528,8 +537,7 @@ fn dimension_pointer(
                         commands.queue(|world: &mut World| {
                             crate::refusal::refuse(world, tr("sketch-dim-measure-to"))
                         });
-                    }
-                    else if hit.is_none() {
+                    } else if hit.is_none() {
                         crate::sketch_tools::nothing_there(&mut commands);
                     }
                     dim.picks.clear();
@@ -549,7 +557,10 @@ fn dimension_pointer(
             _ => {}
         }
     }
-    let pointed = state.cursor.filter(|_| over).and_then(|c| dim_at(&overlay, c));
+    let pointed = state
+        .cursor
+        .filter(|_| over)
+        .and_then(|c| dim_at(&overlay, c));
     if dim.pointed != pointed {
         dim.pointed = pointed;
     }
@@ -705,9 +716,10 @@ fn between(s: &cadrs_sketch::Sketch, kind: &DimensionKind) -> bool {
         | DimensionKind::ArcLength { .. } => false,
         DimensionKind::Aligned { a, b }
         | DimensionKind::Horizontal { a, b }
-        | DimensionKind::Vertical { a, b } => !s
-            .curves_at(a)
-            .any(|c| s.curve_ends(c).is_some_and(|(p, q)| (p, q) == (a, b) || (p, q) == (b, a))),
+        | DimensionKind::Vertical { a, b } => !s.curves_at(a).any(|c| {
+            s.curve_ends(c)
+                .is_some_and(|(p, q)| (p, q) == (a, b) || (p, q) == (b, a))
+        }),
         _ => true,
     }
 }
@@ -1334,10 +1346,7 @@ pub(crate) fn drop_open_value(world: &mut World) {
 /// The user goes on to something else with a dimension's value open: what is typed is set, as a
 /// click elsewhere sets it. False when it can't be: the editor stays open and says why.
 pub(crate) fn keep_open_value(world: &mut World) -> bool {
-    let Some(open) = world
-        .get_resource::<DimensionEditor>()
-        .and_then(|e| e.open)
-    else {
+    let Some(open) = world.get_resource::<DimensionEditor>().and_then(|e| e.open) else {
         return true;
     };
     let text = editor_text(world, open.entity).unwrap_or_default();
