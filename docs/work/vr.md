@@ -311,3 +311,10 @@ Whether a cut reaches a part is weighed against the smaller of the two bodies: a
 machine's bed was told that it doesn't reach (`kernel::shares`, `a_small_cut_reaches_a_large_part`,
 `vr_small_hole_in_a_bed`). A new fillet, chamfer or shell whose first size doesn't fit takes one that
 does, as long as nobody has typed one (`fits::give_way`, `vr_first_size_fits`).
+
+### ✓ The panels in twelve languages
+Every text of the shelf, the number pad and the hints is in the eleven other catalogs (LLM drafts, to
+be reviewed). A hint names a button by the button's own words, so the shelf takes a tool's name from
+the catalog of now (`shelf::named`), not from the top bar, which keeps the language it was made in.
+Words too long for their button are written smaller (`shelf::fit_labels`,
+`long_words_come_within_their_button`).

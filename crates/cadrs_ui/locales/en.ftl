@@ -8663,6 +8663,7 @@ vr-shelf-fit = Fit
 vr-shelf-finish = Finish sketch
 # { $name } is a feature, "Fillet 1"
 vr-shelf-delete-named = Delete { $name }
+vr-shelf-delete-dimension = Delete dimension
 # Turns an extrude round to go the other way.
 vr-shelf-flip = Other way
 # One line over the tools: what to do next.

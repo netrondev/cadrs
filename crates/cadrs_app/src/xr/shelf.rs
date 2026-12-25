@@ -136,6 +136,46 @@ struct Shelf {
     warned: bool,
     /// The conflict in the sketch when a tool was last chosen: it has been told.
     told: Option<cadrs_sketch::solve::Source>,
+    /// The letters' sizes of the labels that didn't fit their button at the usual one.
+    fitted: std::collections::HashMap<(String, u32), f32>,
+}
+
+/// A button's words: the room they have in it (px), and the size of their letters.
+#[derive(Component)]
+struct Label {
+    room: Vec2,
+    font: f32,
+}
+
+/// The least a label that doesn't fit is made smaller by at once: it is there in a few steps.
+const SHRINK: f32 = 0.95;
+
+/// What the letters of words of this size are made smaller by for them to come within the room.
+fn smaller(room: Vec2, size: Vec2) -> Option<f32> {
+    // (Smaller letters may need a line less, so the height goes down faster than they do.)
+    let by = room / size.max(Vec2::ONE);
+    let by = by.x.min(by.y.sqrt());
+    (by < 1.0).then(|| by.min(SHRINK))
+}
+
+/// Words too long for their button are written smaller. (English ones fit; "Горизонтальность" is
+/// one word, and ran over the buttons beside it.)
+fn fit_labels(
+    mut shelf: ResMut<Shelf>,
+    mut labels: Query<
+        (&mut Label, &bevy::text::TextLayoutInfo, &Text, &mut TextFont),
+        Changed<bevy::text::TextLayoutInfo>,
+    >,
+) {
+    for (mut label, laid, text, mut font) in &mut labels {
+        let size = laid.size / laid.scale_factor.max(f32::EPSILON);
+        let Some(by) = smaller(label.room, size) else {
+            continue;
+        };
+        label.font *= by;
+        font.font_size = TextFont::from_font_size(label.font).font_size;
+        shelf.fitted.insert((text.0.clone(), label.room.x as u32), label.font);
+    }
 }
 
 /// A second pull on the same spot, too soon after the first to have read what took its button's
@@ -168,6 +208,12 @@ pub(super) fn build(app: &mut App) {
             Update,
             show.run_if(resource_exists::<Shelf>)
                 .after(super::input::Systems),
+        )
+        .add_systems(
+            Update,
+            fit_labels
+                .run_if(resource_exists::<Shelf>)
+                .before(show),
         )
         // (A new pull of the trigger asks for something else.)
         .add_systems(
@@ -211,6 +257,7 @@ fn spawn(world: &mut World) {
             pressed: None,
             warned: false,
             told: None,
+            fitted: default(),
         });
     }
 }
@@ -1140,13 +1187,10 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
                     ),
                     ..plain(id, "common-delete", "delete", true, false)
                 },
-                None if doing == Doing::Sketching && edits_dimension(world) => Item {
-                    label: tr_with(
-                        "vr-shelf-delete-named",
-                        &[("name", &tr("common-dimension").to_lowercase())],
-                    ),
-                    ..plain(id, "common-delete", "delete", true, false)
-                },
+                // (Whole in each language: German writes the noun with its capital.)
+                None if doing == Doing::Sketching && edits_dimension(world) => {
+                    plain(id, "vr-shelf-delete-dimension", "delete", true, false)
+                }
                 None if doing == Doing::Sketching && mark_picked(world).is_some() => Item {
                     label: tr_with(
                         "vr-shelf-delete-named",
@@ -1185,7 +1229,7 @@ fn items(world: &mut World, doing: Doing) -> Vec<Item> {
                         // (Inscribed is the circle, in the polygon: drawn, it reads the other
                         // way round.)
                         "sketch-variant-inscribed-polygon" => tr("sketch-label-polygon"),
-                        _ => short(&t.label),
+                        _ => named(t),
                     },
                     icon: t.icon.clone(),
                     enabled: t.enabled,
@@ -1504,6 +1548,17 @@ fn short(label: &str) -> String {
     label.split(" (").next().unwrap_or(label).to_string()
 }
 
+/// A tool's name in the language of now. (The top bar's own are of when it was made, and the line
+/// above said to choose "Skizze" where the button said "Sketch".)
+fn named(t: &ToolEntry) -> String {
+    let made = ["shell-tool", "common"]
+        .map(|of| format!("{of}-{}", t.id))
+        .into_iter()
+        .map(|key| (tr(&key), key))
+        .find(|(name, key)| name != key);
+    short(&made.map_or_else(|| t.label.clone(), |(name, _)| name))
+}
+
 fn show(world: &mut World) {
     let doing = doing(world);
     let (ui, panel) = {
@@ -1605,36 +1660,40 @@ fn show(world: &mut World) {
             ));
         }
         let mut b = Button::new(format!("vr-shelf-{}", i.id))
-            .label(i.label)
+            .label(i.label.clone())
             .icon_size(ICON)
             .disabled(!i.enabled)
             .selected(i.chosen);
         if i.main {
             b = b.primary();
         }
+        let icon = if i.icon.is_empty() { 0.0 } else { ICON };
         if !i.icon.is_empty() {
             b = b.icon(i.icon);
         }
         let e = world.spawn((b.build(&theme), ChildOf(ui))).id();
+        // (A few buttons are larger, two to a row.)
+        let size = if wide {
+            Vec2::new(BUTTON.x * 1.5 + GAP / 2.0, BUTTON.y * 1.4)
+        } else if grouped {
+            // (The headings take their room from the rows.)
+            BUTTON - Vec2::Y * HEADING_HEIGHT / 2.0
+        } else {
+            BUTTON
+        };
         if let Some(mut n) = world.get_mut::<Node>(e) {
             n.flex_direction = FlexDirection::Column;
             n.justify_content = JustifyContent::Center;
             n.align_items = AlignItems::Center;
             n.row_gap = Val::Px(GAP / 2.0);
             n.padding = UiRect::all(Val::Px(GAP / 2.0));
-            // (A few buttons are larger, two to a row.)
-            let size = if wide {
-                Vec2::new(BUTTON.x * 1.5 + GAP / 2.0, BUTTON.y * 1.4)
-            } else if grouped {
-                // (The headings take their room from the rows.)
-                BUTTON - Vec2::Y * HEADING_HEIGHT / 2.0
-            } else {
-                BUTTON
-            };
             n.width = Val::Px(size.x);
             n.height = Val::Px(size.y);
         }
-        super::label_size(world, e, if wide { HINT_FONT } else { LABEL_FONT });
+        let room = size - Vec2::new(GAP, icon);
+        let font = world.resource::<Shelf>().fitted.get(&(i.label, room.x as u32)).copied();
+        let font = font.unwrap_or(if wide { HINT_FONT } else { LABEL_FONT });
+        super::label_size(world, e, font);
         // A long name goes on a second line.
         let parts: Vec<Entity> = world
             .get::<Children>(e)
@@ -1642,6 +1701,7 @@ fn show(world: &mut World) {
         for c in parts {
             if let Some(mut l) = world.get_mut::<TextLayout>(c) {
                 *l = TextLayout::new(Justify::Center, LineBreak::WordBoundary);
+                world.entity_mut(c).insert(Label { room, font });
             }
         }
     }
@@ -1875,6 +1935,32 @@ fn press(world: &mut World, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Words that fit are left alone. Others come within the room in a few steps, one long word
+    /// at once, and never go on getting smaller.
+    #[test]
+    fn long_words_come_within_their_button() {
+        let room = Vec2::new(138.0, 47.0);
+        assert_eq!(smaller(room, room), None);
+        assert_eq!(smaller(room, Vec2::new(60.0, 23.0)), None);
+        // Laid out as a line of letters as wide as they are high, broken where the room ends.
+        let laid = |letters: f32, font: f32| {
+            let across = (room.x / font).floor().min(letters);
+            Vec2::new(across, (letters / across).ceil()) * font
+        };
+        for letters in [1.0, 7.0, 15.0, 30.0, 60.0] {
+            let mut font = 19.0;
+            let mut steps = 0;
+            while let Some(by) = smaller(room, laid(letters, font)) {
+                (font, steps) = (font * by, steps + 1);
+                assert!(steps < 10, "{letters} letters: {font}");
+            }
+            assert!(laid(letters, font).cmple(room).all());
+        }
+        let word = Vec2::new(200.0, 23.0);
+        let by = smaller(room, word).unwrap();
+        assert_eq!(smaller(room, word * by * 0.999), None);
+    }
 
     #[test]
     fn an_error_is_told_in_short() {
